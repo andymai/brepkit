@@ -1,0 +1,27 @@
+crates/math/src/nurbs/intersection/plane.rs
+  s_b2743fdc0522dd::t_3943a45a5637cd 446
+  s_b2743fdc0522dd::t_d9c08c44f2f276 454-466,1456-1459
+  s_b2743fdc0522dd::t_186eeaecfdc722 447
+  s_b2743fdc0522dd::t_8b50a05b4644ea 445,448-453,467,1413-1418,1420,1426-1450,1468,1482
+  s_b2743fdc0522dd::t_a81af589904bd5 1419,1422-1424
+  s_b2743fdc0522dd::t_e78267b88b53c0 1421,1425
+crates/math/src/nurbs/intersection/tests.rs
+  s_b2743fdc0522dd::t_d9c08c44f2f276 3459-3470
+  s_b2743fdc0522dd::t_fe503469664391 3450-3458,3471-3511
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "312ed1333be2df28a43fe42580e7c9cc35236b71",
+  "prompts": {},
+  "sessions": {
+    "s_b2743fdc0522dd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c2755cce-c964-4000-9098-e9db8bc12e42",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
