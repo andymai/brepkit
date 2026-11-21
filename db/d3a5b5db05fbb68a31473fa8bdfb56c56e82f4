@@ -1,0 +1,21 @@
+crates/algo/src/classifier/ray_cast.rs
+  s_b2743fdc0522dd::t_1faa7b3f05205c 1817-1820,1840-1842,1921-1927
+  s_b2743fdc0522dd::t_023e8daef8c7ea 6257-6292
+  s_b2743fdc0522dd::t_0790ee7d6c054b 6293
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "dbd3a5b5db05fbb68a31473fa8bdfb56c56e82f4",
+  "prompts": {},
+  "sessions": {
+    "s_b2743fdc0522dd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c2755cce-c964-4000-9098-e9db8bc12e42",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
