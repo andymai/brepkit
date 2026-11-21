@@ -1,0 +1,20 @@
+crates/topology/src/orientation.rs
+  s_b2743fdc0522dd::t_4ac82da295fa4e 294-295,317-319,430,446,460-467,475-476,1065-1081,1181,1191-1193,1200
+  s_b2743fdc0522dd::t_2704d434a0b998 651-699
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "55d69e3eaa143f6ecb98e9ef1fb0cd661ddbc41c",
+  "prompts": {},
+  "sessions": {
+    "s_b2743fdc0522dd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c2755cce-c964-4000-9098-e9db8bc12e42",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
