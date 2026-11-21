@@ -1,0 +1,22 @@
+crates/algo/src/builder/same_domain.rs
+  s_b2743fdc0522dd::t_439f6d21e802d3 2687-2696,2698,2700-2701,2703,2708-2730,2732-2733,2736
+crates/algo/src/builder/same_domain/tests.rs
+  s_b2743fdc0522dd::t_ae428f53816359 1691-1739
+  s_b2743fdc0522dd::t_cde5370722ffd7 1740-1742
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0abc7be5367125e5f89a53635b99509cd338bcd5",
+  "prompts": {},
+  "sessions": {
+    "s_b2743fdc0522dd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c2755cce-c964-4000-9098-e9db8bc12e42",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
