@@ -1,0 +1,25 @@
+crates/operations/src/blend_ops.rs
+  s_50176789fd4794::t_537f3066d4f077 149
+  s_50176789fd4794::t_887fd9d605ab1f 180,185-186,203-232,239-335
+  s_50176789fd4794::t_0d709df2938d4b 233-238
+  s_50176789fd4794::t_6ca4b21b4c760e 147-148,177-179,181-184,336-337
+crates/operations/tests/fillet_over_flat_seams.rs
+  s_50176789fd4794::t_94b84de3ce8b4b 1-245
+  s_50176789fd4794::t_80972a13122cf3 246-247
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "785318ad01de1e619035c83a9a47822b576e0e60",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
