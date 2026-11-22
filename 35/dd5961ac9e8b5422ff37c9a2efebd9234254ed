@@ -1,0 +1,27 @@
+crates/operations/tests/unify_bored_ball.rs
+  s_50176789fd4794::t_0cd9e4ee6735e3 1-5,9,26,30-31,41-87,99-113,118-119,124,127-129,134-146
+  s_50176789fd4794::t_1c7ef79cc61617 6-8,10-16,18-25,27-29,32-40,88-98,114-117,120-123,125-126,130-133,147-149
+  s_50176789fd4794::t_c05b130aca22c6 17
+crates/operations/src/heal.rs
+  s_50176789fd4794::t_78dbb0d4f529d1 1735-1741,1750-1759,1770,1789-1826
+crates/operations/src/tessellate/mod.rs
+  s_50176789fd4794::t_90a7a79e0ca4df 45
+crates/operations/src/tessellate/nonplanar.rs
+  s_50176789fd4794::t_5dc01d4fa33b41 5472
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "35dd5961ac9e8b5422ff37c9a2efebd9234254ed",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
