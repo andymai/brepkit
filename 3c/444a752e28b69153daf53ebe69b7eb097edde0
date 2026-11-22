@@ -1,0 +1,23 @@
+crates/operations/src/tessellate/nonplanar.rs
+  s_50176789fd4794::t_4cf83ae02b82c6 3960-3970
+  s_50176789fd4794::t_913dc6cf4cfd21 4113-4216
+  s_50176789fd4794::t_40a3e70028cf81 4217-4218
+crates/operations/tests/fillet_swallow_with_tilted_ends.rs
+  s_50176789fd4794::t_a4294451c43a96 25,32,131,154-155,160-161,165-168,171-189
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3c444a752e28b69153daf53ebe69b7eb097edde0",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
