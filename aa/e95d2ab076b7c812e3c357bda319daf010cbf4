@@ -1,0 +1,31 @@
+crates/operations/tests/taper_pin_through_a_rod.rs
+  s_50176789fd4794::t_11b427ddd3c29e 1-111
+crates/math/src/nurbs/span_index.rs
+  s_50176789fd4794::t_11b427ddd3c29e 302-309,486,495,564-569,592-597
+crates/math/src/nurbs/intersection/tests.rs
+  s_50176789fd4794::t_11b427ddd3c29e 953-1033
+crates/algo/src/pave_filler/link_existing.rs
+  s_50176789fd4794::t_11b427ddd3c29e 340-343,346-348,350,358,360-375,382-397,484-561
+  s_50176789fd4794::t_86b121ce98ca09 562
+crates/math/src/nurbs/intersection/curve_surface.rs
+  s_50176789fd4794::t_11b427ddd3c29e 8,54-57,66-73,76-77,79-101,104-139,141-155,159-163,183-225
+  s_50176789fd4794::t_d0082f3ed36cd4 226
+crates/algo/src/builder/face_splitter/special_cases.rs
+  s_50176789fd4794::t_11b427ddd3c29e 4958-4960,4976-4981,5367-5442,9351-9408
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "aae95d2ab076b7c812e3c357bda319daf010cbf4",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
