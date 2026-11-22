@@ -1,0 +1,29 @@
+crates/algo/src/builder/face_splitter/mod.rs
+  s_50176789fd4794::t_04a66d9b7f7f35 11100
+crates/operations/tests/two_rods_at_a_turned_ball.rs
+  s_5d32649fc1b4d4::t_b3329dd5c611d6 9,11,260-321
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "79351b91cd14a7aab01c310edeab07a4e2eb4c8c",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_5d32649fc1b4d4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a31484154fb652664",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
