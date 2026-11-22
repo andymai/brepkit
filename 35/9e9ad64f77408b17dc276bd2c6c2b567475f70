@@ -1,0 +1,25 @@
+crates/blend/src/fillet_builder.rs
+  s_50176789fd4794::t_2e32395bbd1f48 146-158,11742-11772
+crates/blend/src/fillet_builder/one_sphere.rs
+  s_50176789fd4794::t_9605c8effa6b7b 23,30-35,40,42,45,47-56,62,121,124,127,161-164,170,211-220,245-250
+crates/blend/src/fillet_plan.rs
+  s_50176789fd4794::t_177152be6e5a0c 556
+crates/operations/tests/fillet_ball_cap_rim.rs
+  s_50176789fd4794::t_f4fed3e6852319 24,156-268
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "359e9ad64f77408b17dc276bd2c6c2b567475f70",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
