@@ -1,0 +1,23 @@
+crates/blend/src/builder_utils.rs
+  s_50176789fd4794::t_a6f92c0c4c5930 879,882-883,887-890,893,906-912,921-922,924-940,958-959,962-968,981-982
+crates/blend/src/fillet_builder.rs
+  s_50176789fd4794::t_659331ec1b94eb 634
+crates/io/tests/fillet_contact_across_wall_seam.rs
+  s_50176789fd4794::t_11b6ad0c5c1faa 17,22,86-116
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "823e8a04c3c019e428a7cfdf8513f7dd57d925f8",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}

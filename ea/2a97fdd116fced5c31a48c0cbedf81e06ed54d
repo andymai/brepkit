@@ -1,0 +1,26 @@
+crates/io/tests/fillet_thin_tube_rims_meeting.rs
+  s_50176789fd4794::t_6b452c8258a60b 103-105
+crates/operations/tests/fillet_kinked_round_end.rs
+  s_50176789fd4794::t_3741735a28c48c 116-118
+  s_50176789fd4794::t_697f20a73a23a9 144-145
+  s_50176789fd4794::t_bb5945066dadcc 229-230,232
+crates/operations/tests/fillet_swallow_with_tilted_ends.rs
+  s_50176789fd4794::t_7c58a51c81d826 163,168-188
+  s_50176789fd4794::t_62c17efc089566 189-190
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ea2a97fdd116fced5c31a48c0cbedf81e06ed54d",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
