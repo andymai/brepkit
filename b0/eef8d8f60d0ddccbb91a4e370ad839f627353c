@@ -1,0 +1,34 @@
+crates/algo/src/pave_filler/phase_ff.rs
+  s_50176789fd4794::t_b2c274aae98e95 6400-6403
+  s_50176789fd4794::t_e460d331a8ad0b 6426-6445
+  s_50176789fd4794::t_2b1f21583d15ce 9370-9373
+  s_50176789fd4794::t_f716c25ae24bf5 6446,9374
+crates/math/src/surfaces.rs
+  s_50176789fd4794::t_6aff7566feaa04 984-995
+  s_50176789fd4794::t_a3f577d30db822 975-983,996-1039
+crates/algo/src/builder/face_splitter/conversion.rs
+  s_50176789fd4794::t_ae7f24b471c7dc 666-669,674-687
+  s_50176789fd4794::t_fb9b0d724e265d 670-673
+crates/operations/tests/revolved_rim_fuses.rs
+  s_50176789fd4794::t_c9ba76fb9451ad 263-271,273-359
+  s_50176789fd4794::t_cd1419f280142f 272
+  s_50176789fd4794::t_20e36ee2ba51e0 25
+crates/math/src/surfaces/tests.rs
+  s_50176789fd4794::t_8cd735c2c23666 354-390
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b0eef8d8f60d0ddccbb91a4e370ad839f627353c",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
