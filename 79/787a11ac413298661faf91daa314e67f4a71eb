@@ -1,0 +1,21 @@
+crates/operations/tests/stator_stack_fuse.rs
+  s_50176789fd4794::t_6467ac7f335212 1-146,148-165,167-198
+  s_50176789fd4794::t_32d4d06b0b6974 147
+  s_50176789fd4794::t_e70ca0407c6bea 166
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "79787a11ac413298661faf91daa314e67f4a71eb",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
