@@ -1,0 +1,23 @@
+crates/math/src/nurbs/intersection/curve_surface.rs
+  s_50176789fd4794::t_737dbb29dc056b 8,54-57,66-73,76-77,79-101,104-139,141-155,159-163,183-217
+crates/math/src/nurbs/intersection/tests.rs
+  s_50176789fd4794::t_89791df96710e2 953-986
+crates/math/src/nurbs/span_index.rs
+  s_50176789fd4794::t_93877f633f1353 302-309,486,495,564-569,592-597
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d7683ac1a0388b2027f8b779e3a0f2746d82a39a",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
