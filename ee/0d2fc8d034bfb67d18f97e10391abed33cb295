@@ -1,0 +1,26 @@
+crates/operations/tests/fillet_contact_pcurve.rs
+  s_50176789fd4794::t_d34b7678284101 1-78,129-172
+  s_50176789fd4794::t_c4912431566665 79-128
+crates/blend/src/builder_utils.rs
+  s_50176789fd4794::t_2acc9b4916428c 861-1018
+crates/blend/src/fillet_builder.rs
+  s_50176789fd4794::t_5183de9e323918 615
+  s_50176789fd4794::t_1f95b6b1de20c3 633-639
+  s_50176789fd4794::t_7dcc3b23ed1f6d 614,616,618-629,631-632,642
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ee0d2fc8d034bfb67d18f97e10391abed33cb295",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
