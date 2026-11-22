@@ -1,0 +1,21 @@
+crates/math/src/curves.rs
+  s_50176789fd4794::t_dbeb0aa92f4b07 802-808,822-831,833-842,952-956,982-983,986-987
+crates/math/src/curves/tests.rs
+  s_50176789fd4794::t_213fb51734daac 367-430
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "643e096ab4a8ec5e331bca7e88536427de71f7d5",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
