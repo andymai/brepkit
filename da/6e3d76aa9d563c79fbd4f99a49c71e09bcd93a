@@ -1,0 +1,23 @@
+crates/operations/tests/revolve_sphere_band_off_axis.rs
+  s_50176789fd4794::t_8d12ab8e1d13ec 1-150
+  s_50176789fd4794::t_429129a4ea8398 151-167
+crates/operations/src/revolve.rs
+  s_50176789fd4794::t_8b5773f4211da3 691-692
+  s_50176789fd4794::t_eb1e40c604e009 524-535,554,627-629,647,663-690,693-731,1887-1904
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "da6e3d76aa9d563c79fbd4f99a49c71e09bcd93a",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
