@@ -1,0 +1,19 @@
+crates/algo/src/pave_filler/link_existing.rs
+  s_50176789fd4794::t_8ea9e5691dec29 340-343,346-348,350,358,360-375,382-397,484-562
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8521d93b9d53eb9d016624a12cbe26191bfd915f",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
