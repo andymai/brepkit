@@ -1,0 +1,41 @@
+crates/operations/src/tessellate/mesh_ops.rs
+  s_50176789fd4794::t_6b4c0de79cbb6d 263-293
+  s_50176789fd4794::t_11660328970bf2 210,218-221,223,226-228,232-233
+  s_50176789fd4794::t_25658a8d021109 237-239,241
+crates/operations/src/tessellate/mod.rs
+  s_50176789fd4794::t_7c8e7017e5f3c0 57-60
+crates/operations/src/tessellate/solid.rs
+  s_50176789fd4794::t_bcae7ff8db1ce9 1333
+  s_50176789fd4794::t_fadec8d453f208 1162-1164
+  s_50176789fd4794::t_a2fdc5916eb0c5 1306
+  s_50176789fd4794::t_a5dee4cf500cd7 1749-1769,1776-1777,1792-1800
+  s_50176789fd4794::t_22678f958289e1 1325
+  s_50176789fd4794::t_0dd06ab993d489 1307,1312-1319,1324
+  s_50176789fd4794::t_3d9abbfe8d50c8 4,31,463,518,521,550,1801-1809,2033
+crates/operations/src/tessellate/tests.rs
+  s_50176789fd4794::t_c50e3e89476901 512-539,544-545
+  s_50176789fd4794::t_9b8d91edf2eaef 540-543
+  s_50176789fd4794::t_3ed1418330fd62 511,2602,2707
+crates/operations/src/tessellate/nonplanar.rs
+  s_50176789fd4794::t_b591c11bddfdcd 2122-2126
+  s_50176789fd4794::t_6dea02848226e2 2064-2074,2084,2090
+  s_50176789fd4794::t_f159cab76654d0 13,772,1186,1281-1299,1352,1612,1882,2127-2133,2180,2431,2462,2613,2709,4320,4555,4686,4834,5488,6288
+crates/operations/src/tessellate/planar.rs
+  s_50176789fd4794::t_d30e397838c899 9,1233
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d1e34d38586c2b3ff349c9a13e897f742852ee94",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
