@@ -1,0 +1,25 @@
+crates/blend/src/fillet_builder.rs
+  s_50176789fd4794::t_3fa2725c740f87 8186,8193-8406
+  s_50176789fd4794::t_4ada90c0081fcb 8407-8416,8450,8457-8459
+crates/operations/tests/fillet_ball_cap_rim.rs
+  s_50176789fd4794::t_a507a54838406c 1,6-29,31-46,48-55,67-68,72-76,78-80,91,99,105
+  s_50176789fd4794::t_d05aeadd60404a 83-84,86,110
+  s_50176789fd4794::t_4a3c66dbe41c26 2-5,30,47,56-66,69-71,77,81-82,85,87-90,92-98,100-104,106-107
+  s_50176789fd4794::t_36a39a1ea62471 108-109,111
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d9cb5022ee4077c43ea8689b588bbe1c1d397644",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
