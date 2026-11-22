@@ -1,0 +1,21 @@
+crates/check/src/properties/boundary.rs
+  s_50176789fd4794::t_94cbff3455cf87 330-352,627-628,633-635,638-639
+crates/operations/tests/volume_in_every_pose.rs
+  s_50176789fd4794::t_0ef26d730d9fa6 13-14,28-30,165-168,190,207-233
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ee52a1e424402cdcfa37a3cad8a43f742a57caa1",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
