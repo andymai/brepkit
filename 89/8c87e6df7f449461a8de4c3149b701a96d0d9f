@@ -1,0 +1,20 @@
+crates/blend/src/fillet_builder/concave_first.rs
+  s_50176789fd4794::t_49e744103ddadd 282-299,332,336,339,435-458
+  s_50176789fd4794::t_8ea60614502eab 18
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "898c87e6df7f449461a8de4c3149b701a96d0d9f",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
