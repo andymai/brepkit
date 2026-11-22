@@ -1,0 +1,28 @@
+crates/io/src/stl/import.rs
+  s_50176789fd4794::t_192337454f3352 61-62
+  s_50176789fd4794::t_5afb606edf64e9 45-48
+  s_50176789fd4794::t_87dcfc0da5e096 123,130-131
+  s_50176789fd4794::t_bbe3a422c2e85e 362-363
+  s_50176789fd4794::t_1aa689e94434ea 1244-1245
+  s_50176789fd4794::t_68816827c4e4e1 359-361,364,413,423,425,472-473,479,520,680-681,685,741,1124,1243,1254,1353,1382,1386,1400
+crates/io/tests/mesh_import_bodies.rs
+  s_50176789fd4794::t_952f261b0aa297 430-432,434,446-452,933-935,937,1163-1164,1166,1175-1179,1182-1183,1185,1195-1201,1689-1691,1693,1709-1809
+crates/wasm/src/bindings/io.rs
+  s_50176789fd4794::t_974de00ca2cf06 555-603
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e189e94667f5c6b78d9ba02a5e2c66d2d2ab62bf",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
