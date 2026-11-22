@@ -1,0 +1,19 @@
+crates/algo/src/builder/fill_images_faces.rs
+  s_50176789fd4794::t_4366958ad35a8a 8391-8445,9292-9295,9306-9310,9313
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2d198ecc1df811a258b8132234df360c6d568246",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
