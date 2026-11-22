@@ -1,0 +1,20 @@
+crates/math/src/nurbs/intersection/curve_surface.rs
+  s_50176789fd4794::t_44d4bee3d430fb 203-204,211-214
+  s_50176789fd4794::t_290c37722e75f6 215,218-222
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "18152314a3e7bb34a9bd05d2e337cfd20bb1bee7",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
