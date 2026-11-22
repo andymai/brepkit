@@ -1,0 +1,21 @@
+crates/blend/src/chamfer_builder.rs
+  s_50176789fd4794::t_47c4a35c32dae5 2303
+  s_50176789fd4794::t_081883052609d8 2267-2302,2304-2305,2308
+  s_50176789fd4794::t_4b2a69a0e39458 2306-2307,2309
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "aa8770d3d3bc02e1f92029a4573e20cc1b7bedce",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
