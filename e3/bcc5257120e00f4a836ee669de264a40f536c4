@@ -1,0 +1,21 @@
+crates/operations/src/tessellate/solid.rs
+  s_5d32649fc1b4d4::t_5c703bc4808887 441-448,479-480,511-516,558-569,592,646,685,749-759,860-870
+crates/operations/tests/two_rods_at_a_turned_ball.rs
+  s_5d32649fc1b4d4::t_69b042f5444a20 217-257
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e3bcc5257120e00f4a836ee669de264a40f536c4",
+  "prompts": {},
+  "sessions": {
+    "s_5d32649fc1b4d4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a31484154fb652664",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
