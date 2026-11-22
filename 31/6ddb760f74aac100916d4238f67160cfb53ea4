@@ -1,0 +1,24 @@
+crates/operations/tests/half_ring_cut_through_its_centre.rs
+  s_50176789fd4794::t_0840fcb7d6f735 1-122
+  s_50176789fd4794::t_e181c9af7bfd60 123-131
+crates/algo/src/builder/face_splitter/mod.rs
+  s_50176789fd4794::t_3f8f77625bfa47 9532-9537,11917,12237-12297
+crates/algo/src/pave_filler/phase_ff.rs
+  s_50176789fd4794::t_67d78bbd21802b 1945-1948,1950-1953
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "316ddb760f74aac100916d4238f67160cfb53ea4",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
