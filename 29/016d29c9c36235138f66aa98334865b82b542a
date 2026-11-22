@@ -1,0 +1,130 @@
+crates/algo/src/builder/face_splitter/tube_band.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 1-240
+crates/blend/src/fillet_builder.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 37,127-139,628-630,632-651,654,740-747,5684-5687,5855,8198,8205-8502,8536,8543-8545,8587-8595,8625,12338-12423
+crates/blend/src/walker.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 13,214-274,481-485,493,1291-1513
+crates/operations/tests/ball_on_a_seamless_wall_rim.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 1-148
+crates/blend/src/builder_utils.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 861-1197,1567,1743-1840
+crates/algo/src/builder/fill_images_faces.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 405-409
+crates/blend/src/chamfer_builder.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 11,904,992,1027
+crates/operations/tests/fillet_concave_corner_ends.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 166-171
+  s_50176789fd4794::t_7ab2acb1390ec1 172-174
+crates/operations/tests/fillet_kinked_round_end.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 116-118,144-145,229-230,232
+crates/operations/tests/fillet_slanted_rod_rim.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 1-216
+crates/io/tests/cross_one_row_fillet_inmem.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 394-401
+crates/operations/src/tessellate/planar.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 9,1233
+crates/algo/src/builder/face_splitter/edge_splitting.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 127-128,177-185,188,232-254,306-310,1158-1160,1184,1493-1614
+  s_50176789fd4794::t_889f6642b6b65f 1615
+crates/algo/src/builder/mod.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 857-862
+crates/blend/src/analytic/tests.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 5705-5790
+crates/algo/src/builder/builder_solid.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 4635-4649,6006-6029
+  s_50176789fd4794::t_eb4ee5ba5dafbf 6030-6031
+crates/math/src/analytic_intersection.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 1333,1344-1510,6501-6560
+  s_50176789fd4794::t_b8b85854b0dfa0 6561
+crates/blend/src/fillet_builder/concave_first.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 1-472
+crates/operations/src/tessellate/tests.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 512-545,2602,2707
+  s_50176789fd4794::t_502ee6afcc3b04 511
+crates/operations/tests/fillet_ball_cap_rim.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 1-111
+crates/operations/tests/fillet_contact_pcurve.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 1-172
+crates/blend/src/trimmer.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 2458-2480,2846,3371-3384,3392-3393
+crates/algo/src/pave_filler/phase_ff.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 229-230,828,857,1451-1458,1461,1492-1493,1512-1575,1886-1889,1907-1912,1916-1924,2039-2044,2046-2052,2115-2126,2128-2133,2140-2143,2158,2258,2261-2263,2270-2282,2286,2288-2293,2336,2339-2341,2345-2349,2354-2359,2361,2596-2616,2619-2621,2649-2681,2705,2833-2838,2847-2848,2851-2855,3541-3556,3561-3578,3620-3621,3632-3633,3641,3644,6112-6149,7350-7353,7364-7369,9431-9434,9438-9443,9457-9458,9646-9873,10738-10848,12035,12208,13304-13684
+crates/operations/tests/half_ring_cut_through_its_centre.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 1-158
+crates/operations/tests/slanted_rod_half_space.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 1-174
+Cargo.toml
+  s_50176789fd4794::t_501cf89fe7e2ed 15,58-68
+crates/operations/tests/u_under_a_window.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 1-278
+crates/operations/tests/regress_fillet_miter_needs_convex_corner.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 13-14,20,51,65,70-75,78-90,92-106
+crates/operations/src/tessellate/solid.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 4,31,286-310,466-473,491,504-505,536-541,552,555,583-594,596,617,671,710,774-782,885-895,1230-1232,1374-1375,1380-1387,1392-1393,1401,1817-1837,1844-1845,1860-1877,2101,2506-2533
+crates/io/tests/fillet_thin_tube_rims_meeting.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 103-105
+crates/io/Cargo.toml
+  s_50176789fd4794::t_501cf89fe7e2ed 34
+.release-please-manifest.json
+  s_50176789fd4794::t_501cf89fe7e2ed 2
+crates/operations/tests/torus_touching_a_cone_wall.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 1-162
+crates/operations/tests/rod_ending_in_a_ball.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 192-196
+crates/operations/tests/two_rods_at_a_turned_ball.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 9,11,14-16,59-61,63,130-322
+crates/algo/src/builder/face_splitter/special_cases.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 5471-5477,5523-5529
+crates/operations/src/tessellate/mod.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 57-60
+crates/operations/src/tessellate/mesh_ops.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 210,218-221,223,226-228,232-233,237-239,241,263-293
+crates/blend/src/analytic.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 1178-1181,1203-1206,1255
+crates/io/tests/fillet_contact_across_wall_seam.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 17,22,61-111,127-128,139-278
+crates/operations/tests/fillet_flat_beside_a_wall.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 1-291
+CHANGELOG.md
+  s_50176789fd4794::t_501cf89fe7e2ed 3-26
+crates/operations/tests/ring_groove_against_boxes.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 378-381
+crates/operations/tests/fillet_sheared_round_ends.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 1-144
+crates/operations/src/tessellate/nonplanar.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 13,772,1186,1281-1299,1352,1612,1882,2064-2074,2084,2090,2122-2133,2180,2431,2462,2613,2645-2660,2725,3990-4010,4357,4592,4723,4871,5309-5528,5745,6545,6780-6853
+crates/operations/tests/fillet_concave_and_convex_corner.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 1-284
+crates/operations/tests/torus_box_intersect_volumes.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 1-233
+crates/operations/tests/wide_window_through_a_tube_wall.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 1-195
+crates/operations/tests/fillet_swallow_with_tilted_ends.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 163,168-188
+  s_50176789fd4794::t_ad577abc6e76b8 189-190
+.claude/skills/roadmap/SKILL.md
+  s_50176789fd4794::t_501cf89fe7e2ed 148,186,191,204-205,208,210-211
+crates/algo/src/builder/face_splitter/mod.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 12,7064-7066,7072,8136-8146,8334-8342,8346-8347,8349-8350,9592-9597,11165,11168-11177,11179-11191,11961,12281-12349,14932-15025
+  s_50176789fd4794::t_da2a490cb1341e 15026
+crates/operations/tests/fillet_fast_contacts.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 1-75
+crates/operations/tests/stator_stack_fuse.rs
+  s_50176789fd4794::t_501cf89fe7e2ed 1-198
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "29016d29c9c36235138f66aa98334865b82b542a",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
