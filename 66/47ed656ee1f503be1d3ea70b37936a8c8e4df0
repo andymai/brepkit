@@ -1,0 +1,22 @@
+crates/operations/tests/fillet_slanted_rod_rim.rs
+  s_50176789fd4794::t_c6503d107e95f3 1-211
+  s_50176789fd4794::t_e27b85a7afce6a 212-216
+.claude/skills/roadmap/SKILL.md
+  s_50176789fd4794::t_8bf8b83bc1b2dc 211
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6647ed656ee1f503be1d3ea70b37936a8c8e4df0",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
