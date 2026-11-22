@@ -1,0 +1,27 @@
+crates/check/src/properties/face_integrator.rs
+  s_50176789fd4794::t_d11f4f30977457 541-568
+  s_50176789fd4794::t_b8164981b3d8a4 569-572,599-600,625-634,636-639,646-648
+crates/operations/tests/d_hole_with_a_leaning_flat.rs
+  s_50176789fd4794::t_123b2fe22361a0 97-99,103
+  s_50176789fd4794::t_835f9615289eca 122-188
+crates/check/src/properties/boundary.rs
+  s_50176789fd4794::t_c32da808276b80 761-765
+  s_50176789fd4794::t_82d527769feed7 564-579,602,767
+  s_50176789fd4794::t_79c1fa09ab1705 560-561,580-583,588-589,600-601,604,610-613,617-624,680,766,768-770,1961-2023
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "37cdb03eb3709847651713b4d9c382aa0408a619",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
