@@ -1,0 +1,22 @@
+crates/operations/tests/wide_window_through_a_tube_wall.rs
+  s_50176789fd4794::t_3203098976840e 1-188
+  s_50176789fd4794::t_8c9938ac165308 189-195
+crates/algo/src/builder/face_splitter/special_cases.rs
+  s_50176789fd4794::t_6ec86ed98bb290 5385-5391,5437-5443
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f1170b1eb39fbc36b2550ebf6cb95970226acaf8",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
