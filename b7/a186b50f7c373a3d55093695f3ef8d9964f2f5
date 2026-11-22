@@ -1,0 +1,27 @@
+crates/operations/src/tessellate/solid.rs
+  s_50176789fd4794::t_6d026cc994e7d9 29
+  s_50176789fd4794::t_44e88d8821ff4b 1750-1756
+  s_50176789fd4794::t_f57562bbdc5a98 2186-2194
+crates/operations/tests/d_hole_with_a_leaning_flat.rs
+  s_50176789fd4794::t_6b00cff500b69f 140-143,146,148-149
+  s_50176789fd4794::t_2e880593f91548 150-153
+crates/operations/src/tessellate/planar.rs
+  s_50176789fd4794::t_62fd8dde18205d 1374-1379
+  s_50176789fd4794::t_4985edd7119d47 491-502
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b7a186b50f7c373a3d55093695f3ef8d9964f2f5",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
