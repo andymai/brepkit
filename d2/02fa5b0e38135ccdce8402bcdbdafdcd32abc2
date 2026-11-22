@@ -1,0 +1,34 @@
+crates/operations/tests/chamfer_pocket_rim.rs
+  s_50176789fd4794::t_afba6fd9ac7d48 73-74,76
+  s_50176789fd4794::t_3b74b38b0028aa 7-8,10-16,18-21,23-24,36,38-41,45-46,52-63,67-71,77-78,108-110,112-117,160,162-164,168,173,184,192-194
+  s_50176789fd4794::t_1944eb13f4c14c 1-6,9,17,22,25-35,37,42-44,47-51,64-66,72,75,79-107,111,118-159,161,165-167,169-172,174-183,185-191
+  s_50176789fd4794::t_e7cc4dfabac958 195-217
+crates/blend/src/trimmer.rs
+  s_50176789fd4794::t_d931a46c155c5f 811-813,822-849
+  s_50176789fd4794::t_15c1b3c3d53fbd 709-711,719
+  s_50176789fd4794::t_999a54a8308837 559,561-586
+  s_50176789fd4794::t_defc4f6c7fd68b 871-880
+  s_50176789fd4794::t_e52f2ecfd78ecd 638-641
+crates/blend/src/analytic.rs
+  s_50176789fd4794::t_a8b994e5b3e6ec 652-665
+crates/operations/src/chamfer.rs
+  s_50176789fd4794::t_a7d064e6a128a8 467-487
+  s_50176789fd4794::t_f691f86b26a49d 67-68,70
+  s_50176789fd4794::t_f0467451066710 34-35
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d202fa5b0e38135ccdce8402bcdbdafdcd32abc2",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
