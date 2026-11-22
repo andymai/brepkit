@@ -1,0 +1,37 @@
+crates/operations/tests/fillet_concave_and_convex_corner.rs
+  s_50176789fd4794::t_fa844fa9f7f9f7 1-180,182,188-190
+  s_50176789fd4794::t_b8325f2cdf4721 181,183-187,191-284
+crates/blend/src/fillet_builder.rs
+  s_50176789fd4794::t_68c3542a8aeb2c 37
+  s_50176789fd4794::t_68335510eb37f2 125,127-129
+  s_50176789fd4794::t_15806993aead1a 732-739
+crates/blend/src/fillet_builder/concave_first.rs
+  s_50176789fd4794::t_58037dc005b368 199-200
+  s_50176789fd4794::t_1ebcce0bbae6b3 43-46,48
+  s_50176789fd4794::t_91bb3fa87645f5 1-42,47,49-198,201-450,454-455
+  s_50176789fd4794::t_5632f0d3de997f 451-453,456
+.claude/skills/roadmap/SKILL.md
+  s_50176789fd4794::t_9ae002bad0c6ab 149,193,210
+crates/blend/src/trimmer.rs
+  s_50176789fd4794::t_cda216b842cc28 2338-2360,2726
+crates/io/tests/cross_one_row_fillet_inmem.rs
+  s_50176789fd4794::t_dcd3de12e7d7c8 394-401
+crates/operations/tests/regress_fillet_miter_needs_convex_corner.rs
+  s_50176789fd4794::t_efe4758def9e21 13-14,20,51,65,70-75,78-90,92-106
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8ba11dffda0420e9533c7a3da019aaa1dacf8996",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
