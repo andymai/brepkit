@@ -1,0 +1,21 @@
+crates/algo/src/builder/wire_builder.rs
+  s_50176789fd4794::t_9400f27b2f0e76 393-433
+  s_50176789fd4794::t_86b79a2ffed3fb 1481-1491,1494-1495,1498-1542
+  s_50176789fd4794::t_4809bdba6247db 1480,1492-1493,1496-1497
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d68ca5321bbf70dc3817670685f43abd47ac56c4",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
