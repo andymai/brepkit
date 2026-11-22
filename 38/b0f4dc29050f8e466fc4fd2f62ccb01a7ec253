@@ -1,0 +1,19 @@
+crates/blend/src/fillet_builder.rs
+  s_50176789fd4794::t_694dd9c56fbb15 8201-8204,8279-8280,8282,8284,8286,8331-8347,8354,8363,8365,8368-8373,8378-8440,12324-12409
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "38b0f4dc29050f8e466fc4fd2f62ccb01a7ec253",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
