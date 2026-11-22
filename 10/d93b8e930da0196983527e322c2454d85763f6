@@ -1,0 +1,20 @@
+crates/operations/tests/rod_across_a_cylinder_cap.rs
+  s_50176789fd4794::t_9e9cdbc0cbc6bd 1-113
+  s_50176789fd4794::t_9c7530b26fb7cc 114-117
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "10d93b8e930da0196983527e322c2454d85763f6",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
