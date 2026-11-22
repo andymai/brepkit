@@ -1,9 +1,9 @@
 crates/operations/tests/revolve_sphere_band_off_axis.rs
   s_50176789fd4794::t_8d12ab8e1d13ec 1-150
-  s_50176789fd4794::t_429129a4ea8398 151-167
+  s_50176789fd4794::t_1504a6f91cbc1f 151-167
 crates/operations/src/revolve.rs
   s_50176789fd4794::t_8b5773f4211da3 691-692
-  s_50176789fd4794::t_eb1e40c604e009 524-535,554,627-629,647,663-690,693-731,1887-1904
+  s_50176789fd4794::t_708c5b7cf819b3 524-535,554,627-629,647,663-690,693-731,1887-1904
 ---
 {
   "schema_version": "authorship/3.0.0",
