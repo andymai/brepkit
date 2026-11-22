@@ -1,0 +1,26 @@
+crates/operations/src/measure/volume.rs
+  s_50176789fd4794::t_b899e06c87d12a 3143-3152,3248-3257,3260-3261,3266-3268,3270-3274,3277-3281,3284-3321,3328-3331,3333-3351,3460-3615,3618-3620,3624-3626,3643,3657,3659-3660,3667,3670-3671,3677-3710,4249-4299
+crates/check/src/properties/mod.rs
+  s_50176789fd4794::t_aae0a94ed6a116 1849-1947
+crates/operations/tests/volume_in_every_pose.rs
+  s_50176789fd4794::t_6f6bbca2f53f26 168-216
+crates/check/src/properties/boundary.rs
+  s_50176789fd4794::t_fbb6f2f81eb6ff 1876-1882,1886-1887
+  s_50176789fd4794::t_7222e7a80402a2 1888-1893
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4645e67eb4397ee51161828ccfef45a3c14337da",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
