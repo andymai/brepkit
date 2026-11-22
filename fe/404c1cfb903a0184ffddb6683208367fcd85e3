@@ -1,0 +1,28 @@
+crates/operations/src/tessellate/nonplanar.rs
+  s_50176789fd4794::t_6254f62cf068a1 2632-2633,2635-2647
+  s_50176789fd4794::t_1106c24d5736f8 5334-5368,5372-5378,5380-5383,5389-5406,5411-5501
+  s_50176789fd4794::t_8ce1e05a1d485e 3977-3997
+  s_50176789fd4794::t_9a339cf517c92f 5369-5371,5379,5384-5388
+  s_50176789fd4794::t_df90bd65742926 5296-5333
+  s_50176789fd4794::t_4a7bd4b20b0fa2 5407-5410
+  s_50176789fd4794::t_997ce61260a4f5 2634
+crates/operations/tests/ball_on_a_seamless_wall_rim.rs
+  s_50176789fd4794::t_981787d91bfc5a 1-139
+  s_50176789fd4794::t_9d861d3072d220 140-148
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "fe404c1cfb903a0184ffddb6683208367fcd85e3",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
