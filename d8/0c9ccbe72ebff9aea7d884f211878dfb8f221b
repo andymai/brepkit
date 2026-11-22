@@ -1,0 +1,23 @@
+crates/algo/src/builder/builder_solid.rs
+  s_50176789fd4794::t_5882d59e0ba585 1428
+  s_50176789fd4794::t_da002bcf009678 1430-1433,1949-2004,2055-2057
+crates/operations/tests/ball_cavity_and_rod.rs
+  s_50176789fd4794::t_172d90e416704e 1-140
+  s_50176789fd4794::t_f78e1f46aba330 141-169
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d80c9ccbe72ebff9aea7d884f211878dfb8f221b",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
