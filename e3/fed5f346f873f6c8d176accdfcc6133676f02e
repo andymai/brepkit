@@ -1,10 +1,10 @@
 crates/operations/tests/torus_touching_a_cone_wall.rs
   s_50176789fd4794::t_2f81f555f2970a 1-154
-  s_50176789fd4794::t_f28b9a3e80feb6 155-162
+  s_50176789fd4794::t_5cce4286d64f40 155-162
 crates/algo/src/builder/fill_images_faces.rs
-  s_50176789fd4794::t_fcfda22966d80a 405-409
+  s_50176789fd4794::t_82041da73df3a6 405-409
 crates/algo/src/builder/mod.rs
-  s_50176789fd4794::t_ca503343510e56 857-862
+  s_50176789fd4794::t_e474b316bd6947 857-862
 ---
 {
   "schema_version": "authorship/3.0.0",
