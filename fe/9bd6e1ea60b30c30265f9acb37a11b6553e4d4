@@ -1,0 +1,26 @@
+crates/blend/src/fillet_builder.rs
+  s_50176789fd4794::t_8e86177d703426 5243-5244,5351-5359,5361-5387
+  s_50176789fd4794::t_9c0658d0b78901 5275,5305,5347,11412-11464,11519
+  s_50176789fd4794::t_5d255517af83e6 5267,5281,5297,5302,5327,5334,5341,5343,5346,11465-11518
+  s_50176789fd4794::t_64b4a82fbc90d6 5154-5156,5174-5176,5186,5191,5198-5209,5211-5216,5218-5223,5233-5242,5245-5266,5268-5274,5276-5280,5282-5296,5298-5301,5303-5304,5306-5326,5328-5333,5335-5340,5342,5344-5345,5348-5350,5360,11520
+crates/blend/src/fillet_builder/wall_run_up.rs
+  s_50176789fd4794::t_52b4c0771d7f20 47-48,461,472,474
+crates/operations/benches/cad_operations.rs
+  s_50176789fd4794::t_51656d442bdb86 400-473,824
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "fe9bd6e1ea60b30c30265f9acb37a11b6553e4d4",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
