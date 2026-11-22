@@ -1,0 +1,23 @@
+crates/algo/src/builder/builder_solid.rs
+  s_50176789fd4794::t_53d718cc48020d 1374-1385
+crates/io/tests/cube_truss_fuse_inmem.rs
+  s_50176789fd4794::t_cb2d718d9a3424 300-336
+crates/operations/tests/chord_with_two_struts.rs
+  s_50176789fd4794::t_ed57f51538de5c 32-33,304-357
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a1ff75736580d76c2abf63db892e59eb263050dd",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
