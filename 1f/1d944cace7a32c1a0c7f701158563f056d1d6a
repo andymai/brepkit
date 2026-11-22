@@ -1,0 +1,20 @@
+crates/operations/tests/taper_pin_through_a_rod.rs
+  s_50176789fd4794::t_1d92061d17cce8 26-31,48-50,94-104
+  s_50176789fd4794::t_5e189c110d6a25 105-110
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1f1d944cace7a32c1a0c7f701158563f056d1d6a",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
