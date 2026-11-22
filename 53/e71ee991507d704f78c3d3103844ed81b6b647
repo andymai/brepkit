@@ -1,0 +1,22 @@
+crates/algo/src/pave_filler/phase_ff.rs
+  s_50176789fd4794::t_4356138c0778a6 12875
+  s_50176789fd4794::t_cec1f23b001a78 12876-12914
+  s_50176789fd4794::t_b2af62ce344cf6 2157-2158,2162-2169
+  s_50176789fd4794::t_d0c50e2a041972 12915
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "53e71ee991507d704f78c3d3103844ed81b6b647",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
