@@ -1,0 +1,28 @@
+crates/check/src/validate/edge.rs
+  s_50176789fd4794::t_a5e5071d9e7b0a 95-98
+crates/check/src/validate/mod.rs
+  s_50176789fd4794::t_1a2ee39e224d19 14
+crates/operations/src/blend_ops.rs
+  s_50176789fd4794::t_e2d59c86fa824e 62-64,70-76
+  s_50176789fd4794::t_302c1f2a393b44 8
+  s_50176789fd4794::t_fc1b5a090d6288 93-137,1524
+  s_50176789fd4794::t_82fc29fd45f92a 1525-1629
+.claude/skills/roadmap/SKILL.md
+  s_50176789fd4794::t_50f2304265f90a 181
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d2cdaf41cabfaeb8d52957b7368487c3d78eed24",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
