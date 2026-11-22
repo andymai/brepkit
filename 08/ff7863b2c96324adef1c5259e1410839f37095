@@ -1,0 +1,31 @@
+crates/algo/src/pave_filler/phase_ef.rs
+  s_50176789fd4794::t_5cf53fc75b7600 1496-1511,1811-1812,1821
+  s_50176789fd4794::t_5cf9e02f871d4d 1463-1470
+  s_50176789fd4794::t_4d77d06ffc9292 1782
+  s_50176789fd4794::t_cb258abd37d144 1760,1798,1822,1824,2592-2618,2621-2638,2640-2658
+  s_f5ebe617f2ec28::t_5a7afb524cc36b 1495,1727-1729,1758-1759,1761-1781,1783-1797,1799-1810,1813-1820,1823,1825,2619-2620,2639
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "08ff7863b2c96324adef1c5259e1410839f37095",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_f5ebe617f2ec28": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8396284b-762e-44ab-b73b-9e1a9761418f",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
