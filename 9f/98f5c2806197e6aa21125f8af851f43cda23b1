@@ -1,0 +1,19 @@
+crates/operations/tests/two_rods_at_a_turned_ball.rs
+  s_50176789fd4794::t_1f041d11133ce1 55-60,62
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9f98f5c2806197e6aa21125f8af851f43cda23b1",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}

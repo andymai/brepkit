@@ -1,0 +1,21 @@
+crates/algo/src/builder/face_splitter/special_cases.rs
+  s_50176789fd4794::t_7d8024e6b92187 4913-4915,4931-4936,5322-5388,9297-9325
+crates/operations/tests/taper_pin_through_a_rod.rs
+  s_50176789fd4794::t_1f542e841c2abd 1-85
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "251213898f43cdd2cd0ef1a1178eeb74c66f8a4a",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
