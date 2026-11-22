@@ -1,0 +1,25 @@
+crates/operations/tests/rod_out_of_a_notched_wall.rs
+  s_50176789fd4794::t_f985790ea46a95 114-117
+  s_50176789fd4794::t_e883b19cbe7e96 1-113,118-155
+  s_50176789fd4794::t_0f9082362be2d2 156-168
+crates/algo/src/builder/fill_images_faces.rs
+  s_50176789fd4794::t_333e8fb8303c3c 4804-4833
+crates/algo/src/classifier/mod.rs
+  s_50176789fd4794::t_cf24ffb1a68f60 94-98,294-301,303-304,307,313,335
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f4a19fbec5e8257ce2fe5371c268a047312e306e",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
