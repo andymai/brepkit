@@ -1,0 +1,23 @@
+crates/blend/src/trimmer.rs
+  s_50176789fd4794::t_67a239ea7c680f 3573-3587
+  s_50176789fd4794::t_02d6163121a759 3642
+  s_50176789fd4794::t_f6c14cfc14a3aa 6132-6206,6208
+  s_50176789fd4794::t_03c69eaa363582 3433-3439
+  s_50176789fd4794::t_142acce759c3c4 3588-3589,3611-3612,3643-3644,6207,6209
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "fad5a9f3c1162085fca54abbe8e9d8ffb5e77045",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
