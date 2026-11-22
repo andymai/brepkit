@@ -1,0 +1,27 @@
+crates/blend/src/trimmer.rs
+  s_50176789fd4794::t_3d059ddfae8ea1 3074,3120-3131,3135
+crates/operations/src/boolean/assembly.rs
+  s_50176789fd4794::t_45fe517c455201 1101-1103,1106,1114-1119,1128-1133,1137,1139-1142,1144-1148,1156-1157,1160,1164
+crates/operations/src/boolean/tests.rs
+  s_50176789fd4794::t_c62e778efd8dd0 10119-10220
+crates/operations/src/fillet/mod.rs
+  s_50176789fd4794::t_4cbf6646fee9e5 44,510-513,625-630
+crates/operations/tests/blend_determinism.rs
+  s_50176789fd4794::t_a3f0bbc35de99f 94-126
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0faeaa5689b8a8963558ac71fdbf2963b31e21da",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
