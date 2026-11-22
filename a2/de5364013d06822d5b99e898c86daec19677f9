@@ -1,0 +1,31 @@
+crates/operations/tests/revolved_rim_fuses.rs
+  s_50176789fd4794::t_15327f7bf9b086 6-7
+  s_50176789fd4794::t_7c41343749ad2a 264-359,361-368
+  s_50176789fd4794::t_bdb089a7349913 12-14
+  s_50176789fd4794::t_dfb13ef35cfff8 360
+crates/algo/src/pave_filler/phase_ff.rs
+  s_50176789fd4794::t_1f687e1eab61f7 11000,11002-11034,11038
+  s_50176789fd4794::t_2d0d1e6d93f97c 3057-3066,3072-3148,10999
+  s_50176789fd4794::t_4eb73f15338b91 10997-10998,11001,11035-11037,11039-11044
+crates/math/src/analytic_intersection.rs
+  s_50176789fd4794::t_31c79e513fbb58 5232,7351-7394,7399
+  s_50176789fd4794::t_fd4d5ee3c4f0f8 5226-5228,5230-5231,5312,7395-7398,7400-7402
+crates/operations/src/tessellate/nonplanar.rs
+  s_50176789fd4794::t_755f34c0ccff28 3064-3071
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a2de5364013d06822d5b99e898c86daec19677f9",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
