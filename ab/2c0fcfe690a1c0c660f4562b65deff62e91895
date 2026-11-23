@@ -1,0 +1,27 @@
+.claude/skills/fillet-blend/reference.md
+  s_50176789fd4794::t_71ef1fa8c6dc62 19,61
+crates/blend/src/fillet_builder.rs
+  s_50176789fd4794::t_2a2a8156026193 9162-9170
+crates/blend/src/walker.rs
+  s_50176789fd4794::t_d913089bf5f48b 523,527-794,963-969,980,988-1008
+crates/io/tests/fillet_contact_across_wall_seam.rs
+  s_50176789fd4794::t_3173de93326fc7 65,174-177,216-217,220,224-226,231,233-238,266
+crates/operations/tests/fillet_rim_across_split_walls.rs
+  s_50176789fd4794::t_8d2d18ce08439c 15-23,277-336
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ab2c0fcfe690a1c0c660f4562b65deff62e91895",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
