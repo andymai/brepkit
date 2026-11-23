@@ -1,0 +1,22 @@
+crates/check/src/face_loops.rs
+  s_50176789fd4794::t_fa94acdd23f453 482-498,516,542,549,553-560,683-695,697,704-705,768,771-775,783-791,821-824,833,836-837,849,855-856,970-973
+  s_50176789fd4794::t_b1b330788973ce 974,982,985
+crates/check/src/validate/face_wires.rs
+  s_50176789fd4794::t_fa94acdd23f453 3011-3106
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "bd338f2947a8d8798a5472c92fc7d4bc3a089821",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
