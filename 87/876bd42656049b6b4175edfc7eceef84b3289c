@@ -1,0 +1,23 @@
+tests/golden/data/boolean_box_minus_cylinder.golden
+  s_50176789fd4794::t_b719a209a6a5cd 3
+tests/golden/data/cone_r2_r0_h5.golden
+  s_50176789fd4794::t_debf2c17195573 3
+tests/golden/data/cylinder_r5_h20.golden
+  s_50176789fd4794::t_659b66733f5a3d 3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "87876bd42656049b6b4175edfc7eceef84b3289c",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
