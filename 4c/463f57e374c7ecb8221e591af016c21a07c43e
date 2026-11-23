@@ -1,0 +1,64 @@
+crates/operations/src/primitives.rs
+  s_50176789fd4794::t_68311991fbe2b9 458-461,463-465,488-495,497-498,500-503,507-508
+  s_50176789fd4794::t_455476a6a5365c 12
+crates/algo/src/builder/face_splitter/mod.rs
+  s_50176789fd4794::t_a1000222e66646 6951-6952
+  s_50176789fd4794::t_8e6dcd1e9854c6 6887-6889
+  s_50176789fd4794::t_42a532c0689ad9 8389-8402,8429
+crates/algo/src/builder/face_splitter/special_cases.rs
+  s_50176789fd4794::t_4c4c45e8229239 129,484,657-660,667-668,682-684,693,799-803,815,817-819,825,1059-1064,1066-1074,1076-1077,1137-1139,1141-1153,1167-1168,1171,1228,1255-1263,1265-1266
+  s_50176789fd4794::t_8b63353133ea7a 666,688,1065,1140,1264,1629-1670
+  s_50176789fd4794::t_7215ca6836fabc 572-577,583-587
+crates/operations/src/revolve.rs
+  s_50176789fd4794::t_ce3ebf7b1f1704 868
+crates/algo/src/pave_filler/phase_ef.rs
+  s_50176789fd4794::t_4b6c53d3758f4e 735-738,741-744,4028-4080
+  s_50176789fd4794::t_d5a601e538ca19 2451-2456,2466-2468,2475-2519,2522-2523
+crates/operations/src/primitives/tests.rs
+  s_50176789fd4794::t_2b7019bbf2695e 192-193,197-243
+crates/algo/src/builder/same_domain.rs
+  s_50176789fd4794::t_beeda3a4fac035 2605
+  s_50176789fd4794::t_30f54667d6066b 2611-2613
+  s_50176789fd4794::t_2426a56020621b 2562-2565,2571-2582,2584-2585,2587-2594,2601-2604,2608-2610
+crates/algo/src/pave_filler/phase_ff.rs
+  s_50176789fd4794::t_9e8c8ec2bb5e38 4297-4343,4345-4381,4393
+  s_50176789fd4794::t_4bef707edddbce 4384-4389
+  s_50176789fd4794::t_7244562f00ef89 2817-2820,4344,4383,4390-4392,4395-4438
+  s_50176789fd4794::t_e49664fad536ed 154-159
+  s_50176789fd4794::t_b9b8398cb9e198 4382,4394
+  s_50176789fd4794::t_ae63d8772b084a 2821-2833
+crates/operations/src/tessellate/tests.rs
+  s_50176789fd4794::t_5983873a9e859f 6407-6408,6436-6513,6543-6605,6611
+crates/operations/src/measure/volume.rs
+  s_50176789fd4794::t_6719c523502d83 844-850
+  s_50176789fd4794::t_282922982ade13 813
+  s_50176789fd4794::t_b2c0614c8abe2e 795
+crates/operations/src/query.rs
+  s_50176789fd4794::t_1fe290d50cbe50 839-840
+crates/io/src/step/reader.rs
+  s_50176789fd4794::t_0fa1b427f8b4cf 323,365-373,377-378
+crates/operations/tests/sphere_and_torus_faces_beside_a_spline_face.rs
+  s_50176789fd4794::t_69e0d1e9e60620 69,73-75
+crates/operations/tests/sphere_reversed_cap.rs
+  s_50176789fd4794::t_fa59e2854f02f0 107-109,111,114,118-130,132-137
+tests/golden/data/sphere_r3.golden
+  s_50176789fd4794::t_f33eb8bdef86a0 2-3,7
+tests/golden/data/tessellation_sphere.golden
+  s_50176789fd4794::t_0351f24784f93d 2-3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4c463f57e374c7ecb8221e591af016c21a07c43e",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": null
+    }
+  }
+}
