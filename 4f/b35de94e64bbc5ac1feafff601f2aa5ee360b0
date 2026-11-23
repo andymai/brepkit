@@ -1,0 +1,38 @@
+crates/check/src/face_loops.rs
+  s_50176789fd4794::t_ff00266ca11b4f 441-602,604-617,619
+  s_50176789fd4794::t_a9b275474b53ba 603
+  s_50176789fd4794::t_d9725aef2228d1 618
+crates/operations/src/blend_ops.rs
+  s_50176789fd4794::t_86a737bc89eef3 464-468,475-477
+  s_50176789fd4794::t_88ee7d07943891 501
+crates/operations/tests/validate_wire_turns.rs
+  s_50176789fd4794::t_acebfe448728fb 1-138
+crates/check/src/validate/checks.rs
+  s_50176789fd4794::t_a44304a5683111 42-44
+crates/check/src/validate/face_wires.rs
+  s_50176789fd4794::t_38f0e8d497e44d 22
+  s_50176789fd4794::t_effdae085994e0 821-868,2833-2930,2934-2935
+  s_50176789fd4794::t_11840be6f8f693 2931-2933,2936-2939
+crates/check/src/validate/mod.rs
+  s_50176789fd4794::t_cc3fd2ec53fb9e 204-206
+crates/operations/src/validate.rs
+  s_50176789fd4794::t_2edf405ba8bbbb 1075
+  s_50176789fd4794::t_1649bf68b11ffb 401-402
+  s_50176789fd4794::t_5030d69b78ddc9 1054-1057,1063-1065
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4fb35de94e64bbc5ac1feafff601f2aa5ee360b0",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": null
+    }
+  }
+}
