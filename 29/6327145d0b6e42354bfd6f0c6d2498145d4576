@@ -1,10 +1,10 @@
+crates/operations/tests/posts_through_a_plate.rs
+  s_50176789fd4794::t_84f63ff8226de0 106
+  s_50176789fd4794::t_fe90bb58ecdd1f 1-99,101-105,107-158
+  s_50176789fd4794::t_471f5a161c2917 100
+  s_50176789fd4794::t_a9bde3565dea39 159-186
 crates/algo/src/builder/face_splitter/mod.rs
   s_50176789fd4794::t_df672e81c5d466 11336-11339,11343,11345-11346
-crates/operations/tests/posts_through_a_plate.rs
-  s_50176789fd4794::t_fe90bb58ecdd1f 1-99,101-105,107-158
-  s_50176789fd4794::t_84f63ff8226de0 106
-  s_50176789fd4794::t_471f5a161c2917 100
-  s_50176789fd4794::t_0f93c49f7c6aa8 159-186
 ---
 {
   "schema_version": "authorship/3.0.0",
