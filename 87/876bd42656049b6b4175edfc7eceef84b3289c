@@ -1,9 +1,9 @@
 tests/golden/data/boolean_box_minus_cylinder.golden
-  s_50176789fd4794::t_b719a209a6a5cd 3
+  s_50176789fd4794::t_4cf6d26617c585 3
 tests/golden/data/cone_r2_r0_h5.golden
-  s_50176789fd4794::t_debf2c17195573 3
+  s_50176789fd4794::t_836dfc9c989134 3
 tests/golden/data/cylinder_r5_h20.golden
-  s_50176789fd4794::t_659b66733f5a3d 3
+  s_50176789fd4794::t_b7f553cc13bfc8 3
 ---
 {
   "schema_version": "authorship/3.0.0",
