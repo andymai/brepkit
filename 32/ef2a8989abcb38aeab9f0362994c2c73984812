@@ -1,0 +1,20 @@
+crates/algo/src/builder/face_splitter/conversion.rs
+  s_50176789fd4794::t_d3364525757c01 664-668,672-674
+  s_50176789fd4794::t_a5783d8e8b66a8 675,688-689,993-1037
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "32ef2a8989abcb38aeab9f0362994c2c73984812",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
