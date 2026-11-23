@@ -1,0 +1,23 @@
+crates/operations/src/measure/bounding_box.rs
+  s_50176789fd4794::t_61650fad528880 349
+  s_50176789fd4794::t_a8faf94c319ec4 327,330
+  s_50176789fd4794::t_d78ad9e74f1447 301,304-310
+  s_50176789fd4794::t_076dcec8121d7b 1129-1213
+  s_50176789fd4794::t_5f4052e63624a4 1214-1218
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c6d435bf35b664811b14c63751538c19675308d5",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}

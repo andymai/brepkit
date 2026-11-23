@@ -1,0 +1,35 @@
+crates/io/tests/data/rods_at_a_ball_kept_11_0.bin
+  s_50176789fd4794::t_5954932405f7f7 1
+crates/io/tests/data/rods_at_a_ball_swap_10_0.bin
+  s_50176789fd4794::t_b734b6d804c30c 1
+crates/io/tests/data/rods_at_a_ball_kept_11_1.bin
+  s_50176789fd4794::t_e4b100d2d21785 1
+crates/io/tests/rods_at_a_ball_mesh_inmem.rs
+  s_50176789fd4794::t_38966117874fe1 1-76,79-80,82-87
+  s_50176789fd4794::t_f939077c509ecc 77-78,81
+crates/io/tests/data/rods_at_a_ball_swap_10_3.bin
+  s_50176789fd4794::t_861caa5175c14d 1
+crates/operations/src/tessellate/solid.rs
+  s_50176789fd4794::t_f62cd27df07f6d 1515-1518
+  s_50176789fd4794::t_266c46d5114428 1124-1193
+crates/io/tests/data/rods_at_a_ball_swap_10_1.bin
+  s_50176789fd4794::t_b7fcf589ca197b 1
+crates/io/tests/data/rods_at_a_ball_kept_10_0.bin
+  s_50176789fd4794::t_4c6ceabe8b18c6 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "fa37afc2000ecaf09094ba3c7dddb4c94c268fb4",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
