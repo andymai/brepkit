@@ -1,0 +1,25 @@
+crates/algo/src/builder/face_splitter/mod.rs
+  s_50176789fd4794::t_c22a8ee4dafd17 9907-9909
+  s_50176789fd4794::t_931405dfc677de 7878
+  s_50176789fd4794::t_652a23ddf9ddb3 9910-9934,10654-10658
+crates/algo/src/builder/wire_builder.rs
+  s_50176789fd4794::t_fecf07de6e8145 74-95,163,166-168
+crates/operations/tests/ball_box_and_slab_at_an_equator.rs
+  s_50176789fd4794::t_0da64a07c97a1d 1-190
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "425b9bbe93eb490e779ea1927432fe23a4a63623",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
