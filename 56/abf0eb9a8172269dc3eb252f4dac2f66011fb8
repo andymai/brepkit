@@ -1,0 +1,21 @@
+crates/math/src/analytic_intersection.rs
+  s_50176789fd4794::t_79da441e59b2b2 2492-2498,2501-2502,2504-2505,2508-2534,2538-2542,2544-2545,2549-2550,2563-2564,2566-2568,2571,2575-2576,2734-2747
+crates/math/src/analytic_intersection/section_fit.rs
+  s_50176789fd4794::t_165b3712b384c4 470-540,542-548,562-566,630-736
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "56abf0eb9a8172269dc3eb252f4dac2f66011fb8",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
