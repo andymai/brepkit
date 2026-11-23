@@ -1,0 +1,24 @@
+crates/algo/src/builder/face_splitter/mod.rs
+  s_50176789fd4794::t_df672e81c5d466 11336-11339,11343,11345-11346
+crates/operations/tests/posts_through_a_plate.rs
+  s_50176789fd4794::t_fe90bb58ecdd1f 1-99,101-105,107-158
+  s_50176789fd4794::t_84f63ff8226de0 106
+  s_50176789fd4794::t_471f5a161c2917 100
+  s_50176789fd4794::t_0f93c49f7c6aa8 159-186
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "296327145d0b6e42354bfd6f0c6d2498145d4576",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
