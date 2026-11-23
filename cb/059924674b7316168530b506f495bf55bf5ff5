@@ -1,0 +1,29 @@
+crates/operations/tests/validate_seam_wires.rs
+  s_50176789fd4794::t_f72568386bd242 1-12,15-17,19-24,26,31-42,44-51,56-57,62-64,71-83,85-86,88-97,103-139
+  s_50176789fd4794::t_91452954f61777 13-14,18,25,27-30,43,52-55,58-61,65-70,84,87,98-101,140-143
+  s_50176789fd4794::t_edf9da404368dd 102
+crates/check/src/validate/face_wires.rs
+  s_50176789fd4794::t_ccab7a18801d15 100,925,987,1030,1032,1188,1487-1611,1616-1618,1631,1768
+  s_50176789fd4794::t_c9c442e877ba0b 51-62,69-76,79-99
+  s_50176789fd4794::t_952495a630170d 77-78,101-102,922-924,983-986,1027-1029,1031,1151-1153,1157,1160-1162,1168,1171-1187,1189-1227,1612-1615,1619-1630,1632-1643,1767
+crates/check/src/validate/checks.rs
+  s_50176789fd4794::t_cdf716e83e92d7 33-34
+crates/check/src/validate/mod.rs
+  s_50176789fd4794::t_228f3300c15d1b 197-206
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "cb059924674b7316168530b506f495bf55bf5ff5",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
