@@ -1,0 +1,24 @@
+crates/operations/tests/validate_pcurves.rs
+  s_50176789fd4794::t_845fce527558a9 1-158
+  s_50176789fd4794::t_c0f279dae0c595 159-161
+crates/operations/src/blend_ops.rs
+  s_50176789fd4794::t_16ba3d77f23e45 2147-2149,2210,2212-2216
+crates/operations/tests/chamfer_round_rims.rs
+  s_50176789fd4794::t_863450a12bd8bb 361-363,385-393
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c09cd331c8a309eab4b06576186d53fe7c4ce613",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
