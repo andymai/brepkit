@@ -1,0 +1,26 @@
+CLAUDE.md
+  s_50176789fd4794::t_606c094d1ad332 87
+crates/math/src/analytic_intersection/section_fit.rs
+  s_50176789fd4794::t_92448c152b2e30 273-274,276-277,281-288
+  s_50176789fd4794::t_f783d5a31f5e23 1-272,275,278-280,289-392
+  s_50176789fd4794::t_33fe7cd8746cd0 393-412
+crates/math/src/analytic_intersection.rs
+  s_50176789fd4794::t_7ee7af22575570 21-23,2378-2381,2383-2396,2399-2406,2447-2466,2474-2475,2477,5429-5430,5433-5437,7549,8901-9110
+  s_50176789fd4794::t_8a54d754079ae9 2277-2278,2280-2290,2476,5432
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1b35283a94ba14bffdc3d894cbae5fb29a2dce83",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
