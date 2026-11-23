@@ -1,0 +1,19 @@
+crates/operations/tests/rod_ending_in_a_ball.rs
+  s_50176789fd4794::t_6b58217e51e736 126-130,140,151,158-159,161,320-322,343-447
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d731cead87f3ffab3787cd5c87472faf480e9d31",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
