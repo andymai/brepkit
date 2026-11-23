@@ -1,7 +1,7 @@
 crates/check/src/validate/face_wires.rs
-  s_50176789fd4794::t_e1835ad41a4eb7 96-110,991-994,997,1217-1229,1245-1247,1661-1787
+  s_50176789fd4794::t_a950abd315e992 96-110,991-994,997,1217-1229,1245-1247,1661-1787
 crates/io/tests/dovetail_key_slot_cut_inmem.rs
-  s_50176789fd4794::t_2855513f50d12d 104-122
+  s_50176789fd4794::t_0cb96bf4adaafa 104-122
 ---
 {
   "schema_version": "authorship/3.0.0",
