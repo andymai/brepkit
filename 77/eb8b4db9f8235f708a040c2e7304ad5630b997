@@ -1,0 +1,24 @@
+crates/operations/src/boolean/mod.rs
+  s_50176789fd4794::t_d0446bfcd2b7fd 4709-4712
+  s_50176789fd4794::t_0b13e1a14668df 1059-1064
+  s_50176789fd4794::t_281749ca3202a6 4686-4687
+  s_50176789fd4794::t_5749ae6bf2b077 4713
+crates/operations/src/boolean/tests.rs
+  s_50176789fd4794::t_f0166c6c73ab20 10418-10467
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "77eb8b4db9f8235f708a040c2e7304ad5630b997",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
