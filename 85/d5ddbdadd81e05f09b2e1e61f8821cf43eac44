@@ -1,0 +1,25 @@
+crates/algo/src/pave_filler/phase_ef.rs
+  s_50176789fd4794::t_3280a118b5d57b 1137,1179,1181,1188,2352-2398
+  s_50176789fd4794::t_c8f83b03c79356 1109-1114,1121-1124,1130-1136,1138-1178,1180,1182-1187,1189-1190
+crates/operations/tests/d_hole_with_a_leaning_flat.rs
+  s_50176789fd4794::t_726cc5f6ea289e 71,208-257
+  s_50176789fd4794::t_7f70ac66a9dd4a 25,69-70,99,103,203-207,270-273,278
+crates/algo/src/pave_filler/phase_ff.rs
+  s_50176789fd4794::t_e0497e520f4083 3570,4494,4882,4886,4902-4904,4908,4953-4954,4961-4963,10553,12554-12557
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "85d5ddbdadd81e05f09b2e1e61f8821cf43eac44",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
