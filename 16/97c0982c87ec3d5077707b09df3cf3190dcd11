@@ -1,0 +1,25 @@
+crates/check/src/validate/edge.rs
+  s_50176789fd4794::t_5ba734133c036a 95-97,125-138,165-169
+crates/io/src/arena_io.rs
+  s_50176789fd4794::t_60297dd16fb9f3 453-460,623-669
+crates/math/src/curves2d.rs
+  s_50176789fd4794::t_7e4b100be0056e 455-495,504-556
+crates/operations/tests/validate_pcurves.rs
+  s_50176789fd4794::t_0be681d51b2ed8 161-212
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1697c0982c87ec3d5077707b09df3cf3190dcd11",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
