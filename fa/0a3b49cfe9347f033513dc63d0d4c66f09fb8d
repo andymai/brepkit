@@ -1,0 +1,29 @@
+crates/operations/src/chamfer.rs
+  s_50176789fd4794::t_66ba65211447ff 1228,2184-2198,2203-2213
+  s_50176789fd4794::t_6b56a7be0b2db3 2199-2202
+  s_50176789fd4794::t_869d8a44ce04c3 445,448-453,455,460
+  s_50176789fd4794::t_4367a404d39b42 410-444,446-447,454,456-459,461-485,1230,2214
+  s_50176789fd4794::t_d47d65d5ced497 74,145,235,486,488,1218-1227,1229,1231-1232,2215-2216
+crates/operations/tests/chamfer_over_flat_seams.rs
+  s_50176789fd4794::t_0eedfb212866b4 16-17
+  s_50176789fd4794::t_e00b795d5e73c0 184-185,188-199,202,218-219,222,226-232,234-236
+  s_50176789fd4794::t_5ab91a215dd048 27,37-38,200-201,203-217,220-221,223-225,233,237-262
+crates/operations/src/blend_ops.rs
+  s_50176789fd4794::t_984a1fed47b855 235-236,238,240,271
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "fa0a3b49cfe9347f033513dc63d0d4c66f09fb8d",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
