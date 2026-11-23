@@ -1,0 +1,30 @@
+crates/blend/src/fillet_builder.rs
+  s_50176789fd4794::t_a2926b018d7d05 4394-4450
+  s_50176789fd4794::t_61fc80bb8ad642 157-179,181-187,189-190
+  s_50176789fd4794::t_10ce2a113f5521 4451-4454
+crates/operations/tests/fillet_rim_across_split_walls.rs
+  s_50176789fd4794::t_774963d17b69d0 1-106,109-226
+  s_50176789fd4794::t_8cc2a8091ad235 107-108
+  s_50176789fd4794::t_90d3290935ed73 227-248
+crates/blend/src/fillet_builder/one_sphere.rs
+  s_50176789fd4794::t_8b9505eb9f4c8e 107,138-290,295,302,309,367,373,377-378,384,387,390,394,401,403
+  s_50176789fd4794::t_b8b812c79f961e 11-16,32-36,48,96,100,104,108-109,111-112,116,124,129,296-301,303-308,310-312,316-322,340-349,355,366,368-372,374-376,379-383,385-386,388-389,455-457,462
+crates/operations/tests/fillet_ball_cap_rim.rs
+  s_50176789fd4794::t_731c4b9e99e154 113-152,154,158-169
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8f80ff760967ca0690ce3d8f0f0fea99fbd0f4fd",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
