@@ -1,0 +1,19 @@
+crates/algo/src/pave_filler/phase_ef.rs
+  s_50176789fd4794::t_d1aee439a6c787 1949-1952,1956-1974,1979-1980,2004-2012,2015-2056,2064,2075,2090,2289-2317,3422-3460
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7ec957abcfdd378e5923b7a1f6ce087d87b9bc6b",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
