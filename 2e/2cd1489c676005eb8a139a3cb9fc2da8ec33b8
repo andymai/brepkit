@@ -1,0 +1,29 @@
+crates/algo/src/pave_filler/mod.rs
+  s_50176789fd4794::t_1197964acae1f4 682-683,685-687,734,755-758,787-800,802-804,811-846
+crates/algo/src/pave_filler/tests.rs
+  s_3a7feb31632ea6::t_b821815170969b 2852-3018
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2e2cd1489c676005eb8a139a3cb9fc2da8ec33b8",
+  "prompts": {},
+  "sessions": {
+    "s_3a7feb31632ea6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-aafcd13663d2a6bb2",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
