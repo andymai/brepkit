@@ -1,0 +1,23 @@
+crates/math/src/analytic_intersection.rs
+  s_50176789fd4794::t_7a8bf07681b0d4 7361-7396
+  s_50176789fd4794::t_1e185bc9d3d3e2 5311-5320
+  s_50176789fd4794::t_da231361a2162b 7397-7398
+crates/operations/tests/rod_through_a_ring_off_its_tube.rs
+  s_50176789fd4794::t_53a83bc3a63e5f 1-192
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8c5ba83223ae6f9f490e9e0f946ce82a5c0e276a",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
