@@ -1,0 +1,21 @@
+crates/check/src/validate/face_wires.rs
+  s_50176789fd4794::t_e1835ad41a4eb7 96-110,991-994,997,1217-1229,1245-1247,1661-1787
+crates/io/tests/dovetail_key_slot_cut_inmem.rs
+  s_50176789fd4794::t_2855513f50d12d 104-122
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f3c0ca273eb3b43fd9443efb3641214af7828411",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
