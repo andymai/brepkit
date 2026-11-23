@@ -1,0 +1,43 @@
+crates/io/tests/cube_truss_fuse_inmem.rs
+  s_50176789fd4794::t_e9bb556e05f65d 337-392
+crates/algo/src/pave_filler/phase_ee.rs
+  s_50176789fd4794::t_85a8d2061ba67b 116-143
+.claude/skills/roadmap/SKILL.md
+  s_50176789fd4794::t_e90982bd8a8141 204,210
+crates/algo/src/pave_filler/mod.rs
+  s_50176789fd4794::t_70765593e3e215 794,798-807,812-813,816-817,819
+  s_50176789fd4794::t_289638caa3a527 630-793,795-797,808-811,814-815,818,821-823,834-837,840-841,844,1171,1176
+  s_50176789fd4794::t_019c02290d3ce1 820
+  s_50176789fd4794::t_aedebd398c25cf 824-826,831-833
+  s_50176789fd4794::t_3de4c4b777713b 838-839
+  s_50176789fd4794::t_72221aa9f93a11 842-843
+  s_50176789fd4794::t_d3c8464b833b61 845
+  s_50176789fd4794::t_258e1089c9fd5f 1168-1170
+  s_50176789fd4794::t_87cff3d8cc37ea 1172-1175
+  s_50176789fd4794::t_5e7f35b3792ef4 1177-1179
+  s_3a7feb31632ea6::t_f1e27392ee8721 827-830,1152,1180-1183,1250-1252
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1985f2c12796c14f0227dbf6cdb2dcefb5e76416",
+  "prompts": {},
+  "sessions": {
+    "s_3a7feb31632ea6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-aafcd13663d2a6bb2",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
