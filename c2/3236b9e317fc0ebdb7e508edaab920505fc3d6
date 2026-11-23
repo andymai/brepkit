@@ -1,0 +1,35 @@
+crates/algo/src/builder/face_splitter/mod.rs
+  s_50176789fd4794::t_d85296527cf181 12618-12629,12634-12635
+  s_50176789fd4794::t_45515aa7ad82ea 6884-6899,6903,6909-6918,6968,6972-6994,7001,7010-7011,7847-7851,8880-8895,9754-9757,9759-9760,12630-12633,12636-12688
+crates/algo/src/builder/face_splitter/edge_splitting.rs
+  s_50176789fd4794::t_424855d5064577 864-866
+  s_50176789fd4794::t_fd9056ab0d1a63 30,818-863,867-885
+  s_50176789fd4794::t_c414f4fd379844 338-339,342,344-350
+  s_50176789fd4794::t_a875a7644756fc 340-341,343
+  s_50176789fd4794::t_98d549518201cb 29,31-41,57,68,817
+crates/algo/src/builder/fill_images_faces.rs
+  s_50176789fd4794::t_3d214381dd9c98 671
+  s_50176789fd4794::t_19ff0ac49f9bf9 700-701,709-713
+  s_50176789fd4794::t_2c40e889594001 696-699,702-708,714-715
+crates/algo/src/pave_filler/phase_ff.rs
+  s_50176789fd4794::t_66e2cb8d05d4c8 9895
+  s_50176789fd4794::t_1739de6e7a1241 9891-9894,9896
+crates/operations/tests/rod_ending_in_a_ball.rs
+  s_50176789fd4794::t_2cf0c5d1f66947 179,194,197-227,229-338
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c23236b9e317fc0ebdb7e508edaab920505fc3d6",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
