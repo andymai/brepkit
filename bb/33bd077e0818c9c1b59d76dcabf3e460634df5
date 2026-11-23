@@ -1,0 +1,22 @@
+crates/check/src/validate/face_wires.rs
+  s_50176789fd4794::t_237e56b5e6354d 3014-3015,3057-3059,3062-3064
+  s_50176789fd4794::t_5fafbad0c518df 3038-3046,3065-3073
+crates/check/src/face_loops.rs
+  s_50176789fd4794::t_237e56b5e6354d 754-783,801
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "bb33bd077e0818c9c1b59d76dcabf3e460634df5",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
