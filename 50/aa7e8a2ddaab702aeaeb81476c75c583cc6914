@@ -1,0 +1,24 @@
+crates/math/src/analytic_intersection/section_fit.rs
+  s_50176789fd4794::t_871a5e7a517fdd 79-80,289-292
+crates/math/src/analytic_intersection.rs
+  s_50176789fd4794::t_13e6936a3a00f8 2306-2310,2312-2319,2337-2338,2365-2369,2371-2373,2382-2383,2416-2417,2617-2619,9530-9531,9579-9659
+crates/operations/tests/rod_dipping_into_a_ring.rs
+  s_50176789fd4794::t_10625dd4255a92 13-15,17,19,23-63,76,78-79,95-118,121-126,128-130
+  s_50176789fd4794::t_582c42c16fb34d 127,131-139
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "50aa7e8a2ddaab702aeaeb81476c75c583cc6914",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
