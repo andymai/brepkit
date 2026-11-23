@@ -1,0 +1,24 @@
+crates/operations/src/boolean/mod.rs
+  s_50176789fd4794::t_b28080b6180c73 2886,2941,2946-2954,2956-2961,2963-2967,3265-3283
+  s_50176789fd4794::t_678275d18ae4ed 2942-2945,2955,2962,3255-3264,3284
+  s_50176789fd4794::t_fb1dfc359969f6 3285
+crates/operations/tests/short_rod_poking_out_of_a_drum.rs
+  s_50176789fd4794::t_fef618c485697d 84-89
+  s_50176789fd4794::t_ffd69a058a7154 1-83,90-157
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a4cae49ecb9e6030d89cdb72ae88688af4a06dcf",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
