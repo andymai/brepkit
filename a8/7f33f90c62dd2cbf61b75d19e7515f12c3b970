@@ -1,0 +1,21 @@
+crates/check/src/classify/boundary.rs
+  s_50176789fd4794::t_05732a29d329bb 161,177-185,195,817-843,849,855
+crates/check/src/validate/curved_overlap.rs
+  s_50176789fd4794::t_f8aed6448afd8c 8-10,151-207,324-339,469-494
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a87f33f90c62dd2cbf61b75d19e7515f12c3b970",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
