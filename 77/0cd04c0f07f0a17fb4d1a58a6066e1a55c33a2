@@ -1,0 +1,19 @@
+crates/check/src/validate/curved_overlap.rs
+  s_50176789fd4794::t_612c6370a9c87a 102-121,133,140,157-194,196-200,202-212,214-230,233-241,244-245,250-257,262-270,272,503,531-534,787-857
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "770cd04c0f07f0a17fb4d1a58a6066e1a55c33a2",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
