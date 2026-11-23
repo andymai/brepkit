@@ -1,0 +1,23 @@
+crates/operations/tests/random_boolean_sweep.rs
+  s_50176789fd4794::t_a933597078f490 26-27
+  s_50176789fd4794::t_b9dff8ea41df5d 677,685-688,695,705-706,709-721,723-724,726-727,736,738,741,748,751-760,762
+  s_50176789fd4794::t_5eaffd9b428dde 18-19,21-25,28-37
+  s_50176789fd4794::t_92b02e444aeebf 725,728,730-735,737,739-740,742-745,747,749-750
+  s_50176789fd4794::t_399e30fcff8a50 601-657,662
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f4e6cd63abe94c86a9a86b1219bd0fbcd1f7c897",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
