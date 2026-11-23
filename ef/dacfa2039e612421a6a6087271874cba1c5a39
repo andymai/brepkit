@@ -1,0 +1,21 @@
+crates/operations/src/revolve.rs
+  s_50176789fd4794::t_7f14bfb40d5fbc 1708-1710,2399-2400,2409-2414,2416-2419,2495,2506-2509,2568,2576,2602,2609-2612,2621-2623
+crates/operations/tests/revolve_across_the_axis.rs
+  s_50176789fd4794::t_d4b9a3abbdb47c 581-656
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "efdacfa2039e612421a6a6087271874cba1c5a39",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
