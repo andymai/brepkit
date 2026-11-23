@@ -2,6 +2,10 @@ crates/algo/src/pave_filler/mod.rs
   s_50176789fd4794::t_73ffc502c9d24e 1238-1250,1262-1276,1280-1281,1323-1327,1357-1363,1378
 crates/algo/src/pave_filler/tests.rs
   s_50176789fd4794::t_dc11a988affc5d 3082-3265
+crates/algo/src/builder/face_splitter/mod.rs
+  s_50176789fd4794::t_4c71ddc141f689 7087-7141,9966-9967,9976,16096-16167
+crates/operations/tests/ball_zone_notched_at_one_rim.rs
+  s_50176789fd4794::t_26b6188c6d152c 1-224
 ---
 {
   "schema_version": "authorship/3.0.0",
