@@ -1,0 +1,19 @@
+crates/operations/tests/fillet_rim_across_split_walls.rs
+  s_50176789fd4794::t_853eb8ca0ffa01 2-3,27,225-267
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6b20a7c1fd862cd9d42164250075a6f301a06292",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
