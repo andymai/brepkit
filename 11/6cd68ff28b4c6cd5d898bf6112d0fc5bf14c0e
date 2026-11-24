@@ -1,0 +1,34 @@
+crates/algo/src/lib.rs
+  s_50176789fd4794::t_3354ebb537ac12 33
+crates/algo/src/pave_filler/helpers.rs
+  s_50176789fd4794::t_fed8a0a8fadf59 10,297-299,303,316
+  s_50176789fd4794::t_f11881a13b00c1 300
+CLAUDE.md
+  s_50176789fd4794::t_49637d4582c510 158
+crates/algo/src/pave_filler/nurbs_trim.rs
+  s_50176789fd4794::t_2193eae50cffc2 183-184
+  s_50176789fd4794::t_3eafa45e49709c 292-294
+crates/algo/src/pave_filler/phase_ef.rs
+  s_50176789fd4794::t_6ce77b3b23e1fa 341,7243-7301
+crates/algo/src/nurbs_sides.rs
+  s_50176789fd4794::t_55035816466174 315-569
+  s_50176789fd4794::t_cb536dcf277320 1-314
+crates/algo/src/classifier/ray_cast.rs
+  s_50176789fd4794::t_5f8e72a2dc988a 2106-2109,2142-2143,6418-6453
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "116cd68ff28b4c6cd5d898bf6112d0fc5bf14c0e",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": null
+    }
+  }
+}
