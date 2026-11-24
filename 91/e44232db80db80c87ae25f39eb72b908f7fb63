@@ -1,0 +1,27 @@
+.release-please-manifest.json
+  s_50176789fd4794::t_004ee7933e7323 2
+CHANGELOG.md
+  s_50176789fd4794::t_5b1f6e35e2e3cc 3-10
+Cargo.toml
+  s_50176789fd4794::t_494df51c2be41d 15,58-68
+crates/algo/src/builder/face_splitter/mod.rs
+  s_50176789fd4794::t_d4e4780ae02ad4 3838-3839,3868-3878,3883,17965-18314
+crates/operations/tests/arc_and_chord_pocket.rs
+  s_50176789fd4794::t_1227193446056d 1-287
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "91e44232db80db80c87ae25f39eb72b908f7fb63",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
