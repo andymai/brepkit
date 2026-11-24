@@ -1,0 +1,43 @@
+crates/check/src/validate/vertex.rs
+  s_50176789fd4794::t_aefd0334dd9335 22-25
+  s_50176789fd4794::t_35aab575e8f6e8 11-12,14-21,33,35-66,83-98
+  s_50176789fd4794::t_03492f669502fa 99-100
+crates/operations/tests/validate_edge_ends.rs
+  s_50176789fd4794::t_ac748d16e85f46 1-245
+  s_50176789fd4794::t_e3139e10f04ec9 246-268
+crates/operations/src/validate.rs
+  s_50176789fd4794::t_119a5f93a05719 1063-1124
+  s_50176789fd4794::t_f20c8c4144e67f 406-408
+  s_50176789fd4794::t_70aff013802663 409,981
+crates/operations/tests/chamfer_tangent_chains.rs
+  s_50176789fd4794::t_b8d88363bb323e 830-854
+  s_50176789fd4794::t_51a345514d606a 855
+crates/check/src/validate/mod.rs
+  s_50176789fd4794::t_305a558e294337 16
+crates/io/tests/binsplit_inmem.rs
+  s_50176789fd4794::t_091158dd8a55bc 30,50-53,55-62
+crates/io/tests/dovetail_key_slot_cut_inmem.rs
+  s_50176789fd4794::t_042ce2e304e783 23,55-58,60-67
+crates/io/tests/fillet_round_off_a_ledge.rs
+  s_50176789fd4794::t_727ca776b16fc5 33,137-150,164-165,231-232
+crates/io/tests/fillet_taper_clip_inmem.rs
+  s_50176789fd4794::t_7860b766acb10f 34,66-70,72-79
+crates/io/tests/fillet_walked_ends_on_a_skin.rs
+  s_50176789fd4794::t_664e6887232ced 24,121-134,155-156
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "885871487e5d18c6b3710d3822fd85004eefa0c2",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
