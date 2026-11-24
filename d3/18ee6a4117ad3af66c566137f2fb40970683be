@@ -1,0 +1,25 @@
+crates/math/src/nurbs/decompose.rs
+  s_50176789fd4794::t_f121b4fd3e3e4f 494-512,521-524,533-555,563-564,919,924-995
+crates/wasm/src/bindings/batch.rs
+  s_50176789fd4794::t_326645bfed13e3 1639-1644
+crates/wasm/src/bindings/nurbs.rs
+  s_50176789fd4794::t_bd5dfae86ea44f 361-364,368,432-449
+crates/wasm/src/kernel.rs
+  s_50176789fd4794::t_ff86243375464b 2065-2098
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d318ee6a4117ad3af66c566137f2fb40970683be",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
