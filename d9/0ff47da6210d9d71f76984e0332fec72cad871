@@ -1,0 +1,14 @@
+crates/algo/src/pave_filler/phase_ef.rs
+  h_b755e1950659f4 2495-2516,2633-2636,2648-2651,2841-2844,2856-2859,3292-3293,7441-7514
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d90ff47da6210d9d71f76984e0332fec72cad871",
+  "prompts": {},
+  "humans": {
+    "h_b755e1950659f4": {
+      "author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
