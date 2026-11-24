@@ -1,0 +1,31 @@
+crates/operations/src/validate.rs
+  s_50176789fd4794::t_ea78d40e2d09ef 694-707
+  s_50176789fd4794::t_c8a78c2223d853 708-779
+  s_50176789fd4794::t_942ed655bbe107 810
+  s_50176789fd4794::t_78612d1bb1c48c 804,807
+crates/operations/src/boolean/tests.rs
+  s_50176789fd4794::t_0921b82b4de318 10107-10173
+crates/operations/src/boolean/assembly.rs
+  s_50176789fd4794::t_9c267d25b4eca8 610-613
+  s_50176789fd4794::t_74ffea68c604fc 734-736,738-742
+  s_50176789fd4794::t_3d4f43e677ab2c 737
+crates/operations/src/boolean/mod.rs
+  s_50176789fd4794::t_7e523114d0e290 1492-1499,1507
+  s_50176789fd4794::t_f26074fa6a734f 1491
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8620075b10f37be6f3c2142ace3bc10b3c46d902",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
