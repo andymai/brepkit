@@ -1,0 +1,40 @@
+crates/math/src/curves2d.rs
+  s_50176789fd4794::t_8300d20502d7a3 479
+  s_50176789fd4794::t_5035bdc4bf35c8 470-478,482-484,490,493-494,619-653
+crates/io/src/arena_io.rs
+  s_50176789fd4794::t_cff81b1ea4a8dc 775-798,801-802,808-811,813,815,821-824
+  s_50176789fd4794::t_b8df035407ce5e 799-800,803-807,812,814,816-820
+  s_50176789fd4794::t_1ae5d9a45eba6a 825-827
+crates/operations/src/tessellate/face.rs
+  s_50176789fd4794::t_5cdb5ecb0b7bda 231
+crates/operations/src/tessellate/solid.rs
+  s_50176789fd4794::t_a7369f09b0ecb9 1242-1244
+crates/topology/src/edge.rs
+  s_50176789fd4794::t_39afe373bf7ba1 520-555
+  s_50176789fd4794::t_388adcf99d2168 71-72
+  s_50176789fd4794::t_fc29f0683d0d7d 3,50-53,56,58,67-70,79,84,556-557
+crates/io/src/step/reader.rs
+  s_50176789fd4794::t_dd248fd5c93631 3158-3160,3237,3241-3243
+crates/math/src/curves.rs
+  s_50176789fd4794::t_6732ba32148364 14-22
+crates/operations/src/tessellate/mod.rs
+  s_50176789fd4794::t_c2b7db3d2f977f 108-193
+crates/topology/src/face.rs
+  s_50176789fd4794::t_5bdd22094eaf8b 12,55-60,63,65,68,73,79,84,378-414
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "66bffe025a00384208dd8130f39b724d6c5d44fd",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
