@@ -1,0 +1,36 @@
+crates/algo/src/builder/face_splitter/pole_round.rs
+  s_50176789fd4794::t_6c93d9b3a14830 16,60-61,65-96,102,173-174,181-183,189,193,209,225
+  s_50176789fd4794::t_a0a19e9921c77d 1-15,17-26,28-40,42-47,49-59,62-64,98,100-101,103-151,158,160-172,175-180,184,187-188,190-192,194-196,198-200,202-203,206-208,210-224,226-246
+  s_50176789fd4794::t_1a41a1b1b1dc37 27,41,48,97,99,152-157,159,185-186,197,201,204-205,247-268
+crates/operations/tests/box_through_the_pole_of_a_capped_ball.rs
+  s_50176789fd4794::t_b837e0147c6879 1-169
+  s_50176789fd4794::t_2c19aabaa81fde 170-194
+.claude/skills/roadmap/SKILL.md
+  s_50176789fd4794::t_66833b7f2de1b0 186,203
+CLAUDE.md
+  s_50176789fd4794::t_f2a6eb8c150eba 160
+crates/algo/src/builder/face_splitter/mod.rs
+  s_50176789fd4794::t_3be91d8d5dcb1c 10,6763,6765-6843,6856,6979-6983,6996,6999-7003,7007,7050-7090,7098-7100,7106,7108-7110,7123,7129-7131,7173-7254,7302-7303,7308-7317,7319,7321,7323-7328,7332,7338-7339,7348,7352,8084,8142-8153,8656,8965-8969,10205,10212-10213,10216,10220,10233,11800-11849,12284-12289,16432-16433,16445,16467
+crates/algo/src/pave_filler/phase_ff.rs
+  s_50176789fd4794::t_535d4a8f65f4c4 10114-10116,10118-10119
+crates/operations/tests/ball_box_and_slab_at_an_equator.rs
+  s_50176789fd4794::t_1e6067258419f0 2-7,16,18,194-254
+crates/operations/tests/rod_ending_in_a_ball.rs
+  s_50176789fd4794::t_097378915e4a51 313-382,397-408,421-444,447-448,452-455,464,468,509,512-521
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ebd9b04da641ed43ff69a81f9f65722fdc7ba725",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
