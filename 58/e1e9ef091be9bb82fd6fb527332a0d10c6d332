@@ -1,0 +1,24 @@
+crates/operations/tests/crossing_boxes_under_a_capped_ball.rs
+  s_50176789fd4794::t_4739bc022c6ece 1-215
+crates/operations/tests/crossing_rods_into_a_capped_ball.rs
+  s_50176789fd4794::t_e8f5d729fca98d 1-216
+  s_50176789fd4794::t_d16d1b8b6823f4 217-234
+crates/algo/src/builder/face_splitter/mod.rs
+  s_50176789fd4794::t_9ad36613045d34 7255-7265,8959-8968,16483-16633
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "58e1e9ef091be9bb82fd6fb527332a0d10c6d332",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
