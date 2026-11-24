@@ -1,0 +1,28 @@
+crates/algo/src/builder/pcurve_compute.rs
+  s_50176789fd4794::t_b30ffab9fe7456 3145-3154,3167
+  s_88cfcc42bf5bfd::t_7ceb9c04f23196 202-207,221-226,230-239,244,246-254,257,259,264-268,822-825,842,844-845,3044-3144,3155-3166,3168-3192,3194-3196,3214-3229
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "938d1e05aca350a9e28a723305ba7d3e8abf479d",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_88cfcc42bf5bfd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "fea4c376-9e87-46bf-8aaa-5af1189fa690",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
