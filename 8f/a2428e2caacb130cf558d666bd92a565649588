@@ -1,0 +1,23 @@
+crates/algo/src/pave_filler/helpers.rs
+  s_50176789fd4794::t_5fce21dc170121 196-203,214,296-297,366,454-469,498-502
+crates/algo/src/pave_filler/nurbs_trim.rs
+  s_50176789fd4794::t_addeae4fff589a 10,27-34,65,84,89-92,124,130,142,152,184,190,215-221,228-242,266-288,292-299,304-308,313,324,344-345,350-359,368-525,579,616,681,799-802,804,832-833,835
+crates/algo/src/pave_filler/phase_ef.rs
+  s_50176789fd4794::t_201b8d4a8e1b39 373,836,1108-1112,1132-1133,1140-1190,1796,7313-7379,7420,7422,7428,7444-7450,7471-7477,7481,7483-7486
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8fa2428e2caacb130cf558d666bd92a565649588",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
