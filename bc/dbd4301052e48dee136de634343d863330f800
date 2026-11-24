@@ -1,0 +1,29 @@
+crates/math/src/analytic_intersection/cover.rs
+  s_50176789fd4794::t_90ddbcab4f80ce 324-325,329-337,340-342,348,356
+  s_50176789fd4794::t_8b98833f495adc 704-705,757
+  s_50176789fd4794::t_f70fa5539c049a 1-323,326-328,338-339,343-347,349-355,357-703,706-756,758,764-767
+  s_50176789fd4794::t_eb8ff46011fcea 759-763,768-1014
+crates/math/src/analytic_intersection/section_fit.rs
+  s_50176789fd4794::t_34df8bfffebd55 397-438
+  s_50176789fd4794::t_72282b835f6324 94-100
+CLAUDE.md
+  s_50176789fd4794::t_c0ba84e4885a24 88
+crates/math/src/analytic_intersection.rs
+  s_50176789fd4794::t_416566d37dc8dc 21,2489,2491-2492,2511,2531-2540,2542-2548,2553,2569,2571-2572,2581-2604,2672-2743,2767-2768,2770-2791,2794-2804,2807,2809-2813,10926-11039
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "bcdbd4301052e48dee136de634343d863330f800",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
