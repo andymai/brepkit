@@ -1,0 +1,38 @@
+crates/math/src/nurbs/decompose.rs
+  s_50176789fd4794::t_1c5a6b115b8c7c 872-882
+  s_50176789fd4794::t_306c243840e1c8 501-504,511-516,883
+crates/io/src/step/reader.rs
+  s_50176789fd4794::t_2c64351d889182 1468-1476,1882-1894,2692-2706,2708,3155-3174,3177-3178,4709,4711-4714
+crates/math/src/curves2d.rs
+  s_50176789fd4794::t_76c475d8c5a61b 274-275,283-287,659-673
+crates/math/src/nurbs/basis.rs
+  s_50176789fd4794::t_96ccc9fbed2a1e 45-55
+crates/math/src/nurbs/curve.rs
+  s_50176789fd4794::t_814013add17fdd 59-60,71-74,363-379
+crates/math/src/nurbs/surface.rs
+  s_50176789fd4794::t_db00b65a577973 154-155,182-186,194-198,1122-1144
+crates/wasm/src/bindings/operations.rs
+  s_50176789fd4794::t_2619c1e45de5e7 23-24,1918,1920,1986-1990,1992,2048,2050,2084,2086,2144-2145,2147-2148
+crates/wasm/src/bindings/shapes.rs
+  s_50176789fd4794::t_42361773b73a6b 18,916-917
+crates/wasm/src/helpers.rs
+  s_50176789fd4794::t_8d36bc60059e8e 40-55
+crates/wasm/src/kernel.rs
+  s_50176789fd4794::t_4097710de9fe63 35,383-387,654,700-704,916,921,1008-1014,1732,1972-2016
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "17fe1c2b746a7b1e512c8eddbfe409e511e4df3e",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
