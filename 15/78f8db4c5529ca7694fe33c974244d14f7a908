@@ -1,0 +1,48 @@
+crates/topology/src/face.rs
+  s_50176789fd4794::t_e3ab0f57e9ebfb 49-88,90
+  s_50176789fd4794::t_9a2ec342259e3c 89,91-92
+crates/io/src/arena_io.rs
+  s_50176789fd4794::t_7ca97574512898 410,440,633-772
+  s_50176789fd4794::t_a898471460abbb 376-378,398,405-409,411,427,435-439,441,773-774
+crates/topology/src/edge.rs
+  s_50176789fd4794::t_df23ee566404cf 27-44,46-71,73
+  s_50176789fd4794::t_5fe8a564765f3d 72,74-75
+crates/math/src/nurbs/basis.rs
+  s_50176789fd4794::t_f3bb0261d1feb3 45-46,55-59,65-74
+  s_50176789fd4794::t_b2260d56ec97c5 47-54,60-64
+crates/io/src/step/reader.rs
+  s_50176789fd4794::t_05ed1bf066dd72 1482,1900,2964-3081,3089,3107
+  s_50176789fd4794::t_36fd8c43620307 1475-1481,1893-1899,3082-3088,3090-3106,3108-3110
+crates/math/src/curves2d.rs
+  s_50176789fd4794::t_371777be97452c 463-465
+  s_50176789fd4794::t_307aea1ac75d9e 483-486
+  s_50176789fd4794::t_4180b090743c1d 546-547
+crates/math/src/nurbs/curve.rs
+  s_50176789fd4794::t_f7f92038930136 92-110
+  s_50176789fd4794::t_0826f9fd359341 352-390,405
+  s_50176789fd4794::t_9a3293d827c217 391-404,406-409
+crates/math/src/nurbs/surface.rs
+  s_50176789fd4794::t_750db4d39b1535 1105-1167
+  s_50176789fd4794::t_40d5e4ba23982e 224-253,256
+  s_50176789fd4794::t_c9642220f08aa4 254-255,257-258,1168-1177
+crates/io/src/iges/reader.rs
+  s_50176789fd4794::t_3c617cc5f88301 14,634,672-676,951,975
+crates/wasm/src/kernel.rs
+  s_50176789fd4794::t_0159362d67f7ab 694-701,1003-1009,1692-1787
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1578f8db4c5529ca7694fe33c974244d14f7a908",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
