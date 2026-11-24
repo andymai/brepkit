@@ -1,0 +1,22 @@
+crates/algo/src/builder/nurbs_pcurve.rs
+  s_50176789fd4794::t_a948a1d782b74c 55
+  s_50176789fd4794::t_0b3f4aa90efc47 1512-1514
+  s_50176789fd4794::t_e2f605f0ab2a36 1492-1511,1515-1517
+  s_50176789fd4794::t_5ee654b102e6bf 56-57,677-681,688,722-723,728,761-769,783-784,786-788,790,795-828,837-838,846-853,859,861-866,919,924-926,929,935-936,946,961,985,989-991,993,999,1002,1518-1521
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1d84523881430521e47caad6bf36153e67621049",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
