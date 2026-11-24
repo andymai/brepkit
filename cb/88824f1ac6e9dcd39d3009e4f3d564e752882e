@@ -1,0 +1,28 @@
+crates/operations/tests/validate_malformed_geometry.rs
+  s_50176789fd4794::t_653123b3a399fc 66-69,208-212
+  s_50176789fd4794::t_f970e16208fba0 1-65,70-207,213-219
+crates/operations/src/validate.rs
+  s_50176789fd4794::t_653123b3a399fc 383-385,716-718,1069-1099,1354-1356
+crates/check/src/validate/vertex.rs
+  s_50176789fd4794::t_653123b3a399fc 20-22,26-27,36-40,59-73
+crates/check/src/validate/mod.rs
+  s_50176789fd4794::t_653123b3a399fc 21,27-28,31-53,56-96,117-119,132,184-185,196,201
+  s_50176789fd4794::t_88d67da2b481d1 29-30,54-55,130-131
+  s_50176789fd4794::t_df9b97542c047f 133-136,186,197-200
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "cb88824f1ac6e9dcd39d3009e4f3d564e752882e",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
