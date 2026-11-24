@@ -1,0 +1,32 @@
+crates/algo/src/builder/face_splitter/mod.rs
+  s_50176789fd4794::t_dae0e51d1fe646 8938-8939,8947-8951,8965-8967
+  s_50176789fd4794::t_956fe5126656f4 8952
+  s_50176789fd4794::t_b76d860f4b84d2 17992,17994-18168,18173,18176
+  s_50176789fd4794::t_851d7e2071ae83 8953-8964
+  s_50176789fd4794::t_668a778b53ff7d 17991,17993,18169-18172,18174-18175,18177-18185
+crates/operations/tests/arc_and_rest_of_a_circle.rs
+  s_50176789fd4794::t_c04129045daa0a 19-21
+  s_50176789fd4794::t_22c57a5e185321 26,28
+  s_50176789fd4794::t_abc259268815be 166-168
+  s_50176789fd4794::t_f2b421cfb706b9 60-73,75-93,165,169-186
+  s_50176789fd4794::t_87dcf25386a410 94-164
+  s_50176789fd4794::t_e1629932256396 3,8-18,22-25,27,29-59
+  s_50176789fd4794::t_9188363b0cabf9 74
+  s_50176789fd4794::t_d9258381c278db 1-2,4-7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b17df8c6582ad0dd73726b34eb0e7719cd426dd6",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
