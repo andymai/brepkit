@@ -1,0 +1,19 @@
+crates/algo/src/builder/face_splitter/pole_round.rs
+  s_50176789fd4794::t_f08adf836b336d 13,16,128-157,172-176,182,187,191,200,240-248,287-295,297-303,305-308,317,320-327,331,333-336,346,357,364,377-392,394-396,398-415,418,428,774-834
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8a60e1321eaf612c44f8e2bec7b7441d4d576738",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
