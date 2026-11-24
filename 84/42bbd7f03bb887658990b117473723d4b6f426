@@ -1,0 +1,19 @@
+crates/algo/src/nurbs_sides.rs
+  s_50176789fd4794::t_d0562e77df6744 18-20,71-74,237-246,250,253-254,259-268,280,282-283,290-293,303-317,602-645
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8442bbd7f03bb887658990b117473723d4b6f426",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
