@@ -1,0 +1,23 @@
+crates/io/src/step/reader.rs
+  s_50176789fd4794::t_940ebc25edf74d 3092
+crates/math/src/nurbs/basis.rs
+  s_50176789fd4794::t_5335c88242a8f2 45,47-50,57-61,63-68,72,74,79
+crates/math/src/nurbs/curve.rs
+  s_50176789fd4794::t_670987b7cd6aa4 417-422,435,437-438,442-452,455-460
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "fa2a03e7eb1d0fac197a6b96d78757e99f01dbf5",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
