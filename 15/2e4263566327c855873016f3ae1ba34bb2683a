@@ -1,0 +1,20 @@
+crates/operations/src/tessellate/edge_sampling.rs
+  s_50176789fd4794::t_67e19f90be91c4 865-867,869-870
+  s_50176789fd4794::t_dc78e4c15eb64e 845-846
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "152e4263566327c855873016f3ae1ba34bb2683a",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
