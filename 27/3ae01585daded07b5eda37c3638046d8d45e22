@@ -1,0 +1,19 @@
+crates/algo/src/builder/face_splitter/mod.rs
+  s_639abd980ed67f::t_3699d66fc559eb 14325-14327,14335-14373,14375-14419,14421,14423-14428,14430-14438,14440-14447,14449-14550,14552-14602,21468-21530
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "273ae01585daded07b5eda37c3638046d8d45e22",
+  "prompts": {},
+  "sessions": {
+    "s_639abd980ed67f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5a9cf40f-4e7f-4361-93cd-0a21babd6047",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
