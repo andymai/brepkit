@@ -1,0 +1,36 @@
+crates/operations/tests/chamfer_tangent_chains.rs
+  s_50176789fd4794::t_a827d0491ab24c 396,430,435,446-452,455-456,463,465-466,469-470,472,474-476
+  s_50176789fd4794::t_cb4725ee5788e3 398,404-409,426
+  s_50176789fd4794::t_9cd0928f84ac4f 372-395,397,399-403,410-425,427-429,431-434,436-445,453-454,457-462,464,467-468,471,473
+crates/operations/src/chamfer_chain.rs
+  s_50176789fd4794::t_6d8901fee4a0a0 1302-1306,1316
+  s_50176789fd4794::t_b6c59bd9cba1ba 1278-1279,1284-1293
+  s_50176789fd4794::t_95b579ac8bbe63 1362-1366
+  s_50176789fd4794::t_9e2313420960ad 1317,1320,1322
+  s_50176789fd4794::t_326be11a3e8a06 1294-1295
+  s_1c1821e7161ebe::t_5278db35fa3242 4530-4536,4586-4596,4614-4635
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "dbb9b65d073d3ba9d039dbc12f2c53da52548983",
+  "prompts": {},
+  "sessions": {
+    "s_1c1821e7161ebe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a54483023a369b6cc",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
