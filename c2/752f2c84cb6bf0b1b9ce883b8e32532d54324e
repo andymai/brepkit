@@ -1,0 +1,42 @@
+crates/algo/src/builder/builder_solid.rs
+  s_50176789fd4794::t_2b3b6bc7f50848 1304-1307
+  s_09721ef8470626::t_14b1bfc854e2de 1812-1814,1823,1840-1842
+crates/algo/src/pave_filler/phase_ee.rs
+  s_50176789fd4794::t_1ac36c8ac099c2 740-741,766
+crates/algo/src/pave_filler/phase_ff.rs
+  s_50176789fd4794::t_53eff9fd057995 2006,2009
+crates/algo/src/pave_filler/phase_ff_coplanar.rs
+  s_50176789fd4794::t_3bc80522da736f 183-187
+crates/math/src/aabb.rs
+  s_50176789fd4794::t_88fc39f5182d7d 6-40,52,54-58,61-65,68-69,72-80,108-109,112-113,140-147,149-153,156-160,163-164,167-181,214-216,219-221,261-263,293-295,309-310,313-316,391-454
+crates/math/src/bvh.rs
+  s_50176789fd4794::t_f5db864a29636d 34-37,44-47,50,372-392
+crates/operations/src/chamfer_chain.rs
+  s_50176789fd4794::t_209096e3a7cfce 748-754
+crates/operations/src/mesh_boolean.rs
+  s_50176789fd4794::t_c47dc9ebbe60ab 97-107,186-210,1826-1852
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c2752f2c84cb6bf0b1b9ce883b8e32532d54324e",
+  "prompts": {},
+  "sessions": {
+    "s_09721ef8470626": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a30e8586882b7eab9",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
