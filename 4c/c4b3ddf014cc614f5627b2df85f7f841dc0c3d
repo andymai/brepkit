@@ -1,0 +1,21 @@
+crates/operations/tests/slanted_cut_through_a_rim_seam.rs
+  s_50176789fd4794::t_a5d51b68acc953 1-100
+crates/algo/src/builder/builder_solid.rs
+  s_50176789fd4794::t_97d8d218ec9396 4970-4979,4987-4990,4992,4994-5000,5007,5010-5019,5021,5034,5036-5039,5041-5050,5052
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4cc4b3ddf014cc614f5627b2df85f7f841dc0c3d",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
