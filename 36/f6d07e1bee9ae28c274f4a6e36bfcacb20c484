@@ -1,0 +1,33 @@
+crates/operations/src/tessellate/edge_sampling.rs
+  s_50176789fd4794::t_4a6e70a04b5fa6 29-48,51,59-63,69,71-73,111,114,121-125,145,155,157,165-169,176,207-211,252-253,255,258-259,281,295,322,324,479,571,658,660,664,687-688,706,759-785,836,845,869,900,921,952,976,1004
+crates/operations/src/tessellate/face.rs
+  s_50176789fd4794::t_71352d4342cca9 197,232,377,424,470,500
+crates/operations/src/tessellate/mod.rs
+  s_50176789fd4794::t_876cb8a27b5e01 251-252,334-338,344,346,352-361,364
+crates/operations/src/tessellate/nonplanar.rs
+  s_50176789fd4794::t_bd5c738880689a 1044,3487,3654,4988-4989,4998,5141-5142,5916-5917,5928,5931,5934,5948,5951,5954,6019,6031,6088,6122,6152-6159,6165,6205-6206,6212-6216,6221,6853-6854,6922-6924,6926,6931,6939-6945,6947,6962
+crates/operations/src/tessellate/nurbs.rs
+  s_50176789fd4794::t_98ea8e65793c27 39
+crates/operations/src/tessellate/planar.rs
+  s_50176789fd4794::t_e50089c19b4c18 8,322,324,328,358,379-385
+crates/operations/src/tessellate/solid.rs
+  s_50176789fd4794::t_01992de61bb844 1244,1361-1362,1475-1476
+crates/operations/src/tessellate/tests.rs
+  s_50176789fd4794::t_3fa4985b4fc111 6907-6917,7051-7056,7058-7074,7076-7085,7088-7205
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "36f6d07e1bee9ae28c274f4a6e36bfcacb20c484",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
