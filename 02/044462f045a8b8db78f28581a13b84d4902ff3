@@ -1,0 +1,21 @@
+crates/operations/src/transform.rs
+  s_50176789fd4794::t_c79b651772136c 379-384,386-397,400-402,404-433,435-440
+crates/operations/src/transform/tests.rs
+  s_50176789fd4794::t_542a6e73cc9907 1308-1342
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "02044462f045a8b8db78f28581a13b84d4902ff3",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
