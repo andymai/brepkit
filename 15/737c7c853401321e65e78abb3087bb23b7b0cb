@@ -1,0 +1,21 @@
+crates/algo/src/pave_filler/force_interf_ee.rs
+  s_50176789fd4794::t_4533700c23f097 517-523,528
+  s_50176789fd4794::t_73c8b547ae37a6 1082-1152
+  s_50176789fd4794::t_73a591edf5f649 465-466,472,486-488,509,514,529-531,533,540,545-546,555-556,561,568,594,622,631,637-638
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "15737c7c853401321e65e78abb3087bb23b7b0cb",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
