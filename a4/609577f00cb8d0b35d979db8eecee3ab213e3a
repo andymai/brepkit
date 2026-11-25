@@ -1,0 +1,19 @@
+crates/math/src/chord.rs
+  s_50176789fd4794::t_85a8099a14c64d 51-55,82-83,87,101-102,146-153
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a4609577f00cb8d0b35d979db8eecee3ab213e3a",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
