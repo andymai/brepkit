@@ -1,0 +1,39 @@
+crates/math/src/curves.rs
+  s_50176789fd4794::t_693c91abf938a0 1118,1272
+crates/math/src/frame.rs
+  s_50176789fd4794::t_693c91abf938a0 58
+  s_50176789fd4794::t_aefa6e426acf5d 99-117
+crates/math/src/vec.rs
+  s_50176789fd4794::t_693c91abf938a0 51-71,117-132,231-248
+crates/check/src/face_loops.rs
+  s_50176789fd4794::t_693c91abf938a0 626-628
+  s_50176789fd4794::t_c65a89cfc9f547 2077-2096
+crates/operations/src/projection.rs
+  s_50176789fd4794::t_693c91abf938a0 81-82
+crates/operations/src/transform.rs
+  s_50176789fd4794::t_693c91abf938a0 446-448,452,476-478,480,885-889
+crates/algo/src/builder/mod.rs
+  s_50176789fd4794::t_b6d76dc478a626 2082-2084
+crates/operations/src/chamfer.rs
+  s_50176789fd4794::t_7d7b3ecfcc873c 297
+crates/operations/src/tessellate/nonplanar.rs
+  s_50176789fd4794::t_7bbcff8c6d7361 1954-1955
+crates/operations/src/transform/tests.rs
+  s_50176789fd4794::t_2137d868563b99 1509-1547
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "cb3d492f31fb4794e2683120bbf0a84afec65e8d",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
