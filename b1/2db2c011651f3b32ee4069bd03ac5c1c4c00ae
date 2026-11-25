@@ -1,0 +1,19 @@
+crates/algo/src/pave_filler/phase_ff/extrusion_rulings.rs
+  s_50176789fd4794::t_057413042e6676 64,67-69,106-110,140-151,156-157,161,295-297,325,341-345,470-473,477,496-498,500,860,876,890,902-909,930-933,935-975,980-1018
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b12db2c011651f3b32ee4069bd03ac5c1c4c00ae",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
