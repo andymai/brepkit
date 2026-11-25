@@ -1,5 +1,6 @@
 crates/algo/src/builder/fill_images_faces.rs
   s_639abd980ed67f::t_12722c2d9de491 99,117,1140-1142,1156-1175,1191,1240-1246,1333,1354-1365,6350,7864-7915
+  s_50176789fd4794::t_d524cf5b04266a 99,117,1140-1142,1156-1175,1191,1240-1246,1333,1354-1365,6350,7864-7915
 ---
 {
   "schema_version": "authorship/3.0.0",
@@ -7,6 +8,14 @@ crates/algo/src/builder/fill_images_faces.rs
   "base_commit_sha": "990b5d076a98d5d022cd1a2a739b31a4b057763c",
   "prompts": {},
   "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
     "s_639abd980ed67f": {
       "agent_id": {
         "tool": "claude",
