@@ -1,0 +1,41 @@
+crates/algo/src/builder/face_splitter/mod.rs
+  s_50176789fd4794::t_1effdeef95dc43 14141-14147,14194-14199,14211,14221-14222,14249-14253,14255-14260,14266-14268,14272-14281,14284-14291,14410-14416,14418-14422,14425-14426,14429-14451,14454-14455,14466-14470,14472-14483,14509,14511-14520,14569-14570,14586-14595,14597,14622,14644-14657,14692,14696-14699,14708-14787,14974,14978,14985-14989,14999-15000,15015-15017,15022,15024,15046-15060,15075-15080,15086-15099,15103-15104,15108-15110,15124-15128,15130,15135,15142,15147-15153,15156-15160,15172,15185,15195,15230,15233,15241,21875-22083
+crates/algo/src/builder/fill_images_faces.rs
+  s_50176789fd4794::t_06c5b3b0294e45 1164-1168,1178-1179,7920-7950
+crates/algo/src/builder/pcurve_compute.rs
+  s_50176789fd4794::t_881ee38c43b90e 1635,1643-1649
+crates/algo/src/gfa.rs
+  s_50176789fd4794::t_c392c310931a1a 158-160,165-187
+crates/algo/src/pave_filler/fill_face_info.rs
+  s_50176789fd4794::t_203e580144d1da 39-42,186-188,198-202,486-487
+crates/algo/src/pave_filler/force_interf_ee.rs
+  s_50176789fd4794::t_cbd31ad52ab4ed 464-472,476-484,496,504-516,518-522,524-526,530-552,730-878
+crates/algo/src/pave_filler/phase_ee.rs
+  s_50176789fd4794::t_c91f3003e25c72 145-151,155-160,345-352,354-357,362-375,377-407,411,550-555,1029-1034,1231,1317,1319,1338-1341,1346,1356-1363,1366-1367,1377-1385,1388-1399,1404-1409,1412-1424,1430-1942,2199,2511-2524,2526-2547,3795-4652
+crates/algo/src/pave_filler/phase_ff.rs
+  s_50176789fd4794::t_aa0fec98fc1fb6 28-29,416-437
+crates/algo/src/pave_filler/phase_ff/extrusion_rulings.rs
+  s_50176789fd4794::t_abf7cb9359df0d 1-1835
+crates/math/src/nurbs/projection.rs
+  s_50176789fd4794::t_0a3af207137528 440-472,2292-2340
+crates/math/src/nurbs/projection/nearest.rs
+  s_50176789fd4794::t_d625320eb35907 225-236,254
+crates/operations/tests/rod_and_elliptic_prism_touching.rs
+  s_50176789fd4794::t_dfb5e5afc90561 1-491
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "efcfbadabcd2e5b57fee8b423e71a9802ae1e368",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
