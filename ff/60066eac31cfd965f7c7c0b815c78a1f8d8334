@@ -1,0 +1,14 @@
+crates/algo/src/builder/fill_images_faces.rs
+  h_b755e1950659f4 99,117,1140-1142,1156-1175,1191,1240-1246,1333,1354-1365,6350,7864-7915
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ff60066eac31cfd965f7c7c0b815c78a1f8d8334",
+  "prompts": {},
+  "humans": {
+    "h_b755e1950659f4": {
+      "author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
