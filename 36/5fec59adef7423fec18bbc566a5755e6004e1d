@@ -1,0 +1,31 @@
+crates/wasm/src/error.rs
+  s_50176789fd4794::t_526c96bd98460d 7-8
+  s_50176789fd4794::t_69485bb8bb127d 55-60,62
+  s_50176789fd4794::t_0d01c7ae2b6a88 63-75,80,82,109
+  s_50176789fd4794::t_87e59da76328cd 61
+  s_50176789fd4794::t_d05e133bd52d25 106-108
+crates/wasm/src/bindings/batch.rs
+  s_50176789fd4794::t_7ceda71a84a5ab 19,352-353,358-359,364-367,373-374,380-383,389-390,392-410,643,677,1430,1445,1455,1558
+crates/wasm/src/bindings/operations.rs
+  s_50176789fd4794::t_909e5da8e572ba 16,374,404,631,923,939,956
+crates/wasm/src/bindings/primitives.rs
+  s_50176789fd4794::t_6ceeb3e4e16fdf 9,21-22,25,34-35,38,47-48,51,60-61,69,78-79,87-164,176-181,209-256
+crates/wasm/src/bindings/shapes.rs
+  s_50176789fd4794::t_477d41dc3450f4 14,175-176,188,202-204,217-219,268-269,284-286,335-337,353-355,474-475,515-521,876-906,1086-1153
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "365fec59adef7423fec18bbc566a5755e6004e1d",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
