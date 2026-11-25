@@ -1,0 +1,41 @@
+crates/algo/src/surface_reach.rs
+  s_50176789fd4794::t_073a0dcf3733b1 1-72
+  s_50176789fd4794::t_bcb459ed460190 73-74
+crates/algo/src/pave_filler/section_tolerance.rs
+  s_50176789fd4794::t_2e644b0b4d8487 1-61
+  s_50176789fd4794::t_4b084d51d541a3 62-142
+CLAUDE.md
+  s_50176789fd4794::t_126647b2a88757 159-160
+crates/algo/src/builder/nurbs_pcurve.rs
+  s_50176789fd4794::t_8c2405b47b865a 69,82-160,162-175,200,204-213,216,224,226-228,238,1390-1430
+crates/algo/src/ds/shape_store.rs
+  s_50176789fd4794::t_eacdfe8f067079 491-493,498-602,849-918
+crates/algo/src/lib.rs
+  s_50176789fd4794::t_bc21365f7d9a11 35
+crates/algo/src/pave_filler/force_interf_ee.rs
+  s_50176789fd4794::t_7596a4e389560e 157,480-481,494-498,503,509-532,555,558
+crates/algo/src/pave_filler/link_existing.rs
+  s_50176789fd4794::t_bb8a7c2537ea69 204-215,254-409,622-669,678,738-860
+crates/algo/src/pave_filler/mod.rs
+  s_50176789fd4794::t_c86018c38d8279 26,1470-1473,1622
+crates/math/src/analytic_intersection.rs
+  s_50176789fd4794::t_04ffeebad2f67e 24
+crates/math/src/analytic_intersection/section_fit.rs
+  s_50176789fd4794::t_ae4d1a12e982b4 558-643,818-889
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3e3981424066834a172b9d7375d0404fd548733c",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
