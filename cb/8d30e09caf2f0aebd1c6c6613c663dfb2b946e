@@ -1,0 +1,21 @@
+crates/algo/src/builder/face_splitter/mod.rs
+  s_50176789fd4794::t_7f6c176839fbfb 3938-3941,3952-3953,3960-3969,3972-3974,3976,3979,3981,3983-3989,5015-5043,19540-19595
+crates/operations/tests/arcs_with_one_pair_of_ends_on_a_plate.rs
+  s_50176789fd4794::t_3851e0e15123f7 1-128
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "cb8d30e09caf2f0aebd1c6c6613c663dfb2b946e",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
