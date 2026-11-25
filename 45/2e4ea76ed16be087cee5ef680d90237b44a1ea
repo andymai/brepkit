@@ -1,0 +1,30 @@
+crates/algo/src/pave_filler/phase_ff/extrusion_rulings.rs
+  s_50176789fd4794::t_3c89a0abeec3c7 1-40,43-61,66-68,72-149,151-174,177-192,194-198,203-211,214-217,220-241,243-245,247-248,250,255-256,267-270,273,279-297,301,304-313
+  s_50176789fd4794::t_26e2bea78e27f8 62-65,69-71
+  s_50176789fd4794::t_9efd81f5cd50b9 150
+  s_50176789fd4794::t_7e4fc2f975778f 41-42,175-176,193,199-202,212-213,218-219,242,246,249,251-254,257-266,271-272,274-278,298-300,302-303
+crates/algo/src/pave_filler/fill_face_info.rs
+  s_50176789fd4794::t_3838220ee94f8e 487-488
+  s_50176789fd4794::t_d0bbb1a7dd526d 39-42,186-189,199-203
+crates/operations/tests/rod_and_elliptic_prism_touching.rs
+  s_50176789fd4794::t_3908158050cc0b 1-173
+  s_50176789fd4794::t_bf6ccd9660e7ef 174-322
+crates/algo/src/pave_filler/phase_ff.rs
+  s_50176789fd4794::t_284e5cf2e9201a 28-29,7777-7782,7786-7791
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "452e4ea76ed16be087cee5ef680d90237b44a1ea",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
