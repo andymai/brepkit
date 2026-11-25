@@ -1,0 +1,19 @@
+crates/operations/tests/rod_and_elliptic_prism_touching.rs
+  s_50176789fd4794::t_f094249a5af1a8 380-563
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "353426ab108dac3a309201a1904bc45550aa0e98",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
