@@ -1,0 +1,91 @@
+.release-please-manifest.json
+  s_50176789fd4794::t_3daccd2a8f2bfd 2
+CHANGELOG.md
+  s_50176789fd4794::t_2a1ecf35672d18 3-16
+Cargo.toml
+  s_50176789fd4794::t_6250913cd624b1 15,58-68
+crates/algo/src/builder/builder_solid.rs
+  s_50176789fd4794::t_49854a9c526aa6 1304-1307,1812-1814,1823,1840-1842
+crates/algo/src/pave_filler/phase_ee.rs
+  s_50176789fd4794::t_007979f20a6c8b 812-813,838
+crates/algo/src/pave_filler/phase_ff.rs
+  s_50176789fd4794::t_49bc01fca2059a 2035,2038
+crates/algo/src/pave_filler/phase_ff_coplanar.rs
+  s_50176789fd4794::t_5e9a4fa94a565e 183-187
+crates/check/src/distance/mod.rs
+  s_50176789fd4794::t_2d06966c1a3b35 70-76
+crates/math/src/aabb.rs
+  s_50176789fd4794::t_ef3cef488f5d12 6-40,52,54-58,61-65,68-69,72-80,108-109,112-113,140-147,149-153,156-160,163-164,167-181,214-216,219-221,261-263,293-295,309-310,313-316,391-454
+crates/math/src/bvh.rs
+  s_50176789fd4794::t_5244e98f8ba912 34-39,46-72,317,350,370-374,399-470
+crates/math/src/surfaces.rs
+  s_50176789fd4794::t_31f5b4ff898bb2 1239-1242,1275
+crates/math/src/surfaces/tests.rs
+  s_50176789fd4794::t_0135528124f7d2 421-423,444-454
+crates/operations/src/chamfer_chain.rs
+  s_50176789fd4794::t_e15f032fe9ca9a 748-754
+crates/operations/src/copy.rs
+  s_50176789fd4794::t_5f84b810304262 252-253,259-286,291-293,317,353,363,388-413,428,433,439
+crates/operations/src/mesh_boolean.rs
+  s_50176789fd4794::t_1abe032b53cc75 97-107,186-210,1826-1852
+crates/operations/src/pattern.rs
+  s_50176789fd4794::t_4aca829ae1dc42 13-32,70-78,115-123,180-192,319,488-586
+crates/operations/src/transform.rs
+  s_50176789fd4794::t_3ff995449166ce 9,51-113,226-231,240-245,248-252,255-258,261,263,276,292-337,608-609,820-821,910-913,915
+crates/operations/src/transform/tests.rs
+  s_50176789fd4794::t_cd62ad29807d0c 1343-1452
+crates/topology/src/builder.rs
+  s_50176789fd4794::t_57de64f4f42d48 34-41,831-851
+crates/wasm/src/bindings/batch.rs
+  s_50176789fd4794::t_1499e68151610c 15,17,20-21,83-116,392,408,427-429,432-434,473,542-544,556-558,569-572,575-576,581-582,601-602,641-645,649-661,664-673,676-688,691-700,776,778,809-826,893-908,910-914,916,919-926,929-936,942-945,948-953,955,958-966,969-975,977,980-986,988,991-998,1002-1015,1036-1037,1049-1050,1058-1059,1071-1082,1086,1095,1114-1122,1125-1145,1150,1174-1175,1180-1181,1190,1196-1199,1202-1205,1208-1212,1216-1220,1258-1262,1264,1267-1270,1289-1302,1305-1324,1412-1415,1418,1421-1428,1431,1434-1437
+crates/wasm/src/bindings/batch_check_tests.rs
+  s_50176789fd4794::t_d07a938dc0361d 1-999
+crates/wasm/src/bindings/checked.rs
+  s_50176789fd4794::t_172538ce6acaa4 1-623
+crates/wasm/src/bindings/heal.rs
+  s_50176789fd4794::t_19f40ea82f499b 27,176,227-228,244
+crates/wasm/src/bindings/measure.rs
+  s_50176789fd4794::t_7b83b011015907 45,55,79,99-100,212,265,295
+crates/wasm/src/bindings/mod.rs
+  s_50176789fd4794::t_0e0b7e17759572 10,29-30
+crates/wasm/src/bindings/nurbs.rs
+  s_50176789fd4794::t_cf9f3287504954 11-14,187,201,217-220,222-223,240,260-264,266-267,275,406-544,1188-1256
+crates/wasm/src/bindings/operations.rs
+  s_50176789fd4794::t_0736c94265b887 20,73,75,194,214,235,309,330,358-363,392-393,396-397,540-558,600-602,690-692,696,794,806,819,838,957-963,1050-1051,1073-1074,1243,1270,1289,1316,1401,1420,1440,1460
+crates/wasm/src/bindings/polygon2d.rs
+  s_50176789fd4794::t_7928d7e3e9ce74 30-34,66-70
+crates/wasm/src/bindings/primitives.rs
+  s_50176789fd4794::t_e86951384ce2a5 9,133-135,165,170
+crates/wasm/src/bindings/query.rs
+  s_50176789fd4794::t_e79c3da6750862 795-796,829-830,871-872,1129
+crates/wasm/src/bindings/shapes.rs
+  s_50176789fd4794::t_9a0205d80fb476 15-16,84,112,134-135,398-401,480-481,758
+crates/wasm/src/bindings/sketch.rs
+  s_50176789fd4794::t_cc33881e17ae78 7,337-338,492-493
+crates/wasm/src/bindings/transforms.rs
+  s_50176789fd4794::t_682a55dfb9562c 11-13,26-27,31,49-51,53,108-109,113,124-125,129,140-141,149,158-159,172,181-182,194,205-206,223-231,240-242,252,264,276-608
+crates/wasm/src/error.rs
+  s_50176789fd4794::t_c0ba712a63331d 90-141,157-194
+crates/wasm/src/handles.rs
+  s_50176789fd4794::t_df47517270f5f3 48-56,59-60,69-75
+crates/wasm/src/helpers.rs
+  s_50176789fd4794::t_d3f9d2e2c39675 97-99,106,108,111-115,123,127,141,154-159,203-205,210-212,216,251-310,1004-1006
+crates/wasm/src/kernel.rs
+  s_50176789fd4794::t_3859fd1fa7f912 33,112,192-200,211,2058,2062-2065
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e1e31189aae8671fa43707b1562436103f21d14b",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
