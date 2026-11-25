@@ -1,0 +1,47 @@
+crates/algo/src/builder/builder_solid.rs
+  s_50176789fd4794::t_130dbdfc40e58e 3847
+crates/algo/src/builder/face_splitter/conversion.rs
+  s_50176789fd4794::t_67f46df8b15310 658
+crates/algo/src/builder/face_splitter/edge_splitting.rs
+  s_50176789fd4794::t_eba11673bad43e 3970-3972
+crates/algo/src/builder/face_splitter/mod.rs
+  s_50176789fd4794::t_e5e9d0be9eef94 7045,7049,7620,8149,8201-8202,14282
+crates/algo/src/builder/fill_images_faces.rs
+  s_50176789fd4794::t_a5db24809d7eef 2183-2187,4729
+crates/algo/src/builder/pcurve_compute.rs
+  s_50176789fd4794::t_66fff01110dc3c 889,1602-1605
+crates/algo/src/builder/wire_builder.rs
+  s_50176789fd4794::t_02a5343a278804 667
+crates/algo/src/pave_filler/force_interf_ee.rs
+  s_50176789fd4794::t_eb91418d1a1d0a 417-421
+crates/algo/src/pave_filler/phase_ee.rs
+  s_50176789fd4794::t_c66731ee53befe 713-714
+crates/algo/src/pave_filler/phase_ff.rs
+  s_50176789fd4794::t_558f53a761f985 1203
+crates/operations/src/boolean/mod.rs
+  s_50176789fd4794::t_9eb98dd47cc562 3685-3688
+crates/operations/src/boolean/tests.rs
+  s_50176789fd4794::t_6456995d8fb879 10677-10766
+crates/operations/src/extrude.rs
+  s_50176789fd4794::t_f7a3296bb86a94 254-258
+crates/operations/src/revolve.rs
+  s_50176789fd4794::t_21adab298c1fa9 2416-2417,2504-2507
+crates/operations/src/sew.rs
+  s_50176789fd4794::t_efef37b0a033e3 479
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "06ca4c170f653fb493c428b3e46efe4b501ed896",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
