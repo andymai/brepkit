@@ -1,0 +1,14 @@
+crates/algo/src/pave_filler/force_interf_ee.rs
+  h_b755e1950659f4 467-471,483,489-492,495-497,623-676
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ae8c536cf394c0046d5aa9202c1529020b6cb75c",
+  "prompts": {},
+  "humans": {
+    "h_b755e1950659f4": {
+      "author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
