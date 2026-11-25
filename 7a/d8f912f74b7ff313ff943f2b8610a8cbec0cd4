@@ -1,0 +1,44 @@
+crates/io/tests/step_curve_end_gaps.rs
+  s_50176789fd4794::t_4aff9b15d67107 50-51,57-58,60-69
+  s_50176789fd4794::t_12ec83afff54f1 134
+  s_50176789fd4794::t_86df66cce6f3a2 18
+  s_50176789fd4794::t_207ba1a9db9e0a 23
+  s_50176789fd4794::t_3797e3198d27fb 1-17,19-22,24-49,52-56,70-133,135-147
+  s_d6a660b14b15ca::t_ecd3bcac56663c 59
+crates/operations/src/heal.rs
+  s_50176789fd4794::t_0f2af29df46927 711
+  s_50176789fd4794::t_431a03ae362c87 657-663
+  s_50176789fd4794::t_08a9e192094cdf 656,664-710,712-723
+crates/operations/src/heal/tests.rs
+  s_50176789fd4794::t_15a2d2ba91abca 1029-1154
+crates/io/tests/fillet_round_off_a_ledge.rs
+  s_50176789fd4794::t_a6d09c823898ce 33,150,216
+crates/io/src/step/reader.rs
+  s_50176789fd4794::t_935a8611258e40 312
+crates/io/tests/fillet_walked_ends_on_a_skin.rs
+  s_50176789fd4794::t_726141c021af6a 24,141
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7ad8f912f74b7ff313ff943f2b8610a8cbec0cd4",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_d6a660b14b15ca": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a218cb2b-b826-4b28-85aa-d0b260cc9317",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
