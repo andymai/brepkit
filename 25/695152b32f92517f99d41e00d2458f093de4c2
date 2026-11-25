@@ -1,0 +1,39 @@
+.github/workflows/ci.yml
+  s_50176789fd4794::t_eb63bffbc76997 58-60,62
+.release-please-manifest.json
+  s_50176789fd4794::t_bdcd554207191a 2
+CHANGELOG.md
+  s_50176789fd4794::t_71001cc51242ee 3-12
+CLAUDE.md
+  s_50176789fd4794::t_19ed30046080fd 163
+Cargo.toml
+  s_50176789fd4794::t_d6960304b2b14d 15,58-68
+crates/algo/src/builder/mod.rs
+  s_50176789fd4794::t_766ae82cb90c74 23
+crates/algo/src/builder/nurbs_pcurve.rs
+  s_50176789fd4794::t_60af05bf494daf 1-1770
+crates/algo/src/ds/shape_store.rs
+  s_50176789fd4794::t_f8644147b8681e 454-660
+crates/algo/src/gfa.rs
+  s_50176789fd4794::t_6ae4eeba545871 16,79,144,188,291,330
+crates/algo/src/pave_filler/tests.rs
+  s_50176789fd4794::t_a25d41eff67906 3405-3602
+crates/operations/tests/nurbs_piece_boolean.rs
+  s_50176789fd4794::t_874663645c5794 1-150
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "25695152b32f92517f99d41e00d2458f093de4c2",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
