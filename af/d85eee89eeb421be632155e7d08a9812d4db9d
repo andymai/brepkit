@@ -1,0 +1,21 @@
+crates/operations/src/heal.rs
+  s_50176789fd4794::t_a36f6d6ae44e6e 732-734,740-762,765
+crates/operations/src/heal/tests.rs
+  s_50176789fd4794::t_ef079703173d3b 1336-1384
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "afd85eee89eeb421be632155e7d08a9812d4db9d",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
