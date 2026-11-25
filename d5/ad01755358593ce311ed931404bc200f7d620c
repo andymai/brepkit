@@ -1,0 +1,20 @@
+crates/algo/src/pave_filler/nurbs_trim.rs
+  s_50176789fd4794::t_7a9c021be14045 1178,1393,1722-1760
+  s_50176789fd4794::t_3e096bc1e51e22 984-994,1032-1038,1156,1169,1171-1177,1179-1181,1183,1194,1201,1211-1218,1222,1225,1227-1228,1244-1245,1369-1392,1394-1395
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d5ad01755358593ce311ed931404bc200f7d620c",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
