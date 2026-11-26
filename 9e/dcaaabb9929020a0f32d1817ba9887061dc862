@@ -1,0 +1,25 @@
+crates/operations/src/tessellate/edge_sampling.rs
+  s_50176789fd4794::t_a6c6be7d9b16b1 555-566,568-569,585-586
+crates/operations/src/tessellate/nonplanar.rs
+  s_50176789fd4794::t_66e0c0a88c9567 5908-5913
+crates/operations/src/tessellate/nurbs.rs
+  s_50176789fd4794::t_719b89cbdb6dde 1417-1418,1430,1455-1463,1497-1498,1502-1503,1519-1546,1551-1552,1558-1586,1590-1592,1600,1630-1635,1855-2108
+crates/operations/src/tessellate/tests.rs
+  s_50176789fd4794::t_01452ff8c62d2f 4473,4520,4553,4646-4896,5222,5227
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9edcaaabb9929020a0f32d1817ba9887061dc862",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
