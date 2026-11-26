@@ -1,0 +1,19 @@
+crates/algo/src/builder/builder_solid.rs
+  s_50176789fd4794::t_6aa530ed3d0d10 5169-5176,5193-5197,7660-7786
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "27246ac80f08b33b8fb656911453297209771632",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
