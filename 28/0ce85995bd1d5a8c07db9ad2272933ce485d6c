@@ -1,0 +1,71 @@
+crates/algo/src/pave_filler/tests.rs
+  s_50176789fd4794::t_d43ce17842a22b 2000-2086
+crates/algo/src/builder/face_splitter/mod.rs
+  s_50176789fd4794::t_d43ce17842a22b 14038-14233,14236-14251,14267-14282,14305-14311,14314-14320,14322-14331,14350-14401,14452-14463,14465-14470,14476-14886,15058-15317,19389-19430,21734-22262
+crates/operations/src/transform.rs
+  s_50176789fd4794::t_d43ce17842a22b 446-448,452,476-478,480,885-889
+crates/operations/src/projection.rs
+  s_50176789fd4794::t_d43ce17842a22b 81-82
+crates/algo/src/builder/face_splitter/edge_splitting.rs
+  s_50176789fd4794::t_d43ce17842a22b 2621-2643,3119,3466-3468,3499-3503,3508,3511-3512,3602-3622,3629-3632,3665-3668,3674-3677,3694-3700,3703-3706,3771-3774,3778-3781,3833-3839,3865-3871,4004-4007,4101-4113
+crates/math/src/curves.rs
+  s_50176789fd4794::t_d43ce17842a22b 1118,1272
+crates/operations/src/pattern.rs
+  s_50176789fd4794::t_d43ce17842a22b 587-618
+crates/operations/src/transform/tests.rs
+  s_50176789fd4794::t_d43ce17842a22b 1363-1367,1388,1453-1547
+.release-please-manifest.json
+  s_50176789fd4794::t_d43ce17842a22b 2
+crates/operations/tests/rod_and_elliptic_prism_touching.rs
+  s_50176789fd4794::t_d43ce17842a22b 331-785,838-842,849-855,873,885,917-920
+crates/algo/src/builder/fill_images_faces.rs
+  s_50176789fd4794::t_d43ce17842a22b 99,117,1140-1142,1156-1179,1195,1244-1250,1337,1358-1369,6358,7872-7953
+  s_50176789fd4794::t_3e7e1428a55a94 7954
+crates/check/src/face_loops.rs
+  s_50176789fd4794::t_d43ce17842a22b 626-628,2077-2095
+  s_50176789fd4794::t_074addf7a57255 2096
+crates/math/src/vec.rs
+  s_50176789fd4794::t_d43ce17842a22b 39-66,80-82,85-132,135-137,141-142,144-150,155,233-283,512-711,742-743,745,747-751
+CHANGELOG.md
+  s_50176789fd4794::t_d43ce17842a22b 3-11
+crates/algo/src/builder/mod.rs
+  s_50176789fd4794::t_d43ce17842a22b 2082-2084
+crates/algo/src/pave_filler/phase_ff_coplanar.rs
+  s_50176789fd4794::t_d43ce17842a22b 119-121,166-167,179-180,184-185,196-209,353,358,407-434,479-537,546-562,580-590,639-640,645,713,747-770,778-780,784-836,845-849,857,876,884,890-891,894,898,925-931,960-994,1358,1364-1378,1389,1420,1423,1425-1434,1445,1458,1460-1470,1472,1474-1519,1521-1544,1546-1557,1560-1606,1608-1633,1635,1637,1639-1640,1643,1648-1752,1938-2027,2375-2376,2605,2640,2669-3844
+crates/algo/src/pave_filler/mod.rs
+  s_50176789fd4794::t_d43ce17842a22b 214-235,240
+crates/io/src/iges/reader.rs
+  s_50176789fd4794::t_d43ce17842a22b 956-960,964-966,968-978
+crates/operations/src/chamfer.rs
+  s_50176789fd4794::t_d43ce17842a22b 297
+crates/operations/src/tessellate/nonplanar.rs
+  s_50176789fd4794::t_d43ce17842a22b 1954-1955
+crates/algo/src/pave_filler/force_interf_ee.rs
+  s_50176789fd4794::t_d43ce17842a22b 468-478,482-492,504,510-527,529-530,532-545,548-550,552-592,594-610,612-633,635-642,768-1233
+  s_50176789fd4794::t_9c1313aa69d40c 1234
+Cargo.toml
+  s_50176789fd4794::t_d43ce17842a22b 15,58-68
+crates/math/src/curves/tests.rs
+  s_50176789fd4794::t_d43ce17842a22b 1214-1242
+crates/operations/src/mirror.rs
+  s_50176789fd4794::t_d43ce17842a22b 175-198
+crates/math/src/frame.rs
+  s_50176789fd4794::t_d43ce17842a22b 58,99-131
+  s_50176789fd4794::t_e72319391b0b5c 132
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "280ce85995bd1d5a8c07db9ad2272933ce485d6c",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
