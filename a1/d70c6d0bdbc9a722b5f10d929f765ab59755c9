@@ -1,0 +1,19 @@
+crates/algo/src/pave_filler/phase_ff_coplanar.rs
+  s_50176789fd4794::t_319faa44f8ea43 713,757-770,780,845-849,857,876,884,890-891,894,898,925-931,960-994,1668-1674,3721-3844
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a1d70c6d0bdbc9a722b5f10d929f765ab59755c9",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
