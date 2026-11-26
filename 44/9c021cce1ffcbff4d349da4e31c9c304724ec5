@@ -1,0 +1,25 @@
+crates/algo/src/pave_filler/phase_ff_coplanar.rs
+  s_50176789fd4794::t_47689821c2b9ba 1496-1506
+  s_50176789fd4794::t_9a1bfc99b04849 2460-2476,2498
+  s_50176789fd4794::t_47c5d6ec32c77b 1507,2477-2497,2499
+crates/algo/src/builder/face_splitter/mod.rs
+  s_50176789fd4794::t_47689821c2b9ba 14043-14045,14051-14065
+crates/operations/tests/rod_and_elliptic_prism_touching.rs
+  s_50176789fd4794::t_fbe65ce9fa5190 536-606,659-663,670-676,694,706,738-741
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "449c021cce1ffcbff4d349da4e31c9c304724ec5",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
