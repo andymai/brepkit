@@ -1,0 +1,21 @@
+crates/operations/src/tessellate/nurbs.rs
+  s_50176789fd4794::t_7a9aab3e6dcc22 2079-2083,2118-2121,2125-2127,2129-2140,2142-2146,2148
+crates/operations/src/tessellate/tests.rs
+  s_50176789fd4794::t_8319b759bff2cf 5125-5153
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ffc22fd3e4d4f4d1c01d6653b8eb09e32e84f6b4",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
