@@ -1,0 +1,21 @@
+crates/operations/src/tessellate/mod.rs
+  s_50176789fd4794::t_68bd3e2a9bfd50 269-272
+crates/operations/src/tessellate/nurbs.rs
+  s_50176789fd4794::t_d7f802c6e45a46 1891-1896,1935-1936,1941-1942,1946,1949,1952-1953,1962,1976,1980-1991,2264,2269,2276,2278,2378-2407
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f504e3248bbb38b27cb6564681d970777113e3ea",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
