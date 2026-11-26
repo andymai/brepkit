@@ -1,0 +1,53 @@
+crates/operations/src/transform/tests.rs
+  s_50176789fd4794::t_ddcdda4a5a8a6e 1363-1367,1388,1453-1547
+crates/operations/src/transform.rs
+  s_50176789fd4794::t_ddcdda4a5a8a6e 446-448,452,476-478,480,885-889
+crates/io/src/iges/reader.rs
+  s_50176789fd4794::t_ddcdda4a5a8a6e 956-960,964-966,968-978
+crates/math/src/curves/tests.rs
+  s_50176789fd4794::t_ddcdda4a5a8a6e 1214-1242
+crates/operations/src/tessellate/nonplanar.rs
+  s_50176789fd4794::t_ddcdda4a5a8a6e 1954-1955
+crates/math/src/frame.rs
+  s_50176789fd4794::t_ddcdda4a5a8a6e 58,99-131
+  s_50176789fd4794::t_498c02ac790995 132
+Cargo.toml
+  s_50176789fd4794::t_ddcdda4a5a8a6e 15,58-68
+crates/operations/src/chamfer.rs
+  s_50176789fd4794::t_ddcdda4a5a8a6e 297
+crates/operations/src/mirror.rs
+  s_50176789fd4794::t_ddcdda4a5a8a6e 175-198
+crates/check/src/face_loops.rs
+  s_50176789fd4794::t_ddcdda4a5a8a6e 626-628,2077-2095
+  s_50176789fd4794::t_66800a203a81a7 2096
+crates/math/src/curves.rs
+  s_50176789fd4794::t_ddcdda4a5a8a6e 1118,1272
+crates/operations/src/projection.rs
+  s_50176789fd4794::t_ddcdda4a5a8a6e 81-82
+crates/operations/src/pattern.rs
+  s_50176789fd4794::t_ddcdda4a5a8a6e 587-618
+crates/algo/src/builder/mod.rs
+  s_50176789fd4794::t_ddcdda4a5a8a6e 2082-2084
+.release-please-manifest.json
+  s_50176789fd4794::t_ddcdda4a5a8a6e 2
+CHANGELOG.md
+  s_50176789fd4794::t_ddcdda4a5a8a6e 3-11
+crates/math/src/vec.rs
+  s_50176789fd4794::t_ddcdda4a5a8a6e 39-66,80-82,85-132,135-137,141-142,144-150,155,233-283,512-711,742-743,745,747-751
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9996dbcb2169ef6a6b078e1bd79393fdcd486ee5",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
