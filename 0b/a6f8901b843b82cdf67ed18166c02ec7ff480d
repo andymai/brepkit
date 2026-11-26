@@ -1,0 +1,19 @@
+crates/math/src/nurbs/fitting.rs
+  s_50176789fd4794::t_5d4992d58ade95 346-354,379-380,1807-1829,1832-1841,1874-1875,1889-1945
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0ba6f8901b843b82cdf67ed18166c02ec7ff480d",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
