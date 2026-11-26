@@ -1,0 +1,61 @@
+crates/algo/src/pave_filler/tests.rs
+  s_50176789fd4794::t_c1b2114e8532d5 2000-2086
+crates/operations/src/mirror.rs
+  s_50176789fd4794::t_c1b2114e8532d5 175-198
+crates/operations/src/transform/tests.rs
+  s_50176789fd4794::t_c1b2114e8532d5 1363-1367,1388,1453-1547
+crates/operations/src/transform.rs
+  s_50176789fd4794::t_c1b2114e8532d5 446-448,452,476-478,480,885-889
+crates/operations/src/chamfer.rs
+  s_50176789fd4794::t_c1b2114e8532d5 297
+crates/operations/src/projection.rs
+  s_50176789fd4794::t_c1b2114e8532d5 81-82
+crates/check/src/face_loops.rs
+  s_50176789fd4794::t_c1b2114e8532d5 626-628,2077-2095
+  s_50176789fd4794::t_d8c3c746da66e5 2096
+crates/operations/src/pattern.rs
+  s_50176789fd4794::t_c1b2114e8532d5 587-618
+crates/algo/src/builder/face_splitter/mod.rs
+  s_50176789fd4794::t_c1b2114e8532d5 14066-14133,14136-14151,14167-14182,14205-14211,14214-14220,14222-14231,14250-14301,14352-14363,14365-14370,14376-14786,14958-15217,21592-22120
+crates/algo/src/pave_filler/mod.rs
+  s_50176789fd4794::t_c1b2114e8532d5 214-235,240
+crates/math/src/curves.rs
+  s_50176789fd4794::t_c1b2114e8532d5 1118,1272
+crates/algo/src/pave_filler/force_interf_ee.rs
+  s_50176789fd4794::t_c1b2114e8532d5 468-478,482-492,504,510-527,529-530,532-545,548-550,552-592,594-610,612-633,635-642,768-1233
+  s_50176789fd4794::t_55de20aea1c39c 1234
+crates/algo/src/builder/face_splitter/edge_splitting.rs
+  s_50176789fd4794::t_c1b2114e8532d5 3096
+crates/algo/src/builder/fill_images_faces.rs
+  s_50176789fd4794::t_c1b2114e8532d5 99,117,1140-1142,1156-1179,1195,1244-1250,1337,1358-1369,6358,7872-7953
+  s_50176789fd4794::t_a01b9b68ddcfd1 7954
+crates/math/src/curves/tests.rs
+  s_50176789fd4794::t_c1b2114e8532d5 1214-1242
+crates/algo/src/builder/mod.rs
+  s_50176789fd4794::t_c1b2114e8532d5 2082-2084
+crates/io/src/iges/reader.rs
+  s_50176789fd4794::t_c1b2114e8532d5 956-960,964-966,968-978
+crates/math/src/frame.rs
+  s_50176789fd4794::t_c1b2114e8532d5 58,99-131
+  s_50176789fd4794::t_51876e5fd5a69e 132
+crates/operations/src/tessellate/nonplanar.rs
+  s_50176789fd4794::t_c1b2114e8532d5 1954-1955
+crates/math/src/vec.rs
+  s_50176789fd4794::t_c1b2114e8532d5 39-66,80-82,85-132,135-137,141-142,144-150,155,233-283,512-711,742-743,745,747-751
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f16e7d7ebb695853ddbeca4d36ba32bdf1bf3a8c",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
