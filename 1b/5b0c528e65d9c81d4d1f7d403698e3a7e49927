@@ -1,0 +1,23 @@
+crates/operations/src/tessellate/nonplanar.rs
+  s_50176789fd4794::t_9abbd0b8edd4aa 3677-3695,3704-3717,3720-3732,3735-3742,5955-5979
+crates/operations/src/tessellate/nurbs.rs
+  s_50176789fd4794::t_91b7cc0d273931 1956-1970
+crates/operations/src/tessellate/tests.rs
+  s_50176789fd4794::t_3b74433e146c61 5125-5175
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1b5b0c528e65d9c81d4d1f7d403698e3a7e49927",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
