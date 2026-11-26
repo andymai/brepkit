@@ -1,0 +1,28 @@
+crates/operations/src/tessellate/nurbs.rs
+  s_50176789fd4794::t_a799b0df7b48bf 2150-2175
+  s_50176789fd4794::t_01fd823ce4d5f1 2081,2085-2098,2100-2149
+  s_50176789fd4794::t_3bbd070aa5e45e 1369-1370,1373,1375,1381-1398,2188-2194
+  s_50176789fd4794::t_f3ff00e1c6072d 1984,2177-2178,2182-2187,2196
+  s_50176789fd4794::t_6508a7634519ca 16,24-27,31,542-552,694-697,702-704,709,714-734,736-779,781-782,788-790,793,798-800,858,886,888,891-898,901-907,925,931,936
+  s_50176789fd4794::t_8d7b99338d586f 28-30
+  s_50176789fd4794::t_497df93cee5e38 2082-2084,2099
+crates/operations/src/tessellate/tests.rs
+  s_50176789fd4794::t_a799b0df7b48bf 4812-4846
+  s_50176789fd4794::t_6f84887571cc08 4811
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "bcd3ad110b17870296608c63a5d8c2a03f10c696",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
