@@ -1,0 +1,23 @@
+crates/math/src/nurbs/fitting.rs
+  s_50176789fd4794::t_148e5a25805668 200-203,209-216,306-307,1307-1347
+crates/math/src/nurbs/surface_fitting.rs
+  s_50176789fd4794::t_16fd6f207df0a8 44-46,70-79,857-886
+crates/wasm/src/bindings/nurbs.rs
+  s_50176789fd4794::t_6910133000f2a9 434-444,452-453,476-478,522-529,1301-1303,1395-1426
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6f60eb1de349744f44fe01148c997e2de309d66e",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
