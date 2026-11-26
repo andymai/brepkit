@@ -1,0 +1,29 @@
+crates/math/src/nurbs/fitting.rs
+  s_50176789fd4794::t_0c89caa55a1342 281-286,293,295-296,298,305-308,311-314
+crates/math/src/nurbs/surface_fitting.rs
+  s_50176789fd4794::t_b23bf11b09b4bd 338-395,398,405-406
+  s_50176789fd4794::t_57b9675279df09 400
+  s_50176789fd4794::t_1317019ad0264d 258-272,396-397,399,401-404,407,413,718-760
+crates/wasm/src/bindings/nurbs.rs
+  s_50176789fd4794::t_bb6626426f579a 406-409,411-414,417-423,449-452,467-468,470,472,477,479,494-495,499-500,531,538-541,556-560,1270-1274,1280,1293-1353
+crates/wasm/src/error.rs
+  s_50176789fd4794::t_41f266527c9503 170-176
+crates/wasm/src/helpers.rs
+  s_50176789fd4794::t_d0feb86ff04a9e 118-121,137,140-141,145-160
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "bf41a52d1858712f719167d2a9afdef68ac3a6e4",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
