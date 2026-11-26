@@ -1,0 +1,19 @@
+crates/math/src/nurbs/surface_fitting.rs
+  s_50176789fd4794::t_2dc9085bfc6c3f 440-449,456,603-681,697-698,700,702-703
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7bb3562eeb4a46e37f199f2a73259da6d14b8a31",
+  "prompts": {},
+  "sessions": {
+    "s_50176789fd4794": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5f010690-c6bb-4905-bb27-930216b5f3d6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
