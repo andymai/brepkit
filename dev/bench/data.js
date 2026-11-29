@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795988047787,
+  "lastUpdate": 1795990632310,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -79973,6 +79973,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 20633664,
             "range": "± 39251",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d277b99b0d21106caf2246de9db0cc06df8f5de1",
+          "message": "perf(check): integrate a wall closed along u over its domain (#2941)\n\n## Summary\n\n`nurbs_face_over_domain` integrates a face that is its whole B-spline\nsurface directly over the surface's `(u, v)` domain, in panels between\nits knots. Besides open patches it takes a band closed along `v`, a\nblend round a closed rim, whose wire runs both closed sides and its seam\nonce each way.\n\nA wall turned a whole turn with the turn along `u` is closed along `u`\ninstead. A full revolve of an ellipse or spline profile edge builds one\nlike this (#2940). The domain path declined it, so it fell to\n`nurbs_face_by_boundary`, which projects every boundary point onto the\nsurface.\n\nSuch a wall is now read through its transpose: the same surface with `u`\nand `v` swapped, whose normal points the other way, so its integrals\ncome out the same under the opposite sign. `closed_along_u_and_poleless`\nis `closed_along_v_and_poleless` with the sides swapped.\n\nFor a profile of five lines and one ellipse arc turned a whole turn\nabout z:\n\n| | before | after |\n|---|---|---|\n| the wall's integral | 15 ms | 4.5 ms |\n| `solid_volume` (mean of 50) | 24.8 ms | 2.65 ms |\n| volume against the closed form | 4e-16 | 3e-15 |\n\nThe half turn's wall, already open, takes 3.2 ms either way.\n\n## Tests\n\n`a_wall_closed_along_u_is_read_over_its_domain` builds a cylinder wall\nof radius 5 and height 10 as a rational B-spline, turned in quarters\nalong `u` and, as a check, along `v`. It asserts:\n\n- both read over their domain, at the closed-form area and volume to\n1e-12;\n- the two agree on the moments.\n\nIt fails without the change: the domain path returns `None` for the wall\nturned along `u`.\n\n`cargo test -p brepkit-check` passes on this branch.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nSpeeds up domain integration of NURBS walls closed along `u`, such as a\nfull revolve's wall, which previously fell back to slower boundary\nprojection. The surface is read as its transpose — `u` and `v` swapped,\nnormal negated — so the integrals keep their sign. A wall's integral\ndrops from 15 ms to 4.5 ms, `solid_volume` from 24.8 ms to 2.65 ms.\n\n- Adds a test that reads a cylinder wall turned in quarters along both\n`u` and `v`, asserting both integrate over their domain with matching\narea, volume, and moments; it fails before the change.\n\n<sup>Written for commit ec52852dcec56ffffce6a6bd73d133eacbe3c56a.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/2941?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-11-29T22:09:20Z",
+          "tree_id": "8921f684637defc84928cfe03d4a122e1e706172",
+          "url": "https://github.com/andymai/brepkit/commit/d277b99b0d21106caf2246de9db0cc06df8f5de1"
+        },
+        "date": 1795990622559,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1264869,
+            "range": "± 4068",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1332131,
+            "range": "± 10918",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 14679,
+            "range": "± 75",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 780141,
+            "range": "± 3862",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 28630218,
+            "range": "± 158356",
             "unit": "ns/iter"
           }
         ]
