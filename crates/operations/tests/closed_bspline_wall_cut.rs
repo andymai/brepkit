@@ -10,6 +10,7 @@ use brepkit_math::nurbs::curve::NurbsCurve;
 use brepkit_math::nurbs::surface::NurbsSurface;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_operations::boolean::{BooleanOp, BooleanOptions, boolean_with_options};
+use brepkit_operations::classify::{PointClassification, classify_point};
 use brepkit_operations::extrude::extrude;
 use brepkit_operations::measure::solid_volume;
 use brepkit_operations::primitives::make_box;
@@ -73,57 +74,148 @@ fn rebased(c: &NurbsCurve, t: f64) -> NurbsCurve {
     NurbsCurve::new(c.degree(), knots, points, weights).unwrap()
 }
 
-/// The prism with its wall one face closed round the profile.
-fn closed_prism(topo: &mut Topology) -> SolidId {
-    closed_prism_with_rims(topo, oval())
+/// The profile's point `t` along it, at height `z`.
+fn on_wall(t: f64, z: f64) -> Point3 {
+    let p = oval().evaluate(t);
+    Point3::new(p.x(), p.y(), z)
 }
 
-/// The same prism with its rims run on `rim`, the profile from any start:
-/// the seam stands at that start, the wall's surface still closes at the
-/// profile's own.
-fn closed_prism_with_rims(topo: &mut Topology, rim: NurbsCurve) -> SolidId {
+/// A seam from the foot of the wall's closing line to its head that runs
+/// `reach` along the profile at half height: on the wall, off the line. Each
+/// half moves evenly along the profile and up, within the profile's first
+/// knot span, so each is one cubic.
+fn bent_seam(reach: f64) -> NurbsCurve {
+    let half = |from: (f64, f64), to: (f64, f64)| {
+        let at = |s: f64| on_wall((to.0 - from.0) * s + from.0, (to.1 - from.1) * s + from.1);
+        let origin = Point3::new(0.0, 0.0, 0.0);
+        let [p0, p1, p2, p3] = [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0].map(|s| at(s) - origin);
+        let near = p1 * 27.0 - p0 * 8.0 - p3;
+        let far = p2 * 27.0 - p0 - p3 * 8.0;
+        [
+            origin + p0,
+            origin + (near * 2.0 - far) * (1.0 / 18.0),
+            origin + (far * 2.0 - near) * (1.0 / 18.0),
+            origin + p3,
+        ]
+    };
+    let mut points = half((0.0, 0.0), (reach, 0.5 * HEIGHT)).to_vec();
+    points.extend_from_slice(&half((reach, 0.5 * HEIGHT), (0.0, HEIGHT))[1..]);
+    let mut knots = vec![0.0; 4];
+    knots.extend([0.5; 3]);
+    knots.extend([1.0; 4]);
+    NurbsCurve::new(3, knots, points, vec![1.0; 7]).unwrap()
+}
+
+/// How a file writes the prism's one closed wall.
+#[derive(Clone, Copy)]
+struct Written {
+    /// Where along the profile the two vertices and the seam stand.
+    seam_at: f64,
+    /// Where along the profile each rim's curve starts, bottom then top.
+    rim_starts: [f64; 2],
+    /// How far along the profile the seam runs at half height; zero for the
+    /// straight ruling.
+    bend: f64,
+    /// Whether the wall's surface closes along v rather than u.
+    closes_v: bool,
+}
+
+/// The plain way: seam, rims and surface all start at the profile's start.
+const PLAIN: Written = Written {
+    seam_at: 0.0,
+    rim_starts: [0.0, 0.0],
+    bend: 0.0,
+    closes_v: false,
+};
+
+/// The prism with its wall one face closed round the profile, as `written`.
+fn written_prism(topo: &mut Topology, written: Written) -> SolidId {
     let curve = oval();
-    let up = |p: Point3| Point3::new(p.x(), p.y(), p.z() + HEIGHT);
-    let wall = NurbsSurface::new(
-        curve.degree(),
-        1,
-        curve.knots().to_vec(),
-        vec![0.0, 0.0, 1.0, 1.0],
-        curve
-            .control_points()
-            .iter()
-            .map(|&p| vec![p, up(p)])
-            .collect(),
-        curve.weights().iter().map(|&w| vec![w, w]).collect(),
-    )
+    let up: Vec<Point3> = curve
+        .control_points()
+        .iter()
+        .map(|p| Point3::new(p.x(), p.y(), HEIGHT))
+        .collect();
+    let columns: Vec<Vec<Point3>> = curve
+        .control_points()
+        .iter()
+        .zip(&up)
+        .map(|(&low, &high)| vec![low, high])
+        .collect();
+    let wall = if written.closes_v {
+        NurbsSurface::new(
+            1,
+            curve.degree(),
+            vec![0.0, 0.0, 1.0, 1.0],
+            curve.knots().to_vec(),
+            vec![curve.control_points().to_vec(), up],
+            vec![curve.weights().to_vec(); 2],
+        )
+    } else {
+        NurbsSurface::new(
+            curve.degree(),
+            1,
+            curve.knots().to_vec(),
+            vec![0.0, 0.0, 1.0, 1.0],
+            columns,
+            curve.weights().iter().map(|&w| vec![w, w]).collect(),
+        )
+    }
     .unwrap();
-    let top_curve = NurbsCurve::new(
-        rim.degree(),
-        rim.knots().to_vec(),
-        rim.control_points().iter().map(|&p| up(p)).collect(),
-        rim.weights().to_vec(),
-    )
-    .unwrap();
-    let p0 = rim.control_points()[0];
-    let a = topo.add_vertex(Vertex::new(p0, 1e-7));
-    let b = topo.add_vertex(Vertex::new(up(p0), 1e-7));
-    let low = topo.add_edge(Edge::new(a, a, EdgeCurve::NurbsCurve(rim)));
-    let high = topo.add_edge(Edge::new(b, b, EdgeCurve::NurbsCurve(top_curve)));
-    let seam = topo.add_edge(Edge::new(a, b, EdgeCurve::Line));
-    let wall_wire = Wire::new(
-        vec![
-            OrientedEdge::new(low, true),
-            OrientedEdge::new(seam, true),
-            OrientedEdge::new(high, false),
-            OrientedEdge::new(seam, false),
-        ],
-        true,
-    )
-    .unwrap();
-    let wall_wire = topo.add_wire(wall_wire);
-    // The profile runs counter-clockwise seen from +z, so the wall's
-    // natural normal (along the profile, crossed with up) faces out.
-    let wall = topo.add_face(Face::new(wall_wire, vec![], FaceSurface::Nurbs(wall)));
+    let rim = |start: f64, z: f64| {
+        let from = if start > 0.0 {
+            rebased(&curve, start)
+        } else {
+            curve.clone()
+        };
+        NurbsCurve::new(
+            from.degree(),
+            from.knots().to_vec(),
+            from.control_points()
+                .iter()
+                .map(|p| Point3::new(p.x(), p.y(), z))
+                .collect(),
+            from.weights().to_vec(),
+        )
+        .unwrap()
+    };
+    let a = topo.add_vertex(Vertex::new(on_wall(written.seam_at, 0.0), 1e-7));
+    let b = topo.add_vertex(Vertex::new(on_wall(written.seam_at, HEIGHT), 1e-7));
+    let low = topo.add_edge(Edge::new(
+        a,
+        a,
+        EdgeCurve::NurbsCurve(rim(written.rim_starts[0], 0.0)),
+    ));
+    let high = topo.add_edge(Edge::new(
+        b,
+        b,
+        EdgeCurve::NurbsCurve(rim(written.rim_starts[1], HEIGHT)),
+    ));
+    let seam_curve = if written.bend == 0.0 {
+        EdgeCurve::Line
+    } else {
+        EdgeCurve::NurbsCurve(bent_seam(written.bend))
+    };
+    let seam = topo.add_edge(Edge::new(a, b, seam_curve));
+    let mut round = [(low, true), (seam, true), (high, false), (seam, false)];
+    // A reversed face's wire runs the other way about its surface's normal.
+    if written.closes_v {
+        round.reverse();
+        round = round.map(|(edge, forward)| (edge, !forward));
+    }
+    let round = round
+        .map(|(edge, forward)| OrientedEdge::new(edge, forward))
+        .to_vec();
+    let wall_wire = topo.add_wire(Wire::new(round, true).unwrap());
+    // The profile runs counter-clockwise seen from +z, so along it crossed
+    // with up faces out: the natural normal with u along the profile, and its
+    // opposite with v along it.
+    let surface = FaceSurface::Nurbs(wall);
+    let wall = topo.add_face(if written.closes_v {
+        Face::new_reversed(wall_wire, vec![], surface)
+    } else {
+        Face::new(wall_wire, vec![], surface)
+    });
     let bottom_wire = topo.add_wire(Wire::new(vec![OrientedEdge::new(low, false)], true).unwrap());
     let bottom = topo.add_face(Face::new(
         bottom_wire,
@@ -157,14 +249,71 @@ fn extruded_prism(topo: &mut Topology) -> SolidId {
     extrude(topo, f, Vec3::new(0.0, 0.0, 1.0), HEIGHT).unwrap()
 }
 
-fn try_cut_by_box(
+/// A box cut from the prism, with points of the prism it takes away and
+/// points it leaves.
+struct Cut {
+    corner: (f64, f64, f64),
+    height: f64,
+    taken: &'static [(f64, f64, f64)],
+    left: &'static [(f64, f64, f64)],
+}
+
+/// The box's extent along x and y; its height is the cut's own.
+const BOX: (f64, f64) = (20.0, 10.0);
+
+/// Boxes through the wall: across the top cap, across the bottom cap, two up
+/// through the top cap on either side, and two strictly between the caps.
+/// Those two stay clear of the profile's start. A notch between the caps
+/// across a seam comes out invalid from the first, unsplit try, so no split
+/// is tried for it.
+const CUTS: [Cut; 6] = [
+    Cut {
+        corner: (10.0, -5.0, 5.0),
+        height: 10.0,
+        taken: &[(15.0, 0.0, 8.0)],
+        left: &[(15.0, 0.0, 2.0), (0.0, 0.0, 8.0), (-15.0, 0.0, 8.0)],
+    },
+    Cut {
+        corner: (10.0, -5.0, -5.0),
+        height: 10.0,
+        taken: &[(15.0, 0.0, 2.0)],
+        left: &[(15.0, 0.0, 8.0), (0.0, 0.0, 2.0), (-15.0, 0.0, 2.0)],
+    },
+    Cut {
+        corner: (-30.0, 4.0, 2.0),
+        height: 10.0,
+        taken: &[(-14.0, 7.0, 5.0)],
+        left: &[(-14.0, 7.0, 1.0), (-14.0, 0.0, 5.0), (0.0, 7.0, 5.0)],
+    },
+    Cut {
+        corner: (-5.0, 8.0, 2.0),
+        height: 10.0,
+        taken: &[(0.0, 10.0, 5.0)],
+        left: &[(0.0, 10.0, 1.0), (0.0, 6.0, 5.0), (-10.0, 7.0, 5.0)],
+    },
+    Cut {
+        corner: (-5.0, 8.0, 3.0),
+        height: 4.0,
+        taken: &[(0.0, 10.0, 5.0)],
+        left: &[(0.0, 10.0, 1.5), (0.0, 10.0, 8.5), (0.0, 6.0, 5.0)],
+    },
+    Cut {
+        corner: (-30.0, 4.0, 3.0),
+        height: 4.0,
+        taken: &[(-14.0, 7.0, 5.0)],
+        left: &[(-14.0, 7.0, 1.5), (-14.0, 7.0, 8.5), (0.0, 7.0, 5.0)],
+    },
+];
+
+fn try_cut(
     topo: &mut Topology,
     prism: SolidId,
-    at: (f64, f64, f64),
+    cut: &Cut,
     mesh_fallback: bool,
 ) -> Result<SolidId, brepkit_operations::OperationsError> {
-    let block = make_box(topo, 20.0, 10.0, 10.0).unwrap();
-    transform_solid(topo, block, &Mat4::translation(at.0, at.1, at.2)).unwrap();
+    let block = make_box(topo, BOX.0, BOX.1, cut.height).unwrap();
+    let at = Mat4::translation(cut.corner.0, cut.corner.1, cut.corner.2);
+    transform_solid(topo, block, &at).unwrap();
     let options = BooleanOptions {
         mesh_fallback,
         ..BooleanOptions::default()
@@ -172,40 +321,117 @@ fn try_cut_by_box(
     boolean_with_options(topo, BooleanOp::Cut, prism, block, options)
 }
 
-fn cut_by_box(topo: &mut Topology, prism: SolidId, at: (f64, f64, f64)) -> SolidId {
-    try_cut_by_box(topo, prism, at, false).unwrap()
+fn side(topo: &Topology, solid: SolidId, p: (f64, f64, f64)) -> PointClassification {
+    classify_point(topo, solid, Point3::new(p.0, p.1, p.2), 0.01, 1e-6).unwrap()
+}
+
+/// The volume the same cut leaves of the prism brepkit extrudes, once each
+/// probe is known to stand inside the uncut prism and on its stated side of
+/// the box.
+fn reference_volume(cut: &Cut) -> f64 {
+    let mut topo = Topology::new();
+    let prism = extruded_prism(&mut topo);
+    let in_box = |p: (f64, f64, f64)| {
+        [
+            (p.0 - cut.corner.0, BOX.0),
+            (p.1 - cut.corner.1, BOX.1),
+            (p.2 - cut.corner.2, cut.height),
+        ]
+        .iter()
+        .all(|&(along, size)| along > 0.0 && along < size)
+    };
+    for (points, taken) in [(cut.taken, true), (cut.left, false)] {
+        for &p in points {
+            assert_eq!(side(&topo, prism, p), PointClassification::Inside, "{p:?}");
+            assert_eq!(in_box(p), taken, "{p:?}");
+        }
+    }
+    let left = try_cut(&mut topo, prism, cut, false).unwrap();
+    solid_volume(&topo, left, 0.001).unwrap()
+}
+
+/// `result` held to the extruded prism's cut: valid, closed, its volume within
+/// `within` of that one, the probes it takes outside and those it leaves
+/// inside.
+fn assert_cut(
+    topo: &Topology,
+    result: SolidId,
+    cut: &Cut,
+    expected: f64,
+    within: f64,
+    label: &str,
+) {
+    let report = validate_solid(topo, result).unwrap();
+    assert!(report.is_valid(), "{label}: {:?}", report.issues);
+    assert!(
+        is_watertight(&tessellate_solid(topo, result, 0.05).unwrap()),
+        "{label}: not watertight"
+    );
+    let volume = solid_volume(topo, result, 0.001).unwrap();
+    assert!(
+        (volume - expected).abs() < within * expected,
+        "{label}: {volume} against {expected}"
+    );
+    for (points, want) in [
+        (cut.taken, PointClassification::Outside),
+        (cut.left, PointClassification::Inside),
+    ] {
+        for &p in points {
+            assert_eq!(side(topo, result, p), want, "{label}: {p:?}");
+        }
+    }
+}
+
+/// Every cut of the prism as `written` stays exact, with the mesh fallback
+/// off and on.
+fn assert_cuts_exactly(written: Written, name: &str) {
+    for cut in &CUTS {
+        let expected = reference_volume(cut);
+        for mesh_fallback in [false, true] {
+            let label = format!(
+                "{name}, box {:?} {} high, mesh fallback {mesh_fallback}",
+                cut.corner, cut.height
+            );
+            let mut topo = Topology::new();
+            let prism = written_prism(&mut topo, written);
+            assert!(validate_solid(&topo, prism).unwrap().is_valid(), "{label}");
+            let result = try_cut(&mut topo, prism, cut, mesh_fallback)
+                .unwrap_or_else(|e| panic!("{label}: {e}"));
+            assert_cut(&topo, result, cut, expected, 1e-6, &label);
+        }
+    }
 }
 
 /// A box through the closed wall, across a cap or between them, cuts as it
 /// does the extruded prism: exact, valid, watertight, the same volume.
 #[test]
 fn a_box_cut_through_a_closed_bspline_wall_stays_exact() {
-    for at in [
-        (10.0, -5.0, 5.0),
-        (10.0, -5.0, -5.0),
-        (-30.0, 4.0, 2.0),
-        (-5.0, 8.0, 2.0),
-    ] {
-        let mut topo = Topology::new();
-        let prism = closed_prism(&mut topo);
-        assert!(validate_solid(&topo, prism).unwrap().is_valid(), "{at:?}");
-        let cut = cut_by_box(&mut topo, prism, at);
-        let report = validate_solid(&topo, cut).unwrap();
-        assert!(report.is_valid(), "{at:?}: {:?}", report.issues);
-        assert!(
-            is_watertight(&tessellate_solid(&topo, cut, 0.05).unwrap()),
-            "{at:?}"
-        );
-        let volume = solid_volume(&topo, cut, 0.001).unwrap();
+    assert_cuts_exactly(PLAIN, "plain");
+}
 
-        let mut own = Topology::new();
-        let prism = extruded_prism(&mut own);
-        let cut = cut_by_box(&mut own, prism, at);
-        let expected = solid_volume(&own, cut, 0.001).unwrap();
-        assert!(
-            (volume - expected).abs() < 1e-6 * expected,
-            "{at:?}: {volume} against {expected}"
-        );
+/// A closed rim's vertex stands anywhere on its curve, so a file may start
+/// each rim's curve away from the seam, at the point the wall splits at too.
+#[test]
+fn rims_whose_curves_start_away_from_the_seam_cut_exactly() {
+    for rim_starts in [[0.3, 0.3], [0.3, 0.7], [0.0, 0.5], [0.5, 0.0]] {
+        let written = Written {
+            rim_starts,
+            ..PLAIN
+        };
+        assert_cuts_exactly(written, &format!("rims start at {rim_starts:?}"));
+    }
+}
+
+/// The same wall with its surface closed along v.
+#[test]
+fn a_wall_closed_along_v_cuts_exactly() {
+    for rim_starts in [[0.0, 0.0], [0.3, 0.7]] {
+        let written = Written {
+            rim_starts,
+            closes_v: true,
+            ..PLAIN
+        };
+        assert_cuts_exactly(written, &format!("closed along v, rims at {rim_starts:?}"));
     }
 }
 
@@ -217,38 +443,51 @@ fn a_box_cut_through_a_closed_bspline_wall_stays_exact() {
 #[test]
 fn a_closed_wall_seamed_off_its_surface_s_closing_line_cuts_closed() {
     for seam_at in [0.3, 0.7] {
-        for at in [
-            (10.0, -5.0, 5.0),
-            (10.0, -5.0, -5.0),
-            (-30.0, 4.0, 2.0),
-            (-5.0, 8.0, 2.0),
-        ] {
-            let mut own = Topology::new();
-            let prism = extruded_prism(&mut own);
-            let cut = cut_by_box(&mut own, prism, at);
-            let expected = solid_volume(&own, cut, 0.001).unwrap();
-
+        let written = Written {
+            seam_at,
+            rim_starts: [seam_at; 2],
+            ..PLAIN
+        };
+        for cut in &CUTS {
+            let expected = reference_volume(cut);
             for (mesh_fallback, within) in [(false, 1e-6), (true, 1e-2)] {
-                let label = format!("seam {seam_at}, box {at:?}, mesh fallback {mesh_fallback}");
+                let label = format!(
+                    "seam {seam_at}, box {:?} {} high, mesh fallback {mesh_fallback}",
+                    cut.corner, cut.height
+                );
                 let mut topo = Topology::new();
-                let prism = closed_prism_with_rims(&mut topo, rebased(&oval(), seam_at));
+                let prism = written_prism(&mut topo, written);
                 assert!(validate_solid(&topo, prism).unwrap().is_valid(), "{label}");
-                let cut = match try_cut_by_box(&mut topo, prism, at, mesh_fallback) {
-                    Ok(cut) => cut,
+                let result = match try_cut(&mut topo, prism, cut, mesh_fallback) {
+                    Ok(result) => result,
                     Err(_) if !mesh_fallback => continue,
                     Err(e) => panic!("{label}: {e}"),
                 };
-                let report = validate_solid(&topo, cut).unwrap();
-                assert!(report.is_valid(), "{label}: {:?}", report.issues);
-                assert!(
-                    is_watertight(&tessellate_solid(&topo, cut, 0.05).unwrap()),
-                    "{label}: not watertight"
-                );
-                let volume = solid_volume(&topo, cut, 0.001).unwrap();
-                assert!(
-                    (volume - expected).abs() < within * expected,
-                    "{label}: {volume} against {expected}"
-                );
+                assert_cut(&topo, result, cut, expected, within, &label);
+            }
+        }
+    }
+}
+
+/// A seam from the closing line's foot to its head may still run across the
+/// wall between them. The surface's halves are not that face's halves either:
+/// with the mesh fallback off, a cut gives the extruded prism's own result or
+/// none. The mesh fallback is left out: on this face, kept whole, it is wrong
+/// by itself.
+#[test]
+fn a_seam_meeting_the_closing_line_only_at_its_ends_gives_no_wrong_exact_cut() {
+    for bend in [0.04, 0.12] {
+        let written = Written { bend, ..PLAIN };
+        // The box between the caps on that side takes in the bent seam, and a
+        // notch across a seam there is wrong before any split.
+        for cut in CUTS.iter().filter(|cut| cut.corner != (-5.0, 8.0, 3.0)) {
+            let expected = reference_volume(cut);
+            let label = format!("bend {bend}, box {:?} {} high", cut.corner, cut.height);
+            let mut topo = Topology::new();
+            let prism = written_prism(&mut topo, written);
+            assert!(validate_solid(&topo, prism).unwrap().is_valid(), "{label}");
+            if let Ok(result) = try_cut(&mut topo, prism, cut, false) {
+                assert_cut(&topo, result, cut, expected, 1e-6, &label);
             }
         }
     }

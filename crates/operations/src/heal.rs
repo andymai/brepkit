@@ -2357,25 +2357,148 @@ fn tube_split_plan(
     if closes_u == closes_v {
         return Ok(None);
     }
-    // The halves are cut from the surface's own two halves, so the seam
-    // must lie on the line where the surface closes.
-    let corners = if closes_u {
-        [surface.evaluate(u0, v0), surface.evaluate(u0, v1)]
-    } else {
-        [surface.evaluate(u0, v0), surface.evaluate(u1, v0)]
-    };
+    // The halves are cut from the surface's own two halves, so the whole
+    // seam must lie on the line where the surface closes.
     let seam = topo.edge(edges[1].edge())?;
-    for v in [seam.start(), seam.end()] {
-        let p = topo.vertex(v)?.point();
-        if corners.iter().all(|&c| (c - p).length() > 1e-6 * size) {
-            return Ok(None);
-        }
+    let ends = (
+        topo.vertex(seam.start())?.point(),
+        topo.vertex(seam.end())?.point(),
+    );
+    if !seam_on_closing_line(surface, closes_u, seam.curve(), ends, 1e-6 * size) {
+        return Ok(None);
     }
     Ok(Some(TubePlan {
         surface: surface.clone(),
         along_u: closes_u,
         edges,
     }))
+}
+
+/// Whether the seam on `seam` from `ends.0` to `ends.1` lies, all along it,
+/// within `within` of the line where `surface` closes: its first line across
+/// the closed direction (u when `along_u`). Proved in one of two ways: the
+/// line and the seam are one straight segment, or the seam's curve is the
+/// line's own B-spline, run either way. Anything else is not proved.
+fn seam_on_closing_line(
+    surface: &brepkit_math::nurbs::surface::NurbsSurface,
+    along_u: bool,
+    seam: &EdgeCurve,
+    ends: (Point3, Point3),
+    within: f64,
+) -> bool {
+    use brepkit_math::nurbs::curve::NurbsCurve;
+    // The first row of control points is the surface's own boundary only
+    // where the knots across it are clamped.
+    let (across, degree) = if along_u {
+        (surface.knots_u(), surface.degree_u())
+    } else {
+        (surface.knots_v(), surface.degree_v())
+    };
+    #[allow(clippy::float_cmp)]
+    if across.iter().take(degree + 1).any(|&k| k != across[0]) {
+        return false;
+    }
+    let rows = surface.control_points();
+    let line = if along_u {
+        NurbsCurve::new(
+            surface.degree_v(),
+            surface.knots_v().to_vec(),
+            rows[0].clone(),
+            surface.weights()[0].clone(),
+        )
+    } else {
+        NurbsCurve::new(
+            surface.degree_u(),
+            surface.knots_u().to_vec(),
+            rows.iter().map(|r| r[0]).collect(),
+            surface.weights().iter().map(|r| r[0]).collect(),
+        )
+    };
+    let Ok(line) = line else {
+        return false;
+    };
+    let (d0, d1) = brepkit_math::traits::ParametricCurve::domain(&line);
+    let (foot, head) = (line.evaluate(d0), line.evaluate(d1));
+    let meet = |a: Point3, b: Point3| (a - b).length() <= within;
+    if !(meet(ends.0, foot) && meet(ends.1, head) || meet(ends.0, head) && meet(ends.1, foot)) {
+        return false;
+    }
+    let straight = EdgeCurve::NurbsCurve(line.clone()).is_straight_between(foot, head, within)
+        && seam.is_straight_between(ends.0, ends.1, within);
+    straight || match seam {
+        EdgeCurve::NurbsCurve(curve) => same_spline(curve, &line, within)
+            || seam.reversed().is_ok_and(
+                |back| matches!(&back, EdgeCurve::NurbsCurve(b) if same_spline(b, &line, within)),
+            ),
+        EdgeCurve::Line | EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_) => false,
+    }
+}
+
+/// Whether two B-splines have one degree, the same knots up to a shift and a
+/// scale, positive weights in one ratio, and control points within `within`:
+/// then their points at matching parameters lie within `within` too.
+fn same_spline(
+    a: &brepkit_math::nurbs::curve::NurbsCurve,
+    b: &brepkit_math::nurbs::curve::NurbsCurve,
+    within: f64,
+) -> bool {
+    let (ka, kb) = (a.knots(), b.knots());
+    if a.degree() != b.degree()
+        || ka.len() != kb.len()
+        || a.control_points().len() != b.control_points().len()
+    {
+        return false;
+    }
+    let along = |k: &[f64], i: usize| (k[i] - k[0]) / (k[k.len() - 1] - k[0]);
+    let ratio = a.weights()[0] / b.weights()[0];
+    (0..ka.len()).all(|i| (along(ka, i) - along(kb, i)).abs() <= 1e-12)
+        && a.weights()
+            .iter()
+            .zip(b.weights())
+            .all(|(&wa, &wb)| wa > 0.0 && wb > 0.0 && (wa - ratio * wb).abs() <= 1e-12 * wa)
+        && a.control_points()
+            .iter()
+            .zip(b.control_points())
+            .all(|(&pa, &pb)| (pa - pb).length() <= within)
+}
+
+/// The closed B-spline `curve` started over at `from`, a point on it: the
+/// same points in the same order round, from there. `None` when `from` is off
+/// the curve by more than `within`, or when the curve starts elsewhere and is
+/// not clamped and closed.
+fn started_at(
+    curve: &brepkit_math::nurbs::curve::NurbsCurve,
+    from: Point3,
+    within: f64,
+) -> Option<brepkit_math::nurbs::curve::NurbsCurve> {
+    let (a, b) = brepkit_math::traits::ParametricCurve::domain(curve);
+    if (curve.evaluate(a) - from).length() <= within {
+        return Some(curve.clone());
+    }
+    let (degree, knots) = (curve.degree(), curve.knots());
+    #[allow(clippy::float_cmp)]
+    let clamped = knots.iter().take(degree + 1).all(|&k| k == a)
+        && knots.iter().rev().take(degree + 1).all(|&k| k == b);
+    if !clamped || (curve.evaluate(a) - curve.evaluate(b)).length() > within {
+        return None;
+    }
+    let at = brepkit_math::nurbs::projection::project_point_to_curve(curve, from, 1e-10).ok()?;
+    if at.distance > within {
+        return None;
+    }
+    let pieces =
+        brepkit_heal::upgrade::split_curve::split_curve_at_params(curve, &[at.parameter]).ok()?;
+    let [head, tail] = <[_; 2]>::try_from(pieces).ok()?;
+    // One factor on all of a piece's weights leaves its points where they
+    // are, so the head's are scaled to meet the tail's where the curve closed.
+    let scale = tail.weights().last()? / head.weights().first()?;
+    let mut knots = tail.knots()[..tail.knots().len() - 1].to_vec();
+    knots.extend(head.knots()[degree + 1..].iter().map(|&k| k - a + b));
+    let mut points = tail.control_points().to_vec();
+    points.extend_from_slice(&head.control_points()[1..]);
+    let mut weights = tail.weights().to_vec();
+    weights.extend(head.weights()[1..].iter().map(|&w| w * scale));
+    brepkit_math::nurbs::curve::NurbsCurve::new(degree, knots, points, weights).ok()
 }
 
 /// The nearest point of `curve` to `p`, as a parameter for a B-spline or an
@@ -2401,11 +2524,13 @@ fn nearest_on(curve: &EdgeCurve, p: Point3) -> Option<(f64, f64)> {
 
 /// The two pieces of the closed edge `edge` either side of `at` (a new
 /// vertex on it), in the curve's own order: from the edge's vertex to `at`,
-/// and on round.
+/// and on round. `within` is how far the vertex may stand off a B-spline's
+/// curve, at least.
 fn split_rim(
     topo: &mut Topology,
     edge: EdgeId,
     at: VertexId,
+    within: f64,
 ) -> Result<[EdgeId; 2], crate::OperationsError> {
     let (curve, start, tolerance) = {
         let e = topo.edge(edge)?;
@@ -2417,8 +2542,15 @@ fn split_rim(
     };
     let (first, second) = match &curve {
         EdgeCurve::NurbsCurve(n) => {
+            // A closed edge's vertex may stand anywhere on its curve, and the
+            // two pieces must meet there.
+            let vertex = topo.vertex(start)?;
+            let within = within.max(vertex.tolerance());
+            let n = started_at(n, vertex.point(), within)
+                .ok_or_else(|| fail("the curve cannot start at the edge's vertex"))?;
+            let curve = EdgeCurve::NurbsCurve(n.clone());
             let (t, _) = nearest_on(&curve, p).ok_or_else(|| fail("no nearest point"))?;
-            let pieces = brepkit_heal::upgrade::split_curve::split_curve_at_params(n, &[t])
+            let pieces = brepkit_heal::upgrade::split_curve::split_curve_at_params(&n, &[t])
                 .map_err(|e| fail(&e.to_string()))?;
             let [a, b] = <[_; 2]>::try_from(pieces).map_err(|_| fail("the point is an end"))?;
             (EdgeCurve::NurbsCurve(a), EdgeCurve::NurbsCurve(b))
@@ -2511,7 +2643,7 @@ fn split_tube(
                         oe: OrientedEdge,
                         at|
      -> Result<[OrientedEdge; 2], crate::OperationsError> {
-        let [first, second] = split_rim(topo, oe.edge(), at)?;
+        let [first, second] = split_rim(topo, oe.edge(), at, band)?;
         rims.push((oe.edge(), [first, second]));
         Ok(if oe.is_forward() {
             [
