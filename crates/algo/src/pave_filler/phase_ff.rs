@@ -7249,6 +7249,35 @@ fn face_boundary_all_degenerate(
     Ok(true)
 }
 
+/// [`face_boundary_all_degenerate`] for one wire: every edge of `wire_id`
+/// stays within `tol` of its start, as a torus's seam placeholders do.
+fn wire_all_degenerate(
+    topo: &Topology,
+    wire_id: brepkit_topology::wire::WireId,
+    tol: Tolerance,
+) -> bool {
+    let Ok(wire) = topo.wire(wire_id) else {
+        return false;
+    };
+    !wire.edges().is_empty()
+        && wire.edges().iter().all(|oe| {
+            let Ok(edge) = topo.edge(oe.edge()) else {
+                return false;
+            };
+            let (Ok(sv), Ok(ev)) = (topo.vertex(edge.start()), topo.vertex(edge.end())) else {
+                return false;
+            };
+            let (sp, ep) = (sv.point(), ev.point());
+            let (t0, t1) = edge.curve().domain_with_endpoints(sp, ep);
+            [0.0, 0.25, 0.5, 0.75, 1.0].iter().all(|&frac| {
+                let p = edge
+                    .curve()
+                    .evaluate_with_endpoints((t1 - t0).madd(frac, t0), sp, ep);
+                (p - sp).length() <= tol.linear
+            })
+        })
+}
+
 /// Compute AABBs for a list of faces.
 fn compute_face_bboxes(
     topo: &Topology,
@@ -9516,34 +9545,44 @@ fn circle_face_hits(
                 // An edge passing through the circle's plane between its
                 // ends, at a point on the circle: the face leaves the circle
                 // there, as a round's face does where its mitre with the next
-                // round crosses a plane cutting both rounds.
-                if !in_plane {
+                // round crosses a plane cutting both rounds. A crossing at a
+                // sample, or within `clear` of one, lies between the samples
+                // on either side clear of the plane. An edge within the fit's
+                // reach of the circle all along (a contact curve wavering
+                // about the circle's plane) only runs along it.
+                let along = (0..=PIECES)
+                    .all(|k| off_circle(at(f64::from(k) / f64::from(PIECES))) <= tol.linear * 1e3);
+                if !in_plane && !along {
                     let clear = tol.linear * 10.0;
                     let side = |f: f64| circle.normal().dot(at(f) - circle.center());
-                    for k in 0..PIECES {
-                        let (mut lo, mut hi) = (
-                            f64::from(k) / f64::from(PIECES),
-                            f64::from(k + 1) / f64::from(PIECES),
-                        );
-                        let (mut s_lo, s_hi) = (side(lo), side(hi));
-                        if s_lo * s_hi >= 0.0 || s_lo.abs() <= clear || s_hi.abs() <= clear {
+                    let mut last: Option<(f64, f64)> = None;
+                    for k in 0..=PIECES {
+                        let f = f64::from(k) / f64::from(PIECES);
+                        let s = side(f);
+                        if s.abs() <= clear {
                             continue;
                         }
-                        for _ in 0..60 {
-                            let m = f64::midpoint(lo, hi);
-                            let s = side(m);
-                            if (s > 0.0) == (s_lo > 0.0) {
-                                (lo, s_lo) = (m, s);
-                            } else {
-                                hi = m;
+                        if let Some((mut lo, mut s_lo)) = last
+                            && s_lo * s < 0.0
+                        {
+                            let mut hi = f;
+                            for _ in 0..60 {
+                                let m = f64::midpoint(lo, hi);
+                                let sm = side(m);
+                                if (sm > 0.0) == (s_lo > 0.0) {
+                                    (lo, s_lo) = (m, sm);
+                                } else {
+                                    hi = m;
+                                }
+                            }
+                            let q = at(f64::midpoint(lo, hi));
+                            if off_circle(q) <= tol.linear * 100.0 {
+                                let p = circle.evaluate(circle.project(q));
+                                let t = circle.project(p).rem_euclid(std::f64::consts::TAU);
+                                edge_hits.push((t, p, Some(oe.edge())));
                             }
                         }
-                        let q = at(f64::midpoint(lo, hi));
-                        if off_circle(q) <= tol.linear * 100.0 {
-                            let p = circle.evaluate(circle.project(q));
-                            let t = circle.project(p).rem_euclid(std::f64::consts::TAU);
-                            edge_hits.push((t, p, Some(oe.edge())));
-                        }
+                        last = Some((f, s));
                     }
                 }
             }
@@ -10203,12 +10242,16 @@ fn emit_split_circle_arcs(
     // A torus face those angles do not give (a round's piece ending on its
     // mitres with the next rounds) is read against its own wires in its
     // `(u, v)`: its box holds the arc of the circle that runs on along the
-    // next pieces of the same torus.
+    // next pieces of the same torus. A face whose outer wire is only the
+    // torus's seams (a whole horn torus, or a whole torus less its holes)
+    // has no outline to read so, and keeps its box.
     let torus_loops = |fid: FaceId, read: bool| -> Option<crate::classifier::FaceLoops2d> {
         let face = topo.face(fid).ok()?;
-        (!read && matches!(face.surface(), FaceSurface::Torus(_)))
-            .then(|| crate::classifier::FaceLoops2d::new(topo, fid).ok())
-            .flatten()
+        (!read
+            && matches!(face.surface(), FaceSurface::Torus(_))
+            && !wire_all_degenerate(topo, face.outer_wire(), tol))
+        .then(|| crate::classifier::FaceLoops2d::new(topo, fid).ok())
+        .flatten()
     };
     let (tloops_a, tloops_b) = (
         torus_loops(face_a, torus_a.is_some()),
@@ -12864,6 +12907,108 @@ mod tests {
                 && (p - Point3::new(0.0, -1.0, 0.0)).length() < 1e-12,
             "{t} {p:?}"
         );
+    }
+
+    /// A face whose outer wire runs along `spline` from its start to its end,
+    /// then by lines through `rest` back to the start.
+    fn face_with_spline_side(
+        topo: &mut Topology,
+        spline: brepkit_math::nurbs::curve::NurbsCurve,
+        rest: &[Point3],
+    ) -> FaceId {
+        use brepkit_topology::face::Face;
+        use brepkit_topology::wire::{OrientedEdge, Wire};
+        let (t0, t1) = spline.domain();
+        let mut points = vec![spline.evaluate(t0), spline.evaluate(t1)];
+        points.extend_from_slice(rest);
+        let vertices: Vec<_> = points
+            .iter()
+            .map(|&p| topo.add_vertex(Vertex::new(p, 1e-7)))
+            .collect();
+        let mut edges = vec![OrientedEdge::new(
+            topo.add_edge(Edge::new(
+                vertices[0],
+                vertices[1],
+                EdgeCurve::NurbsCurve(spline),
+            )),
+            true,
+        )];
+        for k in 1..vertices.len() {
+            let next = vertices[(k + 1) % vertices.len()];
+            edges.push(OrientedEdge::new(
+                topo.add_edge(Edge::new(vertices[k], next, EdgeCurve::Line)),
+                true,
+            ));
+        }
+        let wire = topo.add_wire(Wire::new(edges, true).unwrap());
+        topo.add_face(Face::new(
+            wire,
+            Vec::new(),
+            FaceSurface::Plane {
+                normal: Vec3::new(1.0, 0.0, 0.0),
+                d: 1.0,
+            },
+        ))
+    }
+
+    /// A straight spline from `(1, 0, -1)` up to `(1, 0, top)`, the face's
+    /// other corners at `y = 1`.
+    fn face_up_through_the_circle(topo: &mut Topology, top: f64) -> FaceId {
+        let spline = brepkit_math::nurbs::curve::NurbsCurve::new(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![Point3::new(1.0, 0.0, -1.0), Point3::new(1.0, 0.0, top)],
+            vec![1.0, 1.0],
+        )
+        .unwrap();
+        face_with_spline_side(
+            topo,
+            spline,
+            &[Point3::new(1.0, 1.0, top), Point3::new(1.0, 1.0, -1.0)],
+        )
+    }
+
+    /// A spline edge crossing the circle's plane on the circle at its
+    /// middle, where a sample of the scan falls, or a little off it, within
+    /// the scan's clearance of that sample: the face leaves the circle there.
+    #[test]
+    fn a_spline_crossing_the_circle_at_a_sample_is_found() {
+        let circle = unit_circle_xy();
+        let tol = Tolerance::default();
+        for top in [1.0, 1.0 + 1e-6] {
+            let mut topo = Topology::new();
+            let face = face_up_through_the_circle(&mut topo, top);
+            let hits = circle_face_hits(&topo, face, &circle, false, tol);
+            assert_eq!(hits.len(), 1, "top {top}: {hits:?}");
+            assert!(
+                (hits[0].1 - Point3::new(1.0, 0.0, 0.0)).length() < 1e-9,
+                "top {top}: {hits:?}"
+            );
+        }
+    }
+
+    /// A quarter of the circle as a spline wavering up to 6e-5 about its
+    /// plane, crossing it twice: it runs along the circle, and the face
+    /// does not leave the circle where it crosses.
+    #[test]
+    fn a_spline_wavering_along_the_circle_does_not_cross_it() {
+        let circle = unit_circle_xy();
+        let tol = Tolerance::default();
+        let spline = brepkit_math::nurbs::curve::NurbsCurve::new(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![
+                Point3::new(1.0, 0.0, -6e-5),
+                Point3::new(1.0, 1.0, 2e-4),
+                Point3::new(0.0, 1.0, -6e-5),
+            ],
+            vec![1.0, std::f64::consts::FRAC_1_SQRT_2, 1.0],
+        )
+        .unwrap();
+        let mut topo = Topology::new();
+        let face = face_with_spline_side(&mut topo, spline, &[Point3::new(0.0, 0.0, -6e-5)]);
+        let hits = circle_face_hits(&topo, face, &circle, false, tol);
+        assert!(hits.is_empty(), "{hits:?}");
     }
 
     fn unit_circle_xy() -> brepkit_math::curves::Circle3D {
