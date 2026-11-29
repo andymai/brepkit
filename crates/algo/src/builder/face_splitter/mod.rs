@@ -6439,6 +6439,7 @@ fn clip_sections_to_outer_region(
     // v-disagreement gate for stale parent pcurves (weld scale in UV).
     const WELD_UV: f64 = 1e-4;
     const CURVE_SAMPLES: usize = 12;
+    const MAX_CURVE_SAMPLES: usize = 768;
     const SEC_SAMPLES: usize = 32;
 
     // Outer polygon in a continuous (unwrapped-u) UV window, sampled from the
@@ -6459,13 +6460,41 @@ fn clip_sections_to_outer_region(
             (e.end_3d, e.start_3d)
         };
         let (t0, t1) = e.curve_3d.domain_with_endpoints(s3, e3);
-        #[allow(clippy::cast_precision_loss)]
-        let mut pts3: Vec<Point3> = (0..=CURVE_SAMPLES)
-            .map(|k| {
-                let t = (t1 - t0).madd(k as f64 / CURVE_SAMPLES as f64, t0);
-                e.curve_3d.evaluate_with_endpoints(t, s3, e3)
-            })
-            .collect();
+        // A curved edge is sampled until its chords sag well inside the fit
+        // band: a section ending on a strongly curved edge (a cone slice's
+        // hyperbola, cut across) otherwise reads clearly outside the polygon
+        // over its last stretch and is clipped where it crosses a chord, too
+        // far off the curve for the snap below to reach it.
+        let sample = |n: usize| -> Vec<Point3> {
+            #[allow(clippy::cast_precision_loss)]
+            (0..=n)
+                .map(|k| {
+                    let t = (t1 - t0).madd(k as f64 / n as f64, t0);
+                    e.curve_3d.evaluate_with_endpoints(t, s3, e3)
+                })
+                .collect()
+        };
+        let mut n = CURVE_SAMPLES;
+        let mut pts3 = sample(n);
+        while !matches!(e.curve_3d, EdgeCurve::Line) && n < MAX_CURVE_SAMPLES {
+            let finer = sample(2 * n);
+            let sag = (0..n)
+                .map(|k| {
+                    let (a, b) = (pts3[k], pts3[k + 1]);
+                    let mid = Point3::new(
+                        f64::midpoint(a.x(), b.x()),
+                        f64::midpoint(a.y(), b.y()),
+                        f64::midpoint(a.z(), b.z()),
+                    );
+                    (finer[2 * k + 1] - mid).length()
+                })
+                .fold(0.0_f64, f64::max);
+            n *= 2;
+            pts3 = finer;
+            if sag <= 0.25 * FIT_BAND {
+                break;
+            }
+        }
         if let (Some(first), Some(last)) = (pts3.first(), pts3.last())
             && (*first - e.start_3d).length() > (*last - e.start_3d).length()
         {
@@ -9713,6 +9742,38 @@ fn split_face_2d_impl(
             Vec::new()
         };
 
+    // A curved face's open conic edges (a B-spline of degree two: a cone
+    // slice's hyperbola or parabola) break at every vertex their pave images
+    // carry: those lie on the edge, and the faces sharing it take the
+    // images. Found only beside one of the finder's samples, a section
+    // ending on such an edge (the slice cut across) dangled where the plane
+    // beside it was split. A free-form edge keeps its calibrated path (a
+    // loft's spline walls split at their paves went non-manifold, as the
+    // image expansion's circle-likeness gate records).
+    let mut paves: Vec<Point3> = Vec::new();
+    if !is_plane && let Ok(outer) = topo.wire(face.outer_wire()) {
+        for oe in outer.edges() {
+            let Ok(edge) = topo.edge(oe.edge()) else {
+                continue;
+            };
+            if edge.start() == edge.end()
+                || !matches!(edge.curve(), EdgeCurve::NurbsCurve(n) if n.degree() == 2)
+            {
+                continue;
+            }
+            let Some(imgs) = edge_images.get(&oe.edge()).filter(|imgs| imgs.len() > 1) else {
+                continue;
+            };
+            for &img in imgs {
+                if let Ok(piece) = topo.edge(img)
+                    && let (Ok(a), Ok(b)) = (topo.vertex(piece.start()), topo.vertex(piece.end()))
+                {
+                    paves.push(a.point());
+                    paves.push(b.point());
+                }
+            }
+        }
+    }
     let boundary_edges = if ball_chart_clear {
         edge_splitting::split_clear_ball_edges_at_3d_points(
             boundary_edges,
@@ -9721,9 +9782,10 @@ fn split_face_2d_impl(
             tol.linear,
         )
     } else {
-        split_boundary_edges_at_3d_points(
+        edge_splitting::split_boundary_edges_at_3d_points_and_paves(
             boundary_edges,
             &split_pts_3d,
+            &paves,
             if is_plane { Some(frame) } else { None },
             &surface,
             tol.linear,
