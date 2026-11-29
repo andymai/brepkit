@@ -13,6 +13,7 @@ use brepkit_math::madd::Madd;
 use brepkit_math::tolerance::Tolerance;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
+use brepkit_topology::edge::EdgeCurve;
 use brepkit_topology::face::{Face, FaceSurface};
 use brepkit_topology::solid::SolidId;
 
@@ -1250,69 +1251,103 @@ fn try_build_composite_classifier(topo: &Topology, solid: SolidId) -> Option<Ana
 // Wire geometry helpers
 // ---------------------------------------------------------------------------
 
-/// Compute axial extent (z_min, z_max) of a wire's vertices along an axis.
+/// Points of `wire` and each one's height along `axis` from `origin`: the
+/// edges' ends, and for a curved edge (an arc, an ellipse, a B-spline) points
+/// along it, since such an edge can rise past both its ends (a hyperbola cut
+/// across a cone's side by a plane along the axis has both ends on the base
+/// rim and its crown far above them). Also returns how far apart in height
+/// two neighbouring samples come at most, which bounds how far the curve can
+/// reach past its highest and lowest samples.
+fn wire_heights(
+    topo: &Topology,
+    wire: &brepkit_topology::wire::Wire,
+    origin: Vec3,
+    axis: Vec3,
+) -> Option<(Vec<(f64, Vec3)>, f64)> {
+    const SAMPLES: u32 = 64;
+    let origin = Point3::new(origin.x(), origin.y(), origin.z());
+    let at = |p: Point3| {
+        let d = p - origin;
+        let d = Vec3::new(d.x(), d.y(), d.z());
+        (d.dot(axis), d)
+    };
+    let mut points = Vec::new();
+    let mut step = 0.0_f64;
+    for oe in wire.edges() {
+        let edge = topo.edge(oe.edge()).ok()?;
+        let start = topo.vertex(edge.start()).ok()?.point();
+        let end = topo.vertex(edge.end()).ok()?.point();
+        points.push(at(start));
+        points.push(at(end));
+        if matches!(edge.curve(), EdgeCurve::Line) {
+            continue;
+        }
+        let (t0, t1) = edge.curve().domain_with_endpoints(start, end);
+        let mut last = at(start).0;
+        for k in 1..=SAMPLES {
+            let t = t0 + (t1 - t0) * f64::from(k) / f64::from(SAMPLES);
+            let h = at(edge.curve().evaluate_with_endpoints(t, start, end));
+            step = step.max((h.0 - last).abs());
+            last = h.0;
+            points.push(h);
+        }
+    }
+    let finite = points.iter().all(|(z, _)| z.is_finite());
+    (finite && !points.is_empty()).then_some((points, step))
+}
+
 fn wire_axial_extent(
     topo: &Topology,
     wire: &brepkit_topology::wire::Wire,
     origin: Vec3,
     axis: Vec3,
 ) -> Option<(f64, f64)> {
-    let mut z_min = f64::INFINITY;
-    let mut z_max = f64::NEG_INFINITY;
-    for oe in wire.edges() {
-        let edge = topo.edge(oe.edge()).ok()?;
-        for vid in [edge.start(), edge.end()] {
-            let v = topo.vertex(vid).ok()?;
-            let diff = v.point() - Point3::new(origin.x(), origin.y(), origin.z());
-            let diff_v = Vec3::new(diff.x(), diff.y(), diff.z());
-            let z = diff_v.dot(axis);
-            z_min = z_min.min(z);
-            z_max = z_max.max(z);
-        }
-    }
-    if z_min.is_finite() && z_max.is_finite() {
-        Some((z_min, z_max))
-    } else {
-        None
-    }
+    let (points, step) = wire_heights(topo, wire, origin, axis)?;
+    let z_min = points.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+    let z_max = points.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+    // Past its samples a curved edge reaches less than a step further; a
+    // cylinder's other faces bound it, so a range a little too long is safe.
+    Some((z_min - step, z_max + step))
 }
 
-/// Compute axial extent + radius range for a cone face's wire.
+/// Compute axial extent + radius range for a cone face's wire: its lowest
+/// and highest heights from the apex along the axis, and the radii there.
+/// The range is widened by the samples' step (see [`wire_heights`]), the
+/// radii carried along the cone's slope with it, but never past the apex:
+/// the range picks the cone's nappe, and the face's other neighbours bound it.
 fn wire_cone_extent(
     topo: &Topology,
     wire: &brepkit_topology::wire::Wire,
     apex: Vec3,
     axis: Vec3,
 ) -> Option<(f64, f64, f64, f64)> {
-    let mut z_min = f64::INFINITY;
-    let mut z_max = f64::NEG_INFINITY;
-    let mut r_at_zmin = 0.0_f64;
-    let mut r_at_zmax = 0.0_f64;
-    for oe in wire.edges() {
-        let edge = topo.edge(oe.edge()).ok()?;
-        for vid in [edge.start(), edge.end()] {
-            let v = topo.vertex(vid).ok()?;
-            let diff = v.point() - Point3::new(apex.x(), apex.y(), apex.z());
-            let diff_v = Vec3::new(diff.x(), diff.y(), diff.z());
-            let z = diff_v.dot(axis);
-            let projected = axis * z;
-            let radial = diff_v - projected;
-            let r = radial.length();
-            if z < z_min {
-                z_min = z;
-                r_at_zmin = r;
-            }
-            if z > z_max {
-                z_max = z;
-                r_at_zmax = r;
-            }
-        }
+    let (points, step) = wire_heights(topo, wire, apex, axis)?;
+    let radius = |(z, d): (f64, Vec3)| (d - axis * z).length();
+    let lowest = points.iter().copied().min_by(|a, b| a.0.total_cmp(&b.0))?;
+    let highest = points.iter().copied().max_by(|a, b| a.0.total_cmp(&b.0))?;
+    let (z_min, z_max) = (lowest.0, highest.0);
+    let (r_min, r_max) = (radius(lowest), radius(highest));
+    let dz = z_max - z_min;
+    if step <= 0.0 || dz <= f64::EPSILON * (z_min.abs() + z_max.abs()) {
+        return Some((z_min, z_max, r_min, r_max));
     }
-    if z_min.is_finite() && z_max.is_finite() {
-        Some((z_min, z_max, r_at_zmin, r_at_zmax))
+    let slope = (r_max - r_min) / dz;
+    let lo = if z_min >= 0.0 {
+        (z_min - step).max(0.0)
     } else {
-        None
-    }
+        z_min - step
+    };
+    let hi = if z_max <= 0.0 {
+        (z_max + step).min(0.0)
+    } else {
+        z_max + step
+    };
+    Some((
+        lo,
+        hi,
+        (r_min - slope * (z_min - lo)).max(0.0),
+        (r_max + slope * (hi - z_max)).max(0.0),
+    ))
 }
 
 #[cfg(test)]
