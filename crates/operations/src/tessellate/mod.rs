@@ -170,12 +170,15 @@ fn curve_extent_along(curve: &brepkit_topology::edge::EdgeCurve, from: Point3, d
 /// mesher reads from the surface's parameters. A sphere's or torus's points
 /// lie within its radii of its centre at any parameters. A NURBS surface's
 /// points lie in its control hull, since a projection onto it stays in its
-/// domain. A cylinder's and a cone's mesher reads the height along the axis
-/// at which each wire point projects: a cone reads it over the sine of its
-/// half angle, as a distance along a generator, or below a sine of 1e-15 the
-/// distance from the axis over the cosine, as `ConicalSurface::project_point`
-/// does. The wires need not lie on the surface, so a cone of small angle can
-/// read a short wire as a generator far longer than the wire.
+/// domain. A cylinder's mesher reads the height along the axis at which each
+/// wire point projects. A cone is bounded by that height over the sine of its
+/// half angle, or below a sine of 1e-15 by the distance from the axis over
+/// the cosine. At or under `ConicalSurface::FOOT_SINE` the mesher reads the
+/// foot on a generator, no farther from the apex than the point, so there the
+/// bound can far exceed what it reads. It passes the limit only for a wire
+/// whose height over the apex passes [`MESH_REACH`] times the sine, off the
+/// face's own surface, which the mesher would carry onto the cone away from
+/// its wires. Such a face stays refused.
 pub(super) fn check_reach(topo: &Topology, face: FaceId) -> Result<(), crate::OperationsError> {
     use brepkit_topology::face::FaceSurface;
     let face_data = topo.face(face)?;
