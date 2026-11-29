@@ -816,12 +816,37 @@ impl<'a> StepBuilder<'a> {
         // write every loop as a plain FACE_BOUND, the hole first. A planar
         // face's outer loop encloses the others, so it is the one of largest
         // area, read exactly: a sampled outline can rank a thin washer's hole
-        // above its rim. Other faces fall back to the first bound.
+        // above its rim. On a curved face the outline is the one loop that
+        // runs a seam both ways (a hole never crosses its surface's seam): a
+        // tapered peg's cone with a cross hole, the hole written first, read
+        // the hole as its outline. Other faces fall back to the first bound.
         let outer = outer_wire.or_else(|| {
             if inner_wires.is_empty() {
                 return None;
             }
             let mut first = 0;
+            if !matches!(&surface, Extrusion::Surface(FaceSurface::Plane { .. }))
+                && inner_wires.len() > 1
+            {
+                let seamed: Vec<usize> = inner_wires
+                    .iter()
+                    .enumerate()
+                    .filter(|&(_, &wire)| {
+                        self.topo.wire(wire).is_ok_and(|w| {
+                            let edges = w.edges();
+                            edges.iter().enumerate().any(|(i, a)| {
+                                edges[i + 1..].iter().any(|b| {
+                                    a.edge() == b.edge() && a.is_forward() != b.is_forward()
+                                })
+                            })
+                        })
+                    })
+                    .map(|(i, _)| i)
+                    .collect();
+                if let [only] = seamed[..] {
+                    first = only;
+                }
+            }
             if let Extrusion::Surface(FaceSurface::Plane { normal, .. }) = &surface
                 && inner_wires.len() > 1
                 && let Ok(frame) = Frame3::from_normal(Point3::new(0.0, 0.0, 0.0), *normal)
@@ -3678,6 +3703,68 @@ mod tests {
         let expected = 2.0f64.madd(-std::f64::consts::PI, 200.0);
         assert!(
             (volume - expected).abs() < 1e-3 * expected,
+            "{volume} vs {expected}"
+        );
+    }
+
+    /// A rod drilled across, written with every loop a plain FACE_BOUND and
+    /// each face's holes first: the rod's wall takes the loop that runs its
+    /// seam both ways as its outline. Read with a hole as the outline, the
+    /// wall bounded the holes' outside and its area read negative.
+    #[test]
+    fn a_drilled_rods_wall_written_hole_first_reads_its_seamed_loop_as_outer() {
+        use brepkit_math::mat::Mat4;
+        use brepkit_operations::boolean::{BooleanOp, boolean};
+
+        let mut topo = Topology::new();
+        let rod = brepkit_operations::primitives::make_cylinder(&mut topo, 3.0, 10.0).unwrap();
+        let pin = brepkit_operations::primitives::make_cylinder(&mut topo, 1.0, 10.0).unwrap();
+        brepkit_operations::transform::transform_solid(
+            &mut topo,
+            pin,
+            &(Mat4::translation(-5.0, 0.0, 5.0) * Mat4::rotation_y(std::f64::consts::FRAC_PI_2)),
+        )
+        .unwrap();
+        let drilled = boolean(&mut topo, BooleanOp::Cut, rod, pin).unwrap();
+        let written = writer::write_step(&topo, &[drilled]).unwrap();
+
+        let mut swapped = 0;
+        let step: String = written
+            .replace("FACE_OUTER_BOUND", "FACE_BOUND")
+            .lines()
+            .map(|line| {
+                let Some((head, rest)) = line.split_once("ADVANCED_FACE('', (") else {
+                    return line.to_string();
+                };
+                let (bounds, tail) = rest.split_once(')').unwrap();
+                let mut bounds: Vec<&str> = bounds.split(", ").collect();
+                if bounds.len() > 1 {
+                    bounds.reverse();
+                    swapped += 1;
+                }
+                format!("{head}ADVANCED_FACE('', ({}){tail}", bounds.join(", "))
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(swapped, 1, "the rod's wall carries the holes");
+
+        let mut plain = Topology::new();
+        let as_written = read_step(&written, &mut plain).unwrap();
+        let expected =
+            brepkit_operations::measure::solid_volume(&plain, as_written[0], 0.001).unwrap();
+
+        let mut read = Topology::new();
+        let solids = read_step(&step, &mut read).unwrap();
+        assert_eq!(solids.len(), 1);
+        let report = brepkit_operations::validate::validate_solid(&read, solids[0]).unwrap();
+        assert!(report.is_valid(), "{report:?}");
+        for face in brepkit_topology::explorer::solid_faces(&read, solids[0]).unwrap() {
+            let area = brepkit_operations::measure::face_area(&read, face, 0.001).unwrap();
+            assert!(area > 0.0, "a face of negative area: its loops are swapped");
+        }
+        let volume = brepkit_operations::measure::solid_volume(&read, solids[0], 0.001).unwrap();
+        assert!(
+            (volume - expected).abs() < 1e-6 * expected,
             "{volume} vs {expected}"
         );
     }
