@@ -1568,3 +1568,44 @@ fn a_rim_that_cannot_start_at_its_vertex_leaves_its_tube_whole() {
     }
     assert!(uses.values().all(|&n| n == 2), "{uses:?}");
 }
+
+/// A closed rational rim started over at a point is the same curve from
+/// there, also where its first and last weights differ: each parameter past
+/// the old end reads the old curve one turn back.
+#[test]
+fn a_rational_loop_started_over_keeps_its_points() {
+    use brepkit_math::nurbs::NurbsCurve;
+    use brepkit_math::vec::Point3;
+
+    let points: Vec<Point3> = [
+        (20.0, 0.0),
+        (20.0, 12.0),
+        (0.0, 14.0),
+        (-20.0, 12.0),
+        (-20.0, -12.0),
+        (0.0, -14.0),
+        (20.0, -12.0),
+        (20.0, 0.0),
+    ]
+    .iter()
+    .map(|&(x, y)| Point3::new(x, y, 0.0))
+    .collect();
+    let curve = NurbsCurve::new(
+        3,
+        vec![0.0, 0.0, 0.0, 0.0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.0, 1.0, 1.0],
+        points,
+        vec![1.0, 0.7, 1.3, 0.9, 1.1, 0.8, 1.2, 2.5],
+    )
+    .unwrap();
+    let from = curve.evaluate(0.37);
+    let turned = started_at(&curve, from, 1e-9).unwrap();
+    let (a, b) = turned.domain();
+    assert!((turned.evaluate(a) - from).length() < 1e-9);
+    assert!((turned.evaluate(b) - from).length() < 1e-9);
+    for k in 0..=200 {
+        let t = a + (b - a) * (f64::from(k) / 200.0);
+        let before = if t > 1.0 { t - 1.0 } else { t };
+        let off = (turned.evaluate(t) - curve.evaluate(before)).length();
+        assert!(off < 1e-9, "at {t}: {off}");
+    }
+}
