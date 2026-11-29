@@ -10169,21 +10169,24 @@ fn split_face_2d_impl(
             let side = |a: Point2, b: Point2, p: Point2| -> f64 {
                 (b.x() - a.x()).madd(p.y() - a.y(), -((b.y() - a.y()) * (p.x() - a.x())))
             };
-            // A section's run across the hole between the ends of one rim arc
-            // lies on an edge of the vertex polygon and on the arc's chord,
-            // where the first two tests read it as outside the hole.
+            // The exact region of the hole's lines and conic arcs decides
+            // wherever it reads a side. The sampled polygon and the arcs
+            // stand in only for a hole it cannot read and for a point on its
+            // rim: the far side of an arc's chord is hole only where no other
+            // edge of the hole crosses it (a flat or a notch beside the arc).
             let exact = containment::exact_hole(orig_hole, frame);
             let in_region = |p: Point2| -> bool {
+                if let Some(inside) = exact.as_ref().and_then(|pieces| {
+                    brepkit_math::region2d::point_in_region(pieces, p, tol.linear * 10.0)
+                }) {
+                    return inside;
+                }
                 (super::classify_2d::point_in_polygon_2d(p, &poly)
                     && super::classify_2d::distance_to_polygon_boundary(p, &poly)
                         > tol.linear * 10.0)
                     || arcs.iter().any(|&(c, r, u0, u1)| {
                         let d = ((p.x() - c.x()).powi(2) + (p.y() - c.y()).powi(2)).sqrt();
                         d < r && side(u0, u1, p) * side(u0, u1, c) < 0.0
-                    })
-                    || exact.as_ref().is_some_and(|pieces| {
-                        brepkit_math::region2d::point_in_region(pieces, p, tol.linear * 10.0)
-                            == Some(true)
                     })
             };
             let mut rebuilt: Vec<OrientedPCurveEdge> = Vec::new();
@@ -10210,7 +10213,19 @@ fn split_face_2d_impl(
                     }
                 }
                 if ts.len() == 2 {
-                    rebuilt.push(e);
+                    // The filler can cut a section at this rim before the
+                    // split: a piece that ends on the rim takes the test a
+                    // piece cut here takes, and one across the opening is air.
+                    let on_rim = |p: Point3| {
+                        coincident
+                            .iter()
+                            .any(|q| (*q - p).length() < tol.linear * 10.0)
+                    };
+                    let air = (on_rim(e.start_3d) || on_rim(e.end_3d))
+                        && in_region(frame.project(e.start_3d + dir * 0.5));
+                    if !air {
+                        rebuilt.push(e);
+                    }
                     continue;
                 }
                 ts.sort_by(|x, y| x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal));
