@@ -1,0 +1,22 @@
+crates/operations/tests/pocket_across_a_spline_rim.rs
+  s_0eaada1aff8e6a::t_1a8994140c6c16 8-12,16,18-19,27,33-62,66,84,89,111-113,118,120,124-252,254,257-259,261-268,270-271,276-277,279-323
+  s_0eaada1aff8e6a::t_71fd6d93081785 324-330
+crates/algo/src/builder/face_splitter/mod.rs
+  s_0eaada1aff8e6a::t_ccc4cdad5c1eb8 491,551,591-595,599,602-606,612-613,616,619,621,642-667,670-677,682,11128,22511-22621
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "114dd3529b616cd69250c72674baba64dc5baa19",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
