@@ -1,0 +1,25 @@
+crates/check/src/face_loops.rs
+  s_0eaada1aff8e6a::t_881957d9395927 1465,1467,1472-1475,1478
+crates/check/src/properties/boundary.rs
+  s_0eaada1aff8e6a::t_3f47785fbc0836 17,233-249,257,306-307,310,316,347-350,357-360,853-881,1040-1061,1077,2397-2403,2463
+crates/check/tests/flat_cone_faces.rs
+  s_0eaada1aff8e6a::t_693301ac19d93d 1-353
+crates/math/src/surfaces.rs
+  s_0eaada1aff8e6a::t_a01ce099dda347 372-388,420-421,424-425
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5f8037e25cd01000b2134519757d19287252589e",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
