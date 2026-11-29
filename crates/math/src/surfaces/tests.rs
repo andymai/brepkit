@@ -901,3 +901,17 @@ fn a_nearly_flat_cone_projects_points_along_its_generator() {
         assert!((back - Point3::new(0.0, r, 0.0)).length() < 1e-6, "r {r}");
     }
 }
+
+/// A negative `v` marks the other nappe, and a caller that reads one adds
+/// half a turn to `u`. So a point of that nappe projects to a negative `v`,
+/// also within the linear tolerance of the apex plane (`5e-8` under it here).
+#[test]
+fn a_flat_cone_projects_a_point_of_its_other_nappe_to_a_negative_v() {
+    let cone =
+        ConicalSurface::new(Point3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0), 1e-8).unwrap();
+    let p = cone.evaluate(0.0, -5.0);
+    let (u, v) = cone.project_point(p);
+    assert!((v + 5.0).abs() < 1e-9, "v {v}");
+    let back = cone.evaluate(u + std::f64::consts::PI, v);
+    assert!((back - p).length() < 1e-9, "u {u}, v {v}: {back:?}");
+}
