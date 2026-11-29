@@ -665,12 +665,13 @@ pub fn close_wire_gaps(
 /// A gap of a tenth of the edge's size or more is not raised: such a vertex
 /// does not lie at its curve's end, and the edge is read on another part of
 /// its curve or is broken, unless the edge is a B-spline, the gap is under
-/// 1e-4 of the faces' extent, and the vertex stands beside its end of the
-/// curve (see [`beside_curve_end`]): a file's short edge stands off its
-/// curve so, by its tolerance. An open edge's size is the distance between
-/// its two vertices, and a closed edge's is the size of its whole curve. A
-/// vertex with such a gap on one edge keeps its tolerance for all its
-/// edges, so that the gap is still reported.
+/// half the edge's size and under 1e-4 of the faces' extent (the largest
+/// distance between two of their vertices), and the vertex stands beside its
+/// end of the curve (see `beside_curve_end`): a file's short edge stands off
+/// its curve so, by its tolerance. An open edge's size is the distance
+/// between its two vertices, and a closed edge's is the size of its whole
+/// curve. A vertex with such a gap on one edge keeps its tolerance for all
+/// its edges, so that the gap is still reported.
 ///
 /// Returns the number of vertices whose tolerance was raised.
 ///
@@ -685,20 +686,16 @@ pub fn cover_curve_end_gaps(
     let linear = Tolerance::new().linear;
     // The faces' extent: a gap small against it is a file's tolerance
     // though it is large against its edge.
-    let mut lo = Point3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
-    let mut hi = Point3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+    let mut counted = HashSet::new();
+    let mut corners = Vec::new();
     for &face in faces {
         for vid in brepkit_topology::explorer::face_vertices(topo, face)? {
-            let p = topo.vertex(vid)?.point();
-            lo = Point3::new(lo.x().min(p.x()), lo.y().min(p.y()), lo.z().min(p.z()));
-            hi = Point3::new(hi.x().max(p.x()), hi.y().max(p.y()), hi.z().max(p.z()));
+            if counted.insert(vid) {
+                corners.push(topo.vertex(vid)?.point());
+            }
         }
     }
-    let extent = if lo.x() <= hi.x() {
-        (hi - lo).length()
-    } else {
-        0.0
-    };
+    let extent = widest_apart(&corners);
     let mut seen = HashSet::new();
     // The largest gap at each vertex, or `None` once an edge's gap at it is
     // past that edge's limit.
@@ -754,12 +751,13 @@ pub fn cover_curve_end_gaps(
 }
 
 /// Whether an open edge's vertex, `gap` off the end of the edge's span,
-/// stands beside that end: the gap is less than the edge's `size`, and the
-/// vertex's nearest point on the edge's B-spline curve lies within a quarter
-/// of the span from the end it bounds, so the span is not read on another
-/// part of the curve. A file's edge much shorter than its tolerance stands
-/// off its curve so by more than a tenth of its length (3.9e-3 on an edge
-/// 0.03 long). `ends` are the edge's start and end points.
+/// stands beside that end: the gap is less than half the edge's `size`, so
+/// the two ends' tolerances do not reach each other, and the vertex's nearest
+/// point on the edge's B-spline curve lies within a quarter of the span from
+/// the end it bounds, so the span is not read on another part of the curve. A
+/// file's edge much shorter than its tolerance stands off its curve so by
+/// more than a tenth of its length (3.9e-3 on an edge 0.03 long). `ends` are
+/// the edge's start and end points.
 fn beside_curve_end(
     edge: &Edge,
     ends: (Point3, Point3),
@@ -771,7 +769,7 @@ fn beside_curve_end(
     let EdgeCurve::NurbsCurve(curve) = edge.curve() else {
         return false;
     };
-    if gap >= size {
+    if gap >= 0.5 * size {
         return false;
     }
     let (t0, t1) = edge.curve().domain_with_endpoints(ends.0, ends.1);

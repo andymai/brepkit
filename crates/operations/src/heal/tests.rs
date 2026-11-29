@@ -1383,17 +1383,20 @@ fn a_closed_edge_s_limit_is_the_same_in_every_pose() {
     }
 }
 
-/// A box 200 across whose 0.03 edge is a B-spline standing 4e-3 to the side
-/// of its two vertices: a file's short edge, off its curve by its tolerance.
+/// A box `across` wide whose edge `length` long is a B-spline standing `side`
+/// off its two vertices: a file's short edge, off its curve by its tolerance.
 fn box_with_short_edge_beside_its_curve(
     topo: &mut Topology,
     pose: &brepkit_math::mat::Mat4,
+    length: f64,
+    across: f64,
+    side: Vec3,
 ) -> (SolidId, [VertexId; 2]) {
-    let solid = crate::primitives::make_box(topo, 0.03, 200.0, 200.0).unwrap();
+    let solid = crate::primitives::make_box(topo, length, across, across).unwrap();
     crate::transform::transform_solid(topo, solid, pose).unwrap();
     let (a, b) = (
         pose.mul_point(Point3::new(0.0, 0.0, 0.0)),
-        pose.mul_point(Point3::new(0.03, 0.0, 0.0)),
+        pose.mul_point(Point3::new(length, 0.0, 0.0)),
     );
     let edge = brepkit_topology::explorer::solid_edges(topo, solid)
         .unwrap()
@@ -1412,8 +1415,7 @@ fn box_with_short_edge_beside_its_curve(
         topo.vertex(start).unwrap().point(),
         topo.vertex(end).unwrap().point(),
     );
-    let side = pose.mul_point(Point3::new(0.0, 7e-4, -3.9e-3))
-        - pose.mul_point(Point3::new(0.0, 0.0, 0.0));
+    let side = linear_image(pose, side);
     let curve = brepkit_math::nurbs::NurbsCurve::new(
         3,
         vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
@@ -1431,23 +1433,78 @@ fn box_with_short_edge_beside_its_curve(
 
 #[test]
 fn a_short_edge_s_vertices_beside_its_curve_take_the_gap_as_their_tolerance() {
+    // 3.96e-3 off an edge 0.03 long, and 4e-3 off one 0.01 long.
+    for (length, side) in [
+        (0.03, Vec3::new(0.0, 7e-4, -3.9e-3)),
+        (0.01, Vec3::new(0.0, 0.0, -4e-3)),
+    ] {
+        for (pose, at) in poses() {
+            let mut topo = Topology::new();
+            let (solid, ends) =
+                box_with_short_edge_beside_its_curve(&mut topo, &at, length, 200.0, side);
+            assert_eq!(curve_misses(&topo, solid), 2, "{pose} {length}");
+            let faces = brepkit_topology::explorer::solid_faces(&topo, solid).unwrap();
+            assert_eq!(
+                cover_curve_end_gaps(&mut topo, &faces).unwrap(),
+                2,
+                "{pose} {length}"
+            );
+            for v in ends {
+                let tolerance = topo.vertex(v).unwrap().tolerance();
+                assert!(
+                    (tolerance - (side.length() + 1e-7)).abs() < 1e-9,
+                    "{pose} {length}: {tolerance}"
+                );
+            }
+            assert_eq!(curve_misses(&topo, solid), 0, "{pose} {length}");
+        }
+    }
+}
+
+/// 0.025 off an edge 0.03 long is small against the part, but past half the
+/// edge: the two ends' tolerances would overlap, and one point could stand at
+/// either end.
+#[test]
+fn a_short_edge_s_vertices_past_half_its_length_off_keep_their_tolerance() {
     for (pose, at) in poses() {
         let mut topo = Topology::new();
-        let (solid, ends) = box_with_short_edge_beside_its_curve(&mut topo, &at);
-        assert_eq!(curve_misses(&topo, solid), 2, "{pose}");
+        let side = Vec3::new(0.0, 0.0, -0.025);
+        let (solid, ends) = box_with_short_edge_beside_its_curve(&mut topo, &at, 0.03, 200.0, side);
         let faces = brepkit_topology::explorer::solid_faces(&topo, solid).unwrap();
         assert_eq!(
             cover_curve_end_gaps(&mut topo, &faces).unwrap(),
-            2,
+            0,
             "{pose}"
         );
         for v in ends {
             let tolerance = topo.vertex(v).unwrap().tolerance();
-            assert!(
-                tolerance > 3.9e-3 && tolerance < 4.1e-3,
-                "{pose}: {tolerance}"
+            assert!((tolerance - 1e-7).abs() < 1e-20, "{pose}: {tolerance}");
+        }
+        assert_eq!(curve_misses(&topo, solid), 2, "{pose}");
+    }
+}
+
+/// The part's extent is the same however the part is turned: the gap, 3.96e-3,
+/// is past 1e-4 of a box 25 across and under 1e-4 of one 30 across, upright
+/// and turned an eighth of a turn.
+#[test]
+fn a_short_edge_s_limit_against_the_part_is_the_same_in_every_pose() {
+    let turned = brepkit_math::mat::Mat4::rotation_x(std::f64::consts::FRAC_PI_4);
+    for (across, takes) in [(25.0, 0), (30.0, 2)] {
+        for (pose, at) in [
+            ("upright", brepkit_math::mat::Mat4::identity()),
+            ("turned an eighth about x", turned),
+        ] {
+            let mut topo = Topology::new();
+            let side = Vec3::new(0.0, 7e-4, -3.9e-3);
+            let (solid, _) =
+                box_with_short_edge_beside_its_curve(&mut topo, &at, 0.03, across, side);
+            let faces = brepkit_topology::explorer::solid_faces(&topo, solid).unwrap();
+            assert_eq!(
+                cover_curve_end_gaps(&mut topo, &faces).unwrap(),
+                takes,
+                "{pose}, {across} across"
             );
         }
-        assert_eq!(curve_misses(&topo, solid), 0, "{pose}");
     }
 }
