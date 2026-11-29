@@ -1,0 +1,19 @@
+crates/operations/tests/fillet_over_a_short_wall.rs
+  s_0eaada1aff8e6a::t_461ec82798cc58 5-7,9-40,43-49,52-55,57-68,70-106,109-161,164-175,177-251,256-281
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "915134fb9e14cb08be437afd71e52e0a75368c9c",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
