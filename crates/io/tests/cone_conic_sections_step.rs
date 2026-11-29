@@ -10,14 +10,22 @@
 //! across the base, and the base arc.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use brepkit_algo::FaceClass;
+use brepkit_algo::classifier::classify_analytic;
 use brepkit_math::mat::Mat4;
+use brepkit_math::nurbs::curve::NurbsCurve;
+use brepkit_math::surfaces::ConicalSurface;
+use brepkit_math::vec::{Point3, Vec3};
 use brepkit_operations::boolean::{BooleanOp, boolean, mesh_fallback_count};
 use brepkit_operations::measure::solid_volume;
-use brepkit_operations::primitives::make_cylinder;
+use brepkit_operations::primitives::{make_box, make_cone, make_cylinder};
 use brepkit_operations::tessellate::{is_watertight, tessellate_solid};
 use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
+use brepkit_topology::edge::EdgeCurve;
+use brepkit_topology::explorer::{solid_edges, solid_faces, solid_vertices};
+use brepkit_topology::face::FaceSurface;
 use brepkit_topology::solid::SolidId;
 use std::f64::consts::PI;
 use std::fmt::Write;
@@ -269,4 +277,195 @@ fn a_cone_cut_along_a_generator_reads_its_parabola() {
     check(&topo, slice, parabola_volume(15.0), "slice");
     let cut = pocket(&mut topo, slice, -5.0, "parabola");
     check(&topo, cut, parabola_volume(15.0) - POCKET, "pocketed slice");
+}
+
+/// [`hyperbola_slice`] with its hyperbola placed by the reference direction
+/// `x`, and its second vertex at `v2`.
+fn hyperbola_slice_with(x: [f64; 3], v2: [f64; 3]) -> String {
+    let a = D * H / R;
+    let y = (R * R - D * D).sqrt();
+    file(&Slice {
+        conic: &format!("HYPERBOLA('',#46,{a:.15},{D:.15})"),
+        conic_frame: ([D, 0.0, H], [1.0, 0.0, 0.0], x),
+        cut_frame: ([D, 0.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+        v1: [D, -y, 0.0],
+        v2,
+        arc_from_v1: true,
+        senses: [[true, true], [false, false], [true, false]],
+        seam: [-1.0, 0.0, 0.0],
+    })
+}
+
+/// [`parabola_slice`] with its parabola placed by the reference direction
+/// `x`, and its first vertex at `v1`.
+fn parabola_slice_with(x: [f64; 3], v1: [f64; 3]) -> String {
+    let s5 = 5.0_f64.sqrt();
+    let f = s5 / 2.0;
+    let y = 75.0_f64.sqrt();
+    file(&Slice {
+        conic: &format!("PARABOLA('',#46,{f:.15})"),
+        conic_frame: ([-2.5, 0.0, 15.0], [2.0 / s5, 0.0, 1.0 / s5], x),
+        cut_frame: ([5.0, 0.0, 0.0], [2.0 / s5, 0.0, 1.0 / s5], [0.0, 1.0, 0.0]),
+        v1,
+        v2: [5.0, y, 0.0],
+        arc_from_v1: false,
+        senses: [[false, false], [true, false], [true, true]],
+        seam: [1.0, 0.0, 0.0],
+    })
+}
+
+/// A placement's reference direction need be neither of unit length nor
+/// square to its axis: the conic's frame is that direction squared to the
+/// axis and made unit, as an ellipse's is.
+#[test]
+fn a_conic_placed_by_a_loose_reference_direction_reads_its_arc() {
+    let y = (R * R - D * D).sqrt();
+    for x in [[0.0, 0.0, -2.0], [0.5, 0.0, -1.0]] {
+        let mut topo = Topology::new();
+        let slice = read(&hyperbola_slice_with(x, [D, y, 0.0]), &mut topo);
+        check(
+            &topo,
+            slice,
+            hyperbola_volume(H * (1.0 - D / R)),
+            &format!("hyperbola placed by {x:?}"),
+        );
+    }
+    let s5 = 5.0_f64.sqrt();
+    let y = 75.0_f64.sqrt();
+    for x in [[3.0 / s5, 0.0, -6.0 / s5], [2.4 / s5, 0.0, -1.3 / s5]] {
+        let mut topo = Topology::new();
+        let slice = read(&parabola_slice_with(x, [5.0, -y, 0.0]), &mut topo);
+        check(
+            &topo,
+            slice,
+            parabola_volume(15.0),
+            &format!("parabola placed by {x:?}"),
+        );
+    }
+}
+
+/// An edge with a vertex off its conic, on the hyperbola's other branch or
+/// beside the parabola, is refused rather than read as an arc that misses
+/// the vertex.
+#[test]
+fn a_conic_edge_with_a_vertex_off_its_curve_is_refused() {
+    let y = (R * R - D * D).sqrt();
+    let a = D * H / R;
+    assert!(((H / a).powi(2) - (y / D).powi(2) - 1.0).abs() < 1e-9);
+    let other_branch = hyperbola_slice_with([0.0, 0.0, -1.0], [D, y, 2.0 * H]);
+    let s5 = 5.0_f64.sqrt();
+    let y = 75.0_f64.sqrt();
+    let beside = parabola_slice_with([1.0 / s5, 0.0, -2.0 / s5], [5.0, -y, 1.0]);
+    for (text, what) in [(other_branch, "HYPERBOLA"), (beside, "PARABOLA")] {
+        let mut topo = Topology::new();
+        let err = brepkit_io::step::read_step(&text, &mut topo).unwrap_err();
+        assert!(
+            matches!(&err, brepkit_io::IoError::ParseError { reason } if reason.contains(what)),
+            "{what}: {err:?}"
+        );
+    }
+}
+
+/// A cone narrowing up to its apex at z = 15, of radius 10 on z = 0, kept
+/// above the plane z = 0.2 x, its apex vertex moved `nudge` up past its
+/// surface's apex. With `flip` the cone face's surface carries its axis up
+/// instead of down: the same cone.
+fn slanted_cone(topo: &mut Topology, nudge: f64, flip: bool) -> SolidId {
+    let cone = make_cone(topo, 40.0 / 3.0, 0.0, 20.0).unwrap();
+    transform_solid(topo, cone, &Mat4::translation(0.0, 0.0, -5.0)).unwrap();
+    let above = make_box(topo, 100.0, 100.0, 50.0).unwrap();
+    let tilt = Mat4::rotation_y(-(0.2_f64.atan())) * Mat4::translation(-50.0, -50.0, 0.0);
+    transform_solid(topo, above, &tilt).unwrap();
+    let solid = boolean(topo, BooleanOp::Intersect, cone, above).unwrap();
+    let apex = Point3::new(0.0, 0.0, 15.0);
+    let mut cones = 0;
+    for f in solid_faces(topo, solid).unwrap() {
+        let FaceSurface::Cone(c) = topo.face(f).unwrap().surface().clone() else {
+            continue;
+        };
+        assert!((c.apex() - apex).length() < 1e-12);
+        cones += 1;
+        if flip {
+            let turned = ConicalSurface::new(c.apex(), -c.axis(), c.half_angle()).unwrap();
+            topo.face_mut(f)
+                .unwrap()
+                .set_surface(FaceSurface::Cone(turned));
+        }
+    }
+    assert_eq!(cones, 1);
+    let tips: Vec<_> = solid_vertices(topo, solid)
+        .unwrap()
+        .into_iter()
+        .filter(|&v| (topo.vertex(v).unwrap().point() - apex).length() < 1e-9)
+        .collect();
+    assert_eq!(tips.len(), 1);
+    topo.vertex_mut(tips[0])
+        .unwrap()
+        .set_point(apex + Vec3::new(0.0, 0.0, nudge));
+    solid
+}
+
+/// A pointed cone's heights from its apex along its axis start a hair below
+/// zero when its apex vertex lies past the surface's apex (1e-12 here). Its
+/// radius must still follow the cone: 5 below the apex the cone's radius is
+/// 10/3, so a point 3.38 off the axis there lies outside, one 10/3 off on
+/// it and one 3 off inside, whichever way the surface's axis runs.
+#[test]
+fn a_cone_whose_apex_vertex_lies_past_its_apex_reads_its_radius() {
+    for flip in [false, true] {
+        for nudge in [0.0, 1e-12] {
+            let mut topo = Topology::new();
+            let cone = slanted_cone(&mut topo, nudge, flip);
+            let read = |r: f64| classify_analytic(&topo, cone, Point3::new(r, 0.0, 10.0));
+            let what = format!("flip {flip}, apex {nudge:e} past");
+            assert_eq!(read(3.38), Some(FaceClass::Outside), "{what}");
+            assert_eq!(read(10.0 / 3.0), Some(FaceClass::On), "{what}");
+            assert_eq!(read(3.0), Some(FaceClass::Inside), "{what}");
+        }
+    }
+}
+
+/// The parabola slice with its parabola run unevenly: weights 1, 1e6 and
+/// 1e12 give the same curve with nearly all of its parameter by one end,
+/// so samples spaced evenly in its parameter miss its crown. The cone's
+/// range must still reach the crown: a point of the slice just below it
+/// reads inside.
+#[test]
+fn a_cone_bounded_by_an_unevenly_run_parabola_reaches_its_crown() {
+    let mut topo = Topology::new();
+    let slice = read(&parabola_slice(), &mut topo);
+    let below_crown = Point3::new(-2.5, 0.0, 14.0);
+    assert_eq!(
+        classify_analytic(&topo, slice, below_crown),
+        Some(FaceClass::Inside)
+    );
+    let mut parabolas = 0;
+    for e in solid_edges(&topo, slice).unwrap() {
+        let EdgeCurve::NurbsCurve(c) = topo.edge(e).unwrap().curve().clone() else {
+            continue;
+        };
+        assert_eq!(c.weights(), [1.0; 3]);
+        let uneven = NurbsCurve::new(
+            2,
+            c.knots().to_vec(),
+            c.control_points().to_vec(),
+            vec![1.0, 1e6, 1e12],
+        )
+        .unwrap();
+        for k in 0..=16 {
+            let p = uneven.evaluate(f64::from(k) / 16.0);
+            let foot =
+                brepkit_math::nurbs::projection::project_point_to_curve(&c, p, 1e-12).unwrap();
+            assert!(foot.distance < 1e-9, "{p:?} off the parabola");
+        }
+        topo.edge_mut(e)
+            .unwrap()
+            .set_curve(EdgeCurve::NurbsCurve(uneven));
+        parabolas += 1;
+    }
+    assert_eq!(parabolas, 1);
+    assert_eq!(
+        classify_analytic(&topo, slice, below_crown),
+        Some(FaceClass::Inside)
+    );
 }

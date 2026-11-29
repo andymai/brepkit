@@ -1353,7 +1353,10 @@ impl<'a> StepBuilder<'a> {
     /// These curves run without end, so an edge holds only the arc between
     /// its vertices, read off the curve where each vertex lies (a
     /// hyperbola's `sinh t`, a parabola's `t`, along the placement's second
-    /// axis). Running from start to end, the arc needs no `same_sense`.
+    /// axis). Running from start to end, the arc needs no `same_sense`. The
+    /// placement's reference direction is squared to its axis and made unit,
+    /// as for an ellipse, and an edge whose vertex lies off its curve (on a
+    /// hyperbola's other branch) is refused.
     fn open_conic_arc(
         &self,
         curve_ref: u64,
@@ -1375,14 +1378,21 @@ impl<'a> StepBuilder<'a> {
             .copied()
             .ok_or_else(|| bad("missing axis reference"))?;
         let floats = parse_floats(&attrs);
-        let (centre, normal, x) = self.build_axis2_placement(axis_ref)?;
-        let y = normal
-            .cross(x)
-            .normalize()
+        let (centre, normal, ref_dir) = self.build_axis2_placement(axis_ref)?;
+        let frame = Frame3::from_normal_and_ref(centre, normal, ref_dir)
             .map_err(|e| bad(&e.to_string()))?;
+        let (x, y) = (frame.x, frame.y);
         let p0 = self.topo.vertex(start)?.point();
         let p1 = self.topo.vertex(end)?.point();
         let along = |p: Point3| (p - centre).dot(y);
+        let band = 1e-6 * (p0 - centre).length().max((p1 - centre).length()).max(1.0);
+        let on_curve = |at: &dyn Fn(f64) -> Point3, t0: f64, t1: f64| {
+            if (at(t0) - p0).length() > band || (at(t1) - p1).length() > band {
+                Err(bad("a vertex of its edge lies off the curve"))
+            } else {
+                Ok(())
+            }
+        };
         let curve = if kind == "HYPERBOLA" {
             let (a, b) = match floats.as_slice() {
                 [a, b, ..] if *a > 0.0 && *b > 0.0 && a.is_finite() && b.is_finite() => (*a, *b),
@@ -1390,6 +1400,7 @@ impl<'a> StepBuilder<'a> {
             };
             let at = |t: f64| centre + x * (a * t.cosh()) + y * (b * t.sinh());
             let (t0, t1) = ((along(p0) / b).asinh(), (along(p1) / b).asinh());
+            on_curve(&at, t0, t1)?;
             hyperbola_arc_nurbs(centre, x * a, y * b, t0, t1, &at)
         } else {
             let f = match floats.as_slice() {
@@ -1398,6 +1409,7 @@ impl<'a> StepBuilder<'a> {
             };
             let at = |t: f64| centre + x * (f * t * t) + y * (2.0 * f * t);
             let (t0, t1) = (along(p0) / (2.0 * f), along(p1) / (2.0 * f));
+            on_curve(&at, t0, t1)?;
             let mid = at(0.5 * (t0 + t1));
             let (q0, q2) = (at(t0), at(t1));
             let q1 = Point3::new(

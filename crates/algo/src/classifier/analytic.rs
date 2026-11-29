@@ -1256,14 +1256,16 @@ fn try_build_composite_classifier(topo: &Topology, solid: SolidId) -> Option<Ana
 /// along it, since such an edge can rise past both its ends (a hyperbola cut
 /// across a cone's side by a plane along the axis has both ends on the base
 /// rim and its crown far above them). Also returns how far apart in height
-/// two neighbouring samples come at most, which bounds how far the curve can
-/// reach past its highest and lowest samples.
+/// two neighbouring samples come at most, which bounds how far an arc or an
+/// ellipse can reach past its highest and lowest samples, and the heights
+/// the wire's B-spline edges keep within: those of their control points,
+/// since samples even in a B-spline's parameter can miss its extremes.
 fn wire_heights(
     topo: &Topology,
     wire: &brepkit_topology::wire::Wire,
     origin: Vec3,
     axis: Vec3,
-) -> Option<(Vec<(f64, Vec3)>, f64)> {
+) -> Option<WireHeights> {
     const SAMPLES: u32 = 64;
     let origin = Point3::new(origin.x(), origin.y(), origin.z());
     let at = |p: Point3| {
@@ -1273,12 +1275,24 @@ fn wire_heights(
     };
     let mut points = Vec::new();
     let mut step = 0.0_f64;
+    let mut hull: Option<(f64, f64)> = None;
     for oe in wire.edges() {
         let edge = topo.edge(oe.edge()).ok()?;
         let start = topo.vertex(edge.start()).ok()?.point();
         let end = topo.vertex(edge.end()).ok()?.point();
         points.push(at(start));
         points.push(at(end));
+        if let EdgeCurve::NurbsCurve(curve) = edge.curve() {
+            // A B-spline lies in its control points' hull only where its
+            // weights are positive.
+            if curve.weights().iter().any(|&w| w.is_nan() || w <= 0.0) {
+                return None;
+            }
+            for &c in curve.control_points() {
+                let h = at(c).0;
+                hull = Some(hull.map_or((h, h), |(lo, hi)| (lo.min(h), hi.max(h))));
+            }
+        }
         if matches!(edge.curve(), EdgeCurve::Line) {
             continue;
         }
@@ -1292,8 +1306,29 @@ fn wire_heights(
             points.push(h);
         }
     }
-    let finite = points.iter().all(|(z, _)| z.is_finite());
-    (finite && !points.is_empty()).then_some((points, step))
+    let finite = points.iter().all(|(z, _)| z.is_finite())
+        && hull.is_none_or(|(lo, hi)| lo.is_finite() && hi.is_finite());
+    (finite && !points.is_empty()).then_some(WireHeights { points, step, hull })
+}
+
+/// A wire's heights along an axis, as [`wire_heights`] reads them.
+struct WireHeights {
+    /// The points read, each with its height and its offset from the origin.
+    points: Vec<(f64, Vec3)>,
+    /// The largest change in height between two neighbouring samples.
+    step: f64,
+    /// The lowest and highest heights of the B-spline edges' control points.
+    hull: Option<(f64, f64)>,
+}
+
+impl WireHeights {
+    /// The heights the wire keeps within: its points' range, widened by the
+    /// step and out to its B-spline edges' control points.
+    fn reach(&self, z_min: f64, z_max: f64) -> (f64, f64) {
+        let (lo, hi) = (z_min - self.step, z_max + self.step);
+        self.hull
+            .map_or((lo, hi), |(h_lo, h_hi)| (lo.min(h_lo), hi.max(h_hi)))
+    }
 }
 
 fn wire_axial_extent(
@@ -1302,45 +1337,66 @@ fn wire_axial_extent(
     origin: Vec3,
     axis: Vec3,
 ) -> Option<(f64, f64)> {
-    let (points, step) = wire_heights(topo, wire, origin, axis)?;
-    let z_min = points.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
-    let z_max = points.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
-    // Past its samples a curved edge reaches less than a step further; a
-    // cylinder's other faces bound it, so a range a little too long is safe.
-    Some((z_min - step, z_max + step))
+    let heights = wire_heights(topo, wire, origin, axis)?;
+    let z_min = heights
+        .points
+        .iter()
+        .map(|p| p.0)
+        .fold(f64::INFINITY, f64::min);
+    let z_max = heights
+        .points
+        .iter()
+        .map(|p| p.0)
+        .fold(f64::NEG_INFINITY, f64::max);
+    // A cylinder's other faces bound it, so a range a little too long is
+    // safe.
+    Some(heights.reach(z_min, z_max))
 }
 
 /// Compute axial extent + radius range for a cone face's wire: its lowest
 /// and highest heights from the apex along the axis, and the radii there.
-/// The range is widened by the samples' step (see [`wire_heights`]), the
-/// radii carried along the cone's slope with it, but never past the apex:
-/// the range picks the cone's nappe, and the face's other neighbours bound it.
+/// The range is widened to where the wire can reach (see [`wire_heights`]),
+/// the radii carried along the cone's slope with it, but never past the
+/// apex, where that slope meets the axis: the range picks the cone's nappe,
+/// and the face's other neighbours bound it. A range that cannot be carried
+/// along a slope is refused.
 fn wire_cone_extent(
     topo: &Topology,
     wire: &brepkit_topology::wire::Wire,
     apex: Vec3,
     axis: Vec3,
 ) -> Option<(f64, f64, f64, f64)> {
-    let (points, step) = wire_heights(topo, wire, apex, axis)?;
+    let heights = wire_heights(topo, wire, apex, axis)?;
     let radius = |(z, d): (f64, Vec3)| (d - axis * z).length();
-    let lowest = points.iter().copied().min_by(|a, b| a.0.total_cmp(&b.0))?;
-    let highest = points.iter().copied().max_by(|a, b| a.0.total_cmp(&b.0))?;
+    let lowest = heights
+        .points
+        .iter()
+        .copied()
+        .min_by(|a, b| a.0.total_cmp(&b.0))?;
+    let highest = heights
+        .points
+        .iter()
+        .copied()
+        .max_by(|a, b| a.0.total_cmp(&b.0))?;
     let (z_min, z_max) = (lowest.0, highest.0);
     let (r_min, r_max) = (radius(lowest), radius(highest));
+    let (reach_lo, reach_hi) = heights.reach(z_min, z_max);
     let dz = z_max - z_min;
-    if step <= 0.0 || dz <= f64::EPSILON * (z_min.abs() + z_max.abs()) {
-        return Some((z_min, z_max, r_min, r_max));
+    if dz <= f64::EPSILON * (z_min.abs() + z_max.abs()) {
+        let tol = Tolerance::new().linear;
+        return (reach_lo >= z_min - tol && reach_hi <= z_max + tol)
+            .then_some((z_min, z_max, r_min, r_max));
     }
     let slope = (r_max - r_min) / dz;
-    let lo = if z_min >= 0.0 {
-        (z_min - step).max(0.0)
+    let lo = if slope > 0.0 {
+        reach_lo.max(z_min - r_min / slope)
     } else {
-        z_min - step
+        reach_lo
     };
-    let hi = if z_max <= 0.0 {
-        (z_max + step).min(0.0)
+    let hi = if slope < 0.0 {
+        reach_hi.min(z_max - r_max / slope)
     } else {
-        z_max + step
+        reach_hi
     };
     Some((
         lo,
@@ -1587,5 +1643,50 @@ mod pipe_guard_tests {
             "a genuine within-radius pillar should still build a Cylinder classifier; got {:?}",
             c.map(|_| "non-cylinder")
         );
+    }
+
+    /// A wire of a B-spline arch from (-1, 0, 0) to (1, 0, 0) rising to
+    /// z = 10 at its crown and the line back: the arch a parabola as one
+    /// rational quadratic span of weights 1, 1e6 and 1e12, the same curve
+    /// as weights 1, 1, 1 run unevenly, nearly all of its parameter by its
+    /// end. Samples spaced evenly in the parameter never reach the crown.
+    fn unevenly_run_arch(topo: &mut Topology) -> brepkit_topology::wire::WireId {
+        let (a, b) = (Point3::new(-1.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0));
+        let arch = brepkit_math::nurbs::curve::NurbsCurve::new(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![a, Point3::new(0.0, 0.0, 20.0), b],
+            vec![1.0, 1e6, 1e12],
+        )
+        .unwrap();
+        let crown = (0..=1000)
+            .map(|k| arch.evaluate(f64::from(k) / 1000.0).z())
+            .fold(0.0_f64, f64::max);
+        assert!(crown < 1.0, "even samples reach {crown}");
+        let va = topo.add_vertex(Vertex::new(a, 1e-7));
+        let vb = topo.add_vertex(Vertex::new(b, 1e-7));
+        let up = topo.add_edge(Edge::new(va, vb, EdgeCurve::NurbsCurve(arch)));
+        let back = topo.add_edge(Edge::new(vb, va, EdgeCurve::Line));
+        topo.add_wire(
+            Wire::new(
+                vec![OrientedEdge::new(up, true), OrientedEdge::new(back, true)],
+                true,
+            )
+            .unwrap(),
+        )
+    }
+
+    /// The arch's heights along z reach its crown at 10, though no even
+    /// sample of its parameter does: a B-spline edge is bounded by its
+    /// control points.
+    #[test]
+    fn a_wire_extent_reaches_the_crown_of_an_unevenly_run_spline() {
+        let mut topo = Topology::new();
+        let wire = unevenly_run_arch(&mut topo);
+        let wire = topo.wire(wire).unwrap().clone();
+        let origin = Vec3::new(0.0, 0.0, 0.0);
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        let (lo, hi) = wire_axial_extent(&topo, &wire, origin, up).unwrap();
+        assert!(lo <= 0.0 && hi >= 10.0, "{lo} to {hi}");
     }
 }
