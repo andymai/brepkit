@@ -1248,3 +1248,300 @@ fn a_tiny_mirror_scale_keeps_a_cylinder() {
         assert!((v - truth).abs() < 1e-9 * truth, "volume {v}");
     }
 }
+
+/// A tolerance is a length: a map scales it by the most the map stretches
+/// a length, and a motion leaves it as it was.
+#[test]
+fn a_scale_scales_vertex_and_edge_tolerances_and_a_motion_keeps_them() {
+    let motion = Mat4::translation(3.0, -2.0, 5.0) * Mat4::rotation_x(0.4) * Mat4::rotation_z(1.1);
+    let cases = [
+        ("motion", motion, 1.0),
+        ("mirror", Mat4::scale(-1.0, 1.0, 1.0) * motion, 1.0),
+        (
+            "millimetres from metres",
+            Mat4::scale(1000.0, 1000.0, 1000.0),
+            1000.0,
+        ),
+        (
+            "turned and halved",
+            motion * Mat4::scale(0.5, 0.5, 0.5),
+            0.5,
+        ),
+        (
+            "stretched along a turned axis",
+            Mat4::rotation_y(0.3) * Mat4::scale(1.0, 3.0, 2.0) * Mat4::rotation_z(0.8),
+            3.0,
+        ),
+    ];
+    for (name, matrix, stretch) in cases {
+        let mut topo = Topology::new();
+        let solid = crate::primitives::make_box(&mut topo, 2.0, 3.0, 4.0).unwrap();
+        let vertices = brepkit_topology::explorer::solid_vertices(&topo, solid).unwrap();
+        let edges = brepkit_topology::explorer::solid_edges(&topo, solid).unwrap();
+        topo.vertex_mut(vertices[0]).unwrap().set_tolerance(1e-3);
+        topo.edge_mut(edges[0]).unwrap().set_tolerance(Some(2e-3));
+        let before: Vec<f64> = vertices
+            .iter()
+            .map(|&v| topo.vertex(v).unwrap().tolerance())
+            .collect();
+        transform_solid(&mut topo, solid, &matrix).unwrap();
+        for (&v, &tolerance) in vertices.iter().zip(&before) {
+            let after = topo.vertex(v).unwrap().tolerance();
+            if (stretch - 1.0_f64).abs() < f64::EPSILON {
+                assert_eq!(after.to_bits(), tolerance.to_bits(), "{name}");
+            } else {
+                assert!(
+                    (after - tolerance * stretch).abs() <= 1e-9 * tolerance * stretch,
+                    "{name}: {after} against {}",
+                    tolerance * stretch
+                );
+            }
+        }
+        let edge = topo.edge(edges[0]).unwrap().tolerance().unwrap();
+        assert!(
+            (edge - 2e-3 * stretch).abs() <= 1e-9 * 2e-3 * stretch,
+            "{name}: edge {edge}"
+        );
+        assert!(topo.edge(edges[1]).unwrap().tolerance().is_none(), "{name}");
+    }
+}
+
+/// The stretch is a bound from above on the largest singular value, close
+/// to it, at any size of map and with the two largest singular values
+/// equal; a motion gives none.
+#[test]
+fn the_largest_stretch_bounds_the_largest_singular_value_at_any_size() {
+    let turn = Mat4::rotation_x(0.4) * Mat4::rotation_y(1.1) * Mat4::rotation_z(0.3);
+    let cases = [
+        ("huge", Mat4::scale(1e80, 2e80, 3e80), 3e80),
+        ("tiny", Mat4::scale(1e-100, 2e-100, 3e-100), 3e-100),
+        (
+            "huge turned",
+            turn * Mat4::scale(1e150, 3e150, 2e150),
+            3e150,
+        ),
+        (
+            "tiny turned",
+            Mat4::scale(2e-150, 1e-150, 3e-150) * turn,
+            3e-150,
+        ),
+        ("two equal", turn * Mat4::scale(3.0, 3.0, 1.0) * turn, 3.0),
+        ("two equal at the top", Mat4::scale(3.0, 1.0, 3.0), 3.0),
+        ("uniform", turn * Mat4::scale(7.0, 7.0, 7.0), 7.0),
+    ];
+    for (name, matrix, singular) in cases {
+        let stretch = largest_stretch(&matrix).unwrap();
+        assert!(
+            stretch >= singular && stretch <= singular * (1.0 + 1e-12),
+            "{name}: {stretch:e} against {singular:e}"
+        );
+    }
+    for matrix in [turn, Mat4::scale(-1.0, 1.0, 1.0) * turn, Mat4::identity()] {
+        assert!(largest_stretch(&matrix).is_none());
+    }
+}
+
+/// A unit patch of degree one at height `z`, as a face.
+fn patch_face(topo: &mut Topology, z: f64) -> FaceId {
+    use brepkit_math::vec::Point3;
+    let points = vec![
+        vec![Point3::new(0.0, 0.0, z), Point3::new(0.0, 1.0, z)],
+        vec![Point3::new(1.0, 0.0, z), Point3::new(1.0, 1.0, z)],
+    ];
+    let surface = NurbsSurface::new(
+        1,
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![0.0, 0.0, 1.0, 1.0],
+        points,
+        vec![vec![1.0; 2]; 2],
+    )
+    .unwrap();
+    brepkit_topology::builder::make_nurbs_face(topo, surface, 1e-7).unwrap()
+}
+
+/// Three patches, the third with a circular hole of radius 1e101: under a
+/// scale of 1e200 the patches' images are well formed, but the circle's
+/// would reach 1e301, past the size limit. The transform is refused, and
+/// nothing it would have moved has moved: no surface, vertex or curve,
+/// though the patches' images were the first ones built.
+#[test]
+fn a_transform_that_fails_on_its_third_face_leaves_every_face_unchanged() {
+    use brepkit_math::vec::{Point3, Vec3};
+    use brepkit_topology::face::Face;
+    use brepkit_topology::shell::Shell;
+    use brepkit_topology::solid::Solid;
+    use brepkit_topology::wire::Wire;
+
+    let mut topo = Topology::new();
+    let first = patch_face(&mut topo, 0.0);
+    let second = patch_face(&mut topo, 1.0);
+    let plain = patch_face(&mut topo, 2.0);
+    let (outer, surface) = {
+        let face = topo.face(plain).unwrap();
+        (face.outer_wire(), face.surface().clone())
+    };
+    let circle = brepkit_topology::builder::make_circle_edge(
+        &mut topo,
+        Point3::new(0.5, 0.5, 2.0),
+        Vec3::new(0.0, 0.0, 1.0),
+        1e101,
+        1e-7,
+    )
+    .unwrap();
+    let hole = topo.add_wire(Wire::new(vec![OrientedEdge::new(circle, true)], true).unwrap());
+    let third = topo.add_face(Face::new(outer, vec![hole], surface));
+    let shell = topo.add_shell(Shell::new(vec![first, second, third]).unwrap());
+    let solid = topo.add_solid(Solid::new(shell, vec![]));
+
+    let snapshot = |topo: &Topology| {
+        let points: Vec<_> = topo.vertices().iter().map(|(_, v)| v.point()).collect();
+        let surfaces: Vec<_> = [first, second, third]
+            .iter()
+            .map(|&f| format!("{:?}", topo.face(f).unwrap().surface()))
+            .collect();
+        let curve = format!("{:?}", topo.edge(circle).unwrap().curve());
+        (points, surfaces, curve)
+    };
+    let before = snapshot(&topo);
+    let scale = Mat4::scale(1e200, 1e200, 1e200);
+    assert!(transform_solid(&mut topo, solid, &scale).is_err());
+    assert!(snapshot(&topo) == before, "the solid was moved in part");
+    assert!(transform_face(&mut topo, third, &scale).is_err());
+    assert!(snapshot(&topo) == before, "the face was moved in part");
+    assert!(transform_wire(&mut topo, hole, &scale).is_err());
+    assert!(snapshot(&topo) == before, "the wire was moved in part");
+}
+
+/// A move computes each surface and curve image once: a cylinder's three
+/// faces and two rim circles (its seam is a line, with no curve image) make
+/// five images for a transform; a copy maps each of its three edges.
+#[test]
+fn a_move_computes_each_image_once() {
+    let mut topo = Topology::new();
+    let solid = crate::primitives::make_cylinder(&mut topo, 1.0, 2.0).unwrap();
+    let faces = brepkit_topology::explorer::solid_faces(&topo, solid)
+        .unwrap()
+        .len();
+    let edges = brepkit_topology::explorer::solid_edges(&topo, solid).unwrap();
+    let curved = edges
+        .iter()
+        .filter(|&&e| !matches!(topo.edge(e).unwrap().curve(), EdgeCurve::Line))
+        .count();
+    let counted = |run: &mut dyn FnMut()| {
+        IMAGES.with(|n| n.set(0));
+        run();
+        IMAGES.with(std::cell::Cell::get)
+    };
+    let shift = Mat4::translation(1.0, 2.0, 3.0);
+    let moved = counted(&mut || transform_solid(&mut topo, solid, &shift).unwrap());
+    assert_eq!(
+        moved,
+        faces + curved,
+        "{faces} faces, {curved} curved edges"
+    );
+    let copied = counted(&mut || {
+        crate::copy::copy_and_transform_solid(&mut topo, solid, &shift).unwrap();
+    });
+    assert_eq!(
+        copied,
+        faces + edges.len(),
+        "{faces} faces, {} edges",
+        edges.len()
+    );
+}
+
+/// A box of size 2 under a uniform scale of 1e200 and of 1e-200, upright,
+/// turned and mirrored. Its normals map through the inverse transpose, whose
+/// entries are near 1e-200 and 1e200. The volume of 8e600 or 8e-600 is
+/// outside a float, so the box is checked at its image (each vertex at the
+/// matrix times its old place, each plane normal of unit length) and then
+/// moved back, where it measures 8 and is valid.
+#[test]
+fn a_box_scaled_by_1e200_or_1e_minus_200_keeps_its_faces_and_volume() {
+    use crate::primitives::make_box;
+    let poses = [
+        Mat4::identity(),
+        Mat4::rotation_z(0.7) * Mat4::rotation_x(-1.1),
+        Mat4::rotation_y(0.4) * Mat4::scale(-1.0, 1.0, 1.0),
+    ];
+    for s in [1e200, 1e-200] {
+        for pose in poses {
+            let mut topo = Topology::new();
+            let solid = make_box(&mut topo, 2.0, 2.0, 2.0).unwrap();
+            let vertices = brepkit_topology::explorer::solid_vertices(&topo, solid).unwrap();
+            let before: Vec<_> = vertices
+                .iter()
+                .map(|&v| topo.vertex(v).unwrap().point())
+                .collect();
+            let m = pose * Mat4::scale(s, s, s);
+            transform_solid(&mut topo, solid, &m).unwrap();
+            for (&v, &p) in vertices.iter().zip(&before) {
+                let want = m.mul_point(p);
+                let got = topo.vertex(v).unwrap().point();
+                assert!(
+                    (got - want).length() <= 1e-12 * 2.0 * s,
+                    "scale {s}: {got:?} for {want:?}"
+                );
+            }
+            for fid in brepkit_topology::explorer::solid_faces(&topo, solid).unwrap() {
+                let FaceSurface::Plane { normal, .. } = topo.face(fid).unwrap().surface() else {
+                    panic!("a box face is a plane");
+                };
+                assert!(
+                    (normal.length() - 1.0).abs() < 1e-12,
+                    "scale {s}: {normal:?}"
+                );
+            }
+            let back = Mat4::scale(1.0 / s, 1.0 / s, 1.0 / s) * pose.inverse().unwrap();
+            transform_solid(&mut topo, solid, &back).unwrap();
+            let volume = crate::measure::solid_volume(&topo, solid, 0.01).unwrap();
+            assert!((volume - 8.0).abs() < 1e-9, "scale {s}: volume {volume}");
+            assert!(
+                crate::validate::validate_solid(&topo, solid)
+                    .unwrap()
+                    .is_valid(),
+                "scale {s}"
+            );
+        }
+    }
+}
+
+/// A unit ball under a shear with rows (s, 0, 0.6 s), (0, s, 0) and
+/// (0, 0, 0.8 s), for s of 1e200 and 1e-200: the columns are equally long,
+/// but the first and the third are not square, so the image is no ball. The
+/// point (1, 0, 1)/sqrt(2) of the ball goes to 1.2649 s from the centre. The
+/// transform is either refused or gives faces that hold that image point;
+/// a ball of radius s does not.
+#[test]
+fn a_sheared_ball_at_an_extreme_scale_is_no_ball_of_the_wrong_radius() {
+    use brepkit_math::vec::Point3;
+    for s in [1e200, 1e-200] {
+        let mut topo = Topology::new();
+        let ball = crate::primitives::make_sphere(&mut topo, 1.0, 16).unwrap();
+        let m = Mat4([
+            [s, 0.0, 0.6 * s, 0.0],
+            [0.0, s, 0.0, 0.0],
+            [0.0, 0.0, 0.8 * s, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]);
+        if transform_solid(&mut topo, ball, &m).is_err() {
+            continue;
+        }
+        let image = m.mul_point(Point3::new(
+            std::f64::consts::FRAC_1_SQRT_2,
+            0.0,
+            std::f64::consts::FRAC_1_SQRT_2,
+        ));
+        for fid in brepkit_topology::explorer::solid_faces(&topo, ball).unwrap() {
+            if let FaceSurface::Sphere(sph) = topo.face(fid).unwrap().surface() {
+                let reach = (image - sph.center()).length();
+                assert!(
+                    (reach / sph.radius() - 1.0).abs() < 1e-9,
+                    "scale {s}: a ball of radius {} holds no point {reach} from its centre",
+                    sph.radius()
+                );
+            }
+        }
+    }
+}

@@ -84,6 +84,8 @@ Quick reference — find the right file for any task:
 | Analytic surfaces (Cylinder, Cone, Sphere, Torus) | `surfaces.rs` |
 | Surface-surface intersection | `nurbs/intersection/` (mod, surface_marching, surface_seeding, curve_surface, plane, line, chaining, tests) |
 | Analytic-analytic intersection | `analytic_intersection.rs` |
+| Fits of a section of two analytic surfaces, bounded off both along their whole length | `analytic_intersection/section_fit.rs` |
+| Proof that the marcher's seeds reach every part of a section over a patch | `analytic_intersection/cover.rs` |
 | AABB / bounding boxes | `aabb.rs` |
 | BVH (bounding volume hierarchy) | `bvh.rs` |
 | CDT (constrained Delaunay) | `cdt/` (mod, insert, locate, constraints, adjacency, tests) |
@@ -152,11 +154,17 @@ Quick reference — find the right file for any task:
 | PaveFiller orchestrator | `pave_filler/mod.rs` |
 | Phases VV/VE/EE/VF/EF/FF | `pave_filler/phase_*.rs` |
 | Sections along loose tool edges (imprint) | `pave_filler/tool_edges.rs` |
+| A NURBS face's pcurves in its surface's parameters (on which side of its wires a point lies) | `pave_filler/nurbs_trim.rs` |
+| Whether a NURBS surface's sides keep apart (no seam, fold or pole), for phase EF and the ray cast | `nurbs_sides.rs` |
+| A proved bound on how far a B-spline curve lies from a face's surface (plane, analytic or B-spline) | `surface_reach.rs` |
+| Tolerances of B-spline sections, proved off both of their faces, for linking a section with a boundary edge | `pave_filler/section_tolerance.rs` |
 | Pave block splitting + edge creation | `pave_filler/make_blocks.rs`, `make_split_edges.rs` |
 | FaceInfo population | `pave_filler/fill_face_info.rs` |
 | Builder (face splitting + assembly) | `builder/mod.rs`, `builder/assemble.rs` |
 | Face splitting (UV-space) | `builder/face_splitter/` (mod, containment, conversion, edge_splitting, sampling, special_cases), `builder/classify_2d.rs` |
+| A ball face with a pole of every chart on it, split about the pole it holds | `builder/face_splitter/pole_round.rs` |
 | PCurve computation | `builder/pcurve_compute.rs` |
+| Pcurves of edges on a B-spline face, each proved within a tolerance of its edge (proved in each GFA store, so phase EF boxes a face by its own part of its surface) | `builder/nurbs_pcurve.rs`, `ds/shape_store.rs` |
 | Plane frame (3D↔UV projection) | `builder/plane_frame.rs` |
 | Wire loop reconstruction | `builder/wire_builder.rs` |
 | Split types + face class | `builder/split_types.rs`, `builder/face_class.rs` |

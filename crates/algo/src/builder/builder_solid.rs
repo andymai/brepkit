@@ -1301,7 +1301,10 @@ fn shell_is_outward_oriented(topo: &Topology, faces: &[FaceId]) -> Option<bool> 
     // Positions are taken from the shell's own centre: a curved face
     // integrates over its boundary's whole parameter box, not its trimmed
     // patch, and that error scales with the distance to the origin used.
-    let origin = shell_corner_box(topo, faces).center();
+    let origin = shell_corner_box(topo, faces).map_or(
+        Point3::new(0.0, 0.0, 0.0),
+        brepkit_math::aabb::Aabb3::center,
+    );
     for &fid in faces {
         // Only meaningful under BK_FLUX; skip the bookkeeping otherwise.
         let flux_before = if trace { flux } else { 0.0 };
@@ -1806,8 +1809,9 @@ fn shell_extent(topo: &Topology, faces: &[FaceId]) -> f64 {
     brepkit_math::aabb::Aabb3::try_from_points(points).map_or(0.0, |b| (b.max - b.min).length())
 }
 
-/// The box of a shell's outer-wire corners.
-fn shell_corner_box(topo: &Topology, faces: &[FaceId]) -> brepkit_math::aabb::Aabb3 {
+/// The box of a shell's outer-wire corners, if it has one and each is
+/// finite.
+fn shell_corner_box(topo: &Topology, faces: &[FaceId]) -> Option<brepkit_math::aabb::Aabb3> {
     let corners = faces
         .iter()
         .filter_map(|&fid| topo.face(fid).ok())
@@ -1816,7 +1820,7 @@ fn shell_corner_box(topo: &Topology, faces: &[FaceId]) -> brepkit_math::aabb::Aa
         .filter_map(|oe| topo.edge(oe.edge()).ok())
         .filter_map(|edge| topo.vertex(edge.start()).ok())
         .map(brepkit_topology::vertex::Vertex::point);
-    brepkit_math::aabb::Aabb3::from_points(corners)
+    brepkit_math::aabb::Aabb3::try_from_points(corners)
 }
 
 /// Whether any face of a shell has three corners on its outer wire, so the
@@ -1833,7 +1837,9 @@ fn has_corner_fan(topo: &Topology, faces: &[FaceId]) -> bool {
 /// fan's tetrahedra reach the world origin, so its rounding grows with the
 /// shell's distance from it.
 fn fan_is_flat(topo: &Topology, faces: &[FaceId], signed_vol: f64) -> bool {
-    let bbox = shell_corner_box(topo, faces);
+    let Some(bbox) = shell_corner_box(topo, faces) else {
+        return false;
+    };
     let extent = (bbox.max - bbox.min).length();
     let reach = extent + (bbox.center() - Point3::new(0.0, 0.0, 0.0)).length();
     signed_vol.abs() <= 1e-9 * extent * reach * reach
@@ -3844,7 +3850,7 @@ fn split_arc_edges_at_collinear_vertices(
         }
         let radius_scale = match &curve {
             EdgeCurve::Circle(c) => c.radius(),
-            EdgeCurve::Ellipse(e) => e.semi_major(),
+            EdgeCurve::Ellipse(e) => e.semi_major().max(e.semi_minor()),
             EdgeCurve::Line | EdgeCurve::NurbsCurve(_) => continue,
         };
         if radius_scale < snap {
@@ -4864,6 +4870,75 @@ fn project_angle_on_curve(curve: &brepkit_topology::edge::EdgeCurve, p: Point3) 
 /// An edge's middle and size, as `merge_duplicate_edges` compares copies.
 type EdgeMiddle = Option<(Point3, f64, u64)>;
 
+/// Whether one of edges `a` and `b`, which share their ends, is fitted and
+/// strays more than `band` off the other's exact curve (a line, circle or
+/// ellipse, read whole) at one of seven places along its own span. A fit of
+/// the exact curve keeps within its fit error of it. `false` where neither or
+/// both are fitted, or where the fitted edge's span cannot be read: its
+/// parameters then resolve to the whole parent curve, past the edge's ends.
+fn fit_strays_from_exact(
+    topo: &Topology,
+    a: brepkit_topology::edge::EdgeId,
+    b: brepkit_topology::edge::EdgeId,
+    band: f64,
+) -> bool {
+    let read = |e: brepkit_topology::edge::EdgeId| -> Option<(EdgeCurve, Point3, Point3)> {
+        let edge = topo.edge(e).ok()?;
+        Some((
+            edge.curve().clone(),
+            topo.vertex(edge.start()).ok()?.point(),
+            topo.vertex(edge.end()).ok()?.point(),
+        ))
+    };
+    let (Some(x), Some(y)) = (read(a), read(b)) else {
+        return false;
+    };
+    let (fitted, exact) = match (&x.0, &y.0) {
+        (EdgeCurve::NurbsCurve(_), EdgeCurve::NurbsCurve(_)) => return false,
+        (EdgeCurve::NurbsCurve(_), _) => (x, y),
+        (_, EdgeCurve::NurbsCurve(_)) => (y, x),
+        _ => return false,
+    };
+    let (EdgeCurve::NurbsCurve(fit), from, to) = fitted else {
+        return false;
+    };
+    let (t0, t1) = EdgeCurve::NurbsCurve(fit.clone()).domain_with_endpoints(from, to);
+    let (d0, d1) = fit.domain();
+    let whole = (t1 - t0).abs() >= (d1 - d0) * (1.0 - 1e-9);
+    let ends_are_curve_ends = [fit.evaluate(d0), fit.evaluate(d1)]
+        .iter()
+        .all(|p| (*p - from).length().min((*p - to).length()) <= band);
+    if whole && !ends_are_curve_ends {
+        return false;
+    }
+    let off = |p: Point3| -> f64 {
+        match &exact.0 {
+            EdgeCurve::Line => {
+                let d = exact.2 - exact.1;
+                let len2 = d.dot(d);
+                if len2 <= 0.0 {
+                    return (p - exact.1).length();
+                }
+                let w = p - exact.1;
+                (w - d * (w.dot(d) / len2)).length()
+            }
+            EdgeCurve::Circle(c) => {
+                let w = p - c.center();
+                let height = w.dot(c.normal());
+                let across = (w - c.normal() * height).length();
+                (across - c.radius()).hypot(height)
+            }
+            EdgeCurve::Ellipse(e) => (p - e.evaluate(e.project(p))).length(),
+            EdgeCurve::NurbsCurve(_) => 0.0,
+        }
+    };
+    (1..8).any(|k| {
+        let t = (t1 - t0).madd(f64::from(k) / 8.0, t0);
+        let near = off(fit.evaluate(t)) <= band;
+        !near
+    })
+}
+
 /// A fitted curve's identity: its control points, weights and knots, so
 /// edges cut from one curve key alike (never 0, which marks an exact curve).
 fn nurbs_key(nc: &brepkit_math::nurbs::curve::NurbsCurve) -> u64 {
@@ -4977,6 +5052,7 @@ fn merge_duplicate_edges(topo: &mut Topology, face_ids: &mut [FaceId]) -> Result
     // needs_flip is true when the duplicate's vertex order is reversed vs canonical,
     // requiring the OrientedEdge's forward flag to be flipped during wire rebuilding.
     let mut replacements: HashMap<EdgeId, (EdgeId, bool)> = HashMap::new();
+    let mut carried: Vec<(EdgeId, f64)> = Vec::new();
     for edge_ids in groups.values() {
         // Deduplicate edge IDs (same edge may appear multiple times from different faces)
         let mut unique: Vec<EdgeId> = edge_ids.clone();
@@ -5049,11 +5125,28 @@ fn merge_duplicate_edges(topo: &mut Topology, face_ids: &mut [FaceId]) -> Result
         // sets each already paired are two edges: a hole's short rim arc and
         // a box edge's chord across the opening, each shared by its own two
         // faces, would otherwise weld into one edge of four faces.
+        // An exact curve and a fitted one are not copies of one edge where
+        // the fit strays off the exact curve: their middles read on two
+        // curves, and a section fitted between a rim's two vertices (a cap's
+        // section from a crossing to a touch on the rim) shares both its
+        // ends with the rim's arc, 0.02 off it, and would trace the wall
+        // along the rim. Such a pair can still join below, where each is one
+        // use short of a partner: a chord standing for a curve.
+        let fitted = |e: EdgeId| {
+            topo.edge(e)
+                .is_ok_and(|edge| matches!(edge.curve(), EdgeCurve::NurbsCurve(_)))
+        };
+        let one_kind = |x: EdgeId, y: EdgeId| {
+            fitted(x) == fitted(y) || !fit_strays_from_exact(topo, x, y, 100.0 * tol)
+        };
         let mut sets: Vec<(EdgeId, EdgeMiddle, Vec<EdgeId>, usize)> = Vec::new();
         for &e in &unique {
             let mid = middle(e)?;
             let n = uses.get(&e).copied().unwrap_or(0);
-            if let Some(set) = sets.iter_mut().find(|set| same(mid, set.1)) {
+            if let Some(set) = sets
+                .iter_mut()
+                .find(|set| same(mid, set.1) && one_kind(e, set.0))
+            {
                 set.2.push(e);
                 set.3 += n;
             } else {
@@ -5073,6 +5166,14 @@ fn merge_duplicate_edges(topo: &mut Topology, face_ids: &mut [FaceId]) -> Result
         let mut canonicals: Vec<(EdgeId, EdgeMiddle, usize)> = Vec::new();
         let mut joins: Vec<(EdgeId, EdgeId)> = Vec::new();
         for (head, mid, members, n) in sets {
+            let most = members
+                .iter()
+                .filter_map(|&m| {
+                    topo.edge(m)
+                        .ok()
+                        .and_then(brepkit_topology::edge::Edge::tolerance)
+                })
+                .reduce(f64::max);
             let into = if chords_of_arc {
                 canonicals.first_mut()
             } else if n % 2 == 1 {
@@ -5089,6 +5190,11 @@ fn merge_duplicate_edges(topo: &mut Topology, face_ids: &mut [FaceId]) -> Result
                 canonicals.push((head, mid, n));
                 head
             };
+            // The edge kept stands for each member on its faces, a copy or a
+            // set joined to it: it holds the largest of their tolerances.
+            if let Some(t) = most {
+                carried.push((canonical, t));
+            }
             joins.extend(
                 members
                     .into_iter()
@@ -5127,6 +5233,13 @@ fn merge_duplicate_edges(topo: &mut Topology, face_ids: &mut [FaceId]) -> Result
                 dup_qs == canon_qe && dup_qe == canon_qs
             };
             replacements.insert(dup, (canonical, needs_flip));
+        }
+    }
+
+    for (edge, t) in carried {
+        let e = topo.edge_mut(edge)?;
+        if t > e.tolerance().unwrap_or(0.0) {
+            e.set_tolerance(Some(t));
         }
     }
 
@@ -7542,6 +7655,133 @@ mod tests {
                 let uses = &senses[&oe.edge()];
                 assert_eq!(uses.len(), 2);
                 assert_ne!(uses[0], uses[1], "edge {:?} runs one way twice", oe.edge());
+            }
+        }
+    }
+
+    /// Two edges between the same two points, each used by one face of a
+    /// plane: a line, and an arc 0.01 off it at its middle with a tolerance of
+    /// 5e-4 (a set short of a partner joined to the one alongside it). Then a
+    /// chord on a sphere face, with that tolerance, and the arc it stands for.
+    /// The edge kept for both faces holds at least 5e-4. Upright, turned and
+    /// mirrored.
+    #[test]
+    fn an_edge_that_a_joined_set_merges_into_holds_its_tolerance() {
+        use brepkit_math::curves::Circle3D;
+        use brepkit_math::surfaces::SphericalSurface;
+        use brepkit_topology::edge::{Edge, EdgeCurve};
+        use brepkit_topology::face::{Face, FaceSurface};
+        use brepkit_topology::vertex::Vertex;
+        use brepkit_topology::wire::Wire;
+
+        let axis = Vec3::new(1.0, 2.0, 3.0).normalize().unwrap();
+        let (sin, cos) = 0.7f64.sin_cos();
+        let turn = |e: Vec3| e * cos + axis.cross(e) * sin + axis * (axis.dot(e) * (1.0 - cos));
+        let mirror = |e: Vec3| Vec3::new(-e.x(), e.y(), e.z());
+        let o = Point3::new(3.0, -2.0, 5.0);
+        let (x, y, z) = (
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+        );
+        let poses: [(&str, Point3, [Vec3; 3]); 3] = [
+            ("upright", Point3::new(0.0, 0.0, 0.0), [x, y, z]),
+            ("turned", o, [turn(x), turn(y), turn(z)]),
+            (
+                "mirrored",
+                Point3::new(-o.x(), o.y(), o.z()),
+                [mirror(turn(x)), mirror(turn(y)), mirror(turn(z))],
+            ),
+        ];
+        for (name, origin, [u, v, w]) in poses {
+            let at = |a: f64, b: f64| origin + u * a + v * b;
+            let sag = 0.01;
+            let radius = (1.0 + sag * sag) / (2.0 * sag);
+            let circle = Circle3D::new(at(1.0, sag - radius), w, radius).unwrap();
+            let plane = FaceSurface::Plane {
+                normal: w,
+                d: w.dot(Vec3::new(origin.x(), origin.y(), origin.z())),
+            };
+            let ball = FaceSurface::Sphere(SphericalSurface::new(at(1.0, 0.0), 1.0).unwrap());
+            for (what, kept_is_line, first_surface) in [
+                ("joined alongside", true, plane.clone()),
+                ("chord", false, ball),
+            ] {
+                let mut topo = Topology::new();
+                let mut vertex = |p: Point3| topo.add_vertex(Vertex::new(p, 1e-7));
+                let (a, b, c, d) = (
+                    vertex(at(0.0, 0.0)),
+                    vertex(at(2.0, 0.0)),
+                    vertex(at(1.0, -1.0)),
+                    vertex(at(1.0, 1.5)),
+                );
+                let line = topo.add_edge(Edge::new(a, b, EdgeCurve::Line));
+                // The arc runs its short way round the axis: from b to a where
+                // the frame turns the axis's way, else from a to b.
+                let forward = u.cross(v).dot(w) > 0.0;
+                let (from, to) = if forward { (b, a) } else { (a, b) };
+                let arc = topo.add_edge(Edge::new(from, to, EdgeCurve::Circle(circle.clone())));
+                let (held, bare) = if kept_is_line {
+                    (arc, line)
+                } else {
+                    (line, arc)
+                };
+                topo.edge_mut(held).unwrap().set_tolerance(Some(5e-4));
+                let face = |topo: &mut Topology, oes: Vec<OrientedEdge>, surface| {
+                    let wire = topo.add_wire(Wire::new(oes, true).unwrap());
+                    topo.add_face(Face::new(wire, vec![], surface))
+                };
+                let (bc, ca) = (
+                    topo.add_edge(Edge::new(b, c, EdgeCurve::Line)),
+                    topo.add_edge(Edge::new(c, a, EdgeCurve::Line)),
+                );
+                let (ad, db) = (
+                    topo.add_edge(Edge::new(a, d, EdgeCurve::Line)),
+                    topo.add_edge(Edge::new(d, b, EdgeCurve::Line)),
+                );
+                let first = face(
+                    &mut topo,
+                    vec![
+                        OrientedEdge::new(line, true),
+                        OrientedEdge::new(bc, true),
+                        OrientedEdge::new(ca, true),
+                    ],
+                    first_surface,
+                );
+                let second = face(
+                    &mut topo,
+                    vec![
+                        OrientedEdge::new(arc, forward),
+                        OrientedEdge::new(ad, true),
+                        OrientedEdge::new(db, true),
+                    ],
+                    plane.clone(),
+                );
+                let mut face_ids = vec![first, second];
+                merge_duplicate_edges(&mut topo, &mut face_ids).unwrap();
+
+                let between = |face: FaceId| {
+                    let f = topo.face(face).unwrap();
+                    topo.wire(f.outer_wire())
+                        .unwrap()
+                        .edges()
+                        .iter()
+                        .map(OrientedEdge::edge)
+                        .find(|&e| {
+                            let edge = topo.edge(e).unwrap();
+                            [edge.start(), edge.end()].contains(&a)
+                                && [edge.start(), edge.end()].contains(&b)
+                        })
+                        .unwrap()
+                };
+                let kept = between(face_ids[0]);
+                assert_eq!(kept, between(face_ids[1]), "{name}, {what}: one edge kept");
+                assert_eq!(kept, bare, "{name}, {what}: the edge kept");
+                let tolerance = topo.edge(kept).unwrap().tolerance();
+                assert!(
+                    tolerance.is_some_and(|t| t >= 5e-4),
+                    "{name}, {what}: the edge kept holds {tolerance:?}"
+                );
             }
         }
     }

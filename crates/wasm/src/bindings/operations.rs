@@ -13,21 +13,21 @@ use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::edge::Edge;
 use brepkit_topology::face::{Face, FaceSurface};
 
-use crate::error::{WasmError, validate_finite, validate_positive};
-use crate::handles::{
-    edge_id_to_u32, face_id_to_u32, shell_id_to_u32, solid_id_to_u32, wire_id_to_u32,
+use crate::error::{
+    MAX_COUNT, MAX_GRID_SIDE, WasmError, validate_count, validate_finite, validate_positive,
+    validate_size,
 };
+use crate::handles::{edge_id_to_u32, face_id_to_u32, shell_id_to_u32, solid_id_to_u32};
 use brepkit_geometry::extrema::point_to_nurbs_surface;
 
 use crate::helpers::{
-    classify_to_string, handles_in, loft_with_points, panic_message, parse_points, try_fillet,
+    classify_to_string, handles_in, loft_with_points, panic_message, parse_points, spline_degree,
+    try_fillet, well_formed_nurbs,
 };
 use crate::kernel::BrepKernel;
 
-use brepkit_operations::extrude::extrude;
 use brepkit_operations::loft::{LoftEnd, LoftOptions, LoftRail};
 use brepkit_operations::offset_wire::JoinType;
-use brepkit_operations::revolve::revolve;
 use brepkit_operations::sweep::sweep;
 
 /// Parse a join type string into a [`JoinType`] enum value.
@@ -70,21 +70,9 @@ impl BrepKernel {
         ny: f64,
         nz: f64,
     ) -> Result<Vec<u32>, JsError> {
-        validate_finite(px, "px")?;
-        validate_finite(py, "py")?;
-        validate_finite(pz, "pz")?;
-        validate_finite(nx, "nx")?;
-        validate_finite(ny, "ny")?;
-        validate_finite(nz, "nz")?;
-        let solid_id = self.resolve_solid(solid)?;
-        let result = brepkit_operations::section::section(
-            self.topo_mut(),
-            solid_id,
-            Point3::new(px, py, pz),
-            Vec3::new(nx, ny, nz),
-        )?;
+        let faces = self.section_impl(solid, Point3::new(px, py, pz), Vec3::new(nx, ny, nz))?;
         #[allow(clippy::cast_possible_truncation)]
-        Ok(result.faces.iter().map(|f| f.index() as u32).collect())
+        Ok(faces.iter().map(|f| f.index() as u32).collect())
     }
 
     // ── Loft ──────────────────────────────────────────────────────
@@ -203,19 +191,7 @@ impl BrepKernel {
         thickness: f64,
         open_faces: Vec<u32>,
     ) -> Result<u32, JsError> {
-        validate_positive(thickness, "thickness")?;
-        let solid_id = self.resolve_solid(solid)?;
-        let open_face_ids: Vec<brepkit_topology::face::FaceId> = open_faces
-            .iter()
-            .map(|&h| self.resolve_face(h))
-            .collect::<Result<_, _>>()?;
-        let result = brepkit_operations::shell_op::shell(
-            self.topo_mut(),
-            solid_id,
-            thickness,
-            &open_face_ids,
-        )?;
-        Ok(solid_id_to_u32(result))
+        Ok(self.shell_impl(solid, thickness, &open_faces)?)
     }
 
     // ── Chamfer ───────────────────────────────────────────────────
@@ -235,14 +211,7 @@ impl BrepKernel {
         edge_handles: Vec<u32>,
         distance: f64,
     ) -> Result<u32, JsError> {
-        validate_positive(distance, "distance")?;
-        let solid_id = self.resolve_solid(solid)?;
-        let edge_ids: Vec<brepkit_topology::edge::EdgeId> = edge_handles
-            .iter()
-            .map(|&h| self.resolve_edge(h))
-            .collect::<Result<_, _>>()?;
-        let result = crate::helpers::try_chamfer(self.topo_mut(), solid_id, &edge_ids, distance)?;
-        Ok(solid_id_to_u32(result))
+        Ok(self.chamfer_impl(solid, &edge_handles, distance)?)
     }
 
     // ── Fillet ────────────────────────────────────────────────────
@@ -263,37 +232,7 @@ impl BrepKernel {
         edge_handles: Vec<u32>,
         radius: f64,
     ) -> Result<u32, JsError> {
-        validate_positive(radius, "radius")?;
-        let solid_id = self.resolve_solid(solid)?;
-        let edge_ids: Vec<brepkit_topology::edge::EdgeId> = edge_handles
-            .iter()
-            .map(|&h| self.resolve_edge(h))
-            .collect::<Result<_, _>>()?;
-        // Use the rolling-ball fillet algorithm for true G1-continuous NURBS
-        // blend surfaces. Falls back to the planar fillet if rolling-ball fails.
-        // If the full set of edges fails (e.g. edges adjacent to NURBS faces from
-        // a prior fillet), filter to edges between two planar faces and retry.
-        //
-        // Wrap in catch_unwind to prevent panics from propagating across the
-        // WASM FFI boundary, which would abort the entire WASM instance.
-        let result =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<u32, JsError> {
-                let solid = crate::helpers::try_fillet_or_its_planar_edges(
-                    self.topo_mut(),
-                    solid_id,
-                    &edge_ids,
-                    radius,
-                )
-                .map_err(|error| JsError::new(&error.to_string()))?;
-                Ok(solid_id_to_u32(solid))
-            }));
-        match result {
-            Ok(inner) => inner,
-            Err(panic_info) => {
-                let msg = panic_message(&panic_info, "Fillet");
-                Err(JsError::new(&msg))
-            }
-        }
+        Ok(self.fillet_impl(solid, &edge_handles, radius)?)
     }
 
     /// Apply a constant-radius fillet and return face-evolution tracking data.
@@ -367,16 +306,7 @@ impl BrepKernel {
         dir_z: f64,
         distance: f64,
     ) -> Result<u32, JsError> {
-        validate_finite(dir_x, "dir_x")?;
-        validate_finite(dir_y, "dir_y")?;
-        validate_finite(dir_z, "dir_z")?;
-        validate_finite(distance, "distance")?;
-
-        let face_id = self.resolve_face(face)?;
-        let direction = Vec3::new(dir_x, dir_y, dir_z);
-        let solid_id = extrude(self.topo_mut(), face_id, direction, distance)?;
-
-        Ok(solid_id_to_u32(solid_id))
+        Ok(self.extrude_impl(face, Vec3::new(dir_x, dir_y, dir_z), distance)?)
     }
 
     /// Extrude an open wire along a direction vector into an open shell.
@@ -397,17 +327,7 @@ impl BrepKernel {
         dir_z: f64,
         distance: f64,
     ) -> Result<u32, JsError> {
-        validate_finite(dir_x, "dir_x")?;
-        validate_finite(dir_y, "dir_y")?;
-        validate_finite(dir_z, "dir_z")?;
-        validate_finite(distance, "distance")?;
-
-        let wire_id = self.resolve_wire(wire)?;
-        let direction = Vec3::new(dir_x, dir_y, dir_z);
-        let shell =
-            brepkit_operations::sheet::extrude_wire(self.topo_mut(), wire_id, direction, distance)?;
-
-        Ok(shell_id_to_u32(shell))
+        Ok(self.extrude_wire_impl(wire, Vec3::new(dir_x, dir_y, dir_z), distance)?)
     }
 
     /// Revolve a planar face around an axis to create a solid of revolution.
@@ -435,31 +355,12 @@ impl BrepKernel {
         dz: f64,
         angle_degrees: f64,
     ) -> Result<u32, JsError> {
-        validate_finite(ox, "ox")?;
-        validate_finite(oy, "oy")?;
-        validate_finite(oz, "oz")?;
-        validate_finite(dx, "dx")?;
-        validate_finite(dy, "dy")?;
-        validate_finite(dz, "dz")?;
-        validate_finite(angle_degrees, "angle_degrees")?;
-        let in_range = angle_degrees.abs() > 0.0 && angle_degrees.abs() <= 360.0;
-        if !in_range {
-            return Err(WasmError::InvalidInput {
-                reason: format!(
-                    "angle_degrees must be in [-360, 0) or (0, 360], got {angle_degrees}"
-                ),
-            }
-            .into());
-        }
-
-        let face_id = self.resolve_face(face)?;
-        let origin = Point3::new(ox, oy, oz);
-        let direction = Vec3::new(dx, dy, dz);
-        let angle_radians = angle_degrees.to_radians();
-
-        let solid_id = revolve(self.topo_mut(), face_id, origin, direction, angle_radians)?;
-
-        Ok(solid_id_to_u32(solid_id))
+        Ok(self.revolve_impl(
+            face,
+            Point3::new(ox, oy, oz),
+            Vec3::new(dx, dy, dz),
+            angle_degrees,
+        )?)
     }
 
     /// Revolve an open wire around an axis into an open shell.
@@ -488,33 +389,12 @@ impl BrepKernel {
         dz: f64,
         angle_degrees: f64,
     ) -> Result<u32, JsError> {
-        validate_finite(ox, "ox")?;
-        validate_finite(oy, "oy")?;
-        validate_finite(oz, "oz")?;
-        validate_finite(dx, "dx")?;
-        validate_finite(dy, "dy")?;
-        validate_finite(dz, "dz")?;
-        validate_finite(angle_degrees, "angle_degrees")?;
-        let in_range = angle_degrees.abs() > 0.0 && angle_degrees.abs() <= 360.0;
-        if !in_range {
-            return Err(WasmError::InvalidInput {
-                reason: format!(
-                    "angle_degrees must be in [-360, 0) or (0, 360], got {angle_degrees}"
-                ),
-            }
-            .into());
-        }
-
-        let wire_id = self.resolve_wire(wire)?;
-        let shell = brepkit_operations::sheet::revolve_wire(
-            self.topo_mut(),
-            wire_id,
+        Ok(self.revolve_wire_impl(
+            wire,
             Point3::new(ox, oy, oz),
             Vec3::new(dx, dy, dz),
-            angle_degrees.to_radians(),
-        )?;
-
-        Ok(shell_id_to_u32(shell))
+            angle_degrees,
+        )?)
     }
 
     /// Sweep a planar face along a NURBS curve path to create a solid.
@@ -541,65 +421,13 @@ impl BrepKernel {
         path_control_points: Vec<f64>,
         path_weights: Vec<f64>,
     ) -> Result<u32, JsError> {
-        // Validate coordinate array length.
-        if !path_control_points.len().is_multiple_of(3) {
-            return Err(WasmError::InvalidInput {
-                reason: format!(
-                    "path_control_points length must be a multiple of 3, got {}",
-                    path_control_points.len()
-                ),
-            }
-            .into());
-        }
-        let num_pts = path_control_points.len() / 3;
-
-        if path_weights.len() != num_pts {
-            return Err(WasmError::InvalidInput {
-                reason: format!(
-                    "path_weights length ({}) must match number of control points ({num_pts})",
-                    path_weights.len()
-                ),
-            }
-            .into());
-        }
-
-        // Validate all values are finite.
-        if let Some(pos) = path_knots.iter().position(|v| !v.is_finite()) {
-            return Err(WasmError::InvalidInput {
-                reason: format!("path_knots[{pos}] is not finite"),
-            }
-            .into());
-        }
-        if let Some(pos) = path_control_points.iter().position(|v| !v.is_finite()) {
-            return Err(WasmError::InvalidInput {
-                reason: format!("path_control_points[{pos}] is not finite"),
-            }
-            .into());
-        }
-        if let Some(pos) = path_weights.iter().position(|v| !v.is_finite()) {
-            return Err(WasmError::InvalidInput {
-                reason: format!("path_weights[{pos}] is not finite"),
-            }
-            .into());
-        }
-
-        let face_id = self.resolve_face(face)?;
-
-        let control_points: Vec<Point3> = path_control_points
-            .chunks_exact(3)
-            .map(|c| Point3::new(c[0], c[1], c[2]))
-            .collect();
-
-        let path_curve = NurbsCurve::new(
-            path_degree as usize,
+        Ok(self.sweep_face_impl(
+            face,
+            path_degree,
             path_knots,
-            control_points,
+            path_control_points,
             path_weights,
-        )?;
-
-        let solid_id = sweep(self.topo_mut(), face_id, &path_curve)?;
-
-        Ok(solid_id_to_u32(solid_id))
+        )?)
     }
 
     /// Sweep through multiple section profiles along a spine, lofting the
@@ -627,75 +455,15 @@ impl BrepKernel {
         spine_weights: Vec<f64>,
         ruled: bool,
     ) -> Result<u32, JsError> {
-        if face_handles.len() != params.len() {
-            return Err(WasmError::InvalidInput {
-                reason: format!(
-                    "face_handles ({}) and params ({}) must have equal length",
-                    face_handles.len(),
-                    params.len()
-                ),
-            }
-            .into());
-        }
-        if !spine_control_points.len().is_multiple_of(3) {
-            return Err(WasmError::InvalidInput {
-                reason: format!(
-                    "spine_control_points length must be a multiple of 3, got {}",
-                    spine_control_points.len()
-                ),
-            }
-            .into());
-        }
-        let num_pts = spine_control_points.len() / 3;
-        if spine_weights.len() != num_pts {
-            return Err(WasmError::InvalidInput {
-                reason: format!(
-                    "spine_weights length ({}) must match control point count ({num_pts})",
-                    spine_weights.len()
-                ),
-            }
-            .into());
-        }
-        for p in &params {
-            validate_finite(*p, "param")?;
-        }
-        for (name, arr) in [
-            ("spine_knots", &spine_knots),
-            ("spine_control_points", &spine_control_points),
-            ("spine_weights", &spine_weights),
-        ] {
-            if let Some(pos) = arr.iter().position(|v| !v.is_finite()) {
-                return Err(WasmError::InvalidInput {
-                    reason: format!("{name}[{pos}] is not finite"),
-                }
-                .into());
-            }
-        }
-
-        let control_points: Vec<Point3> = spine_control_points
-            .chunks_exact(3)
-            .map(|c| Point3::new(c[0], c[1], c[2]))
-            .collect();
-        let spine = NurbsCurve::new(
-            spine_degree as usize,
+        Ok(self.multi_section_sweep_impl(
+            face_handles,
+            params,
+            spine_degree,
             spine_knots,
-            control_points,
+            spine_control_points,
             spine_weights,
-        )?;
-
-        let sections: Vec<(brepkit_topology::face::FaceId, f64)> = face_handles
-            .iter()
-            .zip(params.iter())
-            .map(|(&h, &p)| self.resolve_face(h).map(|f| (f, p)))
-            .collect::<Result<_, _>>()?;
-
-        let solid_id = brepkit_operations::sweep::multi_section_sweep(
-            self.topo_mut(),
-            &spine,
-            &sections,
             ruled,
-        )?;
-        Ok(solid_id_to_u32(solid_id))
+        )?)
     }
 
     /// Sweep a face along a path with smooth NURBS side surfaces.
@@ -719,45 +487,13 @@ impl BrepKernel {
         path_control_points: Vec<f64>,
         path_weights: Vec<f64>,
     ) -> Result<u32, JsError> {
-        if !path_control_points.len().is_multiple_of(3) {
-            return Err(WasmError::InvalidInput {
-                reason: format!(
-                    "path_control_points length must be a multiple of 3, got {}",
-                    path_control_points.len()
-                ),
-            }
-            .into());
-        }
-
-        let face_id = self.resolve_face(face)?;
-        let n_cp = path_control_points.len() / 3;
-        let control_points: Vec<Point3> = (0..n_cp)
-            .map(|i| {
-                Point3::new(
-                    path_control_points[i * 3],
-                    path_control_points[i * 3 + 1],
-                    path_control_points[i * 3 + 2],
-                )
-            })
-            .collect();
-
-        let weights = if path_weights.is_empty() {
-            vec![1.0; n_cp]
-        } else {
-            path_weights
-        };
-
-        #[allow(clippy::cast_possible_truncation)]
-        let path_curve = brepkit_math::nurbs::curve::NurbsCurve::new(
-            path_degree as usize,
+        Ok(self.sweep_smooth_face_impl(
+            face,
+            path_degree,
             path_knots,
-            control_points,
-            weights,
-        )?;
-
-        let solid_id =
-            brepkit_operations::sweep::sweep_smooth(self.topo_mut(), face_id, &path_curve)?;
-        Ok(solid_id_to_u32(solid_id))
+            path_control_points,
+            path_weights,
+        )?)
     }
 
     // ── Offset Face ──────────────────────────────────────────────
@@ -768,18 +504,12 @@ impl BrepKernel {
     ///
     /// # Errors
     ///
-    /// Returns an error if the face handle is invalid or the operation fails.
+    /// Returns an error if the face handle is invalid, `samples` (the side
+    /// of the grid a NURBS face is sampled on) is more than
+    /// `MAX_GRID_SIDE`, or the operation fails.
     #[wasm_bindgen(js_name = "offsetFace")]
     pub fn offset_face(&mut self, face: u32, distance: f64, samples: u32) -> Result<u32, JsError> {
-        validate_finite(distance, "distance")?;
-        let face_id = self.resolve_face(face)?;
-        let result = brepkit_operations::offset_face::offset_face(
-            self.topo_mut(),
-            face_id,
-            distance,
-            samples as usize,
-        )?;
-        Ok(face_id_to_u32(result))
+        Ok(self.offset_face_impl(face, distance, samples)?)
     }
 
     // ── Helical Sweep ───────────────────────────────────────────
@@ -807,6 +537,25 @@ impl BrepKernel {
         pitch: f64,
         turns: f64,
     ) -> Result<u32, JsError> {
+        crate::error::validate_point(
+            brepkit_math::vec::Point3::new(axis_origin_x, axis_origin_y, axis_origin_z),
+            "the axis' origin",
+        )?;
+        crate::error::validate_vector(
+            brepkit_math::vec::Vec3::new(axis_dir_x, axis_dir_y, axis_dir_z),
+            "the axis' direction",
+        )?;
+        crate::error::validate_positive(turns, "turns")?;
+        if turns > f64::from(crate::error::MAX_COUNT) {
+            return Err(WasmError::InvalidInput {
+                reason: format!(
+                    "turns must be at most {}, got {turns}",
+                    crate::error::MAX_COUNT
+                ),
+            }
+            .into());
+        }
+        crate::error::validate_size(pitch * turns, "the helix's height")?;
         validate_positive(radius, "radius")?;
         validate_positive(pitch, "pitch")?;
         let face_id = self.resolve_face(profile)?;
@@ -848,23 +597,9 @@ impl BrepKernel {
         ny: f64,
         nz: f64,
     ) -> Result<Vec<u32>, JsError> {
-        validate_finite(px, "px")?;
-        validate_finite(py, "py")?;
-        validate_finite(pz, "pz")?;
-        validate_finite(nx, "nx")?;
-        validate_finite(ny, "ny")?;
-        validate_finite(nz, "nz")?;
-        let solid_id = self.resolve_solid(solid)?;
-        let result = brepkit_operations::split::split(
-            self.topo_mut(),
-            solid_id,
-            Point3::new(px, py, pz),
-            Vec3::new(nx, ny, nz),
-        )?;
-        Ok(vec![
-            solid_id_to_u32(result.positive),
-            solid_id_to_u32(result.negative),
-        ])
+        let (positive, negative) =
+            self.split_impl(solid, Point3::new(px, py, pz), Vec3::new(nx, ny, nz))?;
+        Ok(vec![positive, negative])
     }
 
     /// A copy of a solid with its faces split where the given faces and edges
@@ -952,20 +687,13 @@ impl BrepKernel {
         angle_degrees: f64,
     ) -> Result<u32, JsError> {
         validate_finite(angle_degrees, "angle_degrees")?;
-        let solid_id = self.resolve_solid(solid)?;
-        let face_ids: Vec<brepkit_topology::face::FaceId> = face_handles
-            .iter()
-            .map(|&h| self.resolve_face(h))
-            .collect::<Result<_, _>>()?;
-        let result = brepkit_operations::draft::draft(
-            self.topo_mut(),
-            solid_id,
-            &face_ids,
+        Ok(self.draft_impl(
+            solid,
+            &face_handles,
             Vec3::new(pull_x, pull_y, pull_z),
             Point3::new(neutral_x, neutral_y, neutral_z),
             angle_degrees.to_radians(),
-        )?;
-        Ok(solid_id_to_u32(result))
+        )?)
     }
 
     // ── Pipe ──────────────────────────────────────────────────────
@@ -987,31 +715,13 @@ impl BrepKernel {
         path_control_points: Vec<f64>,
         path_weights: Vec<f64>,
     ) -> Result<u32, JsError> {
-        if !path_control_points.len().is_multiple_of(3) {
-            return Err(WasmError::InvalidInput {
-                reason: format!(
-                    "path_control_points length must be a multiple of 3, got {}",
-                    path_control_points.len()
-                ),
-            }
-            .into());
-        }
-
-        let face_id = self.resolve_face(face)?;
-        let control_points: Vec<Point3> = path_control_points
-            .chunks_exact(3)
-            .map(|c| Point3::new(c[0], c[1], c[2]))
-            .collect();
-
-        let path_curve = NurbsCurve::new(
-            path_degree as usize,
+        Ok(self.pipe_solid_impl(
+            face,
+            path_degree,
             path_knots,
-            control_points,
+            path_control_points,
             path_weights,
-        )?;
-
-        let solid_id = brepkit_operations::pipe::pipe(self.topo_mut(), face_id, &path_curve, None)?;
-        Ok(solid_id_to_u32(solid_id))
+        )?)
     }
 
     // ── Sweep Along Edges ─────────────────────────────────────────
@@ -1081,11 +791,7 @@ impl BrepKernel {
     /// Returns an error if the distance is zero or the solid is invalid.
     #[wasm_bindgen(js_name = "offsetSolid")]
     pub fn offset_solid(&mut self, solid: u32, distance: f64) -> Result<u32, JsError> {
-        validate_finite(distance, "distance")?;
-        let solid_id = self.resolve_solid(solid)?;
-        let result =
-            brepkit_operations::offset_v2::offset_solid_v2(self.topo_mut(), solid_id, distance)?;
-        Ok(solid_id_to_u32(result))
+        Ok(self.offset_solid_impl(solid, distance)?)
     }
 
     /// Offset all faces of a solid outward or inward (V2 pipeline).
@@ -1097,11 +803,7 @@ impl BrepKernel {
     /// Returns an error if the distance is not finite or the solid is invalid.
     #[wasm_bindgen(js_name = "offsetSolidV2")]
     pub fn offset_solid_v2(&mut self, solid: u32, distance: f64) -> Result<u32, JsError> {
-        validate_finite(distance, "distance")?;
-        let sid = self.resolve_solid(solid)?;
-        let result =
-            brepkit_operations::offset_v2::offset_solid_v2(self.topo_mut(), sid, distance)?;
-        Ok(solid_id_to_u32(result))
+        Ok(self.offset_solid_impl(solid, distance)?)
     }
 
     /// Thicken a face into a solid by offsetting it by the given distance.
@@ -1114,10 +816,7 @@ impl BrepKernel {
     /// Returns an error if the face handle is invalid or thickness is zero.
     #[wasm_bindgen(js_name = "thicken")]
     pub fn thicken_face(&mut self, face: u32, thickness: f64) -> Result<u32, JsError> {
-        validate_finite(thickness, "thickness")?;
-        let face_id = self.resolve_face(face)?;
-        let result = brepkit_operations::thicken::thicken(self.topo_mut(), face_id, thickness)?;
-        Ok(solid_id_to_u32(result))
+        Ok(self.thicken_impl(face, thickness)?)
     }
 
     // ── Variable Fillet ───────────────────────────────────────────
@@ -1132,52 +831,11 @@ impl BrepKernel {
     /// Returns a new solid handle.
     #[wasm_bindgen(js_name = "filletVariable")]
     pub fn fillet_variable(&mut self, solid: u32, json: &str) -> Result<u32, JsError> {
-        let solid_id = self.resolve_solid(solid)?;
         let specs: Vec<serde_json::Value> =
             serde_json::from_str(json).map_err(|e| WasmError::InvalidInput {
                 reason: format!("invalid JSON: {e}"),
             })?;
-        let mut edge_laws = Vec::with_capacity(specs.len());
-        for spec in &specs {
-            let edge_handle = spec["edge"]
-                .as_u64()
-                .ok_or_else(|| WasmError::InvalidInput {
-                    reason: "missing 'edge' in fillet spec".into(),
-                })? as u32;
-            let edge_id = self.resolve_edge(edge_handle)?;
-            // Accept both brepkit-native ("start"/"end") and brepjs ("startRadius"/"endRadius")
-            let start_val = spec["start"]
-                .as_f64()
-                .or_else(|| spec["startRadius"].as_f64());
-            let end_val = spec["end"].as_f64().or_else(|| spec["endRadius"].as_f64());
-
-            // Auto-detect law: if no "law" field but start != end, use "linear"
-            let law_str = spec["law"]
-                .as_str()
-                .unwrap_or_else(|| match (start_val, end_val) {
-                    (Some(s), Some(e)) if (s - e).abs() > f64::EPSILON => "linear",
-                    _ => "constant",
-                });
-            let law = match law_str {
-                "linear" => {
-                    let s = start_val.unwrap_or(1.0);
-                    let e = end_val.unwrap_or(1.0);
-                    brepkit_operations::fillet::FilletRadiusLaw::Linear { start: s, end: e }
-                }
-                "scurve" => {
-                    let s = start_val.unwrap_or(1.0);
-                    let e = end_val.unwrap_or(1.0);
-                    brepkit_operations::fillet::FilletRadiusLaw::SCurve { start: s, end: e }
-                }
-                _ => {
-                    let r = spec["radius"].as_f64().or(start_val).unwrap_or(1.0);
-                    brepkit_operations::fillet::FilletRadiusLaw::Constant(r)
-                }
-            };
-            edge_laws.push((edge_id, law));
-        }
-        let result = crate::helpers::try_fillet_variable(self.topo_mut(), solid_id, &edge_laws)?;
-        Ok(solid_id_to_u32(result))
+        Ok(self.fillet_variable_impl(solid, &specs)?)
     }
 
     /// Sweep a face along a NURBS path with advanced options.
@@ -1186,6 +844,11 @@ impl BrepKernel {
     /// `scale_values`: flat `[t0,s0,t1,s1,...]` pairs for piecewise-linear scale law.
     /// `corner_mode`: "smooth" (default), "miter", or "round"
     /// Returns a solid handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a handle is invalid, `segments` is more than
+    /// `MAX_COUNT`, or the sweep fails.
     #[wasm_bindgen(js_name = "sweepWithOptions")]
     #[allow(clippy::needless_pass_by_value)]
     pub fn sweep_with_options(
@@ -1197,75 +860,14 @@ impl BrepKernel {
         segments: u32,
         corner_mode: &str,
     ) -> Result<u32, JsError> {
-        use brepkit_operations::sweep::{SweepContactMode, SweepCornerMode, SweepOptions};
-
-        let face_id = self.resolve_face(profile)?;
-        let path_curve = self.extract_nurbs_curve(path_edge)?;
-
-        let mode = if contact_mode == "fixed" {
-            SweepContactMode::Fixed
-        } else if let Some(rest) = contact_mode.strip_prefix("constantNormal:") {
-            let parts: Vec<f64> = rest
-                .split(',')
-                .filter_map(|s| s.trim().parse().ok())
-                .collect();
-            if parts.len() >= 3 {
-                SweepContactMode::ConstantNormal(Vec3::new(parts[0], parts[1], parts[2]))
-            } else {
-                SweepContactMode::RotationMinimizing
-            }
-        } else {
-            SweepContactMode::RotationMinimizing
-        };
-
-        let scale_law: Option<Box<dyn Fn(f64) -> f64 + Send + Sync>> =
-            if scale_values.len() >= 4 && scale_values.len().is_multiple_of(2) {
-                let pairs: Vec<(f64, f64)> =
-                    scale_values.chunks_exact(2).map(|c| (c[0], c[1])).collect();
-                Some(Box::new(move |t: f64| -> f64 {
-                    // Piecewise-linear interpolation
-                    if pairs.is_empty() {
-                        return 1.0;
-                    }
-                    if t <= pairs[0].0 {
-                        return pairs[0].1;
-                    }
-                    if t >= pairs[pairs.len() - 1].0 {
-                        return pairs[pairs.len() - 1].1;
-                    }
-                    for w in pairs.windows(2) {
-                        if t >= w[0].0 && t <= w[1].0 {
-                            let frac = (t - w[0].0) / (w[1].0 - w[0].0);
-                            return w[0].1 + frac * (w[1].1 - w[0].1);
-                        }
-                    }
-                    1.0
-                }))
-            } else {
-                None
-            };
-
-        let cm = match corner_mode {
-            "miter" => SweepCornerMode::Miter,
-            "round" => SweepCornerMode::Round,
-            _ => SweepCornerMode::Smooth,
-        };
-
-        let options = SweepOptions {
-            contact_mode: mode,
-            corner_mode: cm,
-            scale_law,
-            segments: segments as usize,
-            aux_spine: None,
-        };
-
-        let result = brepkit_operations::sweep::sweep_with_options(
-            self.topo_mut(),
-            face_id,
-            &path_curve,
-            &options,
-        )?;
-        Ok(solid_id_to_u32(result))
+        Ok(self.sweep_with_options_impl(
+            profile,
+            path_edge,
+            contact_mode,
+            &scale_values,
+            segments,
+            corner_mode,
+        )?)
     }
 
     /// Guided (two-rail) sweep: sweep `face` along a spine, orienting the
@@ -1293,71 +895,17 @@ impl BrepKernel {
         aux_control_points: Vec<f64>,
         aux_weights: Vec<f64>,
     ) -> Result<u32, JsError> {
-        let build = |degree: u32,
-                     knots: Vec<f64>,
-                     cps: Vec<f64>,
-                     weights: Vec<f64>,
-                     label: &str|
-         -> Result<NurbsCurve, JsError> {
-            if degree < 1 {
-                return Err(WasmError::InvalidInput {
-                    reason: format!("{label}_degree must be at least 1"),
-                }
-                .into());
-            }
-            if !cps.len().is_multiple_of(3) {
-                return Err(WasmError::InvalidInput {
-                    reason: format!("{label}_control_points length must be a multiple of 3"),
-                }
-                .into());
-            }
-            if weights.len() != cps.len() / 3 {
-                return Err(WasmError::InvalidInput {
-                    reason: format!("{label}_weights length must match control point count"),
-                }
-                .into());
-            }
-            for (name, arr) in [
-                ("knots", &knots),
-                ("control_points", &cps),
-                ("weights", &weights),
-            ] {
-                if let Some(pos) = arr.iter().position(|v| !v.is_finite()) {
-                    return Err(WasmError::InvalidInput {
-                        reason: format!("{label}_{name}[{pos}] is not finite"),
-                    }
-                    .into());
-                }
-            }
-            let control_points: Vec<Point3> = cps
-                .chunks_exact(3)
-                .map(|c| Point3::new(c[0], c[1], c[2]))
-                .collect();
-            Ok(NurbsCurve::new(
-                degree as usize,
-                knots,
-                control_points,
-                weights,
-            )?)
-        };
-
-        let spine = build(
+        Ok(self.guided_sweep_impl(
+            face,
             spine_degree,
             spine_knots,
             spine_control_points,
             spine_weights,
-            "spine",
-        )?;
-        let aux = build(
             aux_degree,
             aux_knots,
             aux_control_points,
             aux_weights,
-            "aux",
-        )?;
-        let face_id = self.resolve_face(face)?;
-        let solid = brepkit_operations::sweep::sweep_guided(self.topo_mut(), face_id, &spine, aux)?;
-        Ok(solid_id_to_u32(solid))
+        )?)
     }
 
     /// Convex Minkowski sum of two solids (`A ⊕ B`).
@@ -1406,40 +954,16 @@ impl BrepKernel {
         hidden_lines: bool,
         deflection: f64,
     ) -> Result<JsValue, JsError> {
-        validate_positive(deflection, "deflection")?;
-        for (v, name) in [
-            (origin_x, "origin_x"),
-            (origin_y, "origin_y"),
-            (origin_z, "origin_z"),
-            (dir_x, "dir_x"),
-            (dir_y, "dir_y"),
-            (dir_z, "dir_z"),
-            (x_axis_x, "x_axis_x"),
-            (x_axis_y, "x_axis_y"),
-            (x_axis_z, "x_axis_z"),
-        ] {
-            validate_finite(v, name)?;
-        }
-        let solid_id = self.resolve_solid(solid)?;
-        let result = brepkit_operations::projection::project_edges(
-            &self.topo,
-            solid_id,
-            Point3::new(origin_x, origin_y, origin_z),
-            Vec3::new(dir_x, dir_y, dir_z),
-            Vec3::new(x_axis_x, x_axis_y, x_axis_z),
+        let json = self.project_edges_impl(
+            solid,
+            (
+                Point3::new(origin_x, origin_y, origin_z),
+                Vec3::new(dir_x, dir_y, dir_z),
+                Vec3::new(x_axis_x, x_axis_y, x_axis_z),
+            ),
             hidden_lines,
             deflection,
         )?;
-        let flatten = |polys: &[Vec<brepkit_math::vec::Point2>]| -> Vec<Vec<f64>> {
-            polys
-                .iter()
-                .map(|poly| poly.iter().flat_map(|p| [p.x(), p.y()]).collect())
-                .collect()
-        };
-        let json = serde_json::json!({
-            "visible": flatten(&result.visible),
-            "hidden": flatten(&result.hidden),
-        });
         Ok(JsValue::from_str(&json.to_string()))
     }
 
@@ -1523,6 +1047,8 @@ impl BrepKernel {
         z: f64,
         tolerance: f64,
     ) -> Result<String, JsError> {
+        crate::error::validate_point(brepkit_math::vec::Point3::new(x, y, z), "the point")?;
+        crate::error::validate_tolerance(tolerance, "tolerance")?;
         let solid_id = self.resolve_solid(solid)?;
         let point = Point3::new(x, y, z);
         let result = brepkit_operations::classify::classify_point_winding(
@@ -1544,6 +1070,8 @@ impl BrepKernel {
         z: f64,
         tolerance: f64,
     ) -> Result<String, JsError> {
+        crate::error::validate_point(brepkit_math::vec::Point3::new(x, y, z), "the point")?;
+        crate::error::validate_tolerance(tolerance, "tolerance")?;
         let solid_id = self.resolve_solid(solid)?;
         let point = Point3::new(x, y, z);
         let result = brepkit_operations::classify::classify_point_robust(
@@ -1712,15 +1240,18 @@ impl BrepKernel {
     /// Returns an error if the handle is invalid or `tolerance` is not positive.
     #[wasm_bindgen(js_name = "fairSurface")]
     pub fn fair_surface(&mut self, face: u32, tolerance: f64) -> Result<u32, JsError> {
-        let face = self.resolve_face(face)?;
-        let result =
-            brepkit_operations::blend_surface::fair_surface(self.topo_mut(), face, tolerance)?;
-        Ok(face_id_to_u32(result))
+        Ok(self.fair_surface_impl(face, tolerance)?)
     }
 
     /// Untrim a NURBS face by fitting a new surface to the trimmed region.
     ///
     /// Returns a new face handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the face is not NURBS, `samples_per_curve` is
+    /// more than `MAX_COUNT`, `interior_samples` (the side of the sampled
+    /// grid) is more than `MAX_GRID_SIDE`, or the fit fails.
     #[wasm_bindgen(js_name = "untrimFace")]
     pub fn untrim_face(
         &mut self,
@@ -1728,41 +1259,7 @@ impl BrepKernel {
         samples_per_curve: u32,
         interior_samples: u32,
     ) -> Result<u32, JsError> {
-        let face_id = self.resolve_face(face)?;
-        let face_data = self.topo.face(face_id)?;
-        let surface = match face_data.surface() {
-            FaceSurface::Nurbs(s) => s.clone(),
-            _ => {
-                return Err(WasmError::InvalidInput {
-                    reason: "untrim only works on NURBS faces".into(),
-                }
-                .into());
-            }
-        };
-        // Build trim curves from wire edges projected to UV space
-        let wire_id = face_data.outer_wire();
-        let wire = self.topo.wire(wire_id)?;
-        let mut trim_curves = Vec::new();
-        for oe in wire.edges() {
-            let edge = self.topo.edge(oe.edge())?;
-            let v_start = self.topo.vertex(edge.start())?;
-            let v_end = self.topo.vertex(edge.end())?;
-            // Project endpoints to UV
-            let proj_start = point_to_nurbs_surface(v_start.point(), &surface);
-            let uv_start = brepkit_math::vec::Point2::new(proj_start.u, proj_start.v);
-            let proj_end = point_to_nurbs_surface(v_end.point(), &surface);
-            let uv_end = brepkit_math::vec::Point2::new(proj_end.u, proj_end.v);
-            trim_curves.push(brepkit_operations::untrim::TrimCurve {
-                curve: vec![uv_start, uv_end],
-            });
-        }
-        let new_surface = brepkit_operations::untrim::untrim_face(
-            &surface,
-            &trim_curves,
-            samples_per_curve as usize,
-            interior_samples as usize,
-        )?;
-        Ok(face_id_to_u32(self.nurbs_surface_to_face(new_surface)?))
+        Ok(self.untrim_face_impl(face, samples_per_curve, interior_samples)?)
     }
 
     /// Offset a wire on a planar face.
@@ -1770,10 +1267,7 @@ impl BrepKernel {
     /// Returns a new wire handle.
     #[wasm_bindgen(js_name = "offsetWire")]
     pub fn offset_wire(&mut self, face: u32, distance: f64) -> Result<u32, JsError> {
-        let face_id = self.resolve_face(face)?;
-        let wire_id =
-            brepkit_operations::offset_wire::offset_wire(self.topo_mut(), face_id, distance)?;
-        Ok(wire_id_to_u32(wire_id))
+        Ok(self.offset_wire_impl(face, distance, None)?)
     }
 
     /// Offset a wire on a planar face with a specific join type.
@@ -1792,15 +1286,7 @@ impl BrepKernel {
         distance: f64,
         join_type: &str,
     ) -> Result<u32, JsError> {
-        let face_id = self.resolve_face(face)?;
-        let jt = parse_join_type_str(join_type)?;
-        let wire_id = brepkit_operations::offset_wire::offset_wire_with_join(
-            self.topo_mut(),
-            face_id,
-            distance,
-            jt,
-        )?;
-        Ok(wire_id_to_u32(wire_id))
+        Ok(self.offset_wire_impl(face, distance, Some(join_type))?)
     }
 
     /// Offset a planar wire directly by a distance with a specific join type.
@@ -1827,17 +1313,7 @@ impl BrepKernel {
         distance: f64,
         join_type: &str,
     ) -> Result<u32, JsError> {
-        let wire_id = self.resolve_wire(wire)?;
-        let jt = parse_join_type_str(join_type)?;
-        let face_id =
-            brepkit_topology::builder::make_planar_face_from_wire(self.topo_mut(), wire_id)?;
-        let result = brepkit_operations::offset_wire::offset_wire_with_join(
-            self.topo_mut(),
-            face_id,
-            distance,
-            jt,
-        )?;
-        Ok(wire_id_to_u32(result))
+        Ok(self.offset_wire_2d_impl(wire, distance, join_type)?)
     }
 
     // ── Orientation ───────────────────────────────────────────────
@@ -1918,34 +1394,11 @@ impl BrepKernel {
         radius: f64,
         corners_json: &str,
     ) -> Result<u32, JsError> {
-        validate_positive(radius, "radius")?;
-        let solid_id = self.resolve_solid(solid)?;
-        let edge_ids: Vec<_> = edge_handles
-            .iter()
-            .map(|&h| self.resolve_edge(h))
-            .collect::<Result<_, _>>()?;
         let parsed: serde_json::Value =
             serde_json::from_str(corners_json).map_err(|e| WasmError::InvalidInput {
                 reason: format!("corners are not JSON: {e}"),
             })?;
-        let corners = self
-            .parse_fillet_corners(&parsed)
-            .map_err(|reason| WasmError::InvalidInput { reason })?;
-        let outcome =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<u32, JsError> {
-                let result = brepkit_operations::blend_ops::fillet_v2_with_corners(
-                    self.topo_mut(),
-                    solid_id,
-                    &edge_ids,
-                    radius,
-                    &corners,
-                )?;
-                Ok(solid_id_to_u32(result))
-            }));
-        match outcome {
-            Ok(inner) => inner,
-            Err(panic_info) => Err(JsError::new(&panic_message(&panic_info, "FilletV2Corners"))),
-        }
+        Ok(self.fillet_v2_corners_impl(solid, &edge_handles, radius, &parsed)?)
     }
 
     /// Fillet edges using the v2 walking-based blend engine.
@@ -1964,30 +1417,7 @@ impl BrepKernel {
         edge_handles: Vec<u32>,
         radius: f64,
     ) -> Result<u32, JsError> {
-        validate_positive(radius, "radius")?;
-        let solid_id = self.resolve_solid(solid)?;
-        let edge_ids: Vec<_> = edge_handles
-            .iter()
-            .map(|&h| self.resolve_edge(h))
-            .collect::<Result<_, _>>()?;
-        // Wrap in catch_unwind like `fillet` does: a blend panic must not cross
-        // the WASM FFI boundary, which would abort the entire WASM instance.
-        let outcome =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<u32, JsError> {
-                let result = brepkit_operations::blend_ops::fillet_v2(
-                    self.topo_mut(),
-                    solid_id,
-                    &edge_ids,
-                    radius,
-                )?;
-                Ok(solid_id_to_u32(brepkit_operations::blend_ops::all_blended(
-                    result,
-                )?))
-            }));
-        match outcome {
-            Ok(inner) => inner,
-            Err(panic_info) => Err(JsError::new(&panic_message(&panic_info, "FilletV2"))),
-        }
+        Ok(self.fillet_v2_impl(solid, &edge_handles, radius)?)
     }
 
     /// Chamfer edges with two distances using the v2 blend engine.
@@ -2007,32 +1437,7 @@ impl BrepKernel {
         d1: f64,
         d2: f64,
     ) -> Result<u32, JsError> {
-        validate_positive(d1, "d1")?;
-        validate_positive(d2, "d2")?;
-        let solid_id = self.resolve_solid(solid)?;
-        let edge_ids: Vec<_> = edge_handles
-            .iter()
-            .map(|&h| self.resolve_edge(h))
-            .collect::<Result<_, _>>()?;
-        // Wrap in catch_unwind like `fillet` does: a blend panic must not cross
-        // the WASM FFI boundary, which would abort the entire WASM instance.
-        let outcome =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<u32, JsError> {
-                let result = brepkit_operations::blend_ops::chamfer_v2(
-                    self.topo_mut(),
-                    solid_id,
-                    &edge_ids,
-                    d1,
-                    d2,
-                )?;
-                Ok(solid_id_to_u32(brepkit_operations::blend_ops::all_blended(
-                    result,
-                )?))
-            }));
-        match outcome {
-            Ok(inner) => inner,
-            Err(panic_info) => Err(JsError::new(&panic_message(&panic_info, "ChamferV2"))),
-        }
+        Ok(self.chamfer_v2_impl(solid, &edge_handles, d1, d2)?)
     }
 
     /// Chamfer edges with distance and angle using the v2 blend engine.
@@ -2052,30 +1457,465 @@ impl BrepKernel {
         distance: f64,
         angle: f64,
     ) -> Result<u32, JsError> {
-        validate_positive(distance, "distance")?;
-        validate_positive(angle, "angle")?;
-        if angle >= std::f64::consts::FRAC_PI_2 {
-            return Err(JsError::new("angle must be less than π/2"));
-        }
-        let solid_id = self.resolve_solid(solid)?;
-        let edge_ids: Vec<_> = edge_handles
-            .iter()
-            .map(|&h| self.resolve_edge(h))
-            .collect::<Result<_, _>>()?;
-        let result = brepkit_operations::blend_ops::chamfer_distance_angle(
-            self.topo_mut(),
-            solid_id,
-            &edge_ids,
-            distance,
-            angle,
-        )?;
-        Ok(solid_id_to_u32(brepkit_operations::blend_ops::all_blended(
-            result,
-        )?))
+        Ok(self.chamfer_distance_angle_impl(solid, &edge_handles, distance, angle)?)
     }
 }
 
 impl BrepKernel {
+    /// Body of `offset_face`, shared with its batch arm.
+    pub(crate) fn offset_face_impl(
+        &mut self,
+        face: u32,
+        distance: f64,
+        samples: u32,
+    ) -> Result<u32, WasmError> {
+        validate_size(distance, "distance")?;
+        let samples = validate_count(samples, "samples", MAX_GRID_SIDE)?;
+        let face_id = self.resolve_face(face)?;
+        let result = brepkit_operations::offset_face::offset_face(
+            self.topo_mut(),
+            face_id,
+            distance,
+            samples,
+        )?;
+        Ok(face_id_to_u32(result))
+    }
+
+    /// Body of `sweep_with_options`, shared with its batch arm.
+    pub(crate) fn sweep_with_options_impl(
+        &mut self,
+        profile: u32,
+        path_edge: u32,
+        contact_mode: &str,
+        scale_values: &[f64],
+        segments: u32,
+        corner_mode: &str,
+    ) -> Result<u32, WasmError> {
+        use brepkit_operations::sweep::{SweepContactMode, SweepCornerMode, SweepOptions};
+
+        let segments = validate_count(segments, "segments", MAX_COUNT)?;
+
+        let face_id = self.resolve_face(profile)?;
+        let path_curve = self.extract_nurbs_curve(path_edge)?;
+
+        let mode = if contact_mode == "fixed" {
+            SweepContactMode::Fixed
+        } else if let Some(rest) = contact_mode.strip_prefix("constantNormal:") {
+            let parts: Vec<f64> = rest
+                .split(',')
+                .filter_map(|s| s.trim().parse().ok())
+                .collect();
+            if parts.len() >= 3 {
+                SweepContactMode::ConstantNormal(Vec3::new(parts[0], parts[1], parts[2]))
+            } else {
+                SweepContactMode::RotationMinimizing
+            }
+        } else {
+            SweepContactMode::RotationMinimizing
+        };
+
+        let scale_law: Option<Box<dyn Fn(f64) -> f64 + Send + Sync>> =
+            if scale_values.len() >= 4 && scale_values.len().is_multiple_of(2) {
+                let pairs: Vec<(f64, f64)> =
+                    scale_values.chunks_exact(2).map(|c| (c[0], c[1])).collect();
+                Some(Box::new(move |t: f64| -> f64 {
+                    // Piecewise-linear interpolation
+                    if pairs.is_empty() {
+                        return 1.0;
+                    }
+                    if t <= pairs[0].0 {
+                        return pairs[0].1;
+                    }
+                    if t >= pairs[pairs.len() - 1].0 {
+                        return pairs[pairs.len() - 1].1;
+                    }
+                    for w in pairs.windows(2) {
+                        if t >= w[0].0 && t <= w[1].0 {
+                            let frac = (t - w[0].0) / (w[1].0 - w[0].0);
+                            return w[0].1 + frac * (w[1].1 - w[0].1);
+                        }
+                    }
+                    1.0
+                }))
+            } else {
+                None
+            };
+
+        let cm = match corner_mode {
+            "miter" => SweepCornerMode::Miter,
+            "round" => SweepCornerMode::Round,
+            _ => SweepCornerMode::Smooth,
+        };
+
+        let options = SweepOptions {
+            contact_mode: mode,
+            corner_mode: cm,
+            scale_law,
+            segments,
+            aux_spine: None,
+        };
+
+        let result = brepkit_operations::sweep::sweep_with_options(
+            self.topo_mut(),
+            face_id,
+            &path_curve,
+            &options,
+        )?;
+        Ok(solid_id_to_u32(result))
+    }
+
+    /// Body of `untrim_face`, shared with its batch arm.
+    pub(crate) fn untrim_face_impl(
+        &mut self,
+        face: u32,
+        samples_per_curve: u32,
+        interior_samples: u32,
+    ) -> Result<u32, WasmError> {
+        let samples_per_curve = validate_count(samples_per_curve, "samples_per_curve", MAX_COUNT)?;
+        let interior_samples = validate_count(interior_samples, "interior_samples", MAX_GRID_SIDE)?;
+        let face_id = self.resolve_face(face)?;
+        let face_data = self.topo.face(face_id)?;
+        let surface = match face_data.surface() {
+            FaceSurface::Nurbs(s) => s.clone(),
+            _ => {
+                return Err(WasmError::InvalidInput {
+                    reason: "untrim only works on NURBS faces".into(),
+                });
+            }
+        };
+        // Build trim curves from wire edges projected to UV space
+        let wire_id = face_data.outer_wire();
+        let wire = self.topo.wire(wire_id)?;
+        let mut trim_curves = Vec::new();
+        for oe in wire.edges() {
+            let edge = self.topo.edge(oe.edge())?;
+            let v_start = self.topo.vertex(edge.start())?;
+            let v_end = self.topo.vertex(edge.end())?;
+            // Project endpoints to UV
+            let proj_start = point_to_nurbs_surface(v_start.point(), &surface);
+            let uv_start = brepkit_math::vec::Point2::new(proj_start.u, proj_start.v);
+            let proj_end = point_to_nurbs_surface(v_end.point(), &surface);
+            let uv_end = brepkit_math::vec::Point2::new(proj_end.u, proj_end.v);
+            trim_curves.push(brepkit_operations::untrim::TrimCurve {
+                curve: vec![uv_start, uv_end],
+            });
+        }
+        let new_surface = brepkit_operations::untrim::untrim_face(
+            &surface,
+            &trim_curves,
+            samples_per_curve,
+            interior_samples,
+        )?;
+        Ok(face_id_to_u32(self.nurbs_surface_to_face(new_surface)?))
+    }
+
+    /// Inner implementation for `sweep_face`.
+    #[allow(clippy::needless_pass_by_value, clippy::too_many_arguments)]
+    pub(crate) fn sweep_face_impl(
+        &mut self,
+        face: u32,
+        path_degree: u32,
+        path_knots: Vec<f64>,
+        path_control_points: Vec<f64>,
+        path_weights: Vec<f64>,
+    ) -> Result<u32, WasmError> {
+        // Validate coordinate array length.
+        if !path_control_points.len().is_multiple_of(3) {
+            return Err(WasmError::InvalidInput {
+                reason: format!(
+                    "path_control_points length must be a multiple of 3, got {}",
+                    path_control_points.len()
+                ),
+            });
+        }
+        let num_pts = path_control_points.len() / 3;
+
+        if path_weights.len() != num_pts {
+            return Err(WasmError::InvalidInput {
+                reason: format!(
+                    "path_weights length ({}) must match number of control points ({num_pts})",
+                    path_weights.len()
+                ),
+            });
+        }
+
+        // Validate all values are finite.
+        if let Some(pos) = path_knots.iter().position(|v| !v.is_finite()) {
+            return Err(WasmError::InvalidInput {
+                reason: format!("path_knots[{pos}] is not finite"),
+            });
+        }
+        if let Some(pos) = path_control_points.iter().position(|v| !v.is_finite()) {
+            return Err(WasmError::InvalidInput {
+                reason: format!("path_control_points[{pos}] is not finite"),
+            });
+        }
+        if let Some(pos) = path_weights.iter().position(|v| !v.is_finite()) {
+            return Err(WasmError::InvalidInput {
+                reason: format!("path_weights[{pos}] is not finite"),
+            });
+        }
+
+        let face_id = self.resolve_face(face)?;
+
+        let control_points: Vec<Point3> = path_control_points
+            .chunks_exact(3)
+            .map(|c| Point3::new(c[0], c[1], c[2]))
+            .collect();
+
+        let degree = spline_degree(path_degree.into(), control_points.len(), "sweep path")?;
+        let path_curve = well_formed_nurbs(
+            NurbsCurve::new(degree, path_knots, control_points, path_weights)?,
+            "sweep path",
+        )?;
+
+        let solid_id = sweep(self.topo_mut(), face_id, &path_curve)?;
+
+        Ok(solid_id_to_u32(solid_id))
+    }
+
+    /// Inner implementation for `multi_section_sweep`.
+    #[allow(clippy::needless_pass_by_value, clippy::too_many_arguments)]
+    pub(crate) fn multi_section_sweep_impl(
+        &mut self,
+        face_handles: Vec<u32>,
+        params: Vec<f64>,
+        spine_degree: u32,
+        spine_knots: Vec<f64>,
+        spine_control_points: Vec<f64>,
+        spine_weights: Vec<f64>,
+        ruled: bool,
+    ) -> Result<u32, WasmError> {
+        if face_handles.len() != params.len() {
+            return Err(WasmError::InvalidInput {
+                reason: format!(
+                    "face_handles ({}) and params ({}) must have equal length",
+                    face_handles.len(),
+                    params.len()
+                ),
+            });
+        }
+        if !spine_control_points.len().is_multiple_of(3) {
+            return Err(WasmError::InvalidInput {
+                reason: format!(
+                    "spine_control_points length must be a multiple of 3, got {}",
+                    spine_control_points.len()
+                ),
+            });
+        }
+        let num_pts = spine_control_points.len() / 3;
+        if spine_weights.len() != num_pts {
+            return Err(WasmError::InvalidInput {
+                reason: format!(
+                    "spine_weights length ({}) must match control point count ({num_pts})",
+                    spine_weights.len()
+                ),
+            });
+        }
+        for p in &params {
+            validate_finite(*p, "param")?;
+        }
+        for (name, arr) in [
+            ("spine_knots", &spine_knots),
+            ("spine_control_points", &spine_control_points),
+            ("spine_weights", &spine_weights),
+        ] {
+            if let Some(pos) = arr.iter().position(|v| !v.is_finite()) {
+                return Err(WasmError::InvalidInput {
+                    reason: format!("{name}[{pos}] is not finite"),
+                });
+            }
+        }
+
+        let control_points: Vec<Point3> = spine_control_points
+            .chunks_exact(3)
+            .map(|c| Point3::new(c[0], c[1], c[2]))
+            .collect();
+        let degree = spline_degree(
+            spine_degree.into(),
+            control_points.len(),
+            "multiSectionSweep spine",
+        )?;
+        let spine = well_formed_nurbs(
+            NurbsCurve::new(degree, spine_knots, control_points, spine_weights)?,
+            "multiSectionSweep spine",
+        )?;
+
+        let sections: Vec<(brepkit_topology::face::FaceId, f64)> = face_handles
+            .iter()
+            .zip(params.iter())
+            .map(|(&h, &p)| self.resolve_face(h).map(|f| (f, p)))
+            .collect::<Result<_, _>>()?;
+
+        let solid_id = brepkit_operations::sweep::multi_section_sweep(
+            self.topo_mut(),
+            &spine,
+            &sections,
+            ruled,
+        )?;
+        Ok(solid_id_to_u32(solid_id))
+    }
+
+    /// Inner implementation for `sweep_smooth_face`.
+    #[allow(clippy::needless_pass_by_value, clippy::too_many_arguments)]
+    pub(crate) fn sweep_smooth_face_impl(
+        &mut self,
+        face: u32,
+        path_degree: u32,
+        path_knots: Vec<f64>,
+        path_control_points: Vec<f64>,
+        path_weights: Vec<f64>,
+    ) -> Result<u32, WasmError> {
+        if !path_control_points.len().is_multiple_of(3) {
+            return Err(WasmError::InvalidInput {
+                reason: format!(
+                    "path_control_points length must be a multiple of 3, got {}",
+                    path_control_points.len()
+                ),
+            });
+        }
+
+        let face_id = self.resolve_face(face)?;
+        let n_cp = path_control_points.len() / 3;
+        let control_points: Vec<Point3> = (0..n_cp)
+            .map(|i| {
+                Point3::new(
+                    path_control_points[i * 3],
+                    path_control_points[i * 3 + 1],
+                    path_control_points[i * 3 + 2],
+                )
+            })
+            .collect();
+
+        let weights = if path_weights.is_empty() {
+            vec![1.0; n_cp]
+        } else {
+            path_weights
+        };
+
+        let degree = spline_degree(path_degree.into(), control_points.len(), "sweepSmooth path")?;
+        let path_curve = well_formed_nurbs(
+            NurbsCurve::new(degree, path_knots, control_points, weights)?,
+            "sweepSmooth path",
+        )?;
+
+        let solid_id =
+            brepkit_operations::sweep::sweep_smooth(self.topo_mut(), face_id, &path_curve)?;
+        Ok(solid_id_to_u32(solid_id))
+    }
+
+    /// Inner implementation for `pipe_solid`.
+    #[allow(clippy::needless_pass_by_value, clippy::too_many_arguments)]
+    pub(crate) fn pipe_solid_impl(
+        &mut self,
+        face: u32,
+        path_degree: u32,
+        path_knots: Vec<f64>,
+        path_control_points: Vec<f64>,
+        path_weights: Vec<f64>,
+    ) -> Result<u32, WasmError> {
+        if !path_control_points.len().is_multiple_of(3) {
+            return Err(WasmError::InvalidInput {
+                reason: format!(
+                    "path_control_points length must be a multiple of 3, got {}",
+                    path_control_points.len()
+                ),
+            });
+        }
+
+        let face_id = self.resolve_face(face)?;
+        let control_points: Vec<Point3> = path_control_points
+            .chunks_exact(3)
+            .map(|c| Point3::new(c[0], c[1], c[2]))
+            .collect();
+
+        let degree = spline_degree(path_degree.into(), control_points.len(), "pipe path")?;
+        let path_curve = well_formed_nurbs(
+            NurbsCurve::new(degree, path_knots, control_points, path_weights)?,
+            "pipe path",
+        )?;
+
+        let solid_id = brepkit_operations::pipe::pipe(self.topo_mut(), face_id, &path_curve, None)?;
+        Ok(solid_id_to_u32(solid_id))
+    }
+
+    /// Inner implementation for `guided_sweep`.
+    #[allow(clippy::needless_pass_by_value, clippy::too_many_arguments)]
+    pub(crate) fn guided_sweep_impl(
+        &mut self,
+        face: u32,
+        spine_degree: u32,
+        spine_knots: Vec<f64>,
+        spine_control_points: Vec<f64>,
+        spine_weights: Vec<f64>,
+        aux_degree: u32,
+        aux_knots: Vec<f64>,
+        aux_control_points: Vec<f64>,
+        aux_weights: Vec<f64>,
+    ) -> Result<u32, WasmError> {
+        let build = |degree: u32,
+                     knots: Vec<f64>,
+                     cps: Vec<f64>,
+                     weights: Vec<f64>,
+                     label: &str|
+         -> Result<NurbsCurve, WasmError> {
+            if degree < 1 {
+                return Err(WasmError::InvalidInput {
+                    reason: format!("{label}_degree must be at least 1"),
+                });
+            }
+            if !cps.len().is_multiple_of(3) {
+                return Err(WasmError::InvalidInput {
+                    reason: format!("{label}_control_points length must be a multiple of 3"),
+                });
+            }
+            if weights.len() != cps.len() / 3 {
+                return Err(WasmError::InvalidInput {
+                    reason: format!("{label}_weights length must match control point count"),
+                });
+            }
+            for (name, arr) in [
+                ("knots", &knots),
+                ("control_points", &cps),
+                ("weights", &weights),
+            ] {
+                if let Some(pos) = arr.iter().position(|v| !v.is_finite()) {
+                    return Err(WasmError::InvalidInput {
+                        reason: format!("{label}_{name}[{pos}] is not finite"),
+                    });
+                }
+            }
+            let control_points: Vec<Point3> = cps
+                .chunks_exact(3)
+                .map(|c| Point3::new(c[0], c[1], c[2]))
+                .collect();
+            let what = format!("guidedSweep {label}");
+            let degree = spline_degree(degree.into(), control_points.len(), &what)?;
+            well_formed_nurbs(
+                NurbsCurve::new(degree, knots, control_points, weights)?,
+                &what,
+            )
+        };
+
+        let spine = build(
+            spine_degree,
+            spine_knots,
+            spine_control_points,
+            spine_weights,
+            "spine",
+        )?;
+        let aux = build(
+            aux_degree,
+            aux_knots,
+            aux_control_points,
+            aux_weights,
+            "aux",
+        )?;
+        let face_id = self.resolve_face(face)?;
+        let solid = brepkit_operations::sweep::sweep_guided(self.topo_mut(), face_id, &spine, aux)?;
+        Ok(solid_id_to_u32(solid))
+    }
+
     /// The loft `loftWithOptions` and its batch op describe in `opts`: a solid
     /// handle, or a shell handle with `solid: false`.
     pub(crate) fn loft_from_options(

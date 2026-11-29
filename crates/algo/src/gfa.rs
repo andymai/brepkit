@@ -13,6 +13,7 @@ use brepkit_topology::solid::SolidId;
 
 use crate::bop::BooleanOp;
 use crate::builder::Builder;
+use crate::ds::shape_store::{prove_edge_tolerances, prove_source_pcurves};
 use crate::ds::{GfaArena, GfaImprintStore, GfaShapeStoreN};
 use crate::error::AlgoError;
 use crate::pave_filler;
@@ -75,6 +76,7 @@ pub fn boolean_with_tolerance(
     // The GFA pipeline operates entirely within the store, avoiding
     // vertex/edge identity conflicts with the caller's topology.
     let mut store = crate::ds::GfaShapeStore::new(topo, solid_a, solid_b)?;
+    prove_source_pcurves(&mut store.topo, &[store.solid_a, store.solid_b], &[], tol)?;
 
     // Stage 1: PaveFiller — intersection + pave block construction
     let mut arena = GfaArena::new();
@@ -104,6 +106,7 @@ pub fn boolean_with_tolerance(
     }
 
     // Export result solid back to the caller's topology
+    prove_edge_tolerances(&mut store.topo, store_result, tol)?;
     let result = store.export_solid(topo, store_result)?;
 
     Ok(result)
@@ -139,6 +142,7 @@ pub fn fuse_n(topo: &mut Topology, sources: &[SolidId]) -> Result<SolidId, AlgoE
         _ => {
             let tol = Tolerance::default();
             let mut store = GfaShapeStoreN::new(topo, sources)?;
+            prove_source_pcurves(&mut store.topo, &store.sources, &[], tol)?;
 
             let mut arena = GfaArena::new();
             pave_filler::run_pave_filler_n(&mut store.topo, &store.sources, tol, &mut arena)?;
@@ -152,9 +156,35 @@ pub fn fuse_n(topo: &mut Topology, sources: &[SolidId]) -> Result<SolidId, AlgoE
             )?;
             store.topo = store_topo;
 
-            store.export_solid(topo, store_result)
+            prove_edge_tolerances(&mut store.topo, store_result, tol)?;
+            let fused = store.export_solid(topo, store_result)?;
+            refuse_unpaired_edges(topo, fused)?;
+            Ok(fused)
         }
     }
+}
+
+/// Refuses `solid` where an edge does not bound exactly two sides of its
+/// faces: an edge on one side leaves a shell open, and an edge on three or
+/// more makes it non-manifold. The N-way fuse has no caller that heals its
+/// result, so it returns no such solid.
+fn refuse_unpaired_edges(topo: &Topology, solid: SolidId) -> Result<(), AlgoError> {
+    let mut sides: std::collections::HashMap<EdgeId, usize> = std::collections::HashMap::new();
+    for face in brepkit_topology::explorer::solid_faces(topo, solid)? {
+        let data = topo.face(face)?;
+        for wire in std::iter::once(data.outer_wire()).chain(data.inner_wires().iter().copied()) {
+            for oe in topo.wire(wire)?.edges() {
+                *sides.entry(oe.edge()).or_default() += 1;
+            }
+        }
+    }
+    let unpaired = sides.values().filter(|&&n| n != 2).count();
+    if unpaired > 0 {
+        return Err(AlgoError::AssemblyFailed(format!(
+            "the fused solid has {unpaired} edge(s) not shared by exactly two face sides"
+        )));
+    }
+    Ok(())
 }
 
 /// A copy of `solid` with its faces split along where the tools meet them.
@@ -182,6 +212,7 @@ pub fn imprint(
         vec![tool_faces.to_vec()]
     };
     let mut store = GfaImprintStore::new(topo, solid, &groups, tool_edges)?;
+    prove_source_pcurves(&mut store.topo, &store.sources, &store.tool_edges, tol)?;
     let mut arena = GfaArena::new();
     pave_filler::run_pave_filler_with_edges(
         &mut store.topo,
@@ -197,6 +228,7 @@ pub fn imprint(
         tol,
     )?;
     store.topo = store_topo;
+    prove_edge_tolerances(&mut store.topo, result, tol)?;
     store.export_solid(topo, result)
 }
 
@@ -284,6 +316,7 @@ fn split_piece(
 ) -> Result<Option<Vec<SolidId>>, AlgoError> {
     let groups: Vec<Vec<FaceId>> = tools.iter().map(|&f| vec![f]).collect();
     let mut store = GfaImprintStore::new(topo, piece, &groups, &[])?;
+    prove_source_pcurves(&mut store.topo, &store.sources, &[], tol)?;
     let mut arena = GfaArena::new();
     pave_filler::run_pave_filler_with_edges(&mut store.topo, &store.sources, &[], tol, &mut arena)?;
     let (store_topo, parts) = crate::builder::build_split_by_faces(
@@ -295,6 +328,9 @@ fn split_piece(
     store.topo = store_topo;
     if parts.len() < 2 && !keep_whole {
         return Ok(None);
+    }
+    for &part in &parts {
+        prove_edge_tolerances(&mut store.topo, part, tol)?;
     }
     let exported = parts
         .into_iter()
@@ -322,6 +358,7 @@ pub fn boolean_with_face_origins(
 ) -> Result<(SolidId, FaceOriginIndices), AlgoError> {
     let tol = Tolerance::default();
     let mut store = crate::ds::GfaShapeStore::new(topo, solid_a, solid_b)?;
+    prove_source_pcurves(&mut store.topo, &[store.solid_a, store.solid_b], &[], tol)?;
 
     let mut arena = GfaArena::new();
     pave_filler::run_pave_filler(
@@ -347,6 +384,7 @@ pub fn boolean_with_face_origins(
         return Ok((topo.add_empty_solid(), Vec::new()));
     }
 
+    prove_edge_tolerances(&mut store.topo, store_result, tol)?;
     let (result, export_map) = store.export_solid_with_face_map(topo, store_result)?;
 
     // Translate store-space provenance to caller-space face indices. The export
