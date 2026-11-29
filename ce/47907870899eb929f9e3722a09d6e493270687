@@ -1,0 +1,22 @@
+crates/algo/src/builder/face_splitter/mod.rs
+  s_0eaada1aff8e6a::t_5acc568d805276 10213-10223
+  s_0eaada1aff8e6a::t_019d9cd7a62572 10224-10225
+crates/operations/tests/box_across_plate_holes.rs
+  s_0eaada1aff8e6a::t_5be63fa1cc582a 1-196
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ce47907870899eb929f9e3722a09d6e493270687",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
