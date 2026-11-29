@@ -1513,7 +1513,12 @@ fn a_tube_is_split_only_with_its_whole_seam_on_the_closing_line() {
     let straight = |_: &NurbsCurve| EdgeCurve::Line;
     let bowed = |line: &NurbsCurve| with_middle(line, Vec3::new(-3.0, 3.0, 0.0));
     let nudged = |line: &NurbsCurve| with_middle(line, Vec3::new(0.0, 1e-3, 0.0));
-    let cases: [(&str, f64, Seam, bool); 11] = [
+    // A middle control point 3.6e-5 aside takes the seam 1.8e-5 off the line,
+    // under a millionth of the tube's size and far past its 1e-7 tolerance;
+    // 5e-8 aside keeps it within that tolerance.
+    let aside = |line: &NurbsCurve| with_middle(line, Vec3::new(0.0, 3.6e-5, 0.0));
+    let close = |line: &NurbsCurve| with_middle(line, Vec3::new(0.0, 5e-8, 0.0));
+    let cases: [(&str, f64, Seam, bool); 15] = [
         ("curved line, its own curve", 1.2, &own, true),
         ("curved line, run backward", 1.2, &back, true),
         ("curved line, other knots and weights", 1.2, &rescaled, true),
@@ -1525,10 +1530,61 @@ fn a_tube_is_split_only_with_its_whole_seam_on_the_closing_line() {
         ("straight line, its own curve", 1.0, &own, true),
         ("straight line, a bowed seam", 1.0, &bowed, false),
         ("straight line, a nudged seam", 1.0, &nudged, false),
+        ("curved line, a seam 1.8e-5 off", 1.2, &aside, false),
+        ("straight line, a seam 1.8e-5 off", 1.0, &aside, false),
+        (
+            "curved line, a seam within its tolerance",
+            1.2,
+            &close,
+            true,
+        ),
+        (
+            "straight line, a seam within its tolerance",
+            1.0,
+            &close,
+            true,
+        ),
     ];
     for (label, belly, seam, splits) in cases {
         let mut topo = Topology::new();
         let [wall, ..] = tube_faces(&mut topo, 0.0, belly, seam, &|points| points);
+        let planned = tube_split_plan(&topo, wall).unwrap().is_some();
+        assert_eq!(planned, splits, "{label}");
+    }
+}
+
+/// A seam may stand off the closing line by what it or its vertices allow, as
+/// far as a millionth of the tube's size: no looser than that.
+#[test]
+fn a_seam_s_allowance_off_the_closing_line_is_its_tolerances_within_the_model_s_band() {
+    use brepkit_math::nurbs::NurbsCurve;
+    use brepkit_math::vec::Vec3;
+    use brepkit_topology::edge::EdgeCurve;
+
+    for (label, aside, own, at_ends, splits) in [
+        ("neither allows it", 3.6e-5, None, 1e-7, false),
+        ("the edge allows it", 3.6e-5, Some(1e-4), 1e-7, true),
+        ("the vertices allow it", 3.6e-5, None, 1e-4, true),
+        ("past the band", 6e-3, Some(1e-2), 1e-2, false),
+    ] {
+        let mut topo = Topology::new();
+        let seam = move |line: &NurbsCurve| {
+            let mut points = line.control_points().to_vec();
+            points[1] = points[1] + Vec3::new(0.0, aside, 0.0);
+            let bent = NurbsCurve::new(2, line.knots().to_vec(), points, vec![1.0; 3]);
+            EdgeCurve::NurbsCurve(bent.unwrap())
+        };
+        let [wall, ..] = tube_faces(&mut topo, 0.0, 1.2, &seam, &|points| points);
+        let wire = topo.face(wall).unwrap().outer_wire();
+        let side = topo.wire(wire).unwrap().edges()[1].edge();
+        topo.edge_mut(side).unwrap().set_tolerance(own);
+        let ends = {
+            let edge = topo.edge(side).unwrap();
+            [edge.start(), edge.end()]
+        };
+        for v in ends {
+            topo.vertex_mut(v).unwrap().set_tolerance(at_ends);
+        }
         let planned = tube_split_plan(&topo, wall).unwrap().is_some();
         assert_eq!(planned, splits, "{label}");
     }

@@ -397,6 +397,14 @@ fn assert_cuts_exactly(written: Written, name: &str) {
             assert!(validate_solid(&topo, prism).unwrap().is_valid(), "{label}");
             let result = try_cut(&mut topo, prism, cut, mesh_fallback)
                 .unwrap_or_else(|e| panic!("{label}: {e}"));
+            // A mesh result has plane faces only.
+            assert!(
+                brepkit_topology::explorer::solid_faces(&topo, result)
+                    .unwrap()
+                    .into_iter()
+                    .any(|f| matches!(topo.face(f).unwrap().surface(), FaceSurface::Nurbs(_))),
+                "{label}: no B-spline face survives"
+            );
             assert_cut(&topo, result, cut, expected, 1e-6, &label);
         }
     }
@@ -476,7 +484,9 @@ fn a_closed_wall_seamed_off_its_surface_s_closing_line_cuts_closed() {
 /// by itself.
 #[test]
 fn a_seam_meeting_the_closing_line_only_at_its_ends_gives_no_wrong_exact_cut() {
-    for bend in [0.04, 0.12] {
+    // A bend of 1e-7 along the profile still takes the seam 1.8e-5 off the
+    // line, far past its own tolerance.
+    for bend in [1e-7, 0.04, 0.12] {
         let written = Written { bend, ..PLAIN };
         // The box between the caps on that side takes in the bent seam, and a
         // notch across a seam there is wrong before any split.

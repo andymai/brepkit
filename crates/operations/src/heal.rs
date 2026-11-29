@@ -2358,13 +2358,19 @@ fn tube_split_plan(
         return Ok(None);
     }
     // The halves are cut from the surface's own two halves, so the whole
-    // seam must lie on the line where the surface closes.
+    // seam must lie on the line where the surface closes: off it by no more
+    // than the seam and its vertices allow, and no more than a millionth of
+    // the surface's size.
     let seam = topo.edge(edges[1].edge())?;
-    let ends = (
-        topo.vertex(seam.start())?.point(),
-        topo.vertex(seam.end())?.point(),
-    );
-    if !seam_on_closing_line(surface, closes_u, seam.curve(), ends, 1e-6 * size) {
+    let (start, end) = (topo.vertex(seam.start())?, topo.vertex(seam.end())?);
+    let linear = Tolerance::new().linear;
+    let allowed = linear
+        .max(seam.tolerance().unwrap_or(0.0))
+        .max(start.tolerance())
+        .max(end.tolerance());
+    let within = allowed.min((1e-6 * size).max(linear));
+    let ends = (start.point(), end.point());
+    if !seam_on_closing_line(surface, closes_u, seam.curve(), ends, within) {
         return Ok(None);
     }
     Ok(Some(TubePlan {
