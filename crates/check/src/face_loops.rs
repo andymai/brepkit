@@ -1462,20 +1462,20 @@ fn drawing_of<'s>(
             };
             let slack = 1e-9 * low.abs().max(high.abs()).max(1.0);
             // A cone flat to its axis has `v` the distance from the apex.
-            let sign = if sin_a.abs() <= 1e-15 || low >= -slack {
-                1.0
-            } else if high <= slack {
-                -1.0
-            } else {
+            if sin_a.abs() > 1e-15 && low < -slack && high > slack {
                 return None;
-            };
+            }
             // Along a generator one to one; round the axis `1 / cos a`.
             let round = 1.0 / s.half_angle().cos();
             Some(Chart {
                 drawing: Drawing::Disc,
+                // `v`'s size is the distance from the apex on either side,
+                // whatever sign a point near the apex plane reads: a nearly
+                // flat cone takes it from the sign of the point's height,
+                // which rounding flips where the apex lies in that plane.
                 draw: Box::new(move |p, _| {
                     let (u, v) = s.project_point(p);
-                    polar((sign * v).max(0.0), u)
+                    polar(v.abs(), u)
                 }),
                 magnify: Box::new(move |_| round.max(1.0)),
                 bend: None,

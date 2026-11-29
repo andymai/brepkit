@@ -369,6 +369,23 @@ impl ConicalSurface {
         v * self.half_angle.cos()
     }
 
+    /// At or under this sine of the half angle, within 3 degrees of flat,
+    /// [`Self::project_point`] reads `v` as [`Self::foot_v`] and not as the
+    /// height over the sine. Code that reads or differentiates that `v` by
+    /// hand splits here too.
+    pub const FOOT_SINE: f64 = 0.05;
+
+    /// `v` of the foot, on the generator at its own angle, of a point
+    /// `height` along the axis from the apex and `radius` off it, on the
+    /// nappe `side`: 1.0 where `v` grows, -1.0 past the apex, where `v` is
+    /// negative. It is linear in `height` and `radius`, so their rates give
+    /// the rate of `v`.
+    #[must_use]
+    pub fn foot_v(&self, height: f64, radius: f64, side: f64) -> f64 {
+        let (sin_a, cos_a) = self.half_angle.sin_cos();
+        height.madd(sin_a, side * radius * cos_a)
+    }
+
     /// Project a 3D point onto the cone surface, returning `(u, v)` parameters.
     ///
     /// `u` is the angular parameter `[0, 2π)`, `v` is the distance from the
@@ -400,16 +417,12 @@ impl ConicalSurface {
         // through the point's angle instead: a point on the cone gives its
         // own `v` (`h = v sin a`, `r = v cos a`) either way. Past the apex
         // `v` is negative, `u` still the point's own angle.
-        let (sin_a, cos_a) = self.half_angle.sin_cos();
-        let v = if sin_a.abs() > 0.05 {
+        let sin_a = self.half_angle.sin();
+        let v = if sin_a.abs() > Self::FOOT_SINE {
             h / sin_a
         } else {
-            let r = radial.length() * cos_a;
-            if h * sin_a < 0.0 {
-                h.madd(sin_a, -r)
-            } else {
-                h.madd(sin_a, r)
-            }
+            let side = if h * sin_a < 0.0 { -1.0 } else { 1.0 };
+            self.foot_v(h, radial.length(), side)
         };
 
         (u, v)
