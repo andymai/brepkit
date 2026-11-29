@@ -3,7 +3,7 @@
 //! its two rims and its seam each way, and two plane caps bounded by one rim
 //! each. A box cut through its wall stays exact, as the same cut does on the
 //! prism brepkit extrudes, whose wall comes in pieces.
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use brepkit_math::mat::Mat4;
 use brepkit_math::nurbs::curve::NurbsCurve;
@@ -51,8 +51,37 @@ fn oval() -> NurbsCurve {
     NurbsCurve::new(3, knots, pts, vec![1.0; n]).unwrap()
 }
 
+/// The closed curve `c` started over at its parameter `t`.
+fn rebased(c: &NurbsCurve, t: f64) -> NurbsCurve {
+    let pieces = brepkit_heal::upgrade::split_curve::split_curve_at_params(c, &[t]).unwrap();
+    let (a, b) = (&pieces[0], &pieces[1]);
+    let (a0, _) = a.domain();
+    let (b0, b1) = b.domain();
+    let mut knots: Vec<f64> = b.knots()[..b.knots().len() - 1]
+        .iter()
+        .map(|&k| k - b0)
+        .collect();
+    knots.extend(
+        a.knots()[c.degree() + 1..]
+            .iter()
+            .map(|&k| k - a0 + b1 - b0),
+    );
+    let mut points = b.control_points().to_vec();
+    points.extend_from_slice(&a.control_points()[1..]);
+    let mut weights = b.weights().to_vec();
+    weights.extend_from_slice(&a.weights()[1..]);
+    NurbsCurve::new(c.degree(), knots, points, weights).unwrap()
+}
+
 /// The prism with its wall one face closed round the profile.
 fn closed_prism(topo: &mut Topology) -> SolidId {
+    closed_prism_with_rims(topo, oval())
+}
+
+/// The same prism with its rims run on `rim`, the profile from any start:
+/// the seam stands at that start, the wall's surface still closes at the
+/// profile's own.
+fn closed_prism_with_rims(topo: &mut Topology, rim: NurbsCurve) -> SolidId {
     let curve = oval();
     let up = |p: Point3| Point3::new(p.x(), p.y(), p.z() + HEIGHT);
     let wall = NurbsSurface::new(
@@ -69,16 +98,16 @@ fn closed_prism(topo: &mut Topology) -> SolidId {
     )
     .unwrap();
     let top_curve = NurbsCurve::new(
-        curve.degree(),
-        curve.knots().to_vec(),
-        curve.control_points().iter().map(|&p| up(p)).collect(),
-        curve.weights().to_vec(),
+        rim.degree(),
+        rim.knots().to_vec(),
+        rim.control_points().iter().map(|&p| up(p)).collect(),
+        rim.weights().to_vec(),
     )
     .unwrap();
-    let p0 = curve.control_points()[0];
+    let p0 = rim.control_points()[0];
     let a = topo.add_vertex(Vertex::new(p0, 1e-7));
     let b = topo.add_vertex(Vertex::new(up(p0), 1e-7));
-    let low = topo.add_edge(Edge::new(a, a, EdgeCurve::NurbsCurve(curve)));
+    let low = topo.add_edge(Edge::new(a, a, EdgeCurve::NurbsCurve(rim)));
     let high = topo.add_edge(Edge::new(b, b, EdgeCurve::NurbsCurve(top_curve)));
     let seam = topo.add_edge(Edge::new(a, b, EdgeCurve::Line));
     let wall_wire = Wire::new(
@@ -128,14 +157,23 @@ fn extruded_prism(topo: &mut Topology) -> SolidId {
     extrude(topo, f, Vec3::new(0.0, 0.0, 1.0), HEIGHT).unwrap()
 }
 
-fn cut_by_box(topo: &mut Topology, prism: SolidId, at: (f64, f64, f64)) -> SolidId {
+fn try_cut_by_box(
+    topo: &mut Topology,
+    prism: SolidId,
+    at: (f64, f64, f64),
+    mesh_fallback: bool,
+) -> Result<SolidId, brepkit_operations::OperationsError> {
     let block = make_box(topo, 20.0, 10.0, 10.0).unwrap();
     transform_solid(topo, block, &Mat4::translation(at.0, at.1, at.2)).unwrap();
-    let exact = BooleanOptions {
-        mesh_fallback: false,
+    let options = BooleanOptions {
+        mesh_fallback,
         ..BooleanOptions::default()
     };
-    boolean_with_options(topo, BooleanOp::Cut, prism, block, exact).unwrap()
+    boolean_with_options(topo, BooleanOp::Cut, prism, block, options)
+}
+
+fn cut_by_box(topo: &mut Topology, prism: SolidId, at: (f64, f64, f64)) -> SolidId {
+    try_cut_by_box(topo, prism, at, false).unwrap()
 }
 
 /// A box through the closed wall, across a cap or between them, cuts as it
@@ -168,5 +206,50 @@ fn a_box_cut_through_a_closed_bspline_wall_stays_exact() {
             (volume - expected).abs() < 1e-6 * expected,
             "{at:?}: {volume} against {expected}"
         );
+    }
+}
+
+/// With the seam away from the line where the wall's surface closes, the
+/// surface's own two halves are not the two halves of the face. A cut then
+/// stays whole: every result it gives is closed and has the extruded prism's
+/// volume, exact where it is exact and within the mesh's own error where the
+/// mesh fallback runs.
+#[test]
+fn a_closed_wall_seamed_off_its_surface_s_closing_line_cuts_closed() {
+    for seam_at in [0.3, 0.7] {
+        for at in [
+            (10.0, -5.0, 5.0),
+            (10.0, -5.0, -5.0),
+            (-30.0, 4.0, 2.0),
+            (-5.0, 8.0, 2.0),
+        ] {
+            let mut own = Topology::new();
+            let prism = extruded_prism(&mut own);
+            let cut = cut_by_box(&mut own, prism, at);
+            let expected = solid_volume(&own, cut, 0.001).unwrap();
+
+            for (mesh_fallback, within) in [(false, 1e-6), (true, 1e-2)] {
+                let label = format!("seam {seam_at}, box {at:?}, mesh fallback {mesh_fallback}");
+                let mut topo = Topology::new();
+                let prism = closed_prism_with_rims(&mut topo, rebased(&oval(), seam_at));
+                assert!(validate_solid(&topo, prism).unwrap().is_valid(), "{label}");
+                let cut = match try_cut_by_box(&mut topo, prism, at, mesh_fallback) {
+                    Ok(cut) => cut,
+                    Err(_) if !mesh_fallback => continue,
+                    Err(e) => panic!("{label}: {e}"),
+                };
+                let report = validate_solid(&topo, cut).unwrap();
+                assert!(report.is_valid(), "{label}: {:?}", report.issues);
+                assert!(
+                    is_watertight(&tessellate_solid(&topo, cut, 0.05).unwrap()),
+                    "{label}: not watertight"
+                );
+                let volume = solid_volume(&topo, cut, 0.001).unwrap();
+                assert!(
+                    (volume - expected).abs() < within * expected,
+                    "{label}: {volume} against {expected}"
+                );
+            }
+        }
     }
 }

@@ -2357,6 +2357,20 @@ fn tube_split_plan(
     if closes_u == closes_v {
         return Ok(None);
     }
+    // The halves are cut from the surface's own two halves, so the seam
+    // must lie on the line where the surface closes.
+    let corners = if closes_u {
+        [surface.evaluate(u0, v0), surface.evaluate(u0, v1)]
+    } else {
+        [surface.evaluate(u0, v0), surface.evaluate(u1, v0)]
+    };
+    let seam = topo.edge(edges[1].edge())?;
+    for v in [seam.start(), seam.end()] {
+        let p = topo.vertex(v)?.point();
+        if corners.iter().all(|&c| (c - p).length() > 1e-6 * size) {
+            return Ok(None);
+        }
+    }
     Ok(Some(TubePlan {
         surface: surface.clone(),
         along_u: closes_u,
