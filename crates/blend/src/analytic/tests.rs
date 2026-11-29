@@ -5788,3 +5788,45 @@ fn plane_cylinder_ruling_fillet_reads_reversed_faces_from_their_wires() {
         section.p2
     );
 }
+
+/// A flat convex frustum's rim chamfer reads its wall contact's `v` off the
+/// contact circle. A point on the axis would not do: on a cone this flat it
+/// projects to the axial height times the angle's sine, not over it.
+#[test]
+fn a_flat_cone_chamfer_reads_its_wall_v_off_the_contact_circle() {
+    use brepkit_math::curves::Circle3D;
+    use brepkit_math::surfaces::ConicalSurface;
+
+    let mut topo = Topology::new();
+    let (alpha, r_p, d) = (0.03_f64, 10.0_f64, 0.2_f64);
+    let z = Vec3::new(0.0, 0.0, 1.0);
+    // The apex lies under the plate and the wall widens up to the rim.
+    let cone = ConicalSurface::new(Point3::new(0.0, 0.0, -r_p * alpha.tan()), z, alpha).unwrap();
+    let v = topo.add_vertex(Vertex::new(Point3::new(r_p, 0.0, 0.0), 1e-7));
+    let circle = Circle3D::new(Point3::new(0.0, 0.0, 0.0), z, r_p).unwrap();
+    let rim = topo.add_edge(Edge::new(v, v, EdgeCurve::Circle(circle)));
+    let spine = Spine::from_single_edge(&topo, rim).unwrap();
+    let plate = FaceSurface::Plane { normal: z, d: 0.0 };
+    let plate_wire = topo.add_wire(Wire::new(vec![OrientedEdge::new(rim, true)], true).unwrap());
+    let face_plate = topo.add_face(Face::new(plate_wire, vec![], plate.clone()));
+    let wall = FaceSurface::Cone(cone.clone());
+    let wall_wire = topo.add_wire(Wire::new(vec![OrientedEdge::new(rim, false)], true).unwrap());
+    let face_cone = topo.add_face(Face::new(wall_wire, vec![], wall.clone()));
+
+    let result = try_analytic_chamfer(&plate, &wall, &spine, &topo, d, d, face_plate, face_cone)
+        .unwrap()
+        .expect("a flat frustum's rim should chamfer analytically");
+    let section = &result.stripe.sections[0];
+    let (_, v_contact) = cone.project_point(section.p2);
+    // The contact is `d` down the generator from the rim.
+    let want = r_p / alpha.cos() - d;
+    assert!(
+        (v_contact - want).abs() < 1e-9,
+        "{v_contact} against {want}"
+    );
+    assert!(
+        (section.uv2.1 - v_contact).abs() < 1e-9,
+        "wall contact v {} against {v_contact}",
+        section.uv2.1
+    );
+}

@@ -2104,7 +2104,7 @@ pub fn plane_cone_chamfer(
             plate_contact_radius,
         )?)
     };
-    let v_cone = ParametricSurface::project_point(cone, cone_contact_center).1;
+    let v_cone = ParametricSurface::project_point(cone, contact_cone_circle.evaluate(u_start)).1;
     let pcurve_cone = Curve2D::Line(Line2D::new(
         brepkit_math::vec::Point2::new(u_start, v_cone),
         brepkit_math::vec::Vec2::new(u_end - u_start, 0.0),
