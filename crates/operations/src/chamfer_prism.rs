@@ -191,7 +191,7 @@ pub fn chamfer_by_prisms(
         };
         prisms.push(p);
     }
-    let before = crate::measure::solid_volume(topo, solid, 0.01)?;
+    let before = measured_volume(topo, solid)?;
     let removed: f64 = prisms.iter().map(|p| p.section * p.length).sum();
     let opts = crate::boolean::BooleanOptions {
         mesh_fallback: false,
@@ -219,14 +219,80 @@ pub fn chamfer_by_prisms(
         log::debug!("chamfer by prisms: the result is not valid");
         return Ok(None);
     }
-    let after = crate::measure::solid_volume(topo, result, 0.01)?;
-    let tol = 1e-4 * removed + 1e-7 * before;
-    if ((before - after) - removed).abs() > tol {
+    let after = measured_volume(topo, result)?;
+    if !takes_off(before, after, removed) {
         log::debug!(
-            "chamfer by prisms: took off {}, the prisms hold {removed}",
-            before - after
+            "chamfer by prisms: took off {} (to within {}), the prisms hold {removed}",
+            before.volume - after.volume,
+            before.spread + after.spread
         );
         return Ok(None);
     }
     Ok(Some(result))
+}
+
+/// A solid's volume, and how far from it the true volume may lie.
+#[derive(Clone, Copy, Debug)]
+struct Measured {
+    volume: f64,
+    spread: f64,
+}
+
+/// The volume of `solid` at a deflection of its own size and at a quarter
+/// of it: the spread is their difference, and the rounding of the sum.
+fn measured_volume(topo: &Topology, solid: SolidId) -> Result<Measured, crate::OperationsError> {
+    let bbox = crate::measure::solid_bounding_box(topo, solid)?;
+    let deflection = ((bbox.max - bbox.min).length() * 5e-5).max(1e-9);
+    let coarse = crate::measure::solid_volume(topo, solid, deflection)?;
+    let fine = crate::measure::solid_volume(topo, solid, 0.25 * deflection)?;
+    Ok(Measured {
+        volume: fine,
+        spread: (fine - coarse).abs() + 1e-12 * fine.abs(),
+    })
+}
+
+/// Whether a cut from `before` to `after` takes off `removed`, the prisms'
+/// volume, to a ten-thousandth of it. False when the two volumes are not
+/// known that closely.
+fn takes_off(before: Measured, after: Measured, removed: f64) -> bool {
+    let tol = 1e-4 * removed;
+    before.spread + after.spread <= tol && ((before.volume - after.volume) - removed).abs() <= tol
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Measured, takes_off};
+
+    fn exact(volume: f64) -> Measured {
+        Measured {
+            volume,
+            spread: 1e-12 * volume,
+        }
+    }
+
+    #[test]
+    fn a_cut_that_takes_off_nothing_is_not_the_prisms() {
+        // Distances 0.01 along 40 on a part of 94000: the prisms hold 0.002.
+        let removed = 0.5 * 0.01 * 0.01 * 40.0;
+        assert!(!takes_off(exact(94_000.0), exact(94_000.0), removed));
+        assert!(takes_off(
+            exact(94_000.0),
+            exact(94_000.0 - removed),
+            removed
+        ));
+    }
+
+    #[test]
+    fn volumes_that_cannot_resolve_the_prisms_decline() {
+        let removed = 0.002;
+        let rough = Measured {
+            volume: 94_000.0,
+            spread: 0.01,
+        };
+        let cut = Measured {
+            volume: 94_000.0 - removed,
+            spread: 0.01,
+        };
+        assert!(!takes_off(rough, cut, removed));
+    }
 }
