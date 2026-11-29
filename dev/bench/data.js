@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795996063710,
+  "lastUpdate": 1795996775317,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -80135,6 +80135,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 28501614,
             "range": "± 69882",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "265643962+brepkit[bot]@users.noreply.github.com",
+            "name": "brepkit[bot]",
+            "username": "brepkit[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0300dc76a3052cb68cbdf4434c12439e7739eaa7",
+          "message": "chore(main): release 4.11.62 (#2939)\n\n:robot: I have created a release *beep* *boop*\n---\n\n\n##\n[4.11.62](https://github.com/andymai/brepkit/compare/v4.11.61...v4.11.62)\n(2026-11-29)\n\n\n### Bug Fixes\n\n* **algo:** cut plane sections at a hole's rim, and read a touch at a\nsection's end there\n([#2925](https://github.com/andymai/brepkit/issues/2925))\n([d8874ad](https://github.com/andymai/brepkit/commit/d8874ad623c350a3f9292abe6499ad1975b721eb))\n* **algo:** drop a section piece across a hole that the filler cut at\nthe rim ([#2951](https://github.com/andymai/brepkit/issues/2951))\n([aed29eb](https://github.com/andymai/brepkit/commit/aed29ebd7f1ae4b472ca77de03911f325c774bf7))\n* **blend:** merge a chamfer end's two coplanar faces at an inside\ncorner ([#2808](https://github.com/andymai/brepkit/issues/2808))\n([a1dfa66](https://github.com/andymai/brepkit/commit/a1dfa6681cb8380b72180c99be671918e7355fa7))\n* **blend:** mitre full rounds whose pinches meet on the sharp edge\n([#2863](https://github.com/andymai/brepkit/issues/2863))\n([ad9d5eb](https://github.com/andymai/brepkit/commit/ad9d5eb28bd14c9237bb2c56075fe0e47900cce7))\n* **blend:** read a wall's arcs by their own extent under a rim's round\n([#2782](https://github.com/andymai/brepkit/issues/2782))\n([7f342ae](https://github.com/andymai/brepkit/commit/7f342ae1daba5c4154331be76709edbcd7489eab))\n* **blend:** set walked rounds back to their common ball at a convex\ncorner, and split curved junction spokes\n([#2795](https://github.com/andymai/brepkit/issues/2795))\n([c9981fa](https://github.com/andymai/brepkit/commit/c9981fa6adfd1ae7c2ffb8f470ba0b02b9dc4379))\n* **io:** read a curved face's outline as the loop that runs its seam\nboth ways ([#2950](https://github.com/andymai/brepkit/issues/2950))\n([581e88e](https://github.com/andymai/brepkit/commit/581e88e1f93ee6cde79f6b9d70ede456b54929f9))\n* **math:** keep a plane section near the faces it is kept for\n([#2752](https://github.com/andymai/brepkit/issues/2752))\n([3617d24](https://github.com/andymai/brepkit/commit/3617d24b7bc7b3292de2bd2f42e6b9f8eaa11d1f))\n* **math:** read a long chord's sag from the arc it spans, not its turn\n([#2787](https://github.com/andymai/brepkit/issues/2787))\n([2a5b72f](https://github.com/andymai/brepkit/commit/2a5b72f6df3a6229c3226de39f6c33b91917e2f9))\n* **operations:** follow a bore's wall through the circles it is split\nalong ([#2783](https://github.com/andymai/brepkit/issues/2783))\n([de32b22](https://github.com/andymai/brepkit/commit/de32b228582e133c9f9fffadbae14f87f39f4a47))\n* **topology:** read a B-spline loop's winding past a sample where a\npartial vanishes\n([#2724](https://github.com/andymai/brepkit/issues/2724))\n([a8c9deb](https://github.com/andymai/brepkit/commit/a8c9deb14c6637c4c517cc5b9314f783d6b8ff12))\n\n\n### Performance\n\n* **check:** integrate a wall closed along u over its domain\n([#2941](https://github.com/andymai/brepkit/issues/2941))\n([d277b99](https://github.com/andymai/brepkit/commit/d277b99b0d21106caf2246de9db0cc06df8f5de1))\n\n---\nThis PR was generated with [Release\nPlease](https://github.com/googleapis/release-please). See\n[documentation](https://github.com/googleapis/release-please#release-please).\n\nCo-authored-by: brepkit[bot] <265643962+brepkit[bot]@users.noreply.github.com>",
+          "timestamp": "2026-11-29T15:55:49-08:00",
+          "tree_id": "06fd8e3d47ad161ea0e79806b2d6cee13e16c1f4",
+          "url": "https://github.com/andymai/brepkit/commit/0300dc76a3052cb68cbdf4434c12439e7739eaa7"
+        },
+        "date": 1795996765708,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1001382,
+            "range": "± 3120",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1061610,
+            "range": "± 3373",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 12191,
+            "range": "± 46",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 628980,
+            "range": "± 10653",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 22600590,
+            "range": "± 52705",
             "unit": "ns/iter"
           }
         ]
