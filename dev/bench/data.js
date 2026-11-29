@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795705535533,
+  "lastUpdate": 1795985766961,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -79757,6 +79757,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 28993797,
             "range": "± 91810",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hi@andymai.com",
+            "name": "Andy Aragon",
+            "username": "andymai"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "aed29ebd7f1ae4b472ca77de03911f325c774bf7",
+          "message": "fix(algo): drop a section piece across a hole that the filler cut at the rim (#2951)\n\n## Summary\n\n`main` is red at d8874ad62. Two `brepkit-io` tests fail there,\n`box_sunk_into_drilled_plate` and `hole_chord_box_fuse`. CI shows only\nthe first, because the Test job stops at the first failure. In both, a\nboolean on a plate with holes falls back to the mesh boolean. With this\nchange, both pass.\n\n## Cause\n\n#2921 and #2925 cause the failure together. Both tests pass at\n7dfbd82f4, which has #2921, and on the head of #2925. Both fail on\n81bce01b8 (#2921) with #2925 cherry-picked onto it.\n\n- #2925 cuts a section on a plane face where a hole's edge crosses the\nother face. A piece that runs across the hole then reaches the face\nsplit with no hole vertex inside it.\n- The pass that promotes holes into the split kept such a piece whole,\nand did not test its middle.\n- Before #2921, a sampled dedup merged that chord into the hole arc on\nthe same two vertices. #2921 made the dedup strict, so the chord stayed.\nIn `box_sunk_into_drilled_plate`, the plate's top face then split into\nnothing.\n\n## The change\n\n- **Uncut pieces.** The pass now tests the middle of an uncut piece that\nends on a hole's rim, as for cut pieces. If the middle is in the hole,\nthe pass drops the piece.\n- **The middle test.** The exact region of the hole's lines and conic\narcs now decides wherever it reads a side. The sampled polygon and the\narc check decide only where it cannot read the hole, or on the rim.\n\nThe second item came from review. The arc check reads the far side of an\narc's chord as hole, but past a flat or beside a notch that side is\nmaterial. With only the first item, a prism across the sides of a\nnotched hole fell back to the mesh boolean. Cut pieces had the same\ndefect: on d8874ad62, a prism through the ends of a D-shaped hole's flat\nalso fell back.\n\n## Known limit\n\nThe intersect of that D-shaped plate with that prism still falls back,\non d8874ad62 and on this branch. It is a different defect, and no test\nhere covers it.\n\n## How verified\n\n- The new `box_across_plate_holes` test builds the plate and the box\nfrom primitives. It runs the intersect and the fuse in upright, turned\nand mirrored poses. Each result must be exact, valid and closed, with a\nvolume within 1e-9 of the closed form. Probe points must classify\ncorrectly. Both tests fail without the change.\n- The new `holes_past_an_arcs_chord` test covers the notched hole (fuse,\ncut, intersect) and the D-shaped hole (fuse, cut) in three poses. The\nnotched cases fail on ce4790787, and the D-shaped cases also fail on\nd8874ad62.\n- At ce4790787, the first commit, `cargo nextest run --no-fail-fast` ran\none crate at a time with no failures:\n\n  | Crate | Passed | Skipped |\n  |---|---|---|\n  | brepkit-algo | 861 | 0 |\n  | brepkit-operations | 2789 | 20 |\n  | brepkit-io | 638 | 8 |\n  | brepkit-wasm | 336 | 4 |\n  | brepkit-render | 26 | 0 |\n\n- At b7e93fee9, brepkit-algo (861 pass), both new tests and both\n`brepkit-io` tests pass. CI runs the full suites.\n- `pose_sweep` and `truth_audit` give byte-identical output on\nd8874ad62, ce4790787 and b7e93fee9.\n- Clippy with `-D warnings` was clean for brepkit-algo and\nbrepkit-operations at ce4790787. At b7e93fee9 it is clean for\nbrepkit-algo and the new test.",
+          "timestamp": "2026-11-29T20:51:01Z",
+          "tree_id": "809308136b6f941ab38acb05db4ac2cf7dba3d9b",
+          "url": "https://github.com/andymai/brepkit/commit/aed29ebd7f1ae4b472ca77de03911f325c774bf7"
+        },
+        "date": 1795985758428,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1000588,
+            "range": "± 8981",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1056488,
+            "range": "± 2875",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 12646,
+            "range": "± 80",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 616650,
+            "range": "± 2463",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 23161303,
+            "range": "± 176213",
             "unit": "ns/iter"
           }
         ]
