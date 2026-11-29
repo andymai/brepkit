@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795987803969,
+  "lastUpdate": 1795988047787,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -79919,6 +79919,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 22603293,
             "range": "± 43970",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c9981fa6adfd1ae7c2ffb8f470ba0b02b9dc4379",
+          "message": "fix(blend): set walked rounds back to their common ball at a convex corner, and split curved junction spokes (#2795)\n\n## What\n\nThree walked rounds of one radius meeting at a convex corner of three\ncurved faces are now set back to their common ball, and the corner is a\npatch of the ball's sphere.\n\nTwo rounds that meet in line on a curved edge between two faces are\nfixed too: both faces' trims now split that edge at the same points, so\nthe rounds share one section.\n\n## Why\n\nTake a plate whose outline is two B-spline sides meeting at shallow\nkinks. When its rims and the kink edges are rounded at one radius, three\nwalked rounds meet at each corner. Only rounds of straight edges between\nplanes were set back to their ball, through the planes' offsets\n(`convex_trihedral_setback`). Walked rounds ran on to the corner vertex\nand crossed each other. The corner's boundary then made a figure eight\nwith five contact points, and the build failed: \"corner failure at\nvertex\".\n\nThe plate's side walls are also split at mid-height, as in a part fused\nfrom two halves, and that split is a B-spline curve. The upper and lower\nkink rounds' contacts end on it. A junction's spokes, the edges both\nfaces' trims split where a contact ends, were straight edges only. So\neach wall half's trim made its own vertex on the split. The two rounds'\nsections at mid-height were never shared, two slivers of plane closed\nthem, and the shell had edges whose faces disagreed in orientation.\n\n## How\n\n- `walked_setback` (new) finds the ball:\n- It starts from the closest approach of two rounds' walked centrelines\n(the polylines through their sections' centres).\n- It refines the centre by Newton on the three faces' surfaces, until it\nis the radius from each.\n- It is taken only when it lies within 1e-3 of the radius of every\nround's centreline, inside its walk.\n- `set_back_convex_trihedral_stripes` uses this when all three rounds at\na junction are walked bands. Their end radii must match.\n- Each round is cut back to its exact section through the ball. It keeps\nits sections beyond and is rebuilt through them (band, contacts and\npcurves), as `pivot_crossing_rounds` rebuilds a pivoted round.\n- A band built in pieces, about a contact's crossing cut out, is rebuilt\nin the same pieces. They are found from the full-multiplicity knots at\nits joins.\n- In one piece, such a band folded, and the flat face's outline crossed\nitself.\n- The corner then takes the existing set-back path: its three end\nsections are great circles of the ball, so it is a patch of the ball's\nsphere.\n- `tangent_junction_spokes` also returns curved (B-spline) spokes, with\ntheir curves. The trimmer's spoke check takes any piece of one, both\nends on its curve; straight spokes are read as before.\n\n## Tests\n\n`fillet_kinked_plate_corners.rs` uses such a plate, read from STEP and\nrounded at r = 30. The file's plate has two bores; the test leaves them\nout (the top and bottom take their outlines alone), so it checks the\nrounds alone.\n- The four kink edges alone: valid and watertight, the plate's top and\nbottom the only planes.\n- The kinks and the rims together: valid and watertight, a sphere patch\nat each of the four corners, each of radius 30 and centred 30 below the\ntop or above the bottom.\n- Both fail without the change: the first leaves the two slivers, the\nsecond fails at a corner.\n- Blend, operations and io tests pass; clippy and fmt are clean.\n\nStacked on #2724, whose commit is the first here: without it, one rim\nband's winding is misread at a sample where the band's partial vanishes,\nand the result's faces point inward. It drops out of this diff when\n#2724 lands.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes convex corners where three walked rounds of one radius meet on\ncurved faces: the rounds are now set back to their common ball, solved\non the faces, and the corner is a patch of the ball's sphere. Also\nsplits curved junction spokes so rounds meeting in line on a curved edge\nshare one section.\n\n- **Bug Fixes**\n- Previously only rounds of straight edges were set back to their ball;\nwalked rounds ran on to the corner and crossed, failing the build.\n- Contacts ending on a curved edge were trimmed to each face's own\nvertex, leaving slivers of plane; the edge is now split at shared\npoints.\n- A walked band whose end section stands still along the spine was\nunreadable for winding; singular samples are dropped and the loop drawn\nbetween their neighbours.\n\n<sup>Written for commit bb91bf0079f045055b552f0dd9a44cd5a9fd7ab4.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/2795?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T13:27:13-08:00",
+          "tree_id": "19558aebda92a4e79df6aa2081ea83f4a0ef4459",
+          "url": "https://github.com/andymai/brepkit/commit/c9981fa6adfd1ae7c2ffb8f470ba0b02b9dc4379"
+        },
+        "date": 1795988038073,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 902925,
+            "range": "± 25961",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 986201,
+            "range": "± 6348",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 10655,
+            "range": "± 196",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 563929,
+            "range": "± 9661",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 20633664,
+            "range": "± 39251",
             "unit": "ns/iter"
           }
         ]
