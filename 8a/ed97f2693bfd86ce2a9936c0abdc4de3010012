@@ -1,0 +1,23 @@
+crates/operations/src/heal.rs
+  s_0eaada1aff8e6a::t_b4fb833db2f30d 2360-2361,2363-2368,2377-2503,2527-2528,2533,2545-2551,2553,2646
+crates/operations/src/heal/tests.rs
+  s_0eaada1aff8e6a::t_07f4d2f78af0aa 1385-1570
+crates/operations/tests/closed_bspline_wall_cut.rs
+  s_0eaada1aff8e6a::t_e4bb581a082d97 13,77-80,83-132,134-163,165-218,252-308,311,314-316,324-402,409-434,446-452,454-457,459,461-462,466-490
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8aed97f2693bfd86ce2a9936c0abdc4de3010012",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
