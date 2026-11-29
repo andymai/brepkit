@@ -1,0 +1,32 @@
+crates/operations/tests/chamfer_rim_between_notches.rs
+  s_0eaada1aff8e6a::t_59ced5842bd3eb 7-9,11-27,29-30,32-36,38-46,48-182,184-201
+  s_0eaada1aff8e6a::t_bdaf10096c9680 202-204
+  s_bc39ef3ad74572::t_0c3d39d570e337 205-207
+crates/operations/src/chamfer_prism.rs
+  s_0eaada1aff8e6a::t_7ea36a86c88b10 194
+  s_0eaada1aff8e6a::t_b0ac65a33cf5ad 222-223,225-227,233-298
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d2230b781f2e1b79c14961dd43a9bd71f095c748",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_bc39ef3ad74572": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-ac46b57a97df1f1bd",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
