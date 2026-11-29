@@ -7999,4 +7999,63 @@ mod tests {
             assert_eq!(ka, kb, "stored from {t_s} to {t_e}");
         }
     }
+
+    /// Half of a closed wall over a unit circle, one unit tall: the upper
+    /// half (`side` 1) or the lower, its section run from (1, 0) to (-1, 0),
+    /// or the other way round when `turned`.
+    fn half_wall(side: f64, turned: bool) -> brepkit_math::nurbs::surface::NurbsSurface {
+        let w = std::f64::consts::FRAC_1_SQRT_2;
+        let mut profile = [
+            (1.0, 0.0, 1.0),
+            (1.0, side, w),
+            (0.0, side, 1.0),
+            (-1.0, side, w),
+            (-1.0, 0.0, 1.0),
+        ];
+        if turned {
+            profile.reverse();
+        }
+        brepkit_math::nurbs::surface::NurbsSurface::new(
+            2,
+            1,
+            vec![0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0],
+            vec![0.0, 0.0, 1.0, 1.0],
+            profile
+                .iter()
+                .map(|&(x, y, _)| vec![Point3::new(x, y, 0.0), Point3::new(x, y, 1.0)])
+                .collect(),
+            profile.iter().map(|&(_, _, w)| vec![w, w]).collect(),
+        )
+        .unwrap()
+    }
+
+    /// Two faces on the two halves of a closed wall, bounded by the same
+    /// edges that no other face uses (a body closed by just the two): they
+    /// enclose the volume between them and both stay, whichever way the
+    /// lower half's normal runs.
+    #[test]
+    fn two_halves_of_a_wall_on_the_same_edges_both_stay() {
+        use brepkit_topology::builder::make_polygon_wire;
+        use brepkit_topology::face::Face;
+        for turned in [false, true] {
+            let mut topo = Topology::new();
+            let corners = [(1.0, 0.0), (1.0, 1.0), (-1.0, 1.0), (-1.0, 0.0)]
+                .map(|(x, z)| Point3::new(x, 0.0, z));
+            let wire = make_polygon_wire(&mut topo, &corners, 1e-7).unwrap();
+            let upper = topo.add_face(Face::new(
+                wire,
+                vec![],
+                FaceSurface::Nurbs(half_wall(1.0, false)),
+            ));
+            let lower = topo.add_face(Face::new(
+                wire,
+                vec![],
+                FaceSurface::Nurbs(half_wall(-1.0, turned)),
+            ));
+            let mut faces = vec![upper, lower];
+            let mut sources = vec![None, None];
+            remove_doubled_faces(&topo, &mut faces, &mut sources);
+            assert_eq!(faces, vec![upper, lower], "turned: {turned}");
+        }
+    }
 }
