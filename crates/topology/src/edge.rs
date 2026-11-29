@@ -275,10 +275,12 @@ impl EdgeCurve {
                     // That is taken only where the curve runs on past the
                     // vertices by more than a hundredth of the edge: a curve
                     // ending just past them reads whole, as it does in any
-                    // scale, and its vertices take the gap as tolerance.
+                    // scale, and its vertices take the gap as tolerance. The
+                    // run-on is measured from the vertices' projections, so
+                    // their offsets off the curve do not count toward it.
                     let chord = (end - start).length();
-                    let runs_on = ((p0 - start).length().max((p1 - end).length()))
-                        .min((p1 - start).length().max((p0 - end).length()));
+                    let runs_on = ((p0 - pa.point).length().max((p1 - pb.point).length()))
+                        .min((p1 - pa.point).length().max((p0 - pb.point).length()));
                     if curve_open
                         && runs_on > 1e-2 * chord
                         && pa.distance < FILE_EPS
@@ -770,6 +772,27 @@ mod tests {
                 (t0 - want.0).abs() < 1e-6 && (t1 - want.1).abs() < 1e-6,
                 "got ({t0}, {t1}), expected {want:?}"
             );
+        }
+    }
+
+    /// A curve that ends just past its vertices reads whole, however far the
+    /// vertices stand off it, so a scaled copy of the edge reads the same.
+    #[test]
+    fn nurbs_domain_ignores_the_vertex_offsets_when_the_curve_barely_runs_on() {
+        for s in [1.0, 25.4] {
+            let curve = EdgeCurve::NurbsCurve(
+                brepkit_math::nurbs::curve::NurbsCurve::new(
+                    1,
+                    vec![0.0, 0.0, 1.0, 1.0],
+                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.002 * s, 0.0, 0.0)],
+                    vec![1.0; 2],
+                )
+                .unwrap(),
+            );
+            let a = Point3::new(0.000_01 * s, 0.0, 4e-5 * s);
+            let b = Point3::new(0.001_99 * s, 0.0, 4e-5 * s);
+            assert_eq!(curve.domain_with_endpoints(a, b), (0.0, 1.0), "scale {s}");
+            assert_eq!(curve.domain_with_endpoints(b, a), (0.0, 1.0), "scale {s}");
         }
     }
 
