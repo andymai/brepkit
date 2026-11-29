@@ -651,15 +651,21 @@ fn nurbs_piece_params(
     // fit's error, runs along the boundary (a coplanar face's outline lying
     // on it): splitting at its ends would break the boundary where no section
     // crosses into the face. A chord between two points of the curve leaves
-    // it between them and splits it at both.
+    // it between them and splits it at both. A straight section is exact, so
+    // it runs along the curve only within the tolerance.
     let runs_along = |s: &OrientedPCurveEdge| {
+        let within = if matches!(s.curve_3d, EdgeCurve::Line) {
+            tol
+        } else {
+            band
+        };
         [s.start_3d, s.end_3d]
             .into_iter()
             .chain((1..ALONG_SAMPLES).map(|k| {
                 let t = f64::from(k) / f64::from(ALONG_SAMPLES);
                 evaluate_edge_at_t(&s.curve_3d, s.start_3d, s.end_3d, t)
             }))
-            .all(|q| in_box(q, band) && project(q, band).is_some())
+            .all(|q| in_box(q, within) && project(q, within).is_some())
     };
     let near_end = |p: Point3| {
         [edge.start_3d, edge.end_3d, curve_start, curve_end]
@@ -677,13 +683,36 @@ fn nurbs_piece_params(
             pts.extend(ends);
         }
     }
-    pts.iter()
+    let mut splits: Vec<(f64, Point3)> = pts
+        .iter()
         .filter_map(|&p| {
             let foot = project(p, tol)?;
             let t = (foot.parameter - t0) / (t1 - t0);
             (t > 0.0 && t < 1.0).then_some((t, foot.point))
         })
-        .collect()
+        .collect();
+    splits.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // Each piece keeps the whole curve and is read back from its ends, and
+    // `EdgeCurve::domain_with_endpoints` reads a span of at most 1e-6 of the
+    // curve's parameter as the whole curve: a split is kept only where the
+    // pieces on both sides of it read as themselves.
+    let reads_as_itself = |a: Point3, b: Point3| {
+        let (s, e) = if edge.forward { (a, b) } else { (b, a) };
+        let (r0, r1) = edge.curve_3d.domain_with_endpoints(s, e);
+        let at = |t| edge.curve_3d.evaluate_with_endpoints(t, s, e);
+        (r1 - r0).abs() < hi - lo
+            && (at(r0) - s).length() < END_EPS
+            && (at(r1) - e).length() < END_EPS
+    };
+    let mut kept: Vec<(f64, Point3)> = Vec::with_capacity(splits.len());
+    let mut from = edge.start_3d;
+    for (t, p) in splits {
+        if reads_as_itself(from, p) && reads_as_itself(p, edge.end_3d) {
+            kept.push((t, p));
+            from = p;
+        }
+    }
+    kept
 }
 
 /// The boundary with each arc piece whose ends are both ends of one straight
@@ -22618,5 +22647,101 @@ mod tests {
                 pieces.len()
             );
         }
+    }
+
+    /// Whether each of `pieces` reads back as its own span of the arch:
+    /// `domain_with_endpoints` on its ends, the way it is stored, gives a
+    /// span whose ends are its own.
+    fn pieces_read_as_themselves(pieces: &[OrientedPCurveEdge]) -> bool {
+        pieces.iter().all(|piece| {
+            let (s, e) = if piece.forward {
+                (piece.start_3d, piece.end_3d)
+            } else {
+                (piece.end_3d, piece.start_3d)
+            };
+            let (t0, t1) = piece.curve_3d.domain_with_endpoints(s, e);
+            let at = |t| piece.curve_3d.evaluate_with_endpoints(t, s, e);
+            (at(t0) - s).length() < 1e-6 && (at(t1) - e).length() < 1e-6
+        })
+    }
+
+    /// Sections ending 5e-7 of the arch's parameter from its end, or from
+    /// each other, would leave a piece over at most 1e-6 of the parameter,
+    /// which `domain_with_endpoints` reads as the whole arch. Every piece
+    /// the edge splits into reads as itself.
+    #[test]
+    fn every_piece_of_a_split_spline_reads_as_itself() {
+        let (_, curve, _, _) = arch_boundary();
+        let inside = Point3::new(5.0, 1.0, 0.0);
+        let near_end = curve.evaluate(1.0 - 5e-7);
+        assert!((near_end - curve.evaluate(1.0)).length() > 1e-6);
+        let pieces = split_arch(&[section_edge(EdgeCurve::Line, near_end, inside)]);
+        assert!(
+            pieces_read_as_themselves(&pieces),
+            "{} pieces",
+            pieces.len()
+        );
+        let (a, b) = (curve.evaluate(0.5), curve.evaluate(0.5 + 5e-7));
+        let pieces = split_arch(&[
+            section_edge(EdgeCurve::Line, a, inside),
+            section_edge(EdgeCurve::Line, b, inside),
+        ]);
+        assert!(
+            pieces_read_as_themselves(&pieces),
+            "{} pieces",
+            pieces.len()
+        );
+        assert!(pieces.len() >= 2, "the arch split at neither end");
+        // The arch run against its curve takes the same splits.
+        let (edge, _, surface, frame) = arch_boundary();
+        let backward = OrientedPCurveEdge {
+            start_uv: edge.end_uv,
+            end_uv: edge.start_uv,
+            start_3d: edge.end_3d,
+            end_3d: edge.start_3d,
+            forward: false,
+            ..edge
+        };
+        let sections = [
+            section_edge(EdgeCurve::Line, near_end, inside),
+            section_edge(EdgeCurve::Line, a, inside),
+            section_edge(EdgeCurve::Line, b, inside),
+        ];
+        let ends: Vec<Point3> = sections.iter().map(|s| s.start_3d).collect();
+        let pieces = split_plane_boundary_arcs_at_points(
+            vec![backward],
+            &ends,
+            &sections,
+            &surface,
+            &frame,
+            1e-7,
+        );
+        assert!(
+            pieces_read_as_themselves(&pieces),
+            "{} pieces",
+            pieces.len()
+        );
+        assert!(pieces.len() >= 2, "the arch run back split at neither end");
+    }
+
+    /// A straight chord from the arch's parameter 0.3 to 0.301 leaves the
+    /// curve by about 4e-6: it crosses into the face and splits the edge at
+    /// both of its ends.
+    #[test]
+    fn a_shallow_chord_between_two_points_of_one_spline_splits_it_at_both() {
+        let (_, curve, _, _) = arch_boundary();
+        let (a, b) = (curve.evaluate(0.3), curve.evaluate(0.301));
+        let mid = curve.evaluate(0.3005);
+        let sag = (mid
+            - Point3::new(
+                f64::midpoint(a.x(), b.x()),
+                f64::midpoint(a.y(), b.y()),
+                0.0,
+            ))
+        .length();
+        assert!(sag > 1e-6 && sag < 1e-5, "{sag:e}");
+        let pieces = split_arch(&[section_edge(EdgeCurve::Line, a, b)]);
+        assert_eq!(pieces.len(), 3);
+        assert!(pieces_read_as_themselves(&pieces));
     }
 }
