@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795985766961,
+  "lastUpdate": 1795986565507,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -79811,6 +79811,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 23161303,
             "range": "± 176213",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "569bf6fc74fd54146e8c1c4df652007b3c0e98a0",
+          "message": "build(deps-dev): bump prettier from 3.9.10 to 3.10.1 in the npm group across 1 directory (#2753)\n\nBumps the npm group with 1 update in the / directory:\n[prettier](https://github.com/prettier/prettier).\n\nUpdates `prettier` from 3.9.10 to 3.10.1\n<details>\n<summary>Release notes</summary>\n<p><em>Sourced from <a\nhref=\"https://github.com/prettier/prettier/releases\">prettier's\nreleases</a>.</em></p>\n<blockquote>\n<h2>3.10.1</h2>\n<ul>\n<li>GraphQL: Fix empty selection set with comments (<a\nhref=\"https://redirect.github.com/prettier/prettier/pull/20504\">#20504</a>\nby <a href=\"https://github.com/fisker\"><code>@​fisker</code></a>)</li>\n</ul>\n<p>🔗 <a\nhref=\"https://github.com/prettier/prettier/blob/3.10.1/CHANGELOG.md#3101\">Changelog</a></p>\n<h2>3.10.0</h2>\n<p><a\nhref=\"https://github.com/prettier/prettier/compare/3.9.10...3.10.0\">diff</a></p>\n<p>🔗 <a href=\"https://prettier.io/blog/2026/11/11/3.10.0\">Prettier 3.10:\nNew Flow syntax, new JavaScript syntax, and new plugin powered by\nYuku</a></p>\n</blockquote>\n</details>\n<details>\n<summary>Changelog</summary>\n<p><em>Sourced from <a\nhref=\"https://github.com/prettier/prettier/blob/main/CHANGELOG.md\">prettier's\nchangelog</a>.</em></p>\n<blockquote>\n<h1>3.10.1</h1>\n<p><a\nhref=\"https://github.com/prettier/prettier/compare/3.10.0...3.10.1\">diff</a></p>\n<h4>GraphQL: Fix empty selection set with comments (<a\nhref=\"https://redirect.github.com/prettier/prettier/pull/20504\">#20504</a>\nby <a href=\"https://github.com/fisker\"><code>@​fisker</code></a>)</h4>\n<!-- raw HTML omitted -->\n<pre lang=\"gql\"><code># Input\nfragment F on Query {\n  # x\n}\n<h1>Prettier 3.10.0</h1>\n<p>Error: Comment &quot;x&quot; was not printed. Please report this\nerror!</p>\n<h1>Prettier 3.10.1</h1>\n<p>fragment F on Query {</p>\n<h1>x</h1>\n<p>}<br />\n</code></pre></p>\n<h1>3.10.0</h1>\n<p><a\nhref=\"https://github.com/prettier/prettier/compare/3.9.10...3.10.0\">diff</a></p>\n<p>🔗 <a href=\"https://prettier.io/blog/2026/11/11/3.10.0\">Release\nNotes</a></p>\n</blockquote>\n</details>\n<details>\n<summary>Commits</summary>\n<ul>\n<li><a\nhref=\"https://github.com/prettier/prettier/commit/deda65fd47c285b974e2a4397f26a33cfc1746b8\"><code>deda65f</code></a>\nRelease 3.10.1</li>\n<li><a\nhref=\"https://github.com/prettier/prettier/commit/190cbd55f733cd8e1af0457aa3bfccc2e18bad42\"><code>190cbd5</code></a>\nFix GraphQL empty selection set with comments (<a\nhref=\"https://redirect.github.com/prettier/prettier/issues/20504\">#20504</a>)</li>\n<li><a\nhref=\"https://github.com/prettier/prettier/commit/8cd4ec1248fd8aa6ff8578caaf2fbc45ac52d042\"><code>8cd4ec1</code></a>\nRestore release script</li>\n<li><a\nhref=\"https://github.com/prettier/prettier/commit/c01e24daa45b81d7073b8903b4ece29971fbf753\"><code>c01e24d</code></a>\nBump Prettier dependency to 3.10.0</li>\n<li><a\nhref=\"https://github.com/prettier/prettier/commit/bfa3b07039318b5c92e33bf48d2accef174711cd\"><code>bfa3b07</code></a>\nClean changelog_unreleased</li>\n<li><a\nhref=\"https://github.com/prettier/prettier/commit/3e2241f541d01758b79b4d02166bf644cf9b518e\"><code>3e2241f</code></a>\nComment out the finished steps</li>\n<li><a\nhref=\"https://github.com/prettier/prettier/commit/932d100a088b106996a79112abb77083451aebee\"><code>932d100</code></a>\nFix release script</li>\n<li><a\nhref=\"https://github.com/prettier/prettier/commit/4a7addba5ec24fc2fa6efdf13b5965943c265994\"><code>4a7addb</code></a>\nAdd blog post for v3.10 (<a\nhref=\"https://redirect.github.com/prettier/prettier/issues/20490\">#20490</a>)</li>\n<li><a\nhref=\"https://github.com/prettier/prettier/commit/b688380af847b008d9951d794b2990a59048922f\"><code>b688380</code></a>\nRelease 3.10.0</li>\n<li><a\nhref=\"https://github.com/prettier/prettier/commit/901fdfa8f1ac83418580a3abdebf75fc01fdfc99\"><code>901fdfa</code></a>\nRelease <code>@​prettier/plugin-hermes</code><a\nhref=\"https://github.com/0\"><code>@​0</code></a>.2.4,\n<code>@​prettier/plugin-oxc</code><a\nhref=\"https://github.com/0\"><code>@​0</code></a>.2.4, and <a\nhref=\"https://github.com/prett\"><code>@​prett</code></a>...</li>\n<li>Additional commits viewable in <a\nhref=\"https://github.com/prettier/prettier/compare/3.9.10...3.10.1\">compare\nview</a></li>\n</ul>\n</details>\n<br />\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>",
+          "timestamp": "2026-11-29T13:03:25-08:00",
+          "tree_id": "1412f73745ee0537113f4505734f044b4238820b",
+          "url": "https://github.com/andymai/brepkit/commit/569bf6fc74fd54146e8c1c4df652007b3c0e98a0"
+        },
+        "date": 1795986554902,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1220192,
+            "range": "± 8012",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1304950,
+            "range": "± 20478",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 14786,
+            "range": "± 520",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 765467,
+            "range": "± 3538",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 28522911,
+            "range": "± 91339",
             "unit": "ns/iter"
           }
         ]
