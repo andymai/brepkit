@@ -10855,34 +10855,42 @@ fn a_shared_edge_holds_the_tolerance_one_of_its_copies_needs() {
 /// that outline holds a B-spline edge (an earlier cut's bite). A plain bore
 /// through a plate has none on its wall, so no curve point is sampled to
 /// draw the wall's outline. A cone slice cut across its hyperbola, a
-/// B-spline edge on its cone faces, does sample: the counter is live. Runs
-/// only with `--features perf-counters`.
+/// B-spline edge on its cone faces, does sample: the counter is live. The
+/// count is each thread's own: the slice is cut on a thread of its own
+/// between this thread's reset and its read, and none of its samples reach
+/// this thread's count, as other tests' booleans running alongside do not.
+/// Runs only with `--features perf-counters`.
 #[cfg(feature = "perf-counters")]
 #[test]
 fn scaling_a_wall_with_no_spline_edge_draws_no_outline() {
     use brepkit_algo::bop::BooleanOp as GfaOp;
     use brepkit_math::mat::Mat4;
 
+    brepkit_algo::perf::reset();
+    let hyperbola = std::thread::spawn(|| {
+        let mut topo = Topology::new();
+        let cone = crate::primitives::make_cone(&mut topo, 10.0, 0.0, 20.0).unwrap();
+        let keep = crate::primitives::make_box(&mut topo, 16.0, 40.0, 22.0).unwrap();
+        crate::transform::transform_solid(&mut topo, keep, &Mat4::translation(4.0, -20.0, -1.0))
+            .unwrap();
+        let slice = boolean(&mut topo, BooleanOp::Intersect, cone, keep).unwrap();
+        let cap = crate::primitives::make_box(&mut topo, 40.0, 40.0, 20.0).unwrap();
+        crate::transform::transform_solid(&mut topo, cap, &Mat4::translation(-20.0, -20.0, 6.0))
+            .unwrap();
+        brepkit_algo::perf::reset();
+        brepkit_algo::gfa::boolean(&mut topo, GfaOp::Cut, slice, cap).unwrap();
+        brepkit_algo::perf::snapshot().outline_samples
+    })
+    .join()
+    .unwrap();
+
     let mut topo = Topology::new();
     let plate = crate::primitives::make_box(&mut topo, 30.0, 30.0, 4.0).unwrap();
     let rod = crate::primitives::make_cylinder(&mut topo, 10.0, 10.0).unwrap();
     crate::transform::transform_solid(&mut topo, rod, &Mat4::translation(15.0, 15.0, -3.0))
         .unwrap();
-    brepkit_algo::perf::reset();
     brepkit_algo::gfa::boolean(&mut topo, GfaOp::Cut, plate, rod).unwrap();
     let bore = brepkit_algo::perf::snapshot().outline_samples;
-
-    let cone = crate::primitives::make_cone(&mut topo, 10.0, 0.0, 20.0).unwrap();
-    let keep = crate::primitives::make_box(&mut topo, 16.0, 40.0, 22.0).unwrap();
-    crate::transform::transform_solid(&mut topo, keep, &Mat4::translation(4.0, -20.0, -1.0))
-        .unwrap();
-    let slice = boolean(&mut topo, BooleanOp::Intersect, cone, keep).unwrap();
-    let cap = crate::primitives::make_box(&mut topo, 40.0, 40.0, 20.0).unwrap();
-    crate::transform::transform_solid(&mut topo, cap, &Mat4::translation(-20.0, -20.0, 6.0))
-        .unwrap();
-    brepkit_algo::perf::reset();
-    brepkit_algo::gfa::boolean(&mut topo, GfaOp::Cut, slice, cap).unwrap();
-    let hyperbola = brepkit_algo::perf::snapshot().outline_samples;
 
     assert!(hyperbola > 0, "the cone slice's outline was never drawn");
     assert_eq!(bore, 0, "a plain bore's wall drew its outline");
