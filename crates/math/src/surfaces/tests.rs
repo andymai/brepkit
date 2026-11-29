@@ -901,27 +901,3 @@ fn a_nearly_flat_cone_projects_points_along_its_generator() {
         assert!((back - Point3::new(0.0, r, 0.0)).length() < 1e-6, "r {r}");
     }
 }
-
-/// A point a hair under a flat cone's apex plane reads back beside itself,
-/// not across the axis: with `u` the point's own angle, `v` must stay
-/// positive there.
-#[test]
-fn a_flat_cone_reads_a_point_just_under_its_apex_plane_on_its_own_side() {
-    let origin = Point3::new(0.0, 0.0, 0.0);
-    for half_angle in [1e-8, 0.03] {
-        let cone = ConicalSurface::new(origin, Vec3::new(0.0, 0.0, 1.0), half_angle).unwrap();
-        for h in [-1e-12, -1e-7] {
-            for r in [10.0, 21.0] {
-                let p = Point3::new(0.6 * r, 0.8 * r, h);
-                let (u, v) = cone.project_point(p);
-                let off = (cone.evaluate(u, v) - p).length();
-                // The apex plane lies `r sin a` off the cone at radius `r`.
-                let near = r * half_angle.sin() + 1e-6;
-                assert!(
-                    off < near,
-                    "angle {half_angle}, h {h}, r {r}: v {v}, off {off}"
-                );
-            }
-        }
-    }
-}

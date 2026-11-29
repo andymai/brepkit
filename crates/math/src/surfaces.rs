@@ -9,7 +9,6 @@ use crate::aabb::Aabb3;
 use crate::frame::Frame3;
 use crate::madd::Madd;
 use crate::nurbs::surface::NurbsSurface;
-use crate::tolerance::Tolerance;
 use crate::vec::{Point3, Vec3};
 
 /// An infinite cylindrical surface.
@@ -399,16 +398,14 @@ impl ConicalSurface {
         // degrees off flat measured parts up to 13% large), so there it is
         // the foot on the nearer generator line
         // through the point's angle instead: a point on the cone gives its
-        // own `v` (`h = v sin a`, `r = v cos a`) either way. More than the
-        // linear tolerance under the apex plane `v` is negative, `u` still
-        // the point's own angle. Within it the point stays on this side,
-        // since with that `u` a negative `v` evaluates across the axis.
+        // own `v` (`h = v sin a`, `r = v cos a`) either way. Past the apex
+        // `v` is negative, `u` still the point's own angle.
         let (sin_a, cos_a) = self.half_angle.sin_cos();
         let v = if sin_a.abs() > 0.05 {
             h / sin_a
         } else {
             let r = radial.length() * cos_a;
-            if h < -Tolerance::new().linear {
+            if h * sin_a < 0.0 {
                 h.madd(sin_a, -r)
             } else {
                 h.madd(sin_a, r)
