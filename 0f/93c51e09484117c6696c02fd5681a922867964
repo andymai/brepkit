@@ -1,0 +1,23 @@
+crates/algo/src/builder/same_domain/tests.rs
+  s_0eaada1aff8e6a::t_70318b5ab3f9de 1779-1920
+crates/algo/src/builder/builder_solid.rs
+  s_0eaada1aff8e6a::t_dbe36bad7326ae 8002-8060
+crates/algo/src/builder/same_domain.rs
+  s_0eaada1aff8e6a::t_c15d445e923d3e 2642-2644,2655-2658,2664,2700,2715-2721,2732-2734,2755-2757,2759-2898,3007-3010
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0f93c51e09484117c6696c02fd5681a922867964",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
