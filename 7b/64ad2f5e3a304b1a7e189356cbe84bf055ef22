@@ -1,0 +1,19 @@
+crates/operations/src/heal/tests.rs
+  s_0eaada1aff8e6a::t_3d75941aaeedd0 1571-1611
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7b64ad2f5e3a304b1a7e189356cbe84bf055ef22",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
