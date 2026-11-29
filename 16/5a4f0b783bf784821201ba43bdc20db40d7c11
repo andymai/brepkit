@@ -1,0 +1,21 @@
+crates/math/src/surfaces.rs
+  s_0eaada1aff8e6a::t_5fed46a06e591e 12,402-405,411
+crates/math/src/surfaces/tests.rs
+  s_0eaada1aff8e6a::t_32e52e880a2eb2 904-927
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "165a4f0b783bf784821201ba43bdc20db40d7c11",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
