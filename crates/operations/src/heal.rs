@@ -666,10 +666,10 @@ pub fn close_wire_gaps(
 /// does not lie at its curve's end, and the edge is read on another part of
 /// its curve or is broken, unless the edge is a B-spline, the new tolerance
 /// is under half the edge's size, the gap is under 1e-4 of the faces' extent
-/// (the largest distance between two of their vertices), and the vertex
-/// stands beside its end of the curve (see `beside_curve_end`): a file's short
-/// edge stands off its curve so, by its tolerance. An open edge's size is the
-/// distance
+/// (a distance between two of their vertices, at least half the largest one),
+/// and the vertex stands beside its end of the curve (see `beside_curve_end`):
+/// a file's short edge stands off its curve so, by its tolerance. An open
+/// edge's size is the distance
 /// between its two vertices, and a closed edge's is the size of its whole
 /// curve. A vertex with such a gap on one edge keeps its tolerance for all
 /// its edges, so that the gap is still reported.
@@ -748,7 +748,7 @@ pub fn cover_curve_end_gaps(
     Ok(raised)
 }
 
-/// The largest distance between two vertices of `faces`.
+/// [`extent_lower_bound`] of the vertices of `faces`.
 fn faces_extent(topo: &Topology, faces: &[FaceId]) -> Result<f64, crate::OperationsError> {
     let mut counted = HashSet::new();
     let mut points = Vec::new();
@@ -759,41 +759,27 @@ fn faces_extent(topo: &Topology, faces: &[FaceId]) -> Result<f64, crate::Operati
             }
         }
     }
-    Ok(diameter(&points))
+    Ok(extent_lower_bound(&points, &mut |a, b| (b - a).length()))
 }
 
-/// The largest distance between two of `points`, to 1 part in 1e12, the same
-/// in any pose. No two points lie farther apart than their distances from one
-/// centre added, so the pairs farthest from the centre are tried first, and
-/// the search stops where no pair left can pass the widest found.
-fn diameter(points: &[Point3]) -> f64 {
+/// A distance between two of `points` no less than half the largest, the same
+/// in any pose, from two readings of `apart` per point: from the first point
+/// to the farthest from it, A, then the farthest distance from A. Of the
+/// points as far as the farthest to 1 part in 1e9, A is the first, so that
+/// rounding in another pose picks the same one.
+fn extent_lower_bound(points: &[Point3], apart: &mut dyn FnMut(Point3, Point3) -> f64) -> f64 {
     let Some(&first) = points.first() else {
         return 0.0;
     };
-    let sum = points
+    let reaches: Vec<f64> = points.iter().map(|&p| apart(first, p)).collect();
+    let farthest = reaches.iter().fold(0.0_f64, |most, &r| most.max(r));
+    let from = reaches
         .iter()
-        .fold(Vec3::new(0.0, 0.0, 0.0), |sum, &p| sum + (p - first));
-    #[allow(clippy::cast_precision_loss)]
-    let centre = first + sum * (1.0 / points.len() as f64);
-    let mut reaches: Vec<(f64, Point3)> =
-        points.iter().map(|&p| ((p - centre).length(), p)).collect();
-    reaches.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let mut widest = 0.0_f64;
-    for (i, &(reach, p)) in reaches.iter().enumerate() {
-        // The slack ends the search on a ring or a sphere, whose reaches
-        // differ from their pairs' distances by rounding alone.
-        let past = widest * (1.0 + 1e-12);
-        if 2.0 * reach <= past {
-            break;
-        }
-        for &(other, q) in &reaches[i + 1..] {
-            if reach + other <= widest * (1.0 + 1e-12) {
-                break;
-            }
-            widest = widest.max((q - p).length());
-        }
-    }
-    widest
+        .position(|&r| r >= farthest * (1.0 - 1e-9))
+        .map_or(first, |i| points[i]);
+    points
+        .iter()
+        .fold(0.0_f64, |most, &p| most.max(apart(from, p)))
 }
 
 /// Whether an open edge's vertex stands beside its end of the edge's span:

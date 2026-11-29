@@ -1622,16 +1622,11 @@ fn a_short_edge_s_tolerances_stay_under_half_its_length() {
     }
 }
 
-/// `diameter` against every pair, on a grid, where the search ends early,
-/// and on an odd ring and a sphere, where it ends late, in every pose.
+/// The bound lies between half the widest pair and the pair itself, on a
+/// grid, an odd ring and a sphere, and reads the same in every pose.
 #[test]
-fn diameter_is_the_widest_pair_in_every_pose() {
-    let ring: Vec<Point3> = (0..701)
-        .map(|k| {
-            let a = std::f64::consts::TAU * f64::from(k) / 701.0;
-            Point3::new(10.0 * a.cos(), 10.0 * a.sin(), 0.0)
-        })
-        .collect();
+fn the_extent_bound_lies_within_half_of_the_widest_pair_in_every_pose() {
+    let ring = ring_of(701, 10.0);
     let sphere: Vec<Point3> = (0..600)
         .map(|k| {
             let z = 1.0 - (f64::from(k) + 0.5) / 300.0;
@@ -1654,14 +1649,78 @@ fn diameter_is_the_widest_pair_in_every_pose() {
             .iter()
             .flat_map(|&p| points.iter().map(move |&q| (q - p).length()))
             .fold(0.0, f64::max);
+        let mut upright = None;
         for (pose, at) in poses() {
             let moved: Vec<Point3> = points.iter().map(|&p| at.mul_point(p)).collect();
-            let got = diameter(&moved);
+            let got = extent_lower_bound(&moved, &mut |a, b| (b - a).length());
             assert!(
-                (got - widest).abs() < 1e-9 * widest,
+                got >= 0.5 * widest && got <= widest * (1.0 + 1e-12),
                 "{pose}: {got} against {widest}"
+            );
+            let first = *upright.get_or_insert(got);
+            assert!(
+                (got - first).abs() < 1e-9 * widest,
+                "{pose}: {got} against {first}"
             );
         }
     }
-    assert!(diameter(&[]).abs() < f64::EPSILON);
+    assert!(extent_lower_bound(&[], &mut |a, b| (b - a).length()).abs() < f64::EPSILON);
+}
+
+/// Three points as far as each other from the first, each with its own
+/// farthest distance: a turn's rounding does not change which one the bound
+/// is read from.
+#[test]
+fn the_extent_bound_is_the_same_where_points_tie_for_farthest() {
+    use brepkit_math::mat::Mat4;
+    let round = |degrees: f64| {
+        let a = degrees.to_radians();
+        Point3::new(a.cos(), a.sin(), 0.0)
+    };
+    let points = [
+        Point3::new(0.0, 0.0, 0.0),
+        round(0.0),
+        round(90.0),
+        round(200.0),
+    ];
+    let mut upright = None;
+    for k in 0..200 {
+        let k = f64::from(k);
+        let at = Mat4::translation(0.3 * k, -2.0, 5.0)
+            * Mat4::rotation_x(0.37 * k)
+            * Mat4::rotation_y(0.11 * k)
+            * Mat4::rotation_z(0.53 * k);
+        let moved = points.map(|p| at.mul_point(p));
+        let got = extent_lower_bound(&moved, &mut |a, b| (b - a).length());
+        let first = *upright.get_or_insert(got);
+        assert!(
+            (got - first).abs() < 1e-9,
+            "turn {k}: {got} against {first}"
+        );
+    }
+}
+
+/// `count` points even round a circle of radius `radius` in z = 0.
+fn ring_of(count: u32, radius: f64) -> Vec<Point3> {
+    (0..count)
+        .map(|k| {
+            let a = std::f64::consts::TAU * f64::from(k) / f64::from(count);
+            Point3::new(radius * a.cos(), radius * a.sin(), 0.0)
+        })
+        .collect()
+}
+
+/// A STEP import reads the extent of every solid's vertices: an odd ring of
+/// 50,001 takes two readings a point, not a pair for every other point.
+#[test]
+fn the_extent_bound_reads_two_distances_a_point() {
+    let points = ring_of(50_001, 10.0);
+    let allowed = 2 * points.len();
+    let mut readings = 0;
+    let got = extent_lower_bound(&points, &mut |a, b| {
+        readings += 1;
+        assert!(readings <= allowed, "more than {allowed} readings");
+        (b - a).length()
+    });
+    assert!((got - 20.0).abs() < 1e-6, "{got}");
 }
