@@ -6,15 +6,23 @@
 //! chamfer: the chain turns from convex to concave where a wall rises from
 //! the cap. Each convex arc is chamfered exactly by cutting away the ring
 //! its bevel sweeps round the axis, kept to the prism of the cap it runs
-//! along, so the cut ends where the cap does, on the walls rising from it. A
-//! concave arc whose face is narrower than the chamfer all along it, so that
-//! no chamfer of that distance fits on it, is left as it is, as another
-//! kernel leaves it; so is the wall's seam, which is no edge between faces.
+//! along, so the cut ends where the cap does, on the walls rising from it.
+//! The ring is cut only when the bevel it makes on the cap and the wall
+//! meets nothing but the picked arcs and those walls: no other edge of the
+//! cap lies within the chamfer's distance of the rim, and no other edge of
+//! the wall lies under the picked arcs within the chamfer's depth.
+//!
+//! A concave arc whose face runs out from the axis and is narrower than the
+//! chamfer all along it is left as it is: no chamfer of that distance fits
+//! on the face. So is the wall's seam, which is no edge between faces.
 
 use std::collections::HashMap;
+use std::f64::consts::TAU;
 
+use brepkit_math::frame::Frame3;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
+use brepkit_topology::adjacency::AdjacencyIndex;
 use brepkit_topology::edge::{EdgeCurve, EdgeId};
 use brepkit_topology::face::{FaceId, FaceSurface};
 use brepkit_topology::solid::SolidId;
@@ -22,15 +30,23 @@ use brepkit_topology::solid::SolidId;
 /// How far parallel two directions must be, as `1 - |a . b|`.
 const PARALLEL_TOL: f64 = 1e-9;
 
-/// One convex arc's cut: the cap it runs along, its circle, and the bevel's
-/// triangle in a half-plane through the axis.
+/// One cap's cut: the cap, the walls and arcs it runs along, their circle,
+/// and the bevel's triangle in a half-plane through the axis.
 struct Ring {
     cap: FaceId,
+    walls: Vec<FaceId>,
+    arcs: Vec<EdgeId>,
     origin: Point3,
     axis: Vec3,
     radius: f64,
     /// Out of the material across the cap.
     up: Vec3,
+    /// A point of the rim, on the cap's plane.
+    on_rim: Point3,
+    /// Which way the cap runs off the rim: `1` out from the axis, `-1` in.
+    side: f64,
+    /// How far the bevel runs across the cap.
+    width: f64,
     triangle: [Point3; 3],
     /// How deep the bevel runs down the wall.
     depth: f64,
@@ -47,6 +63,21 @@ fn surface_normal(surface: &FaceSurface, point: Point3) -> Option<Vec3> {
         }
         _ => None,
     }
+}
+
+/// The edges of `face`'s wires, each as often as the wires run along it.
+fn wire_edges(topo: &Topology, face_id: FaceId) -> Result<Vec<EdgeId>, crate::OperationsError> {
+    let face = topo.face(face_id)?;
+    let mut edges = Vec::new();
+    for wire in std::iter::once(face.outer_wire()).chain(face.inner_wires().iter().copied()) {
+        edges.extend(
+            topo.wire(wire)?
+                .edges()
+                .iter()
+                .map(brepkit_topology::wire::OrientedEdge::edge),
+        );
+    }
+    Ok(edges)
 }
 
 /// The ways `face`'s wires run along `edge` from its start to its end, as
@@ -99,102 +130,286 @@ fn outward(
     Ok(surface_normal(face.surface(), point).map(|n| if face.is_reversed() { -n } else { n }))
 }
 
-/// Points along every edge of `face`'s wires.
-fn boundary_samples(
+/// The nearest and farthest an edge comes to the line through `origin`
+/// along `axis`, or bounds holding them; `None` for a curve with no bound
+/// here.
+fn radial_bounds(
     topo: &Topology,
-    face_id: FaceId,
-) -> Result<Vec<Point3>, crate::OperationsError> {
-    let face = topo.face(face_id)?;
-    let mut points = Vec::new();
-    for wire in std::iter::once(face.outer_wire()).chain(face.inner_wires().iter().copied()) {
-        for oe in topo.wire(wire)?.edges() {
-            let edge = topo.edge(oe.edge())?;
+    edge: EdgeId,
+    origin: Point3,
+    axis: Vec3,
+) -> Result<Option<(f64, f64)>, crate::OperationsError> {
+    let off = |p: Point3| {
+        let d = p - origin;
+        d - axis * d.dot(axis)
+    };
+    let data = topo.edge(edge)?;
+    Ok(match data.curve() {
+        EdgeCurve::Line => {
             let (a, b) = (
-                topo.vertex(edge.start())?.point(),
-                topo.vertex(edge.end())?.point(),
+                off(topo.vertex(data.start())?.point()),
+                off(topo.vertex(data.end())?.point()),
             );
-            let (t0, t1) = edge.curve().domain_with_endpoints(a, b);
-            for k in 0..=16 {
-                let t = t0 + (t1 - t0) * f64::from(k) / 16.0;
-                points.push(edge.curve().evaluate_with_endpoints(t, a, b));
+            let ab = b - a;
+            let len2 = ab.dot(ab);
+            let t = if len2 > 0.0 {
+                (-a.dot(ab) / len2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            Some(((a + ab * t).length(), a.length().max(b.length())))
+        }
+        EdgeCurve::Circle(c) => {
+            let from_axis = off(c.center()).length();
+            if from_axis <= 1e-9 * c.radius().max(1.0)
+                && 1.0 - c.normal().dot(axis).abs() <= PARALLEL_TOL
+            {
+                Some((c.radius(), c.radius()))
+            } else {
+                Some(((from_axis - c.radius()).max(0.0), from_axis + c.radius()))
             }
         }
+        EdgeCurve::Ellipse(e) => {
+            let from_axis = off(e.center()).length();
+            Some((
+                (from_axis - e.semi_major()).max(0.0),
+                from_axis + e.semi_major(),
+            ))
+        }
+        EdgeCurve::NurbsCurve(n) => {
+            if n.weights().iter().any(|&w| w <= 0.0) {
+                None
+            } else {
+                hull_bounds(n.control_points(), |p| off(p).length())
+            }
+        }
+    })
+}
+
+/// Bounds on a distance over the convex hull of `points`: the largest is at
+/// a point, and none is nearer than the nearest point less the hull's span.
+fn hull_bounds(points: &[Point3], distance: impl Fn(Point3) -> f64) -> Option<(f64, f64)> {
+    let (&first, rest) = points.split_first()?;
+    let (mut lo, mut hi) = (first, first);
+    let (mut near, mut far) = (distance(first), distance(first));
+    for &p in rest {
+        lo = Point3::new(lo.x().min(p.x()), lo.y().min(p.y()), lo.z().min(p.z()));
+        hi = Point3::new(hi.x().max(p.x()), hi.y().max(p.y()), hi.z().max(p.z()));
+        near = near.min(distance(p));
+        far = far.max(distance(p));
     }
-    Ok(points)
+    Some(((near - (hi - lo).length()).max(0.0), far))
+}
+
+/// The least and greatest depth of an edge below the plane through `level`
+/// square to `up`, or bounds holding them; `None` for a curve with no bound
+/// here.
+fn depth_bounds(
+    topo: &Topology,
+    edge: EdgeId,
+    level: Point3,
+    up: Vec3,
+) -> Result<Option<(f64, f64)>, crate::OperationsError> {
+    let depth = |p: Point3| (level - p).dot(up);
+    let data = topo.edge(edge)?;
+    Ok(match data.curve() {
+        EdgeCurve::Line => {
+            let (a, b) = (
+                depth(topo.vertex(data.start())?.point()),
+                depth(topo.vertex(data.end())?.point()),
+            );
+            Some((a.min(b), a.max(b)))
+        }
+        EdgeCurve::Circle(c) => {
+            let reach = c.radius() * (1.0 - c.normal().dot(up).powi(2)).max(0.0).sqrt();
+            let mid = depth(c.center());
+            Some((mid - reach, mid + reach))
+        }
+        EdgeCurve::Ellipse(e) => {
+            let mid = depth(e.center());
+            Some((mid - e.semi_major(), mid + e.semi_major()))
+        }
+        EdgeCurve::NurbsCurve(n) => {
+            if n.weights().iter().any(|&w| w <= 0.0) {
+                None
+            } else {
+                let mut range: Option<(f64, f64)> = None;
+                for &p in n.control_points() {
+                    let d = depth(p);
+                    range = Some(range.map_or((d, d), |(a, b)| (a.min(d), b.max(d))));
+                }
+                range
+            }
+        }
+    })
+}
+
+/// The angles round `frame`'s axis an arc of a circle about that axis spans:
+/// where it starts, turning the frame's way, and how far it runs.
+fn angular_span(
+    topo: &Topology,
+    edge: EdgeId,
+    frame: &Frame3,
+) -> Result<Option<(f64, f64)>, crate::OperationsError> {
+    let data = topo.edge(edge)?;
+    if !matches!(data.curve(), EdgeCurve::Circle(_)) {
+        return Ok(None);
+    }
+    let angle = |p: Point3| {
+        let d = p - frame.origin;
+        d.dot(frame.y).atan2(d.dot(frame.x))
+    };
+    let (a, b) = (
+        topo.vertex(data.start())?.point(),
+        topo.vertex(data.end())?.point(),
+    );
+    let (t0, t1) = data.curve().domain_with_endpoints(a, b);
+    let sweep = t1 - t0;
+    if sweep >= TAU - 1e-9 {
+        return Ok(Some((0.0, TAU)));
+    }
+    let mid = data.curve().evaluate_with_endpoints(0.5 * (t0 + t1), a, b);
+    let turned = (angle(mid) - angle(a)).rem_euclid(TAU);
+    let start = if (turned - 0.5 * sweep).abs() < 1e-6 {
+        angle(a)
+    } else {
+        angle(b)
+    };
+    Ok(Some((start, sweep)))
+}
+
+/// Whether two spans of angles share more than their ends.
+fn spans_overlap(a: (f64, f64), b: (f64, f64), eps: f64) -> bool {
+    if a.1 <= eps || b.1 <= eps {
+        return false;
+    }
+    if a.1 >= TAU - eps || b.1 >= TAU - eps {
+        return true;
+    }
+    (b.0 - a.0).rem_euclid(TAU) < a.1 - eps || (a.0 - b.0).rem_euclid(TAU) < b.1 - eps
 }
 
 /// What a picked edge is to this chamfer.
 enum Pick {
     /// A convex arc, cut as its ring.
-    Cut(Ring),
+    Cut(Box<Ring>),
     /// A concave arc too wide for its face, or the wall's seam: left.
     Left,
 }
 
-/// Whether the edge from `vertex` along the cap, other than the arcs, runs
-/// along a plane wall rising from the cap (its points all on or above the
-/// cap's plane, its normal square to the axis), which ends the arc's cut.
-fn ends_on_a_rising_wall(
+/// Whether the line `edge` of `cap` runs along plane walls rising from the
+/// cap (square to it, no point of them below its plane), which end a cut.
+fn rises_from_cap(
     topo: &Topology,
     faces: &[FaceId],
-    adjacency: &brepkit_topology::adjacency::AdjacencyIndex,
-    cap: FaceId,
-    arc: EdgeId,
-    vertex: brepkit_topology::vertex::VertexId,
-    up: Vec3,
+    adjacency: &AdjacencyIndex,
+    ring: &Ring,
+    edge: EdgeId,
 ) -> Result<bool, crate::OperationsError> {
-    let level = topo.vertex(vertex)?.point();
-    let tol = 1e-7;
-    let cap_face = topo.face(cap)?;
-    for wire in std::iter::once(cap_face.outer_wire()).chain(cap_face.inner_wires().iter().copied())
-    {
-        for oe in topo.wire(wire)?.edges() {
-            let next = oe.edge();
-            if next == arc {
-                continue;
-            }
-            let edge = topo.edge(next)?;
-            if edge.start() != vertex && edge.end() != vertex {
-                continue;
-            }
-            if matches!(edge.curve(), EdgeCurve::Circle(_)) {
-                // Another arc of the rim carries the cut on.
-                continue;
-            }
-            if !matches!(edge.curve(), EdgeCurve::Line) {
-                return Ok(false);
-            }
-            for &other in adjacency.faces_for_edge(next) {
-                if other == cap || !faces.contains(&other) {
-                    continue;
-                }
-                let face = topo.face(other)?;
-                let FaceSurface::Plane { normal, .. } = face.surface() else {
-                    return Ok(false);
-                };
-                if normal.dot(up).abs() > PARALLEL_TOL {
-                    return Ok(false);
-                }
-                let rises = boundary_samples(topo, other)?
-                    .into_iter()
-                    .all(|p| (p - level).dot(up) >= -tol);
-                if !rises {
-                    return Ok(false);
-                }
+    if !matches!(topo.edge(edge)?.curve(), EdgeCurve::Line) {
+        return Ok(false);
+    }
+    let tol = 1e-7 * ring.radius.max(1.0);
+    for &other in adjacency.faces_for_edge(edge) {
+        if other == ring.cap || !faces.contains(&other) {
+            continue;
+        }
+        let FaceSurface::Plane { normal, .. } = topo.face(other)?.surface() else {
+            return Ok(false);
+        };
+        if normal.dot(ring.up).abs() > PARALLEL_TOL {
+            return Ok(false);
+        }
+        for e in wire_edges(topo, other)? {
+            match depth_bounds(topo, e, ring.on_rim, ring.up)? {
+                Some((_, deepest)) if deepest <= tol => {}
+                _ => return Ok(false),
             }
         }
     }
     Ok(true)
 }
 
-/// What `edge` is to this chamfer, `d_cap` into the cap and `d_wall` down
-/// the wall, or `None` when it is neither a rim arc between a cylinder and a
-/// plane square to its axis nor the cylinder's seam.
+/// Whether the ring's bevel meets nothing but its arcs and the walls rising
+/// from its cap: every other edge of the cap lies beyond the bevel's width
+/// from the rim or along such a wall, and every other edge of the walls lies
+/// below the bevel's depth, off the arcs' angles, or on a wall's seam.
+fn bevel_fits(
+    topo: &Topology,
+    faces: &[FaceId],
+    adjacency: &AdjacencyIndex,
+    ring: &Ring,
+) -> Result<bool, crate::OperationsError> {
+    let tol = 1e-7 * ring.radius.max(1.0);
+    for edge in wire_edges(topo, ring.cap)? {
+        if ring.arcs.contains(&edge) {
+            continue;
+        }
+        let Some((near, far)) = radial_bounds(topo, edge, ring.origin, ring.axis)? else {
+            return Ok(false);
+        };
+        let nearest = if ring.side > 0.0 {
+            near - ring.radius
+        } else {
+            ring.radius - far
+        };
+        if nearest > ring.width + tol || rises_from_cap(topo, faces, adjacency, ring, edge)? {
+            continue;
+        }
+        return Ok(false);
+    }
+    let frame = Frame3::from_normal(ring.origin, ring.axis)?;
+    let mut spans = Vec::with_capacity(ring.arcs.len());
+    for &arc in &ring.arcs {
+        let Some(span) = angular_span(topo, arc, &frame)? else {
+            return Ok(false);
+        };
+        spans.push(span);
+    }
+    let eps = 1e-9 + tol / ring.radius;
+    for &wall in &ring.walls {
+        let edges = wire_edges(topo, wall)?;
+        for &edge in &edges {
+            if ring.arcs.contains(&edge) || edges.iter().filter(|&&e| e == edge).count() > 1 {
+                continue;
+            }
+            let Some((shallowest, deepest)) = depth_bounds(topo, edge, ring.on_rim, ring.up)?
+            else {
+                return Ok(false);
+            };
+            if shallowest >= ring.depth - tol || deepest <= -tol {
+                continue;
+            }
+            let on_rim_circle = match topo.edge(edge)?.curve() {
+                EdgeCurve::Circle(c) => {
+                    let off = c.center() - ring.origin;
+                    1.0 - c.normal().dot(ring.axis).abs() <= PARALLEL_TOL
+                        && (off - ring.axis * off.dot(ring.axis)).length() <= tol
+                }
+                _ => false,
+            };
+            if !on_rim_circle {
+                return Ok(false);
+            }
+            let Some(span) = angular_span(topo, edge, &frame)? else {
+                return Ok(false);
+            };
+            if spans.iter().any(|&s| spans_overlap(s, span, eps)) {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// What `edge` is to this chamfer, `d1` into `reference` (the cap when
+/// `None`) and `d2` into its other face, or `None` when it is neither a rim
+/// arc between a cylinder and a plane square to its axis nor the cylinder's
+/// seam, or `reference` does not border it.
 #[allow(clippy::too_many_lines)]
 fn pick(
     topo: &Topology,
-    faces: &[FaceId],
-    adjacency: &brepkit_topology::adjacency::AdjacencyIndex,
+    adjacency: &AdjacencyIndex,
     edge: EdgeId,
     reference: Option<FaceId>,
     d1: f64,
@@ -202,6 +417,9 @@ fn pick(
 ) -> Result<Option<Pick>, crate::OperationsError> {
     let data = topo.edge(edge)?;
     let owners = adjacency.faces_for_edge(edge);
+    if reference.is_some_and(|r| !owners.contains(&r)) {
+        return Ok(None);
+    }
     // The seam of a cylinder: one face on both sides, along a ruling.
     let one_face = match owners {
         [f] => Some(*f),
@@ -252,7 +470,6 @@ fn pick(
     {
         return Ok(None);
     }
-    // `d1` into the reference face, the cap when none is given.
     let (d_cap, d_wall) = if reference == Some(wall) {
         (d2, d1)
     } else {
@@ -287,27 +504,24 @@ fn pick(
     // Which way the cap runs off the rim, out from the axis or in.
     let side = w_cap.dot(radial).signum();
     if concave {
-        // Left only when no chamfer of this distance fits on the cap: every
-        // point of it nearer the rim than the chamfer's contact.
-        let widest = boundary_samples(topo, cap)?
-            .into_iter()
-            .map(|p| {
-                let off = p - cylinder.origin();
-                side * ((off - axis * off.dot(axis)).length() - cylinder.radius())
-            })
-            .fold(f64::NEG_INFINITY, f64::max);
+        // Left only when no chamfer of this distance fits on the face: it
+        // runs out from the axis, and no point of it lies as far as the
+        // chamfer's contact from the rim. A face running in toward the axis
+        // can be widest inside its boundary.
+        if side < 0.0 {
+            return Ok(None);
+        }
+        let mut widest = f64::NEG_INFINITY;
+        for e in wire_edges(topo, cap)? {
+            let Some((_, far)) = radial_bounds(topo, e, cylinder.origin(), axis)? else {
+                return Ok(None);
+            };
+            widest = widest.max(far - cylinder.radius());
+        }
         return Ok((widest < d_cap - tol).then_some(Pick::Left));
     }
     if !convex {
         return Ok(None);
-    }
-    for vertex in [data.start(), data.end()] {
-        if data.start() == data.end() {
-            break;
-        }
-        if !ends_on_a_rising_wall(topo, faces, adjacency, cap, edge, vertex, n_cap)? {
-            return Ok(None);
-        }
     }
     // The bevel's line run on past both contacts, out over the corner, so
     // it crosses the cap and the wall square enough to cut cleanly; the
@@ -319,15 +533,20 @@ fn pick(
         on_wall + (on_wall - on_cap) * 0.5,
     );
     let corner = point + n_cap * (0.5 * d_wall) + n_wall * (0.5 * d_cap);
-    Ok(Some(Pick::Cut(Ring {
+    Ok(Some(Pick::Cut(Box::new(Ring {
         cap,
+        walls: vec![wall],
+        arcs: vec![edge],
         origin: cylinder.origin(),
         axis,
         radius: cylinder.radius(),
         up: n_cap,
+        on_rim: point,
+        side,
+        width: d_cap,
         triangle: [corner, past_cap, past_wall],
         depth: d_wall,
-    })))
+    }))))
 }
 
 /// Chamfers `edges` when they are arcs of cylinders' rims on planes square
@@ -335,11 +554,13 @@ fn pick(
 ///
 /// Each edge is chamfered `d1` into its reference face (or into the cap with
 /// `None`) and `d2` into the other: each convex arc's bevel ring, kept to its
-/// cap's prism, is cut away; a concave arc on a face narrower than the
-/// chamfer, and a cylinder's seam, are left. `None` for any other pick, when
-/// no arc is convex, when a convex arc ends other than on another arc or a
-/// plane wall rising from its cap, or when a cut fails, leaves an invalid
-/// solid, or takes off other than the rings' own volume.
+/// cap's prism, is cut away; a concave arc on a face running out from the
+/// axis and narrower than the chamfer, and a cylinder's seam, are left.
+/// `None` for any other pick, for a reference face that does not border its
+/// edge, when no arc is convex, when a ring's bevel would meet an edge of
+/// its cap or wall other than its arcs and the plane walls rising from the
+/// cap, or when a ring cannot be built, a cut fails, leaves an invalid solid,
+/// or takes off other than the rings' own volume.
 ///
 /// # Errors
 ///
@@ -355,22 +576,30 @@ pub fn chamfer_rim_arcs(
         return Ok(None);
     }
     let faces = brepkit_topology::explorer::solid_faces(topo, solid)?;
-    let adjacency = brepkit_topology::adjacency::AdjacencyIndex::build_from_faces(topo, &faces)?;
+    let adjacency = AdjacencyIndex::build_from_faces(topo, &faces)?;
     // One ring for each cap: its arcs on one circle, at one distance.
     let mut rings: HashMap<FaceId, Ring> = HashMap::new();
     for &(edge, reference) in edges {
-        match pick(topo, &faces, &adjacency, edge, reference, d1, d2)? {
+        match pick(topo, &adjacency, edge, reference, d1, d2)? {
             None => return Ok(None),
             Some(Pick::Left) => {}
             Some(Pick::Cut(ring)) => {
-                if let Some(other) = rings.get(&ring.cap) {
+                let ring = *ring;
+                if let Some(other) = rings.get_mut(&ring.cap) {
                     let off = ring.origin - other.origin;
                     let same = 1.0 - ring.axis.dot(other.axis).abs() <= PARALLEL_TOL
                         && (off - other.axis * off.dot(other.axis)).length() <= 1e-7
                         && (ring.radius - other.radius).abs() <= 1e-7
-                        && (ring.depth - other.depth).abs() <= 1e-9;
+                        && (ring.depth - other.depth).abs() <= 1e-9
+                        && (ring.width - other.width).abs() <= 1e-9;
                     if !same {
                         return Ok(None);
+                    }
+                    other.arcs.extend(ring.arcs);
+                    for wall in ring.walls {
+                        if !other.walls.contains(&wall) {
+                            other.walls.push(wall);
+                        }
                     }
                 } else {
                     rings.insert(ring.cap, ring);
@@ -381,6 +610,31 @@ pub fn chamfer_rim_arcs(
     if rings.is_empty() {
         return Ok(None);
     }
+    let mut caps: Vec<FaceId> = rings.keys().copied().collect();
+    caps.sort_by_key(|f| f.index());
+    for cap in &caps {
+        if !bevel_fits(topo, &faces, &adjacency, &rings[cap])? {
+            log::debug!("chamfer of rim arcs: a bevel would meet another edge of its cap or wall");
+            return Ok(None);
+        }
+    }
+    match cut_rings(topo, solid, &caps, &rings) {
+        Ok(result) => Ok(result),
+        Err(e) => {
+            log::debug!("chamfer of rim arcs: a ring could not be cut: {e}");
+            Ok(None)
+        }
+    }
+}
+
+/// Cuts each cap's ring from `solid`; `None` when a cut fails, leaves an
+/// invalid solid, or takes off other than the rings' own volume.
+fn cut_rings(
+    topo: &mut Topology,
+    solid: SolidId,
+    caps: &[FaceId],
+    rings: &HashMap<FaceId, Ring>,
+) -> Result<Option<SolidId>, crate::OperationsError> {
     let opts = crate::boolean::BooleanOptions {
         mesh_fallback: false,
         ..crate::boolean::BooleanOptions::default()
@@ -388,19 +642,11 @@ pub fn chamfer_rim_arcs(
     let before = crate::measure::solid_volume(topo, solid, 0.01)?;
     let mut removed = 0.0;
     let mut result = solid;
-    let mut caps: Vec<FaceId> = rings.keys().copied().collect();
-    caps.sort_by_key(|f| f.index());
     for cap in caps {
-        let ring = &rings[&cap];
+        let ring = &rings[cap];
         let margin = 1e-3 * ring.depth;
         let base = brepkit_topology::builder::make_planar_face(topo, &ring.triangle, 1e-7)?;
-        let band = crate::revolve::revolve(
-            topo,
-            base,
-            ring.origin,
-            ring.axis,
-            2.0 * std::f64::consts::PI,
-        )?;
+        let band = crate::revolve::revolve(topo, base, ring.origin, ring.axis, TAU)?;
         // The cap's prism, from the cap to below the bevel. Its sides stop
         // at the cap: lifted past it, they would lie on the walls rising
         // from the cap and leave slivers of them.
@@ -449,4 +695,59 @@ pub fn chamfer_rim_arcs(
         return Ok(None);
     }
     Ok(Some(result))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use brepkit_math::mat::Mat4;
+    use brepkit_topology::Topology;
+    use brepkit_topology::edge::EdgeCurve;
+    use brepkit_topology::explorer::{solid_edges, solid_faces};
+    use brepkit_topology::face::FaceSurface;
+
+    use super::chamfer_rim_arcs;
+    use crate::boolean::{BooleanOp, boolean};
+    use crate::primitives::{make_box, make_cylinder};
+
+    #[test]
+    fn a_reference_face_off_the_edge_declines() {
+        let mut topo = Topology::new();
+        let rod = make_cylinder(&mut topo, 2.5, 5.0).unwrap();
+        let block = make_box(&mut topo, 3.4, 5.4, 5.0).unwrap();
+        crate::transform::transform_solid(&mut topo, block, &Mat4::translation(-1.7, -2.7, 5.0))
+            .unwrap();
+        let part = boolean(&mut topo, BooleanOp::Fuse, rod, block).unwrap();
+        let rim: Vec<_> = solid_edges(&topo, part)
+            .unwrap()
+            .into_iter()
+            .filter(|&e| match topo.edge(e).unwrap().curve() {
+                EdgeCurve::Circle(c) => (c.center().z() - 5.0).abs() < 1e-9,
+                _ => false,
+            })
+            .collect();
+        let bottom = solid_faces(&topo, part)
+            .unwrap()
+            .into_iter()
+            .find(|&f| match topo.face(f).unwrap().surface() {
+                FaceSurface::Plane { normal, d } => normal.z().abs() > 0.5 && d.abs() < 1e-9,
+                _ => false,
+            })
+            .unwrap();
+        let on_cap: Vec<_> = rim.iter().map(|&e| (e, None)).collect();
+        assert!(
+            chamfer_rim_arcs(&mut topo, part, &on_cap, 0.7, 0.3)
+                .unwrap()
+                .is_some(),
+            "the rim's arcs, 0.7 across the cap"
+        );
+        let off_edge: Vec<_> = rim.iter().map(|&e| (e, Some(bottom))).collect();
+        assert!(
+            chamfer_rim_arcs(&mut topo, part, &off_edge, 0.7, 0.3)
+                .unwrap()
+                .is_none(),
+            "the rod's bottom borders none of the rim's arcs"
+        );
+    }
 }
