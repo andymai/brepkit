@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795986565507,
+  "lastUpdate": 1795987803969,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -79865,6 +79865,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 28522911,
             "range": "± 91339",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a8c9deb14c6637c4c517cc5b9314f783d6b8ff12",
+          "message": "fix(topology): read a B-spline loop's winding past a sample where a partial vanishes (#2724)\n\n## Summary\n\nWith no seed, `normalize_face_normals` now turns only faces whose\nwinding is read exactly: a plane's, or one read in (u, v). A face read\nabout its samples' centroid is left as built.\n\nA walked band whose end section stands still along the spine has one\nboundary sample with no v speed. `nurbs_uv_winding` refused the whole\nloop for that one sample, so the band was read about its samples'\ncentroid and left facing in. A leg plate rounded at r = 7 round both its\noutlines kept two bands facing into the part. Its volume read 451546\nagainst 486550, 7% light.\n\nA loop may now have up to an eighth of its samples singular. Those\nsamples are left out, and the loop is drawn between their neighbours. A\nrun of them (a side collapsed to a pole) still leaves the loop unread.\n\n## Tests\n\n- New: `crates/io/tests/fillet_rounded_both_outlines_wound_out.rs`. The\nplate's ten rim edges are rounded at once, so no input face is left to\nseed the convention. The plate is read from STEP (neutral header). The\ntest checks that every plane loop runs counterclockwise about its\neffective normal, and that the volume is within 1e-4 of another kernel's\nmeasure of its result. It fails without the change on the volume.\n- `cargo test -p brepkit-algo -p brepkit-operations -p brepkit-blend -p\nbrepkit-io -p brepkit-topology` passes on this branch (4008 tests).\n- `cargo clippy --all-targets -- -D warnings` and `cargo fmt --all --\n--check` pass.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes B-spline loop winding detection so a loop with up to an eighth of\nits samples singular (a partial derivative vanishing) can still be read.\nPreviously, one such sample—like a walked band's end standing still\nalong the spine—rejected the entire loop, and the band was left facing\nin. On a leg plate rounded at r = 7 around both outlines, two bands\nfaced into the part and its volume read 7% light.\n\n**Bug Fixes**\n- Singular samples are now skipped and the loop drawn between their\nneighbors.\n- A run of singular samples (a side collapsed to a pole) still leaves\nthe loop unread.\n\n**Tests**\n- New test `fillet_rounded_both_outlines_wound_out.rs` rounds a plate's\nten rim edges at once, so no input face is left to seed the winding\nconvention. It checks every plane loop runs counterclockwise about its\neffective normal and the volume matches another kernel's measure within\n1e-4. It fails without the change on the volume.\n\n<sup>Written for commit 2327284e320c015e72d69a353273516813f2af85.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/2724?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T13:26:21-08:00",
+          "tree_id": "1079894870ddaf0f1a9a30b80065047cbdc50244",
+          "url": "https://github.com/andymai/brepkit/commit/a8c9deb14c6637c4c517cc5b9314f783d6b8ff12"
+        },
+        "date": 1795987794707,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1000292,
+            "range": "± 1438",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1062808,
+            "range": "± 4447",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 12393,
+            "range": "± 329",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 626197,
+            "range": "± 8425",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 22603293,
+            "range": "± 43970",
             "unit": "ns/iter"
           }
         ]
