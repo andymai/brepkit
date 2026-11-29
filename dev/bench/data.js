@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795990632310,
+  "lastUpdate": 1795990854475,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -80027,6 +80027,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 28630218,
             "range": "± 158356",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "581e88e1f93ee6cde79f6b9d70ede456b54929f9",
+          "message": "fix(io): read a curved face's outline as the loop that runs its seam both ways (#2950)\n\n## What\n\n`FACE_OUTER_BOUND` is optional in STEP, and some writers give every loop\nof a face as a plain `FACE_BOUND`, a hole first. The reader takes a\nplane face's outline as the loop of largest area. Every other face took\nthe first bound. A tapered peg's cone with a cross hole, written hole\nfirst, read the hole as its outline and the outline as a hole. The\nface's exact area came out negative (−492 against 86 by mesh), and\nbooleans on the part fell back to a mesh (\"a misplaced hole: inner wire\nlies outside the outer wire\").\n\n## Fix\n\nOn a curved face with several plain bounds, the outline is the one loop\nthat runs a seam edge both ways: the loop that wraps round the surface's\nseam. A hole never crosses its surface's seam. When no loop or more than\none does, the first bound is kept as before.\n\n## Test\n\n`a_drilled_rods_wall_written_hole_first_reads_its_seamed_loop_as_outer`\n(in `step/reader.rs`): a rod drilled across, written with brepkit's\nwriter, every `FACE_OUTER_BOUND` made a `FACE_BOUND` and each face's\nbounds reversed so its holes come first. It reads back valid, every\nface's area positive, at the volume of the file as written to 1e-6.\n\n`cargo test --no-fail-fast` for math, topology, algo, operations, blend,\nio and check: 5679 passed, 2 failed. The two failures,\n`a_box_sunk_into_a_drilled_plate_fuses_exactly` and\n`a_box_cutting_a_hole_along_a_chord_fuses_exactly` (both in io), fail\nthe same way on `main` without this change. Clippy and fmt are clean.\n\nOn a set of real-world boolean cases, four cuts of tapered pegs that\nfell back to a mesh are now exact and match a reference kernel's face\ncounts and volumes.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes the STEP reader picking a hole as a curved face's outline when\nloops are written as plain `FACE_BOUND`s, hole first. A tapered peg's\ncone with a cross hole read the hole as its outline, giving the face a\nnegative area and making booleans on it fall back to a mesh.\n\nOn a curved face, the outline is now the loop that runs a seam edge both\nways, since a hole never crosses its surface's seam. When no loop or\nmore than one qualifies, the first bound is kept as before.\n\nAdds a test that reads a drilled rod written hole-first, and verifies\nthe result is valid, every face's area is positive, and the volume\nmatches the file as written.\n\n<sup>Written for commit cc351dc0b69f69dfa17a1b9eddc41fbb18fe1bcc.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/2950?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-11-29T22:14:17Z",
+          "tree_id": "49ad36205522b719055919a413e8dc890ca28ec7",
+          "url": "https://github.com/andymai/brepkit/commit/581e88e1f93ee6cde79f6b9d70ede456b54929f9"
+        },
+        "date": 1795990842130,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 780453,
+            "range": "± 6733",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 825558,
+            "range": "± 5723",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 9555,
+            "range": "± 67",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 489202,
+            "range": "± 28025",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 17388858,
+            "range": "± 132114",
             "unit": "ns/iter"
           }
         ]
