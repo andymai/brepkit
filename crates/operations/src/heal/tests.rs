@@ -1508,3 +1508,160 @@ fn a_short_edge_s_limit_against_the_part_is_the_same_in_every_pose() {
         }
     }
 }
+
+/// Cuts the straight edge `edge` of `solid` into `pieces` equal edges in
+/// every wire that runs it: the same shape on more vertices.
+fn cut_straight_edge(topo: &mut Topology, solid: SolidId, edge: EdgeId, pieces: u32) {
+    use brepkit_topology::wire::{OrientedEdge, Wire};
+    let (start, end) = {
+        let data = topo.edge(edge).unwrap();
+        (data.start(), data.end())
+    };
+    let (p, q) = (
+        topo.vertex(start).unwrap().point(),
+        topo.vertex(end).unwrap().point(),
+    );
+    let mut stops = vec![start];
+    for k in 1..pieces {
+        let at = p + (q - p) * (f64::from(k) / f64::from(pieces));
+        stops.push(topo.add_vertex(brepkit_topology::vertex::Vertex::new(at, 1e-7)));
+    }
+    stops.push(end);
+    let chain: Vec<EdgeId> = stops
+        .windows(2)
+        .map(|w| {
+            topo.add_edge(brepkit_topology::edge::Edge::new(
+                w[0],
+                w[1],
+                EdgeCurve::Line,
+            ))
+        })
+        .collect();
+    for face in brepkit_topology::explorer::solid_faces(topo, solid).unwrap() {
+        let wire = topo.face(face).unwrap().outer_wire();
+        let closed = topo.wire(wire).unwrap().is_closed();
+        let mut edges = Vec::new();
+        for &oriented in topo.wire(wire).unwrap().edges() {
+            if oriented.edge() != edge {
+                edges.push(oriented);
+            } else if oriented.is_forward() {
+                edges.extend(chain.iter().map(|&e| OrientedEdge::new(e, true)));
+            } else {
+                edges.extend(chain.iter().rev().map(|&e| OrientedEdge::new(e, false)));
+            }
+        }
+        *topo.wire_mut(wire).unwrap() = Wire::new(edges, closed).unwrap();
+    }
+}
+
+/// The part's extent is its shape's, however many vertices bound it: with one
+/// long edge in 505 or 506 pieces (512 and 513 vertices in all), the 3.96e-3
+/// gap stays past 1e-4 of a box 25 across and under 1e-4 of one 30 across, as
+/// on the uncut box.
+#[test]
+fn a_short_edge_s_limit_against_the_part_ignores_how_its_edges_are_cut() {
+    for (pieces, corners) in [(1, 8), (505, 512), (506, 513)] {
+        for (across, takes) in [(25.0, 0), (30.0, 2)] {
+            let mut topo = Topology::new();
+            let (solid, _) = box_with_short_edge_beside_its_curve(
+                &mut topo,
+                &brepkit_math::mat::Mat4::identity(),
+                0.03,
+                across,
+                Vec3::new(0.0, 7e-4, -3.9e-3),
+            );
+            let long = brepkit_topology::explorer::solid_edges(&topo, solid)
+                .unwrap()
+                .into_iter()
+                .find(|&e| {
+                    let edge = topo.edge(e).unwrap();
+                    let p = topo.vertex(edge.start()).unwrap().point();
+                    let q = topo.vertex(edge.end()).unwrap().point();
+                    ((q - p).length() - across).abs() < 1e-9
+                })
+                .unwrap();
+            cut_straight_edge(&mut topo, solid, long, pieces);
+            let count = brepkit_topology::explorer::solid_vertices(&topo, solid)
+                .unwrap()
+                .len();
+            assert_eq!(count, corners);
+            let faces = brepkit_topology::explorer::solid_faces(&topo, solid).unwrap();
+            assert_eq!(
+                cover_curve_end_gaps(&mut topo, &faces).unwrap(),
+                takes,
+                "{corners} vertices, {across} across"
+            );
+        }
+    }
+}
+
+/// An edge 0.001 long with its curve to one side by just under half that: the
+/// tolerance a vertex takes is the gap and the linear tolerance, and it stays
+/// under half the edge, so the two ends' spheres never meet. 5e-8 under half,
+/// the gap fits and that tolerance does not.
+#[test]
+fn a_short_edge_s_tolerances_stay_under_half_its_length() {
+    let length = 1e-3;
+    for (under_half, takes) in [(5e-8, 0), (2e-7, 2)] {
+        for (pose, at) in poses() {
+            let mut topo = Topology::new();
+            let side = Vec3::new(0.0, 0.0, -(0.5 * length - under_half));
+            let (solid, ends) =
+                box_with_short_edge_beside_its_curve(&mut topo, &at, length, 200.0, side);
+            let faces = brepkit_topology::explorer::solid_faces(&topo, solid).unwrap();
+            assert_eq!(
+                cover_curve_end_gaps(&mut topo, &faces).unwrap(),
+                takes,
+                "{pose}, {under_half} under half"
+            );
+            for v in ends {
+                let tolerance = topo.vertex(v).unwrap().tolerance();
+                assert!(2.0 * tolerance < length, "{pose}: {tolerance}");
+            }
+        }
+    }
+}
+
+/// `diameter` against every pair, on a grid, where the search ends early,
+/// and on an odd ring and a sphere, where it ends late, in every pose.
+#[test]
+fn diameter_is_the_widest_pair_in_every_pose() {
+    let ring: Vec<Point3> = (0..701)
+        .map(|k| {
+            let a = std::f64::consts::TAU * f64::from(k) / 701.0;
+            Point3::new(10.0 * a.cos(), 10.0 * a.sin(), 0.0)
+        })
+        .collect();
+    let sphere: Vec<Point3> = (0..600)
+        .map(|k| {
+            let z = 1.0 - (f64::from(k) + 0.5) / 300.0;
+            let a = f64::from(k) * 2.399_963_229_728_653;
+            let r = (1.0 - z * z).sqrt();
+            Point3::new(7.0 * r * a.cos(), 7.0 * r * a.sin(), 7.0 * z)
+        })
+        .collect();
+    let grid: Vec<Point3> = (0..600)
+        .map(|k| {
+            Point3::new(
+                f64::from(k % 5),
+                f64::from(k / 5 % 8) * 3.0,
+                f64::from(k / 40),
+            )
+        })
+        .collect();
+    for points in [ring, sphere, grid] {
+        let widest = points
+            .iter()
+            .flat_map(|&p| points.iter().map(move |&q| (q - p).length()))
+            .fold(0.0, f64::max);
+        for (pose, at) in poses() {
+            let moved: Vec<Point3> = points.iter().map(|&p| at.mul_point(p)).collect();
+            let got = diameter(&moved);
+            assert!(
+                (got - widest).abs() < 1e-9 * widest,
+                "{pose}: {got} against {widest}"
+            );
+        }
+    }
+    assert!(diameter(&[]).abs() < f64::EPSILON);
+}
