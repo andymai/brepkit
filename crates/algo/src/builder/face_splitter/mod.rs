@@ -6442,6 +6442,18 @@ fn clip_sections_to_outer_region(
     const MAX_CURVE_SAMPLES: usize = 768;
     const SEC_SAMPLES: usize = 32;
 
+    // The outer-overhang class requires an EARLIER cut's bite in the outer
+    // wire (a marched NURBS boundary edge) and a partial-band face. A
+    // primitive full-revolution lateral (plain bore cuts) has neither, and
+    // its seam-doubled polygon would produce garbage verdicts. Return before
+    // the outline is drawn: it is the clip's costliest part.
+    if !boundary_edges
+        .iter()
+        .any(|e| matches!(e.curve_3d, EdgeCurve::NurbsCurve(_)))
+    {
+        return (sections, Vec::new());
+    }
+
     // Outer polygon in a continuous (unwrapped-u) UV window, sampled from the
     // 3D curves in native orientation (pcurve conventions are ambiguous).
     let mut poly: Vec<Point2> = Vec::new();
@@ -6466,6 +6478,7 @@ fn clip_sections_to_outer_region(
         // over its last stretch and is clipped where it crosses a chord, too
         // far off the curve for the snap below to reach it.
         let sample = |n: usize| -> Vec<Point3> {
+            crate::perf::bump_outline_samples(n as u64 + 1);
             #[allow(clippy::cast_precision_loss)]
             (0..=n)
                 .map(|k| {
@@ -6521,16 +6534,6 @@ fn clip_sections_to_outer_region(
         }
     }
     if poly.len() < 3 {
-        return (sections, Vec::new());
-    }
-    // The outer-overhang class requires an EARLIER cut's bite in the outer
-    // wire — a marched NURBS boundary edge — and a partial-band face. A
-    // primitive full-revolution lateral (plain bore cuts) has neither, and
-    // its seam-doubled polygon would produce garbage verdicts.
-    if !boundary_edges
-        .iter()
-        .any(|e| matches!(e.curve_3d, EdgeCurve::NurbsCurve(_)))
-    {
         return (sections, Vec::new());
     }
     let (u_lo, u_hi) = poly.iter().fold((f64::MAX, f64::MIN), |(a, b), p| {

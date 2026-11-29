@@ -7,7 +7,8 @@
 //! hyperbola, a B-spline boundary edge, was split only where a point fell
 //! within 1e-5 of one of its 64 samples. The arc dangled, the face split
 //! into nothing, and the cut fell back to a mesh. Each cut is exact, valid
-//! and at the slice's volume below the box, by Simpson's rule.
+//! and at the slice's volume below the box, by Simpson's rule, upright,
+//! turned and mirrored.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use brepkit_math::mat::Mat4;
@@ -23,9 +24,23 @@ const R: f64 = 10.0;
 const H: f64 = 20.0;
 const X0: f64 = 4.0;
 
-fn placed_box(topo: &mut Topology, lo: [f64; 3], hi: [f64; 3]) -> SolidId {
+fn poses() -> [(&'static str, Mat4); 3] {
+    [
+        ("upright", Mat4::identity()),
+        (
+            "turned",
+            Mat4::translation(3.0, -2.0, 1.0) * Mat4::rotation_x(0.4) * Mat4::rotation_z(0.6),
+        ),
+        (
+            "mirrored",
+            Mat4::translation(1.0, 0.5, -2.0) * Mat4::scale(-1.0, 1.0, 1.0),
+        ),
+    ]
+}
+
+fn placed_box(topo: &mut Topology, lo: [f64; 3], hi: [f64; 3], pose: Mat4) -> SolidId {
     let b = make_box(topo, hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]).unwrap();
-    transform_solid(topo, b, &Mat4::translation(lo[0], lo[1], lo[2])).unwrap();
+    transform_solid(topo, b, &(pose * Mat4::translation(lo[0], lo[1], lo[2]))).unwrap();
     b
 }
 
@@ -56,42 +71,56 @@ fn slice_volume(top: f64) -> f64 {
     sum * h / 3.0
 }
 
-fn slice(topo: &mut Topology) -> SolidId {
+fn slice(topo: &mut Topology, pose: Mat4) -> SolidId {
     let cone = make_cone(topo, R, 0.0, H).unwrap();
-    let keep = placed_box(topo, [X0, -2.0 * R, -1.0], [2.0 * R, 2.0 * R, H + 1.0]);
+    transform_solid(topo, cone, &pose).unwrap();
+    let keep = placed_box(
+        topo,
+        [X0, -2.0 * R, -1.0],
+        [2.0 * R, 2.0 * R, H + 1.0],
+        pose,
+    );
     boolean(topo, BooleanOp::Intersect, cone, keep).unwrap()
 }
 
 #[test]
 fn a_box_cuts_a_cone_slice_across_its_hyperbola() {
-    let mut topo = Topology::new();
-    let s = slice(&mut topo);
-    let v = solid_volume(&topo, s, 1e-3).unwrap();
-    assert!(
-        (v - slice_volume(H)).abs() < 1e-6 * slice_volume(H),
-        "slice {v}"
-    );
-    for top in [6.0, 3.0, 9.0] {
+    for (name, pose) in poses() {
         let mut topo = Topology::new();
-        let s = slice(&mut topo);
-        let cap = placed_box(
-            &mut topo,
-            [-2.0 * R, -2.0 * R, top],
-            [2.0 * R, 2.0 * R, H + 5.0],
-        );
-        let before = mesh_fallback_count();
-        let out = boolean(&mut topo, BooleanOp::Cut, s, cap).unwrap();
-        assert_eq!(
-            mesh_fallback_count(),
-            before,
-            "cut at z = {top} fell back to a mesh"
-        );
-        validate_solid(&topo, out).unwrap();
-        let v = solid_volume(&topo, out, 1e-3).unwrap();
-        let want = slice_volume(top);
+        let s = slice(&mut topo, pose);
+        let v = solid_volume(&topo, s, 1e-3).unwrap();
         assert!(
-            (v - want).abs() < 1e-6 * want,
-            "cut at z = {top}: {v} vs {want}"
+            (v - slice_volume(H)).abs() < 1e-6 * slice_volume(H),
+            "{name}: slice {v}"
         );
+        for top in [6.0, 3.0, 9.0] {
+            let mut topo = Topology::new();
+            let s = slice(&mut topo, pose);
+            let cap = placed_box(
+                &mut topo,
+                [-2.0 * R, -2.0 * R, top],
+                [2.0 * R, 2.0 * R, H + 5.0],
+                pose,
+            );
+            let before = mesh_fallback_count();
+            let out = boolean(&mut topo, BooleanOp::Cut, s, cap).unwrap();
+            assert_eq!(
+                mesh_fallback_count(),
+                before,
+                "{name}: cut at z = {top} fell back to a mesh"
+            );
+            let report = validate_solid(&topo, out).unwrap();
+            assert!(
+                report.is_valid(),
+                "{name}: cut at z = {top}: {:?}",
+                report.issues
+            );
+            let v = solid_volume(&topo, out, 1e-3).unwrap();
+            let want = slice_volume(top);
+            assert!(
+                (v - want).abs() < 1e-6 * want,
+                "{name}: cut at z = {top}: {v} vs {want}"
+            );
+        }
     }
 }
