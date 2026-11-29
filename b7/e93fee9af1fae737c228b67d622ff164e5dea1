@@ -1,0 +1,24 @@
+crates/operations/tests/holes_past_an_arcs_chord.rs
+  s_0eaada1aff8e6a::t_7c8a2a115922da 1-11,13-187,195-271
+  s_0eaada1aff8e6a::t_a18a63ad08d2a6 12
+  s_0eaada1aff8e6a::t_529e3cd00b16d9 188-194
+crates/algo/src/builder/face_splitter/mod.rs
+  s_0eaada1aff8e6a::t_2572e169c5bed8 10172-10176
+  s_0eaada1aff8e6a::t_9d165e74ba0951 10179-10183
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b7e93fee9af1fae737c228b67d622ff164e5dea1",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
