@@ -1,0 +1,25 @@
+crates/algo/src/pave_filler/phase_ff.rs
+  s_0eaada1aff8e6a::t_d68907d0c2c38e 7252-7280,9548-9555,9558-9562,9565-9582,9585,10245-10247,10250-10254,12912-13013
+crates/operations/tests/horn_torus.rs
+  s_0eaada1aff8e6a::t_c8609d1cb50882 184
+crates/operations/tests/split_through_mitred_rounds.rs
+  s_0eaada1aff8e6a::t_0639a5f0b8c7de 7-12,14-16,18,20-38,40-43,46-71,73-132,134-209
+crates/operations/tests/torus_drilled_across_a_slab.rs
+  s_0eaada1aff8e6a::t_a57123f2cd6298 1-113
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8702040eade637070b253cd8cbecca6f8d9f26bb",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
