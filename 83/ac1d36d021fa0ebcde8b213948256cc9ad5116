@@ -1,0 +1,23 @@
+crates/algo/src/classifier/analytic.rs
+  s_0eaada1aff8e6a::t_dc540e2957cf5a 1259-1262,1268,1278,1285-1295,1309-1331,1340-1353,1358-1362,1369,1371-1380,1383,1385-1388,1391-1392,1394,1396-1397,1399,1647-1691
+crates/io/src/step/reader.rs
+  s_0eaada1aff8e6a::t_c515a61bdc609e 1356-1359,1381-1382,1384,1388-1395,1403,1412
+crates/io/tests/cone_conic_sections_step.rs
+  s_0eaada1aff8e6a::t_504bdd55b987f4 13-14,16-18,21,26-28,281-471
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "83ac1d36d021fa0ebcde8b213948256cc9ad5116",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
