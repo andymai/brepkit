@@ -1,0 +1,27 @@
+crates/operations/tests/loft_cut_across_its_rails.rs
+  s_0eaada1aff8e6a::t_29660a70929c13 1-136
+crates/operations/tests/cone_slice_cut_across_its_hyperbola.rs
+  s_0eaada1aff8e6a::t_80155296bd8dbe 10-11,27-41,43,74,76-82,88,90-91,93-94,96-124
+crates/algo/src/builder/face_splitter/mod.rs
+  s_0eaada1aff8e6a::t_9a90643d5df125 6445-6456,6481
+crates/algo/src/perf.rs
+  s_0eaada1aff8e6a::t_33e7d05ba3d2cc 41-42,121-129,151-153,166,182
+crates/operations/src/boolean/tests.rs
+  s_0eaada1aff8e6a::t_c44d701aceaa43 10853-10889
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ecde592fb561c7ca8b88465fed1404beae32695f",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
