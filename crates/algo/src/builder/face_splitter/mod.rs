@@ -10210,7 +10210,19 @@ fn split_face_2d_impl(
                     }
                 }
                 if ts.len() == 2 {
-                    rebuilt.push(e);
+                    // The filler can cut a section at this rim before the
+                    // split: a piece that ends on the rim takes the test a
+                    // piece cut here takes, and one across the opening is air.
+                    let on_rim = |p: Point3| {
+                        coincident
+                            .iter()
+                            .any(|q| (*q - p).length() < tol.linear * 10.0)
+                    };
+                    let air = (on_rim(e.start_3d) || on_rim(e.end_3d))
+                        && in_region(frame.project(e.start_3d + dir * 0.5));
+                    if !air {
+                        rebuilt.push(e);
+                    }
                     continue;
                 }
                 ts.sort_by(|x, y| x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal));
