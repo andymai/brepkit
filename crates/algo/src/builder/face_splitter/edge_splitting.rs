@@ -116,7 +116,14 @@ fn split_edges_at_3d_points(
                     find_splits_on_nurbs_section(&edge, split_pts_3d, tol, false)
                 })
             }
-            EdgeCurve::NurbsCurve(_) => {
+            EdgeCurve::NurbsCurve(curve) => {
+                // The paves come from the face's open edges of degree two,
+                // and only such an edge takes their wide band. An edge of any
+                // other kind keeps the narrow bands, so it splits where the
+                // faces beside it split.
+                let open_quadratic =
+                    curve.degree() == 2 && (edge.start_3d - edge.end_3d).length() > tol;
+                let paves = if open_quadratic { paves } else { &[] };
                 let candidates: Vec<(Point3, bool)> = split_pts_3d
                     .iter()
                     .map(|&p| (p, false))
@@ -1389,8 +1396,9 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use brepkit_math::curves2d::{Curve2D, Line2D};
+    use brepkit_math::nurbs::curve::NurbsCurve;
     use brepkit_math::nurbs::fitting::interpolate;
-    use brepkit_math::vec::{Point2, Vec2};
+    use brepkit_math::vec::{Point2, Vec2, Vec3};
 
     fn parabola_section_edge(reversed: bool) -> OrientedPCurveEdge {
         let pts: Vec<Point3> = (0..=8)
@@ -1425,6 +1433,83 @@ mod tests {
     /// sections' endpoints — the wedge-corner junction) must accept it. A
     /// pave vertex of the edge takes the sampling step on the boundary path
     /// too, with its exact fine gate.
+    /// An open edge of `curve` from its start to its end, `t` its domain.
+    fn spline_edge(curve: NurbsCurve) -> OrientedPCurveEdge {
+        let knots = curve.knots();
+        let (lo, hi) = (
+            knots[curve.degree()],
+            knots[knots.len() - 1 - curve.degree()],
+        );
+        let (start_3d, end_3d) = (curve.evaluate(lo), curve.evaluate(hi));
+        OrientedPCurveEdge {
+            curve_3d: EdgeCurve::NurbsCurve(curve),
+            pcurve: Curve2D::Line(Line2D::new(Point2::new(0.0, 0.0), Vec2::new(1.0, 0.0)).unwrap()),
+            start_uv: Point2::new(0.0, 0.0),
+            end_uv: Point2::new(1.0, 0.0),
+            start_3d,
+            end_3d,
+            forward: true,
+            source_edge_idx: None,
+            pave_block_id: None,
+        }
+    }
+
+    /// A pave vertex between an edge's samples splits only an open edge of
+    /// degree two, the edges the face's paves come from: a cubic and a
+    /// closed quadratic rim through the same kind of point stay whole, as
+    /// the faces beside them do.
+    #[test]
+    fn a_pave_vertex_between_samples_splits_only_an_open_quadratic() {
+        let tol = 1e-7;
+        let plane = FaceSurface::Plane {
+            normal: Vec3::new(0.0, 0.0, 1.0),
+            d: 0.0,
+        };
+        let split = |edge: OrientedPCurveEdge, t: f64| {
+            let p = evaluate_edge_at_t(&edge.curve_3d, edge.start_3d, edge.end_3d, t);
+            assert!(find_splits_on_nurbs_section(&edge, &[p], tol, false).is_empty());
+            split_boundary_edges_at_3d_points_and_paves(vec![edge], &[], &[p], None, &plane, tol)
+                .len()
+        };
+        let quadratic = NurbsCurve::new(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![
+                Point3::new(-2.0, 4.0, 0.0),
+                Point3::new(0.0, -4.0, 0.0),
+                Point3::new(2.0, 4.0, 0.0),
+            ],
+            vec![1.0; 3],
+        )
+        .unwrap();
+        assert_eq!(split(spline_edge(quadratic), 0.507), 2);
+        assert_eq!(split(parabola_section_edge(false), 0.507), 1);
+        let w = std::f64::consts::FRAC_1_SQRT_2;
+        let ring = [
+            (1.0, 0.0, 1.0),
+            (1.0, 1.0, w),
+            (0.0, 1.0, 1.0),
+            (-1.0, 1.0, w),
+            (-1.0, 0.0, 1.0),
+            (-1.0, -1.0, w),
+            (0.0, -1.0, 1.0),
+            (1.0, -1.0, w),
+            (1.0, 0.0, 1.0),
+        ];
+        let rim = NurbsCurve::new(
+            2,
+            vec![
+                0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0,
+            ],
+            ring.iter()
+                .map(|&(x, y, _)| Point3::new(10.0 * x, 10.0 * y, 0.0))
+                .collect(),
+            ring.iter().map(|&(_, _, w)| w).collect(),
+        )
+        .unwrap();
+        assert_eq!(split(spline_edge(rim), 0.507), 1);
+    }
+
     #[test]
     fn junction_bands_accept_on_curve_points_between_samples() {
         let edge = parabola_section_edge(false);
