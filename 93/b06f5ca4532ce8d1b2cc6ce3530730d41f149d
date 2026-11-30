@@ -1,0 +1,19 @@
+crates/check/src/properties/boundary.rs
+  s_0eaada1aff8e6a::t_ab86d4858611b7 173,175-176,224,2692-2693,2696-2710,2781-2788
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "93b06f5ca4532ce8d1b2cc6ce3530730d41f149d",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
