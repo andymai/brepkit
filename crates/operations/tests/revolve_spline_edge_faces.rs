@@ -357,6 +357,91 @@ fn a_spline_stepping_back_in_a_narrow_middle_span_sweeps_a_wall_facing_out() {
     }
 }
 
+/// Degree-1 splines whose knots run on past their domains (unclamped), the
+/// widest of their knot spans outside it: there the span's line, read on,
+/// crosses to the far side of the axis. The wall's senses are read in the
+/// domain, and it faces out.
+#[test]
+fn an_unclamped_spline_sweeps_a_wall_facing_out() {
+    for (spline, knots, rest) in [
+        (
+            vec![(5.0, 0.0), (6.0, 1.0)],
+            vec![-20.0, 0.0, 1.0, 2.0],
+            vec![(5.0, 3.0)],
+        ),
+        (
+            vec![(5.0, 0.0), (10.0, 1.0), (5.0, 2.0)],
+            vec![-10.0, 0.0, 1.0, 2.0, 100.0],
+            vec![(4.0, 1.0)],
+        ),
+    ] {
+        let polygon: Vec<(f64, f64)> = spline.iter().chain(&rest).copied().collect();
+        let probes = [
+            ((polygon[0].0 + 0.2, polygon[0].1 + 0.5), true),
+            ((polygon[0].0 - 1.5, polygon[0].1 + 0.5), false),
+            ((12.0, 1.0), false),
+        ];
+        for angle in [TAU, 0.7 * PI] {
+            let mut topo = Topology::new();
+            let face = polyline_spline_profile(&mut topo, &spline, knots.clone(), &rest);
+            let solid = revolve(&mut topo, face, Point3::new(0.0, 0.0, 0.0), Z, angle).unwrap();
+            check_polygon(&topo, solid, angle, &polygon, &probes);
+        }
+    }
+}
+
+/// The bulb's ellipse arc as a native ellipse edge, stored either way: its
+/// span comes from the order of its ends, so an edge stored from the top
+/// of the arc and run backward in the wire is a case of its own.
+#[test]
+fn a_turn_of_the_bulb_with_a_native_ellipse_sweeps_one_face_per_edge() {
+    let z0 = 30.0 - 30.0 * (PI / 6.0).cos();
+    let z1 = 60.0 - z0;
+    let points = [
+        Point3::new(0.0, 8.0, z0),
+        Point3::new(0.0, 8.0, z1),
+        Point3::new(0.0, 5.0, z1),
+        Point3::new(0.0, 5.0, 90.0),
+        Point3::new(0.0, 0.0, 90.0),
+        Point3::new(0.0, 0.0, z0),
+    ];
+    for stored_backward in [false, true] {
+        for (angle, faces) in [(TAU, 5), (0.7 * PI, 7), (1.5 * PI, 7)] {
+            let mut topo = Topology::new();
+            let vertices: Vec<_> = points
+                .iter()
+                .map(|&p| topo.add_vertex(Vertex::new(p, 1e-7)))
+                .collect();
+            // Seen from its normal, the ellipse runs from its stored start to
+            // its stored end the short way, through (0, 16, 30).
+            let (normal, major, from, to) = if stored_backward {
+                (Vec3::new(-1.0, 0.0, 0.0), Z, vertices[1], vertices[0])
+            } else {
+                (Vec3::new(1.0, 0.0, 0.0), -Z, vertices[0], vertices[1])
+            };
+            let ellipse = brepkit_math::curves::Ellipse3D::new_with_ref(
+                Point3::new(0.0, 0.0, 30.0),
+                normal,
+                30.0,
+                16.0,
+                major,
+            )
+            .unwrap();
+            let arc = topo.add_edge(Edge::new(from, to, EdgeCurve::Ellipse(ellipse)));
+            let mut edges = vec![OrientedEdge::new(arc, !stored_backward)];
+            for i in 1..points.len() {
+                let next = (i + 1) % points.len();
+                let line = topo.add_edge(Edge::new(vertices[i], vertices[next], EdgeCurve::Line));
+                edges.push(OrientedEdge::new(line, true));
+            }
+            let wire = topo.add_wire(Wire::new(edges, true).unwrap());
+            let face = make_planar_face_from_wire(&mut topo, wire).unwrap();
+            let solid = revolve(&mut topo, face, Point3::new(0.0, 0.0, 0.0), Z, angle).unwrap();
+            check(&topo, solid, angle, faces, 1, &Mat4::identity());
+        }
+    }
+}
+
 /// A degree-1 spline whose ends clear the axis but which reaches it in a
 /// span too narrow for samples a 256th of its domain apart to see. Its
 /// sweep keeps the quarter turns' faces, as an edge reaching the axis does.

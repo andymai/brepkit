@@ -229,11 +229,11 @@ pub(crate) fn curve_revolution_spans(
     )
 }
 
-/// `curve` between parameters `t0 < t1`.
+/// `curve` between parameters `t0 < t1`, its knots clamped at both ends.
 fn nurbs_span(curve: &NurbsCurve, t0: f64, t1: f64) -> Result<NurbsCurve, brepkit_math::MathError> {
     let (d0, d1) = curve.domain();
     let eps = 1e-12 * (d1 - d0);
-    let mut span = curve.clone();
+    let mut span = clamped(curve)?;
     if t0 > d0 + eps {
         span = brepkit_math::nurbs::knot_ops::curve_split(&span, t0)?.1;
     }
@@ -241,6 +241,42 @@ fn nurbs_span(curve: &NurbsCurve, t0: f64, t1: f64) -> Result<NurbsCurve, brepki
         span = brepkit_math::nurbs::knot_ops::curve_split(&span, t1)?.0;
     }
     Ok(span)
+}
+
+/// `curve` with its knots clamped at the ends of its domain: the same curve
+/// over its domain, which starts and ends at its first and last control
+/// points. An unclamped spline's knots run on past its domain, and a
+/// surface swept from it would too: the ray cast reads such a surface by a
+/// coarse grid of samples.
+fn clamped(curve: &NurbsCurve) -> Result<NurbsCurve, brepkit_math::MathError> {
+    let (p, knots) = (curve.degree(), curve.knots());
+    let n = knots.len();
+    let (d0, d1) = curve.domain();
+    let at = |run: &[f64], end: f64| run.iter().all(|k| k.to_bits() == end.to_bits());
+    let (start_clamped, end_clamped) = (at(&knots[..=p], d0), at(&knots[n - p - 1..], d1));
+    if start_clamped && end_clamped {
+        return Ok(curve.clone());
+    }
+    if p == 1 {
+        // Over its domain a degree-1 spline reads no knot outside it.
+        let mut knots = knots.to_vec();
+        knots[0] = d0;
+        knots[n - 1] = d1;
+        return NurbsCurve::new(
+            1,
+            knots,
+            curve.control_points().to_vec(),
+            curve.weights().to_vec(),
+        );
+    }
+    let mut clamped = curve.clone();
+    if !start_clamped {
+        clamped = brepkit_math::nurbs::knot_ops::curve_split(&clamped, d0)?.1;
+    }
+    if !end_clamped {
+        clamped = brepkit_math::nurbs::knot_ops::curve_split(&clamped, d1)?.0;
+    }
+    Ok(clamped)
 }
 
 /// `curve` traced the other way.
@@ -1443,10 +1479,13 @@ fn full_turn_wall(
         .control_points()
         .iter()
         .fold(0.0_f64, |m, p| m.max((*p - a).length()));
+    // Only spans of the curve's domain: an unclamped spline's knots run on
+    // past it, where the span's polynomial is read off the curve.
+    let (d0, d1) = curve.domain();
     let mut spans: Vec<(f64, f64)> = curve
         .knots()
         .windows(2)
-        .filter(|w| w[1] > w[0])
+        .filter(|w| w[1] > w[0] && w[0] >= d0 && w[1] <= d1)
         .map(|w| (w[0], w[1]))
         .collect();
     spans.sort_by(|x, y| (y.1 - y.0).total_cmp(&(x.1 - x.0)));
