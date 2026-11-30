@@ -1,0 +1,25 @@
+crates/blend/src/fillet_builder.rs
+  s_0eaada1aff8e6a::t_724c2ea8f8e523 204,4384,4386-4388,4393-4394
+crates/blend/src/kinked_rim.rs
+  s_0eaada1aff8e6a::t_c05b43e10659f6 33,381-382,392,410-412,419,422-433,436-496
+crates/operations/tests/fillet_kinked_closed_rim.rs
+  s_0eaada1aff8e6a::t_798ed101d0d9b3 228-241
+crates/wasm/src/helpers.rs
+  s_0eaada1aff8e6a::t_09e9ac3d720fbc 2305-2431
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a5318c6248e5e9b6993256f0881d4d26598c6774",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
