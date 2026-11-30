@@ -1,11 +1,10 @@
 //! A plate's two rim edges along its B-spline wall, rounded at r = 7.
 //!
 //! The rounds are walked between the plate's faces and its wall, read from
-//! STEP. Each contact on the wall is a fit through the walk's sections,
-//! and it stands off the wall's surface farther than a pcurve fitted along
-//! it is allowed to. Such a contact takes the line between its ends'
-//! parameters on the wall as its pcurve, as before contacts were fitted
-//! along their edges; the trim had refused it ("trimming failure").
+//! STEP. Each contact on the wall is a fit through the walk's sections, and
+//! its pcurve on the wall is fitted along it. A contact that stands off the
+//! wall farther than that fit allows has no pcurve, and the trim fails
+//! ("trimming failure").
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
