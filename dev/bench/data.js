@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796049586363,
+  "lastUpdate": 1796049825824,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -80891,6 +80891,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 29130971,
             "range": "± 81328",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "629f236b4c1eef4d7c6dc58a6fffbbbc96f7f703",
+          "message": "fix(operations): revolve an ellipse or spline edge as one wall, full or part turn (#2940)\n\n## Summary\n\nA revolve of a profile with an ellipse or B-spline edge among lines\nbuilt every face once per quarter turn. A full turn's flat top came back\nas four quarter discs and each side wall as four quarter faces. A part\nturn split the same way. The volume was right but the topology wasn't: a\nreference kernel gives one face per profile edge.\n\n- **Full turn** (`revolve an ellipse or spline arc as one wall per\nturn`): the analytic full-turn path now takes an ellipse or spline edge.\nIts ends must be off the axis, and the hull of its control points must\nshow the whole span clear of the axis. A circle arc stored as a spline\nkeeps the old path, which sweeps an exact sphere. The new path sweeps\nthe edge as one rational B-spline wall round the nine-point circle, with\nthe edge as its seam.\n- **Directions and neighbours:** the path reads the wall's directions at\nthe middle of a knot span inside the curve's domain. So a spline that\nturns at a knot still faces out. The path also clamps a profile spline\nto its domain before it sweeps a band or a wall. This does not change\nthe curve on its domain.\n\nTo judge the profile's direction, the path takes eight points on each\nknot span of a spline. The lines and circles beside it keep their exact\nplanes, cylinders, cones and tori. `unify_faces_keeping` keeps a part\nturn's caps as faces of their own.\n- **Part turn** (`a part turn of an ellipse or spline edge sweeps one\nwall`): such an edge's wall is now one surface with a rational span per\nquarter turn (`curve_revolution_spans`). The edge at each end and every\nquarter's rim arcs bound it. Its first span is the band that\n`curve_revolution_surface` built, so the face's sense stays the same. An\nedge with an end on the axis, or not shown clear of it, keeps its\nwedges.\n\n## Tests\n\n`crates/operations/tests/revolve_spline_edge_faces.rs` revolves a\nprofile of lines with an elliptic arc, written as the rational B-spline\na reference kernel writes for it. It runs a full turn and part turns of\n90, 126, 180, 270 and 342 degrees, and asserts:\n\n- one face per profile edge off the axis (5 for the full turn, 7 for a\npart turn), with one B-spline wall;\n- a valid solid and a watertight mesh;\n- the closed-form volume within 1e-5;\n- points inside and outside, classified half way round.\n\nThe first two tests fail on `main`: the full turn gives 20 faces where 5\nare wanted, and a quarter turn 12 where 7 are. Another test checks that\na half ellipse closed along its axis revolves to the exact ellipsoid\nvolume.\n\nMore tests cover:\n\n- turned and mirrored poses;\n- a spline that turns at its middle knot, and one with a narrow middle\nspan;\n- a spline that comes to the axis between samples, which keeps its\nquarter faces;\n- a circle arc stored as a spline, which keeps its sphere;\n- an unclamped spline, whose knots run past its domain;\n- a native ellipse edge, stored forward and reversed;\n- quadratic splines with end knots repeated only up to the degree, or\nwith a `-0.0` end knot;\n- a spline whose shape lies in a small part of its domain, whose full\nturn no longer comes out inside out.\n\nLimit: a part turn of that last spline still comes out inside out, as on\n`main`. Part turns find the profile's direction with `main`'s\nthree-point sample, which this PR does not change. On `main`, its full\nturn is inside out too.\n\n`revolve::tests::revolve_square_half_circle` now expects 5 faces for a\nhalf turn of a square, one per side plus the two caps.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-11-30T06:36:57-08:00",
+          "tree_id": "231bb7107514ae86b76d96b199e7e0d1ebf7b7b1",
+          "url": "https://github.com/andymai/brepkit/commit/629f236b4c1eef4d7c6dc58a6fffbbbc96f7f703"
+        },
+        "date": 1796049809630,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1001484,
+            "range": "± 19317",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1062258,
+            "range": "± 2222",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 11956,
+            "range": "± 36",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 630451,
+            "range": "± 9508",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 22570206,
+            "range": "± 23582",
             "unit": "ns/iter"
           }
         ]
