@@ -35,18 +35,18 @@ use crate::{BlendError, BlendResult};
 /// Angle between two tangents, in radians, past which the curves meet in a
 /// corner rather than running on: a closed walk across a kink of `a` misses
 /// its start by about `r a`, past any closing tolerance long before this.
-const KINK: f64 = 1e-3;
+pub const KINK: f64 = 1e-3;
 
 /// How far, relative to the part's size, a point may stand off a curve, or a
 /// ruling off its chord, and still be on it.
-const ON: f64 = 1e-7;
+pub const ON: f64 = 1e-7;
 
 /// The rounding error of a point, relative to its largest coordinate: a
 /// point far from the origin is known to fewer places.
 const ROUNDING: f64 = 64.0 * f64::EPSILON;
 
 /// The angle between the end and start tangents of a closed B-spline edge.
-fn closure_kink(topo: &Topology, edge: EdgeId) -> Option<f64> {
+pub fn closure_kink(topo: &Topology, edge: EdgeId) -> Option<f64> {
     // An edge the topology does not hold fails on its own later.
     let Ok(data) = topo.edge(edge) else {
         return None;
@@ -68,7 +68,11 @@ fn closure_kink(topo: &Topology, edge: EdgeId) -> Option<f64> {
 }
 
 /// The faces of `solid`'s outer shell whose outer wire uses `edge`.
-fn faces_using(topo: &Topology, solid: SolidId, edge: EdgeId) -> Result<Vec<FaceId>, BlendError> {
+pub fn faces_using(
+    topo: &Topology,
+    solid: SolidId,
+    edge: EdgeId,
+) -> Result<Vec<FaceId>, BlendError> {
     let shell = topo.shell(topo.solid(solid)?.outer_shell())?;
     let mut found = Vec::new();
     for &face_id in shell.faces() {
@@ -81,9 +85,9 @@ fn faces_using(topo: &Topology, solid: SolidId, edge: EdgeId) -> Result<Vec<Face
 }
 
 /// The straight ruling of a wall across its rim at a point.
-struct Ruling {
+pub struct Ruling {
     /// Where it ends across the face.
-    far: Point3,
+    pub far: Point3,
     /// Whether the rim runs along the surface's u (the ruling along v).
     rim_along_u: bool,
     /// The rim's parameter of the ruling.
@@ -93,7 +97,7 @@ struct Ruling {
 /// The ruling of `surface` through `point`, on the rim that also runs
 /// through `along`: the parameter line across the rim's, which must be
 /// straight.
-fn ruling(surface: &FaceSurface, point: Point3, along: Point3) -> Option<Ruling> {
+pub fn ruling(surface: &FaceSurface, point: Point3, along: Point3) -> Option<Ruling> {
     let FaceSurface::Nurbs(nurbs) = surface else {
         return None;
     };
@@ -211,7 +215,7 @@ fn split_surface(
 }
 
 /// An edge cut in two, and its two pieces.
-type Cut = (EdgeId, [EdgeId; 2]);
+pub type Cut = (EdgeId, [EdgeId; 2]);
 
 /// Where a point lies on a face's outer wire.
 enum Foot {
@@ -326,6 +330,21 @@ fn vertex_at_foot(
     Ok((vertex, Some((edge, [one.edge(), two.edge()]))))
 }
 
+/// The vertex of `face`'s outer wire at `point`, splitting the line or
+/// B-spline edge of the wire it lies on there when it is no vertex yet (the
+/// edge cut is returned too).
+pub fn vertex_on_wire(
+    topo: &mut Topology,
+    scope: &SplitScope,
+    face: FaceId,
+    point: Point3,
+) -> Result<Option<(VertexId, Option<Cut>)>, BlendError> {
+    let Some(foot) = foot_on_wire(topo, face, point)? else {
+        return Ok(None);
+    };
+    vertex_at_foot(topo, scope, foot, point).map(Some)
+}
+
 /// How far `point` may lie from a vertex or an edge of a wire and still be
 /// on it: a share of the wire's size, which does not change where the part
 /// lies, and the rounding error of a point as far from the origin.
@@ -349,8 +368,17 @@ fn on_wire_tolerance(
     }
     let size = brepkit_math::aabb::Aabb3::try_from_points(along)
         .map_or(0.0, |aabb| (aabb.max - aabb.min).length());
+    Ok(tolerance(size, point))
+}
+
+/// How far a point at `point` on a part of size `size` may lie from another
+/// and be at it: ten times [`ON`] of one more than the size, which does not
+/// change where the part lies, and the rounding error of a point as far
+/// from the origin.
+#[must_use]
+pub fn tolerance(size: f64, point: Point3) -> f64 {
     let far = point.x().abs().max(point.y().abs()).max(point.z().abs());
-    Ok((10.0 * ON).madd(1.0 + size, ROUNDING * far))
+    (10.0 * ON).madd(1.0 + size, ROUNDING * far)
 }
 
 /// Cut `face` in two along a straight edge between `from` and `to`, two
