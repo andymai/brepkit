@@ -720,3 +720,430 @@ fn a_half_ellipse_closed_along_its_axis_is_flat() {
         "{measured} against {volume}"
     );
 }
+
+/// The ellipse about the origin of radius 10 along x and 20 along z, in the
+/// xz plane, as the rational quarter spans a reference kernel writes, from
+/// -90 to +90 degrees, or from 0 to +90 for a dome.
+fn meridian(half: bool) -> NurbsCurve {
+    let w = FRAC_1_SQRT_2;
+    if half {
+        NurbsCurve::new(
+            2,
+            vec![
+                -FRAC_PI_2, -FRAC_PI_2, -FRAC_PI_2, 0.0, 0.0, FRAC_PI_2, FRAC_PI_2, FRAC_PI_2,
+            ],
+            vec![
+                Point3::new(0.0, 0.0, -20.0),
+                Point3::new(10.0, 0.0, -20.0),
+                Point3::new(10.0, 0.0, 0.0),
+                Point3::new(10.0, 0.0, 20.0),
+                Point3::new(0.0, 0.0, 20.0),
+            ],
+            vec![1.0, w, 1.0, w, 1.0],
+        )
+        .unwrap()
+    } else {
+        NurbsCurve::new(
+            2,
+            vec![0.0, 0.0, 0.0, FRAC_PI_2, FRAC_PI_2, FRAC_PI_2],
+            vec![
+                Point3::new(10.0, 0.0, 0.0),
+                Point3::new(10.0, 0.0, 20.0),
+                Point3::new(0.0, 0.0, 20.0),
+            ],
+            vec![1.0, w, 1.0],
+        )
+        .unwrap()
+    }
+}
+
+/// A full turn's checks: valid, watertight, `faces` faces, the volume, and
+/// points inside and out, carried by `pose`.
+fn check_turn(
+    topo: &Topology,
+    solid: brepkit_topology::solid::SolidId,
+    faces: usize,
+    volume: f64,
+    pose: &Mat4,
+) {
+    let report = validate_solid(topo, solid).unwrap();
+    assert!(report.is_valid(), "{:?}", report.issues);
+    assert!(is_watertight(&tessellate_solid(topo, solid, 0.01).unwrap()));
+    assert_eq!(solid_faces(topo, solid).unwrap().len(), faces);
+    let measured = solid_volume(topo, solid, 0.001).unwrap();
+    assert!(
+        (measured - volume).abs() < 1e-5 * volume,
+        "{measured} against {volume}"
+    );
+    let oriented = oriented_solid_volume(topo, solid, 0.001).unwrap();
+    assert!(
+        (oriented - volume).abs() < 1e-3 * volume,
+        "oriented {oriented} against {volume}"
+    );
+    for (point, inside) in [
+        (Point3::new(-3.0, 4.0, 5.0), true),
+        (Point3::new(0.0, -9.0, 2.0), true),
+        (Point3::new(0.0, 9.5, 18.0), false),
+        (Point3::new(-11.0, 0.0, 5.0), false),
+    ] {
+        let point = pose.mul_point(point);
+        let got = classify_point(topo, solid, point, 0.01, 1e-7).unwrap();
+        let expected = if inside {
+            PointClassification::Inside
+        } else {
+            PointClassification::Outside
+        };
+        assert_eq!(got, expected, "{point:?}");
+    }
+}
+
+/// The egg's meridian stored from the top, against its spline's parameters:
+/// it sweeps one face, the same as stored from the bottom.
+#[test]
+fn a_full_turn_of_a_half_ellipse_stored_against_its_spline_sweeps_one_face() {
+    let mut topo = Topology::new();
+    let face = profile(
+        &mut topo,
+        &[Point3::new(0.0, 0.0, 20.0), Point3::new(0.0, 0.0, -20.0)],
+        &[(0, meridian(true))],
+    );
+    let solid = revolve(&mut topo, face, Point3::new(0.0, 0.0, 0.0), Z, TAU).unwrap();
+    check_turn(
+        &topo,
+        solid,
+        1,
+        4.0 / 3.0 * PI * 10.0 * 10.0 * 20.0,
+        &Mat4::identity(),
+    );
+}
+
+/// A full turn of a half ellipse closed along its axis sweeps one wall, pole
+/// to pole, as a reference kernel's does.
+#[test]
+fn a_full_turn_of_a_half_ellipse_on_its_axis_sweeps_one_face() {
+    let mut topo = Topology::new();
+    let face = profile(
+        &mut topo,
+        &[Point3::new(0.0, 0.0, -20.0), Point3::new(0.0, 0.0, 20.0)],
+        &[(0, meridian(true))],
+    );
+    let solid = revolve(&mut topo, face, Point3::new(0.0, 0.0, 0.0), Z, TAU).unwrap();
+    check_turn(
+        &topo,
+        solid,
+        1,
+        4.0 / 3.0 * PI * 10.0 * 10.0 * 20.0,
+        &Mat4::identity(),
+    );
+}
+
+/// A full turn of a quarter ellipse from a base on to its axis sweeps a dome:
+/// one wall closing to a point on the axis, and the base's disc.
+#[test]
+fn a_full_turn_of_a_quarter_ellipse_to_its_axis_sweeps_a_dome_and_a_disc() {
+    let mut topo = Topology::new();
+    let face = profile(
+        &mut topo,
+        &[
+            Point3::new(10.0, 0.0, 0.0),
+            Point3::new(0.0, 0.0, 20.0),
+            Point3::new(0.0, 0.0, 0.0),
+        ],
+        &[(0, meridian(false))],
+    );
+    let solid = revolve(&mut topo, face, Point3::new(0.0, 0.0, 0.0), Z, TAU).unwrap();
+    check_turn(
+        &topo,
+        solid,
+        2,
+        2.0 / 3.0 * PI * 10.0 * 10.0 * 20.0,
+        &Mat4::identity(),
+    );
+}
+
+/// The egg and the dome turned off the z axis, mirrored, and both.
+#[test]
+fn a_full_turn_of_the_egg_and_the_dome_in_other_poses_sweeps_their_faces() {
+    let turned = Mat4::translation(4.0, -3.0, 7.0) * Mat4::rotation_x(0.9) * Mat4::rotation_y(0.35);
+    for pose in [
+        turned,
+        Mat4::scale(1.0, 1.0, -1.0),
+        turned * Mat4::scale(-1.0, 1.0, 1.0),
+    ] {
+        let (origin, axis) = posed_axis(&pose);
+        for (half, points, faces, volume) in [
+            (
+                true,
+                vec![Point3::new(0.0, 0.0, -20.0), Point3::new(0.0, 0.0, 20.0)],
+                1,
+                4.0 / 3.0 * PI * 10.0 * 10.0 * 20.0,
+            ),
+            (
+                false,
+                vec![
+                    Point3::new(10.0, 0.0, 0.0),
+                    Point3::new(0.0, 0.0, 20.0),
+                    Point3::new(0.0, 0.0, 0.0),
+                ],
+                2,
+                2.0 / 3.0 * PI * 10.0 * 10.0 * 20.0,
+            ),
+        ] {
+            let mut topo = Topology::new();
+            let points: Vec<Point3> = points.iter().map(|&p| pose.mul_point(p)).collect();
+            let face = profile(
+                &mut topo,
+                &points,
+                &[(0, posed_curve(&pose, &meridian(half)))],
+            );
+            let solid = revolve(&mut topo, face, origin, axis, TAU).unwrap();
+            check_turn(&topo, solid, faces, volume, &pose);
+        }
+    }
+}
+
+/// A part turn's checks: valid, watertight, `faces` faces, one of them the
+/// ellipse's wall, its share of the whole turn's `volume`, and points inside
+/// and out half way round.
+fn check_part(
+    topo: &Topology,
+    solid: brepkit_topology::solid::SolidId,
+    angle: f64,
+    faces: usize,
+    volume: f64,
+) {
+    let label = format!("{angle}");
+    let report = validate_solid(topo, solid).unwrap();
+    assert!(report.is_valid(), "{label}: {:?}", report.issues);
+    assert!(
+        is_watertight(&tessellate_solid(topo, solid, 0.01).unwrap()),
+        "{label}"
+    );
+    let all = solid_faces(topo, solid).unwrap();
+    assert_eq!(all.len(), faces, "{label}");
+    let walls = all
+        .iter()
+        .filter(|&&f| matches!(topo.face(f).unwrap().surface(), FaceSurface::Nurbs(_)))
+        .count();
+    assert_eq!(walls, 1, "{label}: the ellipse's wall");
+    let volume = volume * angle / TAU;
+    let measured = solid_volume(topo, solid, 0.001).unwrap();
+    assert!(
+        (measured - volume).abs() < 1e-5 * volume,
+        "{label}: {measured} against {volume}"
+    );
+    let oriented = oriented_solid_volume(topo, solid, 0.001).unwrap();
+    assert!(
+        (oriented - volume).abs() < 1e-3 * volume,
+        "{label}: oriented {oriented} against {volume}"
+    );
+    let (sin, cos) = (0.5 * angle).sin_cos();
+    for (r, z, inside) in [
+        (4.0, 5.0, true),
+        (9.0, 2.0, true),
+        (9.5, 18.0, false),
+        (11.0, 5.0, false),
+    ] {
+        let point = Point3::new(r * cos, r * sin, z);
+        let got = classify_point(topo, solid, point, 0.01, 1e-7).unwrap();
+        let expected = if inside {
+            PointClassification::Inside
+        } else {
+            PointClassification::Outside
+        };
+        assert_eq!(got, expected, "{label}: {point:?}");
+    }
+}
+
+/// A part turn of a dome's meridian sweeps one wall closing to its point on
+/// the axis, one floor, and the two ends, however many quarter turns it
+/// takes.
+#[test]
+fn a_part_turn_of_a_quarter_ellipse_to_its_axis_sweeps_one_wall_and_one_floor() {
+    for angle in [FRAC_PI_2, 0.7 * PI, PI, 1.5 * PI, 1.9 * PI] {
+        let mut topo = Topology::new();
+        let face = profile(
+            &mut topo,
+            &[
+                Point3::new(10.0, 0.0, 0.0),
+                Point3::new(0.0, 0.0, 20.0),
+                Point3::new(0.0, 0.0, 0.0),
+            ],
+            &[(0, meridian(false))],
+        );
+        let solid = revolve(&mut topo, face, Point3::new(0.0, 0.0, 0.0), Z, angle).unwrap();
+        check_part(&topo, solid, angle, 4, 2.0 / 3.0 * PI * 10.0 * 10.0 * 20.0);
+    }
+}
+
+/// A part turn of an egg's meridian sweeps one wall, a lune pole to pole,
+/// and the two ends.
+#[test]
+fn a_part_turn_of_a_half_ellipse_on_its_axis_sweeps_one_lune() {
+    for angle in [FRAC_PI_2, 0.7 * PI, PI, 1.5 * PI, 1.9 * PI] {
+        let mut topo = Topology::new();
+        let face = profile(
+            &mut topo,
+            &[Point3::new(0.0, 0.0, -20.0), Point3::new(0.0, 0.0, 20.0)],
+            &[(0, meridian(true))],
+        );
+        let solid = revolve(&mut topo, face, Point3::new(0.0, 0.0, 0.0), Z, angle).unwrap();
+        check_part(&topo, solid, angle, 3, 4.0 / 3.0 * PI * 10.0 * 10.0 * 20.0);
+    }
+}
+
+/// A degree-1 spline from a point on the axis that comes back to the axis in
+/// a span too narrow for samples a 256th of its domain apart to see. Its
+/// sweep keeps the quarter turns' faces, as an edge reaching the axis
+/// between its ends does.
+#[test]
+fn a_spline_from_the_axis_reaching_it_again_between_samples_keeps_its_quarters() {
+    let spline = [
+        (0.0, 0.0),
+        (10.0, 1.0),
+        (0.0, 1.5),
+        (10.0, 2.0),
+        (10.0, 3.0),
+    ];
+    let rest = [(12.0, 3.0), (12.0, 0.0)];
+    for (angle, quarters) in [(TAU, 4), (0.7 * PI, 2)] {
+        let mut topo = Topology::new();
+        let face = polyline_spline_profile(
+            &mut topo,
+            &spline,
+            vec![0.0, 0.0, 0.5001, 0.5002, 0.5003, 1.0, 1.0],
+            &rest,
+        );
+        let solid = revolve(&mut topo, face, Point3::new(0.0, 0.0, 0.0), Z, angle).unwrap();
+        let walls = solid_faces(&topo, solid)
+            .unwrap()
+            .iter()
+            .filter(|&&f| matches!(topo.face(f).unwrap().surface(), FaceSurface::Nurbs(_)))
+            .count();
+        assert_eq!(walls, quarters, "{angle}: a wall a quarter turn");
+    }
+}
+
+/// A quarter circle from the axis down to a base on it, stored as the
+/// rational B-spline a file holds, closed along the axis and the base: a
+/// half ball. It sweeps the sphere as the same arc stored as a circle does,
+/// not a B-spline wall.
+#[test]
+fn a_full_turn_of_a_quarter_circle_stored_as_a_spline_keeps_its_sphere() {
+    let radius = 10.0;
+    let (top, rim, centre) = (
+        Point3::new(0.0, 0.0, radius),
+        Point3::new(0.0, radius, 0.0),
+        Point3::new(0.0, 0.0, 0.0),
+    );
+    let kinds = |stored_as_spline: bool| {
+        let mut topo = Topology::new();
+        let [vt, vr, vc] = [top, rim, centre].map(|p| topo.add_vertex(Vertex::new(p, 1e-7)));
+        let curve = if stored_as_spline {
+            EdgeCurve::NurbsCurve(
+                NurbsCurve::new(
+                    2,
+                    vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                    vec![rim, Point3::new(0.0, radius, radius), top],
+                    vec![1.0, FRAC_1_SQRT_2, 1.0],
+                )
+                .unwrap(),
+            )
+        } else {
+            EdgeCurve::Circle(
+                brepkit_math::curves::Circle3D::new_with_ref(
+                    centre,
+                    Vec3::new(1.0, 0.0, 0.0),
+                    radius,
+                    Vec3::new(0.0, 1.0, 0.0),
+                )
+                .unwrap(),
+            )
+        };
+        let arc = topo.add_edge(Edge::new(vr, vt, curve));
+        let along = topo.add_edge(Edge::new(vt, vc, EdgeCurve::Line));
+        let base = topo.add_edge(Edge::new(vc, vr, EdgeCurve::Line));
+        let wire = topo.add_wire(
+            Wire::new(
+                [arc, along, base]
+                    .iter()
+                    .map(|&e| OrientedEdge::new(e, true))
+                    .collect(),
+                true,
+            )
+            .unwrap(),
+        );
+        let face = make_planar_face_from_wire(&mut topo, wire).unwrap();
+        let solid = revolve(&mut topo, face, centre, Z, TAU).unwrap();
+        let report = validate_solid(&topo, solid).unwrap();
+        assert!(report.is_valid(), "{:?}", report.issues);
+        let volume = 2.0 / 3.0 * PI * radius.powi(3);
+        let measured = solid_volume(&topo, solid, 0.001).unwrap();
+        assert!(
+            (measured - volume).abs() < 1e-5 * volume,
+            "{measured} against {volume}"
+        );
+        let mut kinds: Vec<&str> = solid_faces(&topo, solid)
+            .unwrap()
+            .iter()
+            .map(|&f| match topo.face(f).unwrap().surface() {
+                FaceSurface::Sphere(_) => "sphere",
+                FaceSurface::Cylinder(_) => "cylinder",
+                FaceSurface::Nurbs(_) => "nurbs",
+                FaceSurface::Plane { .. } => "plane",
+                FaceSurface::Cone(_) => "cone",
+                FaceSurface::Torus(_) => "torus",
+            })
+            .collect();
+        kinds.sort_unstable();
+        kinds
+    };
+    let spline = kinds(true);
+    assert!(!spline.contains(&"nurbs"), "{spline:?}");
+    assert_eq!(spline, kinds(false));
+}
+
+/// The farthest a mesh vertex of a full turn of `spline`'s meridian, closed
+/// along the axis, lies from the axis, off the seam: the seam's own samples
+/// hold every vertex of the meridian.
+fn meshed_reach(spline: &[(f64, f64)], knots: Vec<f64>) -> f64 {
+    let mut topo = Topology::new();
+    let face = polyline_spline_profile(&mut topo, spline, knots, &[]);
+    let solid = revolve(&mut topo, face, Point3::new(0.0, 0.0, 0.0), Z, TAU).unwrap();
+    let mesh = tessellate_solid(&topo, solid, 0.01).unwrap();
+    mesh.positions
+        .iter()
+        .filter(|p| p.x().abs() > 1e-6)
+        .map(|p| p.x().hypot(p.y()))
+        .fold(0.0, f64::max)
+}
+
+/// A degree-1 meridian pole to pole through radius 10 at its middle knot:
+/// two divisions pole to pole hold it exactly, and the mesh keeps its
+/// middle row, out at radius 10.
+#[test]
+fn a_full_turn_of_a_two_span_meridian_meshes_its_middle_row() {
+    let reach = meshed_reach(
+        &[(0.0, -20.0), (10.0, 0.0), (0.0, 20.0)],
+        vec![0.0, 0.0, 0.5, 1.0, 1.0],
+    );
+    assert!(reach >= 10.0 - 0.01, "{reach}");
+}
+
+/// A degree-1 meridian pole to pole, at radius 10 but for a spike out to
+/// radius 50 in spans a millionth of its domain wide, which no row of an
+/// even grid falls in: the mesh reaches the spike.
+#[test]
+fn a_full_turn_of_a_meridian_with_a_narrow_spike_meshes_the_spike() {
+    let reach = meshed_reach(
+        &[
+            (0.0, -20.0),
+            (10.0, -1.0),
+            (50.0, 0.0),
+            (10.0, 1.0),
+            (0.0, 20.0),
+        ],
+        vec![0.0, 0.0, 0.300_001, 0.300_002, 0.300_003, 1.0, 1.0],
+    );
+    assert!(reach >= 50.0 - 0.01, "{reach}");
+}

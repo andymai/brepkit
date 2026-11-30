@@ -977,13 +977,78 @@ pub(super) fn tessellate_periodic_nurbs_grid(
     deflection: f64,
     angular_tol: f64,
 ) -> Result<TriangleMeshUV, crate::OperationsError> {
-    let (u_lo, u_hi) = surface.domain_u();
-    let (v_lo, v_hi) = surface.domain_v();
     // Fewer than three divisions of a closed direction collapse its seam
     // copies onto the cells' other side.
     let n_u = iso_divisions(surface, true, deflection, angular_tol)?.max(3);
     let n_v = iso_divisions(surface, false, deflection, angular_tol)?.max(3);
     super::check_grid(n_u + 1, n_v + 1, deflection)?;
+    Ok(closed_nurbs_grid(surface, (n_u, n_v), true))
+}
+
+/// The structured grid of a surface closed round `u` whose `v` closes to a
+/// pole at each end (a whole turn's wall, an egg), or `None` where the grid
+/// cannot sample it: where a knot lies off every grid line, so that a span
+/// narrower than a cell could hold a feature no row reads, or where the
+/// grid is past the sample limit.
+///
+/// The division counts are powers of two, each the larger of the count the
+/// chords were checked at and the least that puts each knot on a grid line,
+/// so the grid keeps every line of both. The raise of `u` to four keeps
+/// them too, as a closed direction takes three at the least.
+pub(super) fn tessellate_pole_to_pole_nurbs_grid(
+    surface: &brepkit_math::nurbs::surface::NurbsSurface,
+    deflection: f64,
+    angular_tol: f64,
+) -> Option<TriangleMeshUV> {
+    /// Past this many divisions a knot is taken as off the grid.
+    const MAX_KNOT_DIVISIONS: usize = 4096;
+    let on_knots = |knots: &[f64], (lo, hi): (f64, f64)| {
+        let on_grid = |n: usize| {
+            knots.iter().filter(|&&k| k > lo && k < hi).all(|&k| {
+                #[allow(clippy::cast_precision_loss)]
+                let at = (k - lo) / (hi - lo) * n as f64;
+                (at - at.round()).abs() <= 1e-9
+            })
+        };
+        let mut n = 1;
+        while !on_grid(n) {
+            n *= 2;
+            if n > MAX_KNOT_DIVISIONS {
+                return None;
+            }
+        }
+        Some(n)
+    };
+    let (Some(k_u), Some(k_v)) = (
+        on_knots(surface.knots_u(), surface.domain_u()),
+        on_knots(surface.knots_v(), surface.domain_v()),
+    ) else {
+        return None;
+    };
+    let (Ok(n_u), Ok(n_v)) = (
+        iso_divisions(surface, true, deflection, angular_tol),
+        iso_divisions(surface, false, deflection, angular_tol),
+    ) else {
+        return None;
+    };
+    let (n_u, n_v) = (n_u.max(4).max(k_u), n_v.max(2).max(k_v));
+    if super::check_grid(n_u + 1, n_v + 1, deflection).is_err() {
+        return None;
+    }
+    Some(closed_nurbs_grid(surface, (n_u, n_v), false))
+}
+
+/// The structured grid of `n_u` by `n_v` cells of a surface closed round
+/// `u`, and round `v` too when `wrap_v`; otherwise each end of `v` is a
+/// pole, its row one vertex and the grid's triangles that would collapse
+/// into it left out.
+fn closed_nurbs_grid(
+    surface: &brepkit_math::nurbs::surface::NurbsSurface,
+    (n_u, n_v): (usize, usize),
+    wrap_v: bool,
+) -> TriangleMeshUV {
+    let (u_lo, u_hi) = surface.domain_u();
+    let (v_lo, v_hi) = surface.domain_v();
     let (um, vm) = (0.5 * (u_lo + u_hi), 0.5 * (v_lo + v_hi));
     let duv = surface.first_derivatives(um, vm);
     let right_handed = duv.1.cross(duv.2).dot(safe_normal(surface, um, vm)) >= 0.0;
@@ -998,9 +1063,11 @@ pub(super) fn tessellate_periodic_nurbs_grid(
                 u_lo + (u_hi - u_lo) * i as f64 / n_u as f64,
                 v_lo + (v_hi - v_lo) * j as f64 / n_v as f64,
             );
-            let (pos, nrm) = if i == n_u || j == n_v {
-                let k = (i % n_u) * (n_v + 1) + j % n_v;
+            let (pos, nrm) = if i == n_u || (wrap_v && j == n_v) {
+                let k = (i % n_u) * (n_v + 1) + if wrap_v { j % n_v } else { j };
                 (positions[k], normals[k])
+            } else if !wrap_v && i > 0 && (j == 0 || j == n_v) {
+                (positions[j], normals[j])
             } else {
                 (surface.evaluate(u, v), safe_normal(surface, u, v))
             };
@@ -1014,22 +1081,36 @@ pub(super) fn tessellate_periodic_nurbs_grid(
         for j in 0..n_v {
             #[allow(clippy::cast_possible_truncation)]
             let at = |a: usize, b: usize| (a * (n_v + 1) + b) as u32;
+            // A pole's row is one vertex: on a pole row's cells one of the
+            // two triangles has no area, and is left out.
+            let at = |a: usize, b: usize| {
+                if !wrap_v && (b == 0 || b == n_v) {
+                    at(0, b)
+                } else {
+                    at(a, b)
+                }
+            };
             let (i00, i10, i11, i01) = (at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1));
-            if right_handed {
-                indices.extend([i00, i10, i11, i00, i11, i01]);
+            let (first, second) = if right_handed {
+                ([i00, i10, i11], [i00, i11, i01])
             } else {
-                indices.extend([i00, i11, i10, i00, i01, i11]);
+                ([i00, i11, i10], [i00, i01, i11])
+            };
+            for tri in [first, second] {
+                if tri[0] != tri[1] && tri[1] != tri[2] && tri[0] != tri[2] {
+                    indices.extend(tri);
+                }
             }
         }
     }
-    Ok(TriangleMeshUV {
+    TriangleMeshUV {
         mesh: TriangleMesh {
             positions,
             normals,
             indices,
         },
         uvs,
-    })
+    }
 }
 
 /// Divisions of one parameter direction that keep every iso-line chord of a
