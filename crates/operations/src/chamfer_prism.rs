@@ -115,7 +115,9 @@ fn strip_clear(
     depth: f64,
 ) -> Result<bool, crate::OperationsError> {
     const CHORDS: u32 = 64;
-    let eps = 1e-7 * length.max(depth).max(1.0);
+    // Not scaled by the edge's length: on a long edge that would read a far
+    // wall a little inside the bevel's width as clear of it.
+    let eps = 1e-7 * depth.max(1.0);
     let flat = |p: Point3| {
         let d = p - origin;
         (d.dot(along), d.dot(into))
