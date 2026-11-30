@@ -4386,19 +4386,23 @@ fn build_in_place(
     let scope = trimmer::SplitScope::of_solid(topo, solid)?;
     let pieces = crate::kinked_rim::split_kinked_rims(topo, &scope, solid, &mut edge_sets)?;
     let (tips, around) = crate::tight_tip::split_tight_rims(topo, &scope, solid, &mut edge_sets)?;
+    let by_pick = |error| {
+        crate::kinked_rim::error_by_pick(crate::kinked_rim::error_by_pick(error, &around), &pieces)
+    };
     let result = FilletBuilder {
         topo,
         solid,
         edge_sets,
     }
-    .build_in_place()?;
+    .build_in_place()
+    .map_err(by_pick)?;
     let mut left_sharp = None;
     if !tips.is_empty() {
         if result.failed.is_empty() {
             match crate::tight_tip::round_tips(topo, result.solid, &tips) {
                 Ok(()) => {}
                 Err(BlendError::PlanningFailure { reason }) => left_sharp = Some(reason),
-                Err(error) => return Err(error),
+                Err(error) => return Err(by_pick(error)),
             }
         } else {
             left_sharp = Some(
