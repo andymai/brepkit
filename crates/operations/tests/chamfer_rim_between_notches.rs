@@ -205,6 +205,29 @@ mod tests {
         assert!(got.is_err(), "a chamfer wider than the rib: {got:?}");
     }
 
+    /// A rib 0.4995 wide and 10000 long: a chamfer of 0.5 runs 0.0005 past
+    /// its top. The strip's tolerance across the face must not grow with the
+    /// edge's length, which would read the far wall as clear of the bevel.
+    #[test]
+    fn a_bevel_a_little_wider_than_a_long_rib_is_refused() {
+        let mut topo = Topology::new();
+        let block = make_box(&mut topo, 150.0, 10100.0, 100.0).unwrap();
+        let drill = make_cylinder(&mut topo, 3.0, 102.0).unwrap();
+        transform_solid(&mut topo, drill, &Mat4::translation(20.0, 20.0, -1.0)).unwrap();
+        let block = boolean(&mut topo, BooleanOp::Cut, block, drill).unwrap();
+        let rib = make_box(&mut topo, 0.4995, 10000.0, 10.0).unwrap();
+        transform_solid(&mut topo, rib, &Mat4::translation(50.0, 45.0, 100.0)).unwrap();
+        let part = boolean(&mut topo, BooleanOp::Fuse, block, rib).unwrap();
+        let edge = edge_between(
+            &topo,
+            part,
+            Point3::new(50.0, 45.0, 110.0),
+            Point3::new(50.0, 10045.0, 110.0),
+        );
+        let got = chamfer(&mut topo, part, &[edge], 0.5);
+        assert!(got.is_err(), "a chamfer wider than the rib: {got:?}");
+    }
+
     /// A rib 0.49 wide, 10 long and 10 tall on a large drilled block,
     /// chamfered at 0.5 with the block's top front edge, 150 long: the rib's
     /// bevel runs past its top by 0.01 and takes off 0.0005 less than its
