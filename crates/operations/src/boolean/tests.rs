@@ -11018,3 +11018,23 @@ fn a_plate_round_a_hole_through_a_block_is_proved_inside_it() {
         }
     }
 }
+
+/// A unit square holds its centre and not a point a unit past a side, at
+/// the origin and 1e8 off it on both axes, where the products of whole
+/// coordinates cancel.
+#[test]
+fn a_convex_polygon_far_from_the_origin_holds_its_centre() {
+    use brepkit_math::vec::Point2;
+    for off in [0.0, 1e8] {
+        let at = |x: f64, y: f64| Point2::new(off + x, off + y);
+        let square = [at(0.0, 0.0), at(1.0, 0.0), at(1.0, 1.0), at(0.0, 1.0)];
+        assert!(
+            convex_holds(&square, std::iter::once(at(0.5, 0.5)), 1e-7),
+            "off {off}"
+        );
+        assert!(
+            !convex_holds(&square, std::iter::once(at(2.0, 0.5)), 1e-7),
+            "off {off}"
+        );
+    }
+}

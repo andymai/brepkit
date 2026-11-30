@@ -3886,14 +3886,19 @@ fn wall_on_face(
         {
             return false;
         }
-        let (Some(outline), Ok(frame)) = (
-            straight_outline(topo, g),
+        let Some(outline) = straight_outline(topo, g) else {
+            return false;
+        };
+        // Read in the plane from the face's first corner, not the origin,
+        // which can lie far off.
+        let (Some(&base), Ok(frame)) = (
+            outline.first(),
             brepkit_math::frame::Frame3::from_normal(origin, n),
         ) else {
             return false;
         };
         let flat = |p: Point3| {
-            brepkit_math::vec::Point2::new((p - origin).dot(frame.x), (p - origin).dot(frame.y))
+            brepkit_math::vec::Point2::new((p - base).dot(frame.x), (p - base).dot(frame.y))
         };
         let corners: Vec<_> = outline.iter().map(|&p| flat(p)).collect();
         convex_holds(&corners, part.iter().map(|&p| flat(p)), tol)
@@ -3946,22 +3951,26 @@ fn convex_holds(
         return false;
     }
     let side = |i: usize| (corners[i], corners[(i + 1) % n]);
+    // Read from the first corner, so a polygon far from the origin keeps
+    // its area: products of whole coordinates there cancel to nothing.
+    let first = corners[0];
+    let size = corners
+        .iter()
+        .map(|&c| (c - first).x().abs().max((c - first).y().abs()))
+        .fold(0.0_f64, f64::max);
     let area: f64 = (0..n)
         .map(|i| {
             let (a, b) = side(i);
+            let (a, b) = (a - first, b - first);
             a.x() * b.y() - a.y() * b.x()
         })
         .sum();
-    if area.abs() <= f64::EPSILON {
+    if area.is_nan() || area.abs() <= 64.0 * f64::EPSILON * size * size {
         return false;
     }
     let turn = area.signum();
     // Each corner on the inner side of every side, within the rounding of
     // the polygon's size: so the polygon is convex.
-    let size = corners
-        .iter()
-        .map(|c| c.x().abs().max(c.y().abs()))
-        .fold(0.0_f64, f64::max);
     let inward = |i: usize, p: brepkit_math::vec::Point2| -> Option<f64> {
         let (a, b) = side(i);
         let along = b - a;
