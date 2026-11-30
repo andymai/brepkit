@@ -30,12 +30,12 @@ use brepkit_topology::solid::SolidId;
 use brepkit_topology::vertex::{Vertex, VertexId};
 use brepkit_topology::wire::{OrientedEdge, Wire};
 
-use crate::BlendError;
-use crate::kinked_rim::{KINK, ON, closure_kink, faces_using, ruling, vertex_on_wire};
+use crate::kinked_rim::{KINK, ON, Pieces, closure_kink, faces_using, ruling, vertex_on_wire};
 use crate::radius_law::RadiusLaw;
 use crate::section::CircSection;
 use crate::trimmer::SplitScope;
 use crate::walker::interpolate_blend_surface;
+use crate::{BlendError, BlendResult};
 
 /// Samples taken round the outline to find where its inset runs back.
 const SAMPLES: u32 = 4000;
@@ -311,14 +311,17 @@ fn split_tight_rim(
 
 /// Rounds each picked closed rim that bends tighter than its radius from
 /// one foot of its inset's crossing to the other, the tip left sharp.
+/// Returns the tips left sharp, and each pick it cut with the pieces picked
+/// in its place.
 #[allow(clippy::redundant_pub_crate)]
 pub(crate) fn split_tight_rims(
     topo: &mut Topology,
     scope: &SplitScope,
     solid: SolidId,
     edge_sets: &mut [(Vec<EdgeId>, RadiusLaw)],
-) -> Result<Vec<Tip>, BlendError> {
+) -> Result<(Vec<Tip>, Pieces), BlendError> {
     let mut tips_left = Vec::new();
+    let mut around: Pieces = Vec::new();
     for (edges, law) in edge_sets.iter_mut() {
         let RadiusLaw::Constant(radius) = *law else {
             continue;
@@ -358,7 +361,12 @@ pub(crate) fn split_tight_rims(
                     dropped.insert(piece);
                 }
             }
-            picked.extend(pieces.into_iter().filter(|p| !dropped.contains(p)));
+            let kept: Vec<EdgeId> = pieces
+                .into_iter()
+                .filter(|p| !dropped.contains(p))
+                .collect();
+            around.push((edge, kept.clone()));
+            picked.extend(kept);
             tips_left.extend(found.iter().map(|&(a, b)| Tip {
                 outline: outline.clone(),
                 a,
@@ -367,7 +375,33 @@ pub(crate) fn split_tight_rims(
         }
         *edges = picked;
     }
-    Ok(tips_left)
+    Ok((tips_left, around))
+}
+
+/// `result` with each pick of `around` failed for `reason`, its tips left
+/// sharp. Where no pick is rounded, the solid is `solid` as it was.
+pub fn left_sharp(
+    mut result: BlendResult,
+    around: &[(EdgeId, Vec<EdgeId>)],
+    solid: SolidId,
+    reason: &str,
+) -> BlendResult {
+    for (pick, _) in around {
+        result.succeeded.retain(|edge| edge != pick);
+        if !result.failed.iter().any(|(edge, _)| edge == pick) {
+            result.failed.push((
+                *pick,
+                BlendError::PlanningFailure {
+                    reason: reason.to_owned(),
+                },
+            ));
+        }
+    }
+    if result.succeeded.is_empty() {
+        result.solid = solid;
+    }
+    result.is_partial = true;
+    result
 }
 
 /// A tip left sharp by [`split_tight_rims`], to be rounded once the rest of

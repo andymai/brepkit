@@ -199,3 +199,17 @@ fn a_tip_across_the_wall_s_seam_is_refused() {
         Ok(result) => assert!(!result.failed.is_empty(), "rounded a tip across the seam"),
     }
 }
+
+#[test]
+fn a_rim_rounded_past_its_tightest_bend_is_reported_as_the_rim_picked() {
+    let spline = outline(PI / 2.0);
+    for zs in [&[HEIGHT][..], &[0.0, HEIGHT]] {
+        let mut topo = Topology::new();
+        let solid = slab(&mut topo, &spline);
+        let edges: Vec<EdgeId> = zs.iter().map(|&z| rim_at(&topo, solid, z)).collect();
+        let result = fillet_v2(&mut topo, solid, &edges, 3.5).unwrap();
+        assert!(result.failed.is_empty(), "rims {zs:?}: {:?}", result.failed);
+        assert_eq!(result.succeeded, edges, "rims {zs:?}");
+        assert!(!result.is_partial, "rims {zs:?}");
+    }
+}

@@ -4385,15 +4385,25 @@ fn build_in_place(
 ) -> Result<BlendResult, BlendError> {
     let scope = trimmer::SplitScope::of_solid(topo, solid)?;
     let pieces = crate::kinked_rim::split_kinked_rims(topo, &scope, solid, &mut edge_sets)?;
-    let tips = crate::tight_tip::split_tight_rims(topo, &scope, solid, &mut edge_sets)?;
+    let (tips, around) = crate::tight_tip::split_tight_rims(topo, &scope, solid, &mut edge_sets)?;
     let result = FilletBuilder {
         topo,
         solid,
         edge_sets,
     }
     .build_in_place()?;
-    if !tips.is_empty() && result.failed.is_empty() {
+    let rounded = result.failed.is_empty();
+    if !tips.is_empty() && rounded {
         crate::tight_tip::round_tips(topo, result.solid, &tips)?;
+    }
+    let mut result = crate::kinked_rim::report_by_pick(result, &around);
+    if !tips.is_empty() && !rounded {
+        result = crate::tight_tip::left_sharp(
+            result,
+            &around,
+            solid,
+            "rounding a tight tip: the rest of the round failed, so its tips are left sharp",
+        );
     }
     Ok(crate::kinked_rim::report_by_pick(result, &pieces))
 }
