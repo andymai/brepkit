@@ -10,6 +10,7 @@
 
 use std::collections::HashSet;
 
+use brepkit_math::madd::Madd;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{EdgeCurve, EdgeId};
@@ -74,6 +75,106 @@ fn into_face(
     Ok(normal.cross(way).normalize().ok())
 }
 
+/// Whether the segment from `p` to `q` meets the open box from `lo` to `hi`.
+fn segment_enters(p: (f64, f64), q: (f64, f64), lo: (f64, f64), hi: (f64, f64)) -> bool {
+    let (mut t0, mut t1) = (0.0f64, 1.0f64);
+    for (start, delta, low, high) in [(p.0, q.0 - p.0, lo.0, hi.0), (p.1, q.1 - p.1, lo.1, hi.1)] {
+        if low >= high {
+            return false;
+        }
+        if delta == 0.0 {
+            if start <= low || start >= high {
+                return false;
+            }
+            continue;
+        }
+        let (a, b) = ((low - start) / delta, (high - start) / delta);
+        let (a, b) = if a < b { (a, b) } else { (b, a) };
+        t0 = t0.max(a);
+        t1 = t1.min(b);
+        if t0 >= t1 {
+            return false;
+        }
+    }
+    t0 < t1
+}
+
+/// Whether the strip a bevel takes off `face`, `depth` in from `edge` along
+/// `into` over the edge's `length` from `origin`, lies wholly on the face:
+/// no other edge of its wires enters the strip. A curved edge is read by its
+/// chords with their sag added, a spline by its control points' box.
+#[allow(clippy::too_many_arguments)]
+fn strip_clear(
+    topo: &Topology,
+    face_id: FaceId,
+    edge: EdgeId,
+    origin: Point3,
+    along: Vec3,
+    length: f64,
+    into: Vec3,
+    depth: f64,
+) -> Result<bool, crate::OperationsError> {
+    const CHORDS: u32 = 64;
+    let eps = 1e-7 * length.max(depth).max(1.0);
+    let flat = |p: Point3| {
+        let d = p - origin;
+        (d.dot(along), d.dot(into))
+    };
+    let (lo, hi) = ((eps, eps), (length - eps, depth - eps));
+    let face = topo.face(face_id)?;
+    for wire in std::iter::once(face.outer_wire()).chain(face.inner_wires().iter().copied()) {
+        for oe in topo.wire(wire)?.edges() {
+            if oe.edge() == edge {
+                continue;
+            }
+            let other = topo.edge(oe.edge())?;
+            let (sp, ep) = (
+                topo.vertex(other.start())?.point(),
+                topo.vertex(other.end())?.point(),
+            );
+            let curve = other.curve();
+            let sagged = |reach: f64| -> bool {
+                let (t0, t1) = curve.domain_with_endpoints(sp, ep);
+                let step = (t1 - t0) / f64::from(CHORDS);
+                let sag = reach * (1.0 - (0.5 * step).cos());
+                let at = |k: u32| {
+                    flat(curve.evaluate_with_endpoints(step.madd(f64::from(k), t0), sp, ep))
+                };
+                (0..CHORDS).any(|k| {
+                    segment_enters(
+                        at(k),
+                        at(k + 1),
+                        (lo.0 - sag, lo.1 - sag),
+                        (hi.0 + sag, hi.1 + sag),
+                    )
+                })
+            };
+            let enters = match curve {
+                EdgeCurve::Line => segment_enters(flat(sp), flat(ep), lo, hi),
+                EdgeCurve::Circle(c) => sagged(c.radius()),
+                EdgeCurve::Ellipse(e) => sagged(e.semi_major()),
+                EdgeCurve::NurbsCurve(n) => {
+                    let points: Vec<(f64, f64)> =
+                        n.control_points().iter().map(|&p| flat(p)).collect();
+                    let low = points.iter().fold((f64::INFINITY, f64::INFINITY), |m, p| {
+                        (m.0.min(p.0), m.1.min(p.1))
+                    });
+                    let high = points
+                        .iter()
+                        .fold((f64::NEG_INFINITY, f64::NEG_INFINITY), |m, p| {
+                            (m.0.max(p.0), m.1.max(p.1))
+                        });
+                    low.0 < hi.0 && high.0 > lo.0 && low.1 < hi.1 && high.1 > lo.1
+                }
+            };
+            if enters {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
 /// The prism of a picked edge, `d1` into `reference` and `d2` into its
 /// other face, or `None` when the edge is not a straight convex edge between
 /// two planes ending on planes square to it.
@@ -113,6 +214,11 @@ fn prism(
     };
     // Convex: each face runs off the edge away from the other's outside.
     if w1.dot(n2) >= -1e-9 || w2.dot(n1) >= -1e-9 {
+        return Ok(None);
+    }
+    if !strip_clear(topo, f1, edge, a, along, length, w1, d1)?
+        || !strip_clear(topo, f2, edge, a, along, length, w2, d2)?
+    {
         return Ok(None);
     }
     // Each end on a plane square to the edge that bounds the material
