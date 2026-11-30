@@ -35,13 +35,14 @@ const ISO_CONE_ANGLES: &str = "cone semi-angles per ISO 10303-42";
 /// file's unit, and a placement scales the tolerance with the unit.
 ///
 /// Each solid comes with the vertices a B-spline edge's curve was run onto
-/// (see `trimmed_to_vertices_off_it`), each as its point and its foot on
-/// the curve the file gives, placed as the solid is. The vertex at that
-/// point takes the linear tolerance plus the distance to the foot: a gap
-/// read from the placed points, which no placement's scale can misread.
+/// (see `trimmed_to_vertices_off_it`), each as its place in
+/// `solid_vertices` and its foot on the curve the file gives, placed as the
+/// solid is. That vertex takes the linear tolerance plus its distance to
+/// the foot: a gap read from the placed points, which no placement's scale
+/// can misread, on that vertex and no other at its point.
 fn settle_tolerances(
     topo: &mut Topology,
-    solids: &[(SolidId, Vec<(Point3, Point3)>)],
+    solids: &[(SolidId, Vec<(usize, Point3)>)],
 ) -> Result<(), IoError> {
     let linear = Tolerance::new().linear;
     for (solid, gaps) in solids {
@@ -51,18 +52,10 @@ fn settle_tolerances(
         }
         let faces = solid_faces(topo, *solid)?;
         brepkit_operations::heal::cover_curve_end_gaps(topo, &faces)?;
-        for &(point, foot) in gaps {
-            let size = point.x().abs().max(point.y().abs()).max(point.z().abs());
-            let mut nearest = None;
-            for &v in &vertices {
-                let off = (topo.vertex(v)?.point() - point).length();
-                if off <= 1e-9 * (1.0 + size) && nearest.is_none_or(|(_, o)| off < o) {
-                    nearest = Some((v, off));
-                }
-            }
-            if let Some((v, _)) = nearest {
+        for &(k, foot) in gaps {
+            if let Some(&v) = vertices.get(k) {
                 let vertex = topo.vertex_mut(v)?;
-                let covered = linear + (point - foot).length() * (1.0 + 1e-6);
+                let covered = linear + (vertex.point() - foot).length() * (1.0 + 1e-6);
                 vertex.set_tolerance(vertex.tolerance().max(covered));
             }
         }

@@ -23,8 +23,9 @@ use step_text::StepText;
 const OFF: [f64; 3] = [-0.743_857_472_898_142_1, 9.998_792_253_793_04, 0.0];
 
 /// A triangle in `z = 0` whose third side is a B-spline from `OFF` to the
-/// origin, as a surface model: the model and the placement it sits on.
-fn triangle(s: &mut StepText) -> (u64, u64) {
+/// origin, as a surface model: the model and the placement it sits on. With
+/// `beside`, a second face, read first, has a vertex of its own at `OFF`.
+fn triangle(s: &mut StepText, beside: bool) -> (u64, u64) {
     let (a, b, c) = (
         s.vertex([0.0, 0.0, 0.0]),
         s.vertex([10.0, 0.0, 0.0]),
@@ -49,7 +50,21 @@ fn triangle(s: &mut StepText) -> (u64, u64) {
     let outline = s.edge_loop(&edges.map(|e| (e, true)));
     let plane = s.plane([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
     let face = s.face(&[outline], plane, true);
-    let shell = s.add(format!("OPEN_SHELL('',(#{face}))"));
+    let faces = if beside {
+        let (high, low) = ([-5.0, 15.0, 0.0], [-10.0, 12.0, 0.0]);
+        let (a, b, c) = (s.vertex(OFF), s.vertex(high), s.vertex(low));
+        let toward = |from: [f64; 3], to: [f64; 3]| [to[0] - from[0], to[1] - from[1], 0.0];
+        let ab = s.line(OFF, toward(OFF, high));
+        let bc = s.line(high, toward(high, low));
+        let ca = s.line(low, toward(low, OFF));
+        let edges = [s.edge(a, b, ab), s.edge(b, c, bc), s.edge(c, a, ca)];
+        let outline = s.edge_loop(&edges.map(|e| (e, true)));
+        let other = s.face(&[outline], plane, true);
+        format!("#{other},#{face}")
+    } else {
+        format!("#{face}")
+    };
+    let shell = s.add(format!("OPEN_SHELL('',({faces}))"));
     let model = s.add(format!("SHELL_BASED_SURFACE_MODEL('',(#{shell}))"));
     let origin = s.placement([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
     (model, origin)
@@ -77,7 +92,7 @@ fn gap() -> f64 {
 #[test]
 fn a_mapped_spline_vertex_covers_its_gap_scaled_with_its_shape() {
     let mut s = StepText::new();
-    let (model, origin) = triangle(&mut s);
+    let (model, origin) = triangle(&mut s, false);
     let rep = s.representation("MANIFOLD_SURFACE_SHAPE_REPRESENTATION", &[origin, model]);
     let map = s.add(format!("REPRESENTATION_MAP(#{origin},#{rep})"));
     let mut items = Vec::new();
@@ -133,4 +148,42 @@ fn a_mapped_spline_vertex_covers_its_gap_scaled_with_its_shape() {
         (scales[0] - 0.1).abs() < 1e-9 && (scales[1] - 10.0).abs() < 1e-9,
         "{scales:?}"
     );
+}
+
+/// A second face with a vertex of its own at the same point as the one the
+/// curve is run onto, read first: only the run-on vertex takes the gap.
+#[test]
+fn a_vertex_at_the_same_point_as_the_run_on_one_keeps_the_linear_tolerance() {
+    let mut s = StepText::new();
+    let (model, origin) = triangle(&mut s, true);
+    s.representation("MANIFOLD_SURFACE_SHAPE_REPRESENTATION", &[origin, model]);
+    let mut topo = Topology::new();
+    let solids = read_step(&s.finish(), &mut topo).unwrap();
+    assert_eq!(solids.len(), 1);
+    let spline = solid_edges(&topo, solids[0])
+        .unwrap()
+        .into_iter()
+        .find(|&e| matches!(topo.edge(e).unwrap().curve(), EdgeCurve::NurbsCurve(_)))
+        .unwrap();
+    let start = topo.edge(spline).unwrap().start();
+    let gap = gap();
+    let at = Point3::new(OFF[0], OFF[1], OFF[2]);
+    let mut beside = 0;
+    for v in solid_vertices(&topo, solids[0]).unwrap() {
+        let vertex = topo.vertex(v).unwrap();
+        let tolerance = vertex.tolerance();
+        if v == start {
+            assert!(
+                tolerance >= gap && tolerance <= gap * (1.0 + 1e-5) + 2e-7,
+                "the run-on vertex: tolerance {tolerance:e}, gap {gap:e}"
+            );
+        } else {
+            assert!(
+                (tolerance - 1e-7).abs() <= 1e-19,
+                "an untouched vertex reads {tolerance:e}"
+            );
+            beside += usize::from((vertex.point() - at).length() < 1e-12);
+        }
+    }
+    assert_eq!(beside, 1, "the other vertex at the point");
 }

@@ -219,8 +219,7 @@ impl<'a> StepBuilder<'a> {
                             self.topo, instance, placement,
                         )?;
                         check_placed_geometry(self.topo, instance)?;
-                        for (point, foot) in &mut placed_gaps {
-                            *point = placement.mul_point(*point);
+                        for (_, foot) in &mut placed_gaps {
                             *foot = placement.mul_point(*foot);
                         }
                     }
@@ -233,15 +232,17 @@ impl<'a> StepBuilder<'a> {
     }
 
     /// The vertices of `solid` that a B-spline edge's curve was run onto,
-    /// each as its point and its foot on the curve the file gives.
-    fn gaps_in(&self, solid: SolidId) -> Result<Vec<(Point3, Point3)>, IoError> {
+    /// each as its place in `solid_vertices`, which a copy or a placement
+    /// keeps, and its foot on the curve the file gives.
+    fn gaps_in(&self, solid: SolidId) -> Result<Vec<(usize, Point3)>, IoError> {
         if self.run_onto.is_empty() {
             return Ok(Vec::new());
         }
         Ok(
             brepkit_topology::explorer::solid_vertices(self.topo, solid)?
                 .into_iter()
-                .filter_map(|v| self.run_onto.get(&v).copied())
+                .enumerate()
+                .filter_map(|(k, v)| self.run_onto.get(&v).map(|&(_, foot)| (k, foot)))
                 .collect(),
         )
     }
@@ -1413,7 +1414,7 @@ impl<'a> StepBuilder<'a> {
     /// a vertex farther off left the edge spanning its whole curve, its
     /// start 11 units from its vertex. Each vertex off the curve takes the
     /// gap as its tolerance: the vertex and its foot on the curve are kept,
-    /// placed with the solid, for `settle_tolerances`. A curve that both
+    /// the foot placed with the solid, for `settle_tolerances`. A curve that both
     /// vertices lie on, a gap over a thousandth of the distance between the
     /// vertices, and vertices that do not run along the curve from start to
     /// end are left as they are.
