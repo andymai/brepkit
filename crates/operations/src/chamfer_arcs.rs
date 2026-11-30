@@ -1,20 +1,20 @@
-//! Chamfers of a cylinder's rim in arcs, cut as the bevel's ring.
+//! Chamfers of the convex arcs of a cylinder's rim, cut as the bevel's ring.
 //!
-//! A rim between a cylinder and a plane square to its axis, in arcs, some of
-//! them convex (the cap on top of the wall's material) and others concave
-//! (the wall meeting a face that overhangs it), cannot be walked as one
-//! chamfer: the chain turns from convex to concave where a wall rises from
-//! the cap. Each convex arc is chamfered exactly by cutting away the ring
-//! its bevel sweeps round the axis, kept to the prism of the cap it runs
-//! along, so the cut ends where the cap does, on the walls rising from it.
-//! The ring is cut only when the bevel it makes on the cap and the wall
-//! meets nothing but the picked arcs and those walls: no other edge of the
-//! cap lies within the chamfer's distance of the rim, and no other edge of
-//! the wall lies under the picked arcs within the chamfer's depth.
+//! A rim between a cylinder and a plane square to its axis can be in arcs,
+//! some of them convex (the cap on top of the wall's material) and others
+//! concave (the wall meeting a face that overhangs it). The chain turns from
+//! convex to concave where a wall rises from the cap, and the blend engine's
+//! chamfer refuses it. Each picked convex arc is chamfered exactly by cutting
+//! away the ring its bevel sweeps round the axis, kept to the prism of the
+//! cap it runs along, so the cut ends where the cap does, on the walls rising
+//! from it. The ring is cut only when the bevel it makes on the cap and the
+//! wall meets nothing but the picked arcs and those walls: no other edge of
+//! the cap lies within the chamfer's distance of the rim, and no other edge
+//! of the wall lies under the picked arcs within the chamfer's depth.
 //!
-//! A concave arc whose face runs out from the axis and is narrower than the
-//! chamfer all along it is left as it is: no chamfer of that distance fits
-//! on the face. So is the wall's seam, which is no edge between faces.
+//! A pick that holds a concave arc is declined: this cut cannot chamfer it,
+//! and a solid with that arc sharp would read as the whole request done. The
+//! wall's seam joins no two faces, so it is skipped.
 
 use std::collections::HashMap;
 use std::f64::consts::TAU;
@@ -293,8 +293,8 @@ fn spans_overlap(a: (f64, f64), b: (f64, f64), eps: f64) -> bool {
 enum Pick {
     /// A convex arc, cut as its ring.
     Cut(Box<Ring>),
-    /// A concave arc too wide for its face, or the wall's seam: left.
-    Left,
+    /// The wall's seam, which joins no two faces: skipped.
+    Seam,
 }
 
 /// Whether the line `edge` of `cap` runs along plane walls rising from the
@@ -403,9 +403,9 @@ fn bevel_fits(
 }
 
 /// What `edge` is to this chamfer, `d1` into `reference` (the cap when
-/// `None`) and `d2` into its other face, or `None` when it is neither a rim
-/// arc between a cylinder and a plane square to its axis nor the cylinder's
-/// seam, or `reference` does not border it.
+/// `None`) and `d2` into its other face, or `None` when it is neither a
+/// convex rim arc between a cylinder and a plane square to its axis nor the
+/// cylinder's seam, or `reference` does not border it.
 #[allow(clippy::too_many_lines)]
 fn pick(
     topo: &Topology,
@@ -436,7 +436,7 @@ fn pick(
             && let Ok(along) = (b - a).normalize()
             && 1.0 - along.dot(c.axis()).abs() <= PARALLEL_TOL
         {
-            return Ok(Some(Pick::Left));
+            return Ok(Some(Pick::Seam));
         }
         return Ok(None);
     }
@@ -496,30 +496,12 @@ fn pick(
         return Ok(None);
     };
     let convex = w_cap.dot(n_wall) < -1e-9 && w_wall.dot(n_cap) < -1e-9;
-    let concave = w_cap.dot(n_wall) > 1e-9 && w_wall.dot(n_cap) > 1e-9;
     let radial = {
         let off = point - cylinder.origin();
         (off - axis * off.dot(axis)).normalize()?
     };
     // Which way the cap runs off the rim, out from the axis or in.
     let side = w_cap.dot(radial).signum();
-    if concave {
-        // Left only when no chamfer of this distance fits on the face: it
-        // runs out from the axis, and no point of it lies as far as the
-        // chamfer's contact from the rim. A face running in toward the axis
-        // can be widest inside its boundary.
-        if side < 0.0 {
-            return Ok(None);
-        }
-        let mut widest = f64::NEG_INFINITY;
-        for e in wire_edges(topo, cap)? {
-            let Some((_, far)) = radial_bounds(topo, e, cylinder.origin(), axis)? else {
-                return Ok(None);
-            };
-            widest = widest.max(far - cylinder.radius());
-        }
-        return Ok((widest < d_cap - tol).then_some(Pick::Left));
-    }
     if !convex {
         return Ok(None);
     }
@@ -549,18 +531,17 @@ fn pick(
     }))))
 }
 
-/// Chamfers `edges` when they are arcs of cylinders' rims on planes square
-/// to their axes.
+/// Chamfers `edges` when they are convex arcs of cylinders' rims on planes
+/// square to their axes.
 ///
-/// Each edge is chamfered `d1` into its reference face (or into the cap with
-/// `None`) and `d2` into the other: each convex arc's bevel ring, kept to its
-/// cap's prism, is cut away; a concave arc on a face running out from the
-/// axis and narrower than the chamfer, and a cylinder's seam, are left.
-/// `None` for any other pick, for a reference face that does not border its
-/// edge, when no arc is convex, when a ring's bevel would meet an edge of
-/// its cap or wall other than its arcs and the plane walls rising from the
-/// cap, or when a ring cannot be built, a cut fails, leaves an invalid solid,
-/// or a ring's cut takes off other than the ring's own volume.
+/// Each arc is chamfered `d1` into its reference face (or into the cap with
+/// `None`) and `d2` into the other: its bevel ring, kept to its cap's prism,
+/// is cut away. A cylinder's seam is skipped. `None` for any other pick (one
+/// with a concave arc included), for a reference face that does not border
+/// its edge, when the pick holds no arc, when a ring's bevel would meet an
+/// edge of its cap or wall other than its arcs and the plane walls rising
+/// from the cap, or when a ring cannot be built, a cut fails, leaves an
+/// invalid solid, or a ring's cut takes off other than the ring's own volume.
 ///
 /// # Errors
 ///
@@ -582,7 +563,7 @@ pub fn chamfer_rim_arcs(
     for &(edge, reference) in edges {
         match pick(topo, &adjacency, edge, reference, d1, d2)? {
             None => return Ok(None),
-            Some(Pick::Left) => {}
+            Some(Pick::Seam) => {}
             Some(Pick::Cut(ring)) => {
                 let ring = *ring;
                 if let Some(other) = rings.get_mut(&ring.cap) {
@@ -707,11 +688,34 @@ struct Measured {
     spread: f64,
 }
 
-/// The volume of `solid` at a deflection of its own size and at a quarter
-/// of it: the spread is their difference, and the rounding of the sum.
-fn measured_volume(topo: &Topology, solid: SolidId) -> Result<Measured, crate::OperationsError> {
+/// A deflection of `solid`'s own size. `solid_volume` caps a request at 5e-5
+/// of its vertices' extent, and a wide curved face runs far past its
+/// vertices: sized from the box alone, a request and its quarter would both be
+/// capped to one tessellation.
+fn volume_deflection(topo: &Topology, solid: SolidId) -> Result<f64, crate::OperationsError> {
     let bbox = crate::measure::solid_bounding_box(topo, solid)?;
-    let deflection = ((bbox.max - bbox.min).length() * 5e-5).max(1e-9);
+    let mut corners: Option<(Point3, Point3)> = None;
+    for vertex in brepkit_topology::explorer::solid_vertices(topo, solid)? {
+        let p = topo.vertex(vertex)?.point();
+        let (lo, hi) = corners.unwrap_or((p, p));
+        corners = Some((
+            Point3::new(lo.x().min(p.x()), lo.y().min(p.y()), lo.z().min(p.z())),
+            Point3::new(hi.x().max(p.x()), hi.y().max(p.y()), hi.z().max(p.z())),
+        ));
+    }
+    let mut extent = (bbox.max - bbox.min).length();
+    if let Some((lo, hi)) = corners
+        && (hi - lo).length() > 0.0
+    {
+        extent = extent.min((hi - lo).length());
+    }
+    Ok((extent * 5e-5).max(1e-9))
+}
+
+/// The volume of `solid` at [`volume_deflection`] and at a quarter of it: the
+/// spread is their difference, and the rounding of the sum.
+fn measured_volume(topo: &Topology, solid: SolidId) -> Result<Measured, crate::OperationsError> {
+    let deflection = volume_deflection(topo, solid)?;
     let coarse = crate::measure::solid_volume(topo, solid, deflection)?;
     let fine = crate::measure::solid_volume(topo, solid, 0.25 * deflection)?;
     Ok(Measured {
@@ -815,6 +819,17 @@ mod tests {
         assert!(got.is_none(), "a bevel past the wall's foot");
     }
 
+    /// A disc of radius 250, 1 tall: its vertices lie on its seam, 1 apart,
+    /// in a box 500 across. `solid_volume` caps a request at 5e-5 of that 1,
+    /// so the deflection must start no higher for its quarter to differ.
+    #[test]
+    fn a_wide_discs_volume_is_measured_at_two_deflections() {
+        let mut topo = Topology::new();
+        let disc = make_cylinder(&mut topo, 250.0, 1.0).unwrap();
+        let deflection = super::volume_deflection(&topo, disc).unwrap();
+        assert!(deflection <= 5e-5, "{deflection}");
+    }
+
     #[test]
     fn a_reference_face_off_the_edge_declines() {
         let mut topo = Topology::new();
@@ -823,12 +838,22 @@ mod tests {
         crate::transform::transform_solid(&mut topo, block, &Mat4::translation(-1.7, -2.7, 5.0))
             .unwrap();
         let part = boolean(&mut topo, BooleanOp::Fuse, rod, block).unwrap();
+        // The arcs beside the block, the ones this chamfer cuts.
         let rim: Vec<_> = solid_edges(&topo, part)
             .unwrap()
             .into_iter()
-            .filter(|&e| match topo.edge(e).unwrap().curve() {
-                EdgeCurve::Circle(c) => (c.center().z() - 5.0).abs() < 1e-9,
-                _ => false,
+            .filter(|&e| {
+                let edge = topo.edge(e).unwrap();
+                let EdgeCurve::Circle(c) = edge.curve() else {
+                    return false;
+                };
+                let (a, b) = (
+                    topo.vertex(edge.start()).unwrap().point(),
+                    topo.vertex(edge.end()).unwrap().point(),
+                );
+                let (t0, t1) = edge.curve().domain_with_endpoints(a, b);
+                let mid = edge.curve().evaluate_with_endpoints(0.5 * (t0 + t1), a, b);
+                (c.center().z() - 5.0).abs() < 1e-9 && mid.x().abs() > 1.7
             })
             .collect();
         let bottom = solid_faces(&topo, part)
