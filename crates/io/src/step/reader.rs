@@ -1363,12 +1363,120 @@ impl<'a> StepBuilder<'a> {
             }
             curve
         };
+        let curve = match curve {
+            EdgeCurve::NurbsCurve(n) => {
+                EdgeCurve::NurbsCurve(self.trimmed_to_vertices_off_it(n, start_vp, end_vp)?)
+            }
+            other => other,
+        };
 
         let edge_id = self.topo.add_edge(Edge::new(start_vp, end_vp, curve));
         brepkit_operations::heal::anchor_circle(self.topo, edge_id)?;
 
         self.edge_cache.insert(ec_ref, edge_id);
         Ok(edge_id)
+    }
+
+    /// A B-spline edge's curve cut to the part between its vertices, where a
+    /// vertex lies off the curve, as writers leave them within their own
+    /// tolerance of it (5e-3 off a degree-8 spline 100 long, in one file).
+    /// An edge reads its span from vertices within a weld band of its curve;
+    /// a vertex farther off left the edge spanning its whole curve, its
+    /// start 11 units from its vertex. Each vertex off the curve takes the
+    /// gap as its tolerance. A curve that both vertices lie on, a gap over a
+    /// thousandth of the distance between the vertices, and vertices that
+    /// do not run along the curve from start to end are left as they are.
+    fn trimmed_to_vertices_off_it(
+        &mut self,
+        curve: brepkit_math::nurbs::NurbsCurve,
+        start: brepkit_topology::vertex::VertexId,
+        end: brepkit_topology::vertex::VertexId,
+    ) -> Result<brepkit_math::nurbs::NurbsCurve, IoError> {
+        use brepkit_math::nurbs::knot_ops::curve_split;
+        use brepkit_math::nurbs::projection::project_point_to_curve;
+        use brepkit_math::traits::ParametricCurve;
+        const WELD_BAND: f64 = 1e-5;
+        let (p0, p1) = (
+            self.topo.vertex(start)?.point(),
+            self.topo.vertex(end)?.point(),
+        );
+        let span = (p1 - p0).length();
+        if start == end || span <= f64::EPSILON {
+            return Ok(curve);
+        }
+        let (Ok(h0), Ok(h1)) = (
+            project_point_to_curve(&curve, p0, 1e-12),
+            project_point_to_curve(&curve, p1, 1e-12),
+        ) else {
+            return Ok(curve);
+        };
+        let (gap0, gap1) = (h0.distance, h1.distance);
+        if gap0.max(gap1) <= WELD_BAND || gap0.max(gap1) > 1e-3 * span {
+            return Ok(curve);
+        }
+        let (d0, d1) = ParametricCurve::domain(&curve);
+        let (u0, u1) = (h0.parameter, h1.parameter);
+        let slack = 1e-9 * (d1 - d0);
+        if u1 - u0 <= slack {
+            return Ok(curve);
+        }
+        // An end beside the curve's own end is left as it is, its gap read
+        // into its vertex's tolerance by the heal (`step_curve_end_gaps`); only
+        // an end the vertex leaves inside the curve is cut and run onto it.
+        let (cut0, cut1) = (u0 > d0 + slack, u1 < d1 - slack);
+        if !cut0 && !cut1 {
+            return Ok(curve);
+        }
+        let mut cut = curve.clone();
+        if cut0 {
+            match curve_split(&cut, u0) {
+                Ok((_, after)) => cut = after,
+                Err(_) => return Ok(curve),
+            }
+        }
+        if cut1 {
+            match curve_split(&cut, u1) {
+                Ok((before, _)) => cut = before,
+                Err(_) => return Ok(curve),
+            }
+        }
+        // The cut ends at the vertices' feet, a gap off them; its end control
+        // points moved onto the vertices, the curve passes through them, so a
+        // piece a boolean splits off it (which keeps the whole curve) reads
+        // its span from them. The curve moves by the gap near its ends, which
+        // each vertex takes as its tolerance.
+        let mut points = cut.control_points().to_vec();
+        let (Some(&first), Some(&last)) = (points.first(), points.last()) else {
+            return Ok(curve);
+        };
+        let (e0, e1) = ParametricCurve::domain(&cut);
+        let (c0, c1) = (cut.evaluate(e0), cut.evaluate(e1));
+        if (c0 - first).length() > 1e-9 || (c1 - last).length() > 1e-9 {
+            return Ok(curve);
+        }
+        let n = points.len();
+        if cut0 {
+            points[0] = p0;
+        }
+        if cut1 {
+            points[n - 1] = p1;
+        }
+        let Ok(snapped) = brepkit_math::nurbs::NurbsCurve::new(
+            cut.degree(),
+            cut.knots().to_vec(),
+            points,
+            cut.weights().to_vec(),
+        ) else {
+            return Ok(curve);
+        };
+        for (v, gap, cut) in [(start, gap0, cut0), (end, gap1, cut1)] {
+            if cut && gap > WELD_BAND {
+                let vertex = self.topo.vertex_mut(v)?;
+                let tolerance = vertex.tolerance().max(gap * (1.0 + 1e-6));
+                vertex.set_tolerance(tolerance);
+            }
+        }
+        Ok(snapped)
     }
 
     /// The arc of an edge whose curve is a hyperbola or a parabola, from
@@ -3829,6 +3937,61 @@ mod tests {
         assert!(
             (volume - expected).abs() < 1e-3 * expected,
             "{volume} vs {expected}"
+        );
+    }
+
+    /// A triangle whose third side is a B-spline that runs on 2 past its
+    /// start vertex, and passes 4e-3 from it (a writer's tolerance). The
+    /// edge reads its curve cut at the vertex and run onto it, so the vertex
+    /// lies on it; it spanned the whole curve, its start 2 units off.
+    #[test]
+    fn a_spline_edge_whose_vertex_lies_off_its_curve_reads_cut_at_it() {
+        let step = "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('t'),'2;1');\nFILE_NAME('t','',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n\
+#1=CARTESIAN_POINT('',(0.,0.,0.));\n\
+#2=CARTESIAN_POINT('',(10.,0.,0.));\n\
+#3=CARTESIAN_POINT('',(-0.7438574728981421,9.99879225379304,0.));\n\
+#4=VERTEX_POINT('',#1);\n#5=VERTEX_POINT('',#2);\n#6=VERTEX_POINT('',#3);\n\
+#7=DIRECTION('',(1.,0.,0.));\n#8=VECTOR('',#7,1.);\n#9=LINE('',#1,#8);\n\
+#10=EDGE_CURVE('',#4,#5,#9,.T.);\n\
+#11=DIRECTION('',(-0.9781488097,0.9998792254,0.));\n#12=VECTOR('',#11,1.);\n#13=LINE('',#2,#12);\n\
+#14=EDGE_CURVE('',#5,#6,#13,.T.);\n\
+#15=CARTESIAN_POINT('',(0.,12.,0.));\n#16=CARTESIAN_POINT('',(-3.,5.,0.));\n\
+#17=B_SPLINE_CURVE_WITH_KNOTS('',2,(#15,#16,#1),.UNSPECIFIED.,.F.,.F.,(3,3),(0.,1.),.UNSPECIFIED.);\n\
+#18=EDGE_CURVE('',#6,#4,#17,.T.);\n\
+#19=ORIENTED_EDGE('',*,*,#10,.T.);\n#20=ORIENTED_EDGE('',*,*,#14,.T.);\n#21=ORIENTED_EDGE('',*,*,#18,.T.);\n\
+#22=EDGE_LOOP('',(#19,#20,#21));\n#23=FACE_OUTER_BOUND('',#22,.T.);\n\
+#24=DIRECTION('',(0.,0.,1.));\n#25=AXIS2_PLACEMENT_3D('',#1,#24,#7);\n#26=PLANE('',#25);\n\
+#27=ADVANCED_FACE('',(#23),#26,.T.);\n#28=OPEN_SHELL('',(#27));\n\
+#29=SHELL_BASED_SURFACE_MODEL('',(#28));\nENDSEC;\nEND-ISO-10303-21;\n";
+        let mut topo = Topology::new();
+        let solids = read_step(step, &mut topo).unwrap();
+        assert_eq!(solids.len(), 1);
+        let spline = brepkit_topology::explorer::solid_edges(&topo, solids[0])
+            .unwrap()
+            .into_iter()
+            .find(|&e| matches!(topo.edge(e).unwrap().curve(), EdgeCurve::NurbsCurve(_)))
+            .unwrap();
+        let edge = topo.edge(spline).unwrap();
+        let start = topo.vertex(edge.start()).unwrap();
+        for v in [edge.start(), edge.end()] {
+            let tol = 1e-5;
+            let issues =
+                brepkit_check::validate::check_vertex_on_curve(&topo, v, spline, tol).unwrap();
+            assert!(issues.is_empty(), "{issues:?}");
+        }
+        let (t0, t1) = edge
+            .curve()
+            .domain_with_endpoints(start.point(), Point3::new(0.0, 0.0, 0.0));
+        let first =
+            edge.curve()
+                .evaluate_with_endpoints(t0, start.point(), Point3::new(0.0, 0.0, 0.0));
+        let last =
+            edge.curve()
+                .evaluate_with_endpoints(t1, start.point(), Point3::new(0.0, 0.0, 0.0));
+        assert!((first - start.point()).length() < 1e-9, "{first:?}");
+        assert!(
+            (last - Point3::new(0.0, 0.0, 0.0)).length() < 1e-9,
+            "{last:?}"
         );
     }
 
