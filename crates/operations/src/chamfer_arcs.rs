@@ -688,11 +688,34 @@ struct Measured {
     spread: f64,
 }
 
-/// The volume of `solid` at a deflection of its own size and at a quarter
-/// of it: the spread is their difference, and the rounding of the sum.
-fn measured_volume(topo: &Topology, solid: SolidId) -> Result<Measured, crate::OperationsError> {
+/// A deflection of `solid`'s own size. `solid_volume` caps a request at 5e-5
+/// of its vertices' extent, and a wide curved face runs far past its
+/// vertices: sized from the box alone, a request and its quarter would both be
+/// capped to one tessellation.
+fn volume_deflection(topo: &Topology, solid: SolidId) -> Result<f64, crate::OperationsError> {
     let bbox = crate::measure::solid_bounding_box(topo, solid)?;
-    let deflection = ((bbox.max - bbox.min).length() * 5e-5).max(1e-9);
+    let mut corners: Option<(Point3, Point3)> = None;
+    for vertex in brepkit_topology::explorer::solid_vertices(topo, solid)? {
+        let p = topo.vertex(vertex)?.point();
+        let (lo, hi) = corners.unwrap_or((p, p));
+        corners = Some((
+            Point3::new(lo.x().min(p.x()), lo.y().min(p.y()), lo.z().min(p.z())),
+            Point3::new(hi.x().max(p.x()), hi.y().max(p.y()), hi.z().max(p.z())),
+        ));
+    }
+    let mut extent = (bbox.max - bbox.min).length();
+    if let Some((lo, hi)) = corners
+        && (hi - lo).length() > 0.0
+    {
+        extent = extent.min((hi - lo).length());
+    }
+    Ok((extent * 5e-5).max(1e-9))
+}
+
+/// The volume of `solid` at [`volume_deflection`] and at a quarter of it: the
+/// spread is their difference, and the rounding of the sum.
+fn measured_volume(topo: &Topology, solid: SolidId) -> Result<Measured, crate::OperationsError> {
+    let deflection = volume_deflection(topo, solid)?;
     let coarse = crate::measure::solid_volume(topo, solid, deflection)?;
     let fine = crate::measure::solid_volume(topo, solid, 0.25 * deflection)?;
     Ok(Measured {
@@ -794,6 +817,17 @@ mod tests {
         assert!(!rim.is_empty(), "the boss's top rim");
         let got = chamfer_rim_arcs(&mut topo, part, &rim, 0.7, 0.7).unwrap();
         assert!(got.is_none(), "a bevel past the wall's foot");
+    }
+
+    /// A disc of radius 250, 1 tall: its vertices lie on its seam, 1 apart,
+    /// in a box 500 across. `solid_volume` caps a request at 5e-5 of that 1,
+    /// so the deflection must start no higher for its quarter to differ.
+    #[test]
+    fn a_wide_discs_volume_is_measured_at_two_deflections() {
+        let mut topo = Topology::new();
+        let disc = make_cylinder(&mut topo, 250.0, 1.0).unwrap();
+        let deflection = super::volume_deflection(&topo, disc).unwrap();
+        assert!(deflection <= 5e-5, "{deflection}");
     }
 
     #[test]
