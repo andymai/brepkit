@@ -263,9 +263,12 @@ fn foot_on_wire(topo: &Topology, face: FaceId, point: Point3) -> Result<Option<F
             }
             EdgeCurve::NurbsCurve(nurbs) => {
                 let hit = project_point_to_curve(nurbs, point, ON)?;
-                let (d0, d1) = nurbs.domain();
-                let margin = 1e-9 * (d1 - d0);
-                if hit.distance <= tol && hit.parameter > d0 + margin && hit.parameter < d1 - margin
+                // The edge's own span of its curve, which may run against
+                // the curve or use a part of it only.
+                let (t0, t1) = edge.curve().domain_with_endpoints(a, b);
+                let (lo, hi) = (t0.min(t1), t0.max(t1));
+                let margin = 1e-9 * (hi - lo);
+                if hit.distance <= tol && hit.parameter > lo + margin && hit.parameter < hi - margin
                 {
                     return Ok(Some(Foot::Spline(oe.edge(), hit.parameter, hit.point)));
                 }
@@ -293,12 +296,21 @@ fn vertex_at_foot(
             (edge, vertex, pieces)
         }
         Foot::Spline(edge, parameter, at) => {
-            let EdgeCurve::NurbsCurve(nurbs) = topo.edge(edge)?.curve().clone() else {
+            let data = topo.edge(edge)?;
+            let (a, b) = (
+                topo.vertex(data.start())?.point(),
+                topo.vertex(data.end())?.point(),
+            );
+            let curve = data.curve().clone();
+            let (t0, t1) = curve.domain_with_endpoints(a, b);
+            let (EdgeCurve::NurbsCurve(left), EdgeCurve::NurbsCurve(right)) = (
+                trimmer::edge_curve_for_span(&curve, t0, parameter)?,
+                trimmer::edge_curve_for_span(&curve, parameter, t1)?,
+            ) else {
                 return Err(BlendError::PlanningFailure {
                     reason: format!("edge {edge:?} is no longer a B-spline"),
                 });
             };
-            let (left, right) = curve_split(&nurbs, parameter)?;
             let vertex = topo.add_vertex(Vertex::new(at, ON));
             let pieces = trimmer::split_edge_at_with_curves(
                 topo,
@@ -865,5 +877,185 @@ mod tests {
         assert_eq!(pieces.len(), 1);
         assert_eq!(sets[0].0.len(), 2);
         assert_eq!(face_count(&topo, solid), 4);
+    }
+
+    /// How the lid's second edge holds its piece of the lid's curve.
+    #[derive(Clone, Copy)]
+    enum Carrier {
+        /// Its own piece, run against the curve: the edge starts where the
+        /// piece ends.
+        Reversed,
+        /// The curve from `from` on, of which it uses the part past its
+        /// start.
+        Longer(f64),
+    }
+
+    /// The upright slab with its lid's rim in two edges cut `cut` of the way
+    /// round: the first from the seam to the cut, the second from the cut on
+    /// round to the seam, held as `carrier` says. The slab, its floor's rim,
+    /// and the lid's two edges.
+    fn slab_with_lid_in_two(
+        topo: &mut Topology,
+        cut: f64,
+        carrier: Carrier,
+    ) -> (SolidId, EdgeId, EdgeId, EdgeId) {
+        let floor = ellipse(8.0, 5.0, 0.4, 0.0);
+        let lid = ellipse(8.0, 5.0, 0.4, HEIGHT);
+        let wall_surface = NurbsSurface::new(
+            2,
+            1,
+            floor.knots().to_vec(),
+            vec![0.0, 0.0, 1.0, 1.0],
+            floor
+                .control_points()
+                .iter()
+                .zip(lid.control_points())
+                .map(|(&p, &q)| vec![p, q])
+                .collect(),
+            floor.weights().iter().map(|&w| vec![w, w]).collect(),
+        )
+        .unwrap();
+        let (first, second) = curve_split(&lid, cut).unwrap();
+        let vb = topo.add_vertex(Vertex::new(floor.control_points()[0], 1e-7));
+        let vt = topo.add_vertex(Vertex::new(lid.control_points()[0], 1e-7));
+        let vc = topo.add_vertex(Vertex::new(lid.evaluate(cut), 1e-7));
+        let bottom = topo.add_edge(Edge::new(vb, vb, EdgeCurve::NurbsCurve(floor)));
+        let seam = topo.add_edge(Edge::new(vb, vt, EdgeCurve::Line));
+        let top_a = topo.add_edge(Edge::new(vt, vc, EdgeCurve::NurbsCurve(first)));
+        let (top_b, forward) = match carrier {
+            Carrier::Reversed => (
+                topo.add_edge(Edge::new(vt, vc, EdgeCurve::NurbsCurve(second))),
+                false,
+            ),
+            Carrier::Longer(from) => (
+                topo.add_edge(Edge::new(
+                    vc,
+                    vt,
+                    EdgeCurve::NurbsCurve(curve_split(&lid, from).unwrap().1),
+                )),
+                true,
+            ),
+        };
+        let mut wire = |edges: &[(EdgeId, bool)]| {
+            let edges = edges
+                .iter()
+                .map(|&(e, forward)| OrientedEdge::new(e, forward))
+                .collect();
+            topo.add_wire(Wire::new(edges, true).unwrap())
+        };
+        let wall_wire = wire(&[
+            (bottom, true),
+            (seam, true),
+            (top_b, !forward),
+            (top_a, false),
+            (seam, false),
+        ]);
+        let floor_wire = wire(&[(bottom, false)]);
+        let lid_wire = wire(&[(top_a, true), (top_b, forward)]);
+        let wall = topo.add_face(Face::new(
+            wall_wire,
+            Vec::new(),
+            FaceSurface::Nurbs(wall_surface),
+        ));
+        let floor_face = topo.add_face(Face::new(
+            floor_wire,
+            Vec::new(),
+            FaceSurface::Plane {
+                normal: Vec3::new(0.0, 0.0, -1.0),
+                d: 0.0,
+            },
+        ));
+        let lid_face = topo.add_face(Face::new(
+            lid_wire,
+            Vec::new(),
+            FaceSurface::Plane {
+                normal: Vec3::new(0.0, 0.0, 1.0),
+                d: HEIGHT,
+            },
+        ));
+        let shell = topo.add_shell(Shell::new(vec![wall, floor_face, lid_face]).unwrap());
+        (
+            topo.add_solid(Solid::new(shell, Vec::new())),
+            bottom,
+            top_a,
+            top_b,
+        )
+    }
+
+    /// Each edge of `solid`'s faces reads its curve from its start vertex to
+    /// its end vertex, and bounds two of its faces.
+    fn assert_edges_hold(topo: &Topology, solid: SolidId) {
+        let mut uses = std::collections::HashMap::<EdgeId, usize>::new();
+        let shell = topo.solid(solid).unwrap().outer_shell();
+        for &face in topo.shell(shell).unwrap().faces() {
+            let wire = topo.wire(topo.face(face).unwrap().outer_wire()).unwrap();
+            for oe in wire.edges() {
+                *uses.entry(oe.edge()).or_default() += 1;
+                let edge = topo.edge(oe.edge()).unwrap();
+                let (a, b) = (
+                    topo.vertex(edge.start()).unwrap().point(),
+                    topo.vertex(edge.end()).unwrap().point(),
+                );
+                let (t0, t1) = edge.curve().domain_with_endpoints(a, b);
+                for (t, end) in [(t0, a), (t1, b)] {
+                    let at = edge.curve().evaluate_with_endpoints(t, a, b);
+                    assert!(
+                        (at - end).length() < 1e-6,
+                        "edge {:?} reads its curve from {at:?}, not its vertex {end:?}",
+                        oe.edge()
+                    );
+                }
+            }
+        }
+        assert!(uses.values().all(|&n| n == 2), "{uses:?}");
+    }
+
+    /// The lid's second edge uses its curve from the cut on, and the curve
+    /// runs back past the cut to where the ruling from the floor's middle
+    /// ends: that end is on the first edge, which is cut there.
+    #[test]
+    fn a_ruling_ending_on_a_part_of_a_curve_its_edge_does_not_use_cuts_the_edge_that_uses_it() {
+        let mut topo = Topology::new();
+        let (solid, bottom, top_a, top_b) =
+            slab_with_lid_in_two(&mut topo, 0.6, Carrier::Longer(0.4));
+        assert_edges_hold(&topo, solid);
+        let scope = SplitScope::of_solid(&topo, solid).unwrap();
+        let mut sets = vec![(vec![bottom], RadiusLaw::Constant(0.5))];
+        let pieces = split_kinked_rims(&mut topo, &scope, solid, &mut sets).unwrap();
+        assert_eq!(pieces.len(), 1);
+        assert_eq!(sets[0].0.len(), 2);
+        assert_eq!(face_count(&topo, solid), 4);
+        assert_edges_hold(&topo, solid);
+        let shell = topo.solid(solid).unwrap().outer_shell();
+        let lid_uses = |edge: EdgeId| {
+            topo.shell(shell).unwrap().faces().iter().any(|&f| {
+                let face = topo.face(f).unwrap();
+                matches!(face.surface(), FaceSurface::Plane { normal, .. } if normal.z() > 0.5)
+                    && topo
+                        .wire(face.outer_wire())
+                        .unwrap()
+                        .edges()
+                        .iter()
+                        .any(|oe| oe.edge() == edge)
+            })
+        };
+        assert!(lid_uses(top_b), "the second edge was cut");
+        assert!(!lid_uses(top_a), "the first edge was not cut");
+    }
+
+    /// The lid's second edge runs against its curve, and the ruling from the
+    /// floor's middle ends inside it: its two pieces each run from their
+    /// start vertex to their end vertex.
+    #[test]
+    fn a_ruling_ending_on_an_edge_run_against_its_curve_cuts_it_its_own_way() {
+        let mut topo = Topology::new();
+        let (solid, bottom, _, _) = slab_with_lid_in_two(&mut topo, 0.3, Carrier::Reversed);
+        assert_edges_hold(&topo, solid);
+        let scope = SplitScope::of_solid(&topo, solid).unwrap();
+        let mut sets = vec![(vec![bottom], RadiusLaw::Constant(0.5))];
+        let pieces = split_kinked_rims(&mut topo, &scope, solid, &mut sets).unwrap();
+        assert_eq!(pieces.len(), 1);
+        assert_eq!(face_count(&topo, solid), 4);
+        assert_edges_hold(&topo, solid);
     }
 }
