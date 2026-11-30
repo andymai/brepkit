@@ -42,6 +42,10 @@ use crate::{BlendError, BlendResult};
 /// Samples taken round the outline to find where its inset runs back.
 const SAMPLES: u32 = 4000;
 
+/// How far an edge of a tip's face may lie off the face: as far as the
+/// builder lets a walked round's sections lie off the faces it joins.
+const OFF_FACE: f64 = 1e-5;
+
 /// The outline in its cap's plane and the side its material lies on.
 #[derive(Clone)]
 pub struct Outline {
@@ -704,6 +708,33 @@ fn edges_paired(topo: &Topology, solid: SolidId) -> Result<bool, BlendError> {
     Ok(uses.values().all(|&count| count == [1, 1]))
 }
 
+/// The farthest a point along an edge of `face`'s outer wire lies off the
+/// face's surface.
+fn farthest_off(topo: &Topology, face: FaceId) -> Result<f64, BlendError> {
+    const ALONG: u32 = 32;
+    let data = topo.face(face)?;
+    let surface = data.surface();
+    let mut farthest: f64 = 0.0;
+    for oe in topo.wire(data.outer_wire())?.edges() {
+        let edge = topo.edge(oe.edge())?;
+        let (a, b) = (
+            topo.vertex(edge.start())?.point(),
+            topo.vertex(edge.end())?.point(),
+        );
+        let (t0, t1) = edge.curve().domain_with_endpoints(a, b);
+        for k in 0..=ALONG {
+            let t = (t1 - t0).madd(f64::from(k) / f64::from(ALONG), t0);
+            let p = edge.curve().evaluate_with_endpoints(t, a, b);
+            let on = surface
+                .project_point(p)
+                .and_then(|(u, v)| surface.evaluate(u, v))
+                .ok_or_else(|| tip_failure("a point of a tip's face"))?;
+            farthest = farthest.max((on - p).length());
+        }
+    }
+    Ok(farthest)
+}
+
 /// `wire` with the `len` edges from position `start` (cyclic) replaced by
 /// `with`.
 fn replace_run(
@@ -952,6 +983,16 @@ fn round_each_tip(topo: &mut Topology, solid: SolidId, tips: &[Tip]) -> Result<(
                 Face::new(wire, Vec::new(), surf)
             };
             made.push(topo.add_face(face));
+        }
+        // Each face is fitted through its sections, and far past the
+        // tightest bend its edges along the crease and the wall lie off it.
+        for &face in &made {
+            let off = farthest_off(topo, face)?;
+            if off > OFF_FACE {
+                return Err(tip_failure(&format!(
+                    "a tip's face lies {off:.1e} off its edges, past {OFF_FACE:.0e}"
+                )));
+            }
         }
 
         // The wall runs on along the round's contact, and the cap passes the

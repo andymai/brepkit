@@ -430,16 +430,44 @@ fn ellipse_outline(a: f64, b: f64) -> NurbsCurve {
     ellipse_to_nurbs(&ellipse, PI / 2.0, 2.5 * PI).unwrap()
 }
 
-/// An 8 by 2 slab rounded at 1.8, 3.6 times its outline's tightest bend of
+/// An 8 by 2 slab rounded at 1.25, 2.5 times its outline's tightest bend of
 /// 0.5: each face round each tip faces out, as built and mirrored.
 #[test]
 fn a_round_far_past_the_tightest_bend_faces_out_round_its_tips() {
     let spline = ellipse_outline(8.0, 2.0);
     for zs in [&[HEIGHT][..], &[0.0, HEIGHT]] {
         for pose in [Pose::AsBuilt, Pose::Mirrored] {
-            round_in(&spline, zs, 1.8, pose, 3 + 6 * zs.len(), "8 by 2");
+            round_in(&spline, zs, 1.25, pose, 3 + 6 * zs.len(), "8 by 2");
         }
     }
+}
+
+/// The 8 by 2 slab rounded at 1.8, 3.6 times its tightest bend. The faces
+/// round each tip are fitted through their sections, and their edges along
+/// the crease lie about 1e-4 off them, past the 1e-5 that the builder lets a
+/// walked round's sections lie off its faces: the call is refused, and the
+/// slab is left as it was.
+#[test]
+fn a_round_whose_tip_faces_lie_off_their_edges_is_refused() {
+    let spline = ellipse_outline(8.0, 2.0);
+    let mut topo = Topology::new();
+    let solid = slab(&mut topo, &spline);
+    let counts = solid_entity_counts(&topo, solid).unwrap();
+    let edges = [rim_at(&topo, solid, 0.0), rim_at(&topo, solid, HEIGHT)];
+    let result = fillet_v2(&mut topo, solid, &edges, 1.8).unwrap();
+    assert!(result.succeeded.is_empty(), "{:?}", result.succeeded);
+    let failed: Vec<EdgeId> = result.failed.iter().map(|(e, _)| *e).collect();
+    assert_eq!(failed, edges);
+    assert!(
+        result
+            .failed
+            .iter()
+            .all(|(_, error)| error.to_string().contains("off its edges")),
+        "{:?}",
+        result.failed
+    );
+    assert_eq!(result.solid, solid);
+    assert_eq!(solid_entity_counts(&topo, solid).unwrap(), counts);
 }
 
 /// The slab on `spline` less a box cavity at `corner` of `size`.
