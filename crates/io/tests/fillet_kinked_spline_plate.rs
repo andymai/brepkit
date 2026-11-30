@@ -8,20 +8,19 @@
 //! on neither and the result came out open. Each rim is now two rounds,
 //! the wall cut along its ruling halfway round, mitred at the corner.
 //! Read from STEP, as a file gives the part.
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::f64::consts::PI;
 use std::path::Path;
 
 use brepkit_io::step::reader::read_step;
 use brepkit_operations::blend_ops::fillet_v2;
-use brepkit_operations::measure::{face_area, solid_volume};
+use brepkit_operations::measure::solid_volume;
 use brepkit_operations::tessellate::{is_watertight, tessellate_solid};
 use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{EdgeCurve, EdgeId};
 use brepkit_topology::explorer::{solid_edges, solid_faces};
-use brepkit_topology::face::FaceSurface;
 use brepkit_topology::solid::SolidId;
 
 const R: f64 = 6.0;
@@ -56,26 +55,31 @@ fn rim_at(topo: &Topology, solid: SolidId, z: f64) -> (EdgeId, f64) {
         .expect("a closed rim at that height")
 }
 
+/// The length of the closed B-spline edge `edge`, summed from fine chords.
+fn length(topo: &Topology, edge: EdgeId) -> f64 {
+    let EdgeCurve::NurbsCurve(nurbs) = topo.edge(edge).unwrap().curve() else {
+        panic!("edge {edge:?} is not a B-spline");
+    };
+    let (u0, u1) = nurbs.domain();
+    let n: u32 = 200_000;
+    let at = |k: u32| nurbs.evaluate((u1 - u0).mul_add(f64::from(k) / f64::from(n), u0));
+    (0..n).map(|k| (at(k + 1) - at(k)).length()).sum()
+}
+
 /// Away from the corner each rim's round takes off its section,
 /// `r^2 (1 - pi / 4)`, swept along the path of its centroid, `c` in from
 /// the wall: `L - 2 pi c` round the outline of length `L` (Pappus; the
-/// wall stands square to the plate, so `L` is its area over its height).
+/// wall stands square to the plate, so `L` is the length of either rim).
 /// The corner's own share differs from that by under `r^3` times its angle.
 #[test]
 fn a_plate_whose_outline_meets_itself_at_a_corner_is_rounded_on_both_rims() {
     let mut topo = Topology::new();
     let solid = load(&mut topo);
-    let walls: f64 = solid_faces(&topo, solid)
-        .unwrap()
-        .into_iter()
-        .filter(|&f| matches!(topo.face(f).unwrap().surface(), FaceSurface::Nurbs(_)))
-        .map(|f| face_area(&topo, f, 1e-4).unwrap())
-        .sum();
-    let perimeter = walls / (2.0 * HALF);
+    let ((bottom, kink), (top, _)) = (rim_at(&topo, solid, -HALF), rim_at(&topo, solid, HALF));
+    let perimeter = length(&topo, bottom);
     let centroid = R * 3.0f64.mul_add(-PI, 10.0) / (3.0 * (4.0 - PI));
     let removed = 2.0 * R * R * (1.0 - PI / 4.0) * 2.0f64.mul_add(-PI * centroid, perimeter);
 
-    let ((bottom, kink), (top, _)) = (rim_at(&topo, solid, -HALF), rim_at(&topo, solid, HALF));
     assert!(kink > 0.04, "the outline meets itself at {kink} only");
     let before = solid_volume(&topo, solid, 1e-3).unwrap();
     let result = fillet_v2(&mut topo, solid, &[bottom, top], R).unwrap();
