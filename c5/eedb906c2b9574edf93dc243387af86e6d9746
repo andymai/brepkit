@@ -1,5 +1,7 @@
 crates/operations/src/revolve.rs
-  s_0eaada1aff8e6a::t_e1e87c3652e884 232,236,246-281,1482-1484,1488
+  s_0eaada1aff8e6a::t_23fdb750bee9dd 232,236,246-281,1482-1484,1488
+crates/operations/tests/revolve_spline_edge_faces.rs
+  s_0eaada1aff8e6a::t_ac3aa26ba355b9 360-444
 ---
 {
   "schema_version": "authorship/3.0.0",
