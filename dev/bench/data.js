@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796019244297,
+  "lastUpdate": 1796021632188,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -80567,6 +80567,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 28748602,
             "range": "± 425152",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b78150761e0c0e3175b36740583d019879bc7cdd",
+          "message": "feat(operations): round a cap's rim over walls shorter than the radius (#2850)\n\n## What\n\n`fillet_v2` now rounds a prism cap's whole rim when the radius is larger\nthan the walls are tall. The ball rolls over the floor's rim, and the\nwalls go. Before, the blend engine refused these edges.\n\n## Why\n\nTake a plate 6 thick and round its top outline at r = 8. A ball of\nradius 8 that touches the top and a side would touch the side 8 down,\nbelow the floor. So the blend engine refuses the edges. A ball can still\nroll touching the top and passing over the floor's rim. Its centre is r\nbelow the top and s = sqrt(r² − (r − h)²) in from the side, h being the\nwalls' height. The side goes whole, and the round runs from the top down\nto the floor's outline.\n\n## How\n\n`fillet_short_wall.rs` builds that round from pieces the kernel already\nhas, when the builder fails:\n\n- `short_walled_cap` checks that the picked edges are exactly the outer\nrim of a plane cap with no holes. The solid has no inner shells and\nexactly one floor: a plane parallel to the cap and facing away from it,\nwith no holes. Every other face is a plane square to the cap or a\ncylinder along its normal. The walls are shorter than the radius.\n- The code extrudes the cap down by h + r and offsets the solid outward\nby δ = r − s. Then it moves the solid back by δ along the normal, so its\ntop lies in the cap's plane.\n- That prism's top rim is rounded by `FilletBuilder`. A ball that\ntouches the top and a set-out wall has its centre r below the top and r\nin from that wall. That is s in from the original wall, which gives the\nwanted round.\n- A box beyond the floor's plane is cut away, which leaves the round\npassing through the floor's outline. The result is checked with\n`validate_solid`.\n\nThe walls meet at the plate's corners in sharp edges, so the rounds meet\nthere in mitres, as `FilletBuilder` makes them. Any failure in the\nconstruction returns the builder's original error. The result names each\npicked edge once. The plate's cut uses the plane cut through mitred\nrounds from #2846.\n\n## Tests\n\n`fillet_over_a_short_wall.rs`:\n\n- `a_plate_rounded_past_its_thickness`: a 120 × 80 × 6 box, its top\noutline rounded at r = 8. A grid count gives the expected volume. It\ntakes the straight runs' sections along the outline, plus four mitred\ncorners. At a corner, a point stays only if both runs keep it. It fails\nwithout the change, because the blend engine refuses the edges.\n- `a_disc_rounded_past_its_thickness`: a disc of radius 60, 25 thick,\nits top rim rounded at r = 27.5. The removed volume is integrated by\nPappus. Upstream already builds this one by another path, so it is a\nguard.\n\nEach result is checked for validity, a watertight mesh, under 20 faces,\nand its volume within 1e-4. Algo, operations, blend, io and topology\ntests pass; clippy and fmt are clean.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-11-29T22:49:26-08:00",
+          "tree_id": "5b9093ca5b383edeb98cf43eb9bb920ef39cda9d",
+          "url": "https://github.com/andymai/brepkit/commit/b78150761e0c0e3175b36740583d019879bc7cdd"
+        },
+        "date": 1796021614413,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 941546,
+            "range": "± 16648",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1000737,
+            "range": "± 14085",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 10583,
+            "range": "± 11",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 575376,
+            "range": "± 7585",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 21150607,
+            "range": "± 248576",
             "unit": "ns/iter"
           }
         ]
