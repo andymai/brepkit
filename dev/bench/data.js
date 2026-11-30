@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796055802159,
+  "lastUpdate": 1796061344606,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -80999,6 +80999,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 28724334,
             "range": "± 71006",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "265643962+brepkit[bot]@users.noreply.github.com",
+            "name": "brepkit[bot]",
+            "username": "brepkit[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "76e5208c2c505c21b3305eb8a12f222e0e93e326",
+          "message": "chore(main): release 4.12.1 (#2957)\n\n:robot: I have created a release *beep* *boop*\n---\n\n\n##\n[4.12.1](https://github.com/andymai/brepkit/compare/v4.12.0...v4.12.1)\n(2026-11-30)\n\n\n### Bug Fixes\n\n* **blend:** round a closed rim past its outline's tightest bend\n([#2884](https://github.com/andymai/brepkit/issues/2884))\n([45eba27](https://github.com/andymai/brepkit/commit/45eba27fd72df17156c152b79a4878bdd2dce4a8))\n* **operations,check:** revolve a dome or an egg as one wall, full or\npart turn ([#2942](https://github.com/andymai/brepkit/issues/2942))\n([dd23b01](https://github.com/andymai/brepkit/commit/dd23b0181efa26547fdb53aae9e6c8ca73bd859d))\n* **operations:** revolve an ellipse or spline edge as one wall, full or\npart turn ([#2940](https://github.com/andymai/brepkit/issues/2940))\n([629f236](https://github.com/andymai/brepkit/commit/629f236b4c1eef4d7c6dc58a6fffbbbc96f7f703))\n\n\n### Performance\n\n* **check:** settle a B-spline face's volume at its partials' noise, and\nmatch its sides through their knots' rounding\n([#2944](https://github.com/andymai/brepkit/issues/2944))\n([276b9df](https://github.com/andymai/brepkit/commit/276b9df6689e8f044ef57e9e49473b981230775d))\n\n---\nThis PR was generated with [Release\nPlease](https://github.com/googleapis/release-please). See\n[documentation](https://github.com/googleapis/release-please#release-please).\n\nCo-authored-by: brepkit[bot] <265643962+brepkit[bot]@users.noreply.github.com>",
+          "timestamp": "2026-11-30T17:50:00Z",
+          "tree_id": "ee8df7b8d8105e9defd7898693c3613a44cb2cbe",
+          "url": "https://github.com/andymai/brepkit/commit/76e5208c2c505c21b3305eb8a12f222e0e93e326"
+        },
+        "date": 1796061328297,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1305013,
+            "range": "± 22194",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1398754,
+            "range": "± 59950",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 13595,
+            "range": "± 44",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 846439,
+            "range": "± 27663",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 27368542,
+            "range": "± 25917",
             "unit": "ns/iter"
           }
         ]
