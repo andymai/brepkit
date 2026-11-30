@@ -17,14 +17,18 @@
 
 use std::f64::consts::PI;
 
+use brepkit_check::classify::{ClassifyOptions, PointClassification, classify_point};
 use brepkit_geometry::convert::ellipse_to_nurbs;
 use brepkit_math::curves::Ellipse3D;
+use brepkit_math::mat::Mat4;
 use brepkit_math::nurbs::curve::NurbsCurve;
 use brepkit_math::nurbs::surface::NurbsSurface;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_operations::blend_ops::fillet_v2;
 use brepkit_operations::measure::solid_volume;
+use brepkit_operations::mirror::mirror;
 use brepkit_operations::tessellate::{is_watertight, tessellate_solid};
+use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{Edge, EdgeCurve, EdgeId};
@@ -224,4 +228,128 @@ fn a_dimple_where_the_outline_meets_itself_pivots_the_round() {
         assert_kinked_rims_round(-0.4, &[HEIGHT], r);
         assert_kinked_rims_round(-0.4, &[0.0, HEIGHT], r);
     }
+}
+
+#[test]
+fn a_rim_rounded_as_two_halves_is_reported_as_the_rim_picked() {
+    for zs in [&[HEIGHT][..], &[0.0, HEIGHT]] {
+        let spline = outline(0.4);
+        let mut topo = Topology::new();
+        let solid = slab(&mut topo, &spline);
+        let edges: Vec<EdgeId> = zs.iter().map(|&z| rim_at(&topo, solid, z)).collect();
+        let result = fillet_v2(&mut topo, solid, &edges, 0.5).unwrap();
+        assert!(result.failed.is_empty(), "rims {zs:?}: {:?}", result.failed);
+        assert_eq!(result.succeeded, edges, "rims {zs:?}");
+        assert!(!result.is_partial, "rims {zs:?}");
+    }
+}
+
+/// Points either side of each round, at fractions of the way round the rim
+/// at `z`, away from the kink: just inside the round, inside the solid, and
+/// just outside it, in the corner it took off.
+fn assert_rounded_at(
+    topo: &Topology,
+    solid: SolidId,
+    spline: &NurbsCurve,
+    z: f64,
+    r: f64,
+    pose: &dyn Fn(Point3) -> Point3,
+) {
+    let (u0, u1) = spline.domain();
+    let cap = if z > 0.0 { 1.0 } else { -1.0 };
+    let options = ClassifyOptions::default();
+    for f in [0.1, 0.25, 0.4, 0.6, 0.75, 0.9] {
+        let u = (u1 - u0).mul_add(f, u0);
+        let rim = spline.evaluate(u) + Vec3::new(0.0, 0.0, z);
+        let tangent = spline.derivatives(u, 1)[1].normalize().unwrap();
+        let out = tangent.cross(Vec3::new(0.0, 0.0, 1.0)).normalize().unwrap();
+        let up = Vec3::new(0.0, 0.0, cap);
+        let centre = rim - out * r - up * r;
+        let diagonal = (out + up).normalize().unwrap();
+        for (point, expected) in [
+            (centre, PointClassification::Inside),
+            (centre + diagonal * (0.95 * r), PointClassification::Inside),
+            (centre + diagonal * (1.05 * r), PointClassification::Outside),
+            (rim - diagonal * (0.01 * r), PointClassification::Outside),
+        ] {
+            let found = classify_point(topo, solid, pose(point), &options).unwrap();
+            assert_eq!(
+                found, expected,
+                "rim at z {z}, {f} of the way round: {point:?}"
+            );
+        }
+    }
+}
+
+/// The slab rounded on both rims as it is, moved six million along x, and
+/// mirrored: the same round in each pose. A tolerance read from how far the
+/// rim lies from the origin, a millionth of it, took a point across the wall
+/// four away as the rim's own vertex there.
+#[test]
+fn a_kinked_rim_rounds_the_same_far_from_the_origin_and_mirrored() {
+    const R: f64 = 0.5;
+    let spline = outline(0.4);
+    let round = |topo: &mut Topology, solid: SolidId, pose: &str| {
+        let edges = [rim_at(topo, solid, 0.0), rim_at(topo, solid, HEIGHT)];
+        let result = fillet_v2(topo, solid, &edges, R).unwrap();
+        assert!(result.failed.is_empty(), "{pose}: {:?}", result.failed);
+        assert_eq!(result.succeeded, edges, "{pose}");
+        let report = validate_solid(topo, result.solid).unwrap();
+        assert!(report.is_valid(), "{pose}: {:?}", report.issues);
+        assert_eq!(solid_faces(topo, result.solid).unwrap().len(), 8, "{pose}");
+        result.solid
+    };
+
+    let mut topo = Topology::new();
+    let solid = slab(&mut topo, &spline);
+    let at_origin = round(&mut topo, solid, "at the origin");
+    let volume = solid_volume(&topo, at_origin, 1e-3).unwrap();
+    for z in [0.0, HEIGHT] {
+        assert_rounded_at(&topo, at_origin, &spline, z, R, &|p| p);
+    }
+
+    let shift = Vec3::new(6.0e6, 0.0, 0.0);
+    let mut topo = Topology::new();
+    let solid = slab(&mut topo, &spline);
+    transform_solid(
+        &mut topo,
+        solid,
+        &Mat4::translation(shift.x(), shift.y(), shift.z()),
+    )
+    .unwrap();
+    let far = round(&mut topo, solid, "far from the origin");
+    for z in [0.0, HEIGHT] {
+        assert_rounded_at(&topo, far, &spline, z, R, &|p| p + shift);
+    }
+    transform_solid(
+        &mut topo,
+        far,
+        &Mat4::translation(-shift.x(), -shift.y(), -shift.z()),
+    )
+    .unwrap();
+    let moved_back = solid_volume(&topo, far, 1e-3).unwrap();
+    assert!(
+        (moved_back - volume).abs() <= 1e-6 * volume,
+        "far from the origin {moved_back}, at it {volume}"
+    );
+
+    let mut topo = Topology::new();
+    let solid = slab(&mut topo, &spline);
+    let mirrored = mirror(
+        &mut topo,
+        solid,
+        Point3::new(0.0, 0.0, 0.0),
+        Vec3::new(1.0, 0.0, 0.0),
+    )
+    .unwrap();
+    let rounded = round(&mut topo, mirrored, "mirrored");
+    let flip = |p: Point3| Point3::new(-p.x(), p.y(), p.z());
+    for z in [0.0, HEIGHT] {
+        assert_rounded_at(&topo, rounded, &spline, z, R, &flip);
+    }
+    let mirrored_volume = solid_volume(&topo, rounded, 1e-3).unwrap();
+    assert!(
+        (mirrored_volume - volume).abs() <= 1e-6 * volume,
+        "mirrored {mirrored_volume}, as it is {volume}"
+    );
 }
