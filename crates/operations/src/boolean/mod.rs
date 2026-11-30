@@ -1082,6 +1082,18 @@ fn boolean_inner(
         }
     }
 
+    // Every exact path failed. Where one operand lies inside the other by
+    // every test but the outer faces' proof (a face near the inner solid
+    // that no gauge covers, a bore's wall), the containment answers the
+    // boolean exactly, where the mesh fallback would facet it. The proof
+    // still comes first: an operand that pokes out in a thin lens runs the
+    // full boolean above, and only one the boolean cannot make reaches
+    // here.
+    if let Some(result) = contained_answer(topo, op, a, b, tol)? {
+        log::debug!("boolean {op:?}: exact paths failed; the containment answers it");
+        return Ok(result);
+    }
+
     if DECLINE_MESH_FALLBACK.with(std::cell::Cell::get) {
         MESH_FALLBACK_DECLINED.with(|d| d.set(true));
         return Err(crate::OperationsError::InvalidInput {
@@ -2756,6 +2768,36 @@ struct TrivialRelation {
 /// mis-splits (coincident walls dropped into an open shell whose
 /// position-duplicate free edges slip past the by-edge-id validation gate), so
 /// the evolution path must route them through [`boolean`]'s shortcuts instead.
+/// The result of `op` where one operand lies inside the other by every
+/// containment test but the outer faces' proof, or `None`. A cut of the tool
+/// out of the blank (a cavity) is left to the paths that build it.
+fn contained_answer(
+    topo: &mut Topology,
+    op: BooleanOp,
+    a: SolidId,
+    b: SolidId,
+    tol: brepkit_math::tolerance::Tolerance,
+) -> Result<Option<SolidId>, crate::OperationsError> {
+    use brepkit_algo::classifier::try_build_analytic_classifier;
+    let ca = try_build_analytic_classifier(topo, a);
+    let cb = try_build_analytic_classifier(topo, b);
+    let rel = detect_relation(topo, a, b, ca.as_ref(), cb.as_ref(), tol, false);
+    if rel.identical || rel.a_in_b == rel.b_in_a {
+        return Ok(None);
+    }
+    let inner_outer = if rel.a_in_b { (a, b) } else { (b, a) };
+    Ok(match (op, rel.a_in_b) {
+        (BooleanOp::Intersect, _) => Some(crate::copy::copy_solid(topo, inner_outer.0)?),
+        (BooleanOp::Fuse, _) => Some(crate::copy::copy_solid(topo, inner_outer.1)?),
+        (BooleanOp::Cut, true) => {
+            return Err(crate::OperationsError::EmptyResult {
+                reason: "Cut with target fully contained in tool".into(),
+            });
+        }
+        (BooleanOp::Cut, false) => None,
+    })
+}
+
 fn detect_trivial_relation(
     topo: &Topology,
     a: SolidId,
@@ -2763,6 +2805,22 @@ fn detect_trivial_relation(
     ca: Option<&brepkit_algo::classifier::AnalyticClassifier>,
     cb: Option<&brepkit_algo::classifier::AnalyticClassifier>,
     tol: brepkit_math::tolerance::Tolerance,
+) -> TrivialRelation {
+    detect_relation(topo, a, b, ca, cb, tol, true)
+}
+
+/// [`detect_trivial_relation`], with `outer_faces_hold` (each outer face
+/// near the inner solid proved to keep it on the material side) asked only
+/// where `prove_outer_faces`.
+#[allow(clippy::too_many_lines)]
+fn detect_relation(
+    topo: &Topology,
+    a: SolidId,
+    b: SolidId,
+    ca: Option<&brepkit_algo::classifier::AnalyticClassifier>,
+    cb: Option<&brepkit_algo::classifier::AnalyticClassifier>,
+    tol: brepkit_math::tolerance::Tolerance,
+    prove_outer_faces: bool,
 ) -> TrivialRelation {
     // Use measure::solid_bounding_box — it expands for surface curvature
     // (cylinder vertex projection, sphere/torus analytic). The naive
@@ -3220,7 +3278,7 @@ fn detect_trivial_relation(
     let b_in_a = !hollow(a)
         && (b_vertex_term || (ca.is_none() && aabb_strictly_contains(&aabb_b, &aabb_a)))
         && nurbs_faces_proved_inside(topo, b, a, tol)
-        && outer_faces_hold(topo, b, a, tol)
+        && (!prove_outer_faces || outer_faces_hold(topo, b, a, tol))
         && !center_outside(topo, b, a, &aabb_b)
         && !boundary_probe_outside(topo, b, a, &aabb_b)
         && !axis_outside(topo, b, ca, &aabb_b)
@@ -3230,7 +3288,7 @@ fn detect_trivial_relation(
     let a_in_b = !hollow(b)
         && (a_vertex_term || (cb.is_none() && aabb_strictly_contains(&aabb_a, &aabb_b)))
         && nurbs_faces_proved_inside(topo, a, b, tol)
-        && outer_faces_hold(topo, a, b, tol)
+        && (!prove_outer_faces || outer_faces_hold(topo, a, b, tol))
         && !center_outside(topo, a, b, &aabb_a)
         && !boundary_probe_outside(topo, a, b, &aabb_a)
         && !axis_outside(topo, a, cb, &aabb_a)
