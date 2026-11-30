@@ -1,0 +1,33 @@
+crates/check/src/classify/boundary.rs
+  s_3945fd6c363400::t_2458ab3d30c510 716,722,729-730,751-872,2131-2213
+crates/operations/tests/revolve_spline_edge_faces.rs
+  s_0eaada1aff8e6a::t_3ff3805b3bbdf0 946-990
+crates/operations/src/tessellate/face.rs
+  s_0eaada1aff8e6a::t_d88a6a7336a5c7 13-14,389-392
+crates/operations/src/tessellate/nurbs.rs
+  s_0eaada1aff8e6a::t_a70e4de8cb86eb 980-985,988-998,1002-1047,1049,1106,1113
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c6a5f8d5e481b264e1631394cdec6f5c5cec7d6a",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_3945fd6c363400": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-aab2bb40a1c582851",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
