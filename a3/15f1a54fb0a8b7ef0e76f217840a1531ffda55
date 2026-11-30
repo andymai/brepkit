@@ -1,0 +1,27 @@
+CLAUDE.md
+  s_0eaada1aff8e6a::t_506087e8352fa1 301
+crates/operations/src/chamfer.rs
+  s_0eaada1aff8e6a::t_a8e439e452be41 77-79,82-87,248-250,253-254,257,262-266
+crates/operations/src/chamfer_prism.rs
+  s_0eaada1aff8e6a::t_85330ad12dc5ca 1-316
+crates/operations/src/lib.rs
+  s_0eaada1aff8e6a::t_0c433410d912f9 154
+crates/operations/tests/chamfer_rim_between_notches.rs
+  s_0eaada1aff8e6a::t_d529bd1e5872d5 1-241
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a315f1a54fb0a8b7ef0e76f217840a1531ffda55",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
