@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796032232654,
+  "lastUpdate": 1796049586363,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -80837,6 +80837,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 18450004,
             "range": "± 215611",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "45eba27fd72df17156c152b79a4878bdd2dce4a8",
+          "message": "fix(blend): round a closed rim past its outline's tightest bend (#2884)\n\n## Summary\n\n`fillet` can now round a plane cap's closed rim, on a wall square to it,\npast the outline's tightest convex bend. Before, it refused such a\nradius: \"the fillet's contact on face N turns back on itself\". The round\ntouches the cap the radius in from the outline. At such a tip that inset\nruns backwards and crosses itself, so no ball rolls round the tip.\n\nThe round now carries on round each tip and stops where it folds back\nover itself.\n\n- **Before the build** (`tight_tip::split_tight_rims`), for each picked\nclosed B-spline rim of this kind under a constant radius:\n  - find where the inset crosses itself;\n  - split the rim at the two feet of each crossing;\n  - round only the pieces between the tips.\n- **After the build** (`tight_tip::round_tips`), two faces replace the\ntwo triangles that close each tip. Each face carries the round on from\none foot to where the outline bends tightest.\n- The faces meet along the crease where the round crosses itself, down\nto `sin theta = 1 - bend / r`. Below it, they meet along the section\nthrough the tightest bend.\n- The wall carries on along the round's contact. The cap passes the tip\nat the crossing.\n\n## When the call is refused\n\nA result with a sharp tip is not the round that you picked, so the call\nfails. Each pick fails, and the result keeps your input solid. This\nhappens in these cases:\n\n- A tip cannot be rounded, or the rest of the round fails.\n- A face round a tip lies more than 1e-5 off one of its edges, as the\nbuilder limits for its walked rounds. On an 8 x 2 slab, this happens at\nabout 3 times the tightest bend.\n- The crease solve stops before the end of the fold.\n- The rounded shell does not close. One test is a smooth egg with one\ntight end: this builder cannot close it yet.\n\nA tip across the wall's seam is left alone, so the builder refuses that\nrim, as before. On a solid with a cavity, a tight rim also stays whole,\nbecause the tip round removes material that the cavity check does not\ncover. A rim picked in two radius-law sets also stays whole, and the\nbuilder refuses it. Results name the picked rim, not its pieces.\n\nTolerances come from the outline's size, and the crease solve runs on\nthe outline moved to the origin. So the round builds far from the origin\nand mirrored.\n\n## Tests\n\n- `crates/operations/tests/fillet_tight_tip.rs` rounds one rim and both\nrims of an 8 x 5 elliptic slab at r 3.25 and 3.5. The slab bends to\n3.125.\n- It checks validity, a closed mesh at 0.01, 9 or 15 faces, and the\nremoved volume. The volume is within `1e-3 r^3` for each rim of the\nsmooth round (Pappus).\n- Other tests cover the seam case, the reported pick, a position 6e6\nalong x and a mirrored copy.\n- They also cover the refusals, such as a solid with a cavity and a tip\nface off its edges.\n- An 8 x 2 slab at r 1.25 checks the side of each face. It has no volume\ncheck.\n- `crates/io/tests/fillet_tight_tip_plate.rs` reads a 22 mm plate from\nSTEP, written by brepkit's writer, and rounds both rims at r = 8. It\nchecks validity, 16 faces, a closed mesh and the volume.\n- Unit tests in `tight_tip.rs` cover the choice of the run past a tip\nand the check that each edge joins two faces.\n\nThe author reports that another kernel's result for this plate agrees to\n3e-5 in area and 1.1e-4 in volume.\n\nIt uses the helpers that #2876 added to `kinked_rim.rs`.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-11-30T06:35:09-08:00",
+          "tree_id": "21bd37cc87bd7370f32d421414eb391d43b4a18e",
+          "url": "https://github.com/andymai/brepkit/commit/45eba27fd72df17156c152b79a4878bdd2dce4a8"
+        },
+        "date": 1796049576616,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1291198,
+            "range": "± 13641",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1365529,
+            "range": "± 19494",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 15276,
+            "range": "± 80",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 790753,
+            "range": "± 39885",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 29130971,
+            "range": "± 81328",
             "unit": "ns/iter"
           }
         ]
