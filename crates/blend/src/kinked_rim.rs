@@ -439,7 +439,9 @@ fn cut_face(
 /// [`KINK`] in two halves at its middle, and its B-spline wall (a face
 /// without holes, ruled straight across the rim) along the ruling from
 /// there; the halves are picked in the rim's place. A rim with no such wall
-/// is left whole.
+/// is left whole, and so is a rim under a radius law that is not constant
+/// (each half takes the whole law, so the law would start again halfway
+/// round), or whose ruling would cut such a rim.
 ///
 /// Returns each pick it cut, with the pieces picked in its place.
 ///
@@ -457,14 +459,19 @@ pub(crate) fn split_kinked_rims(
         .iter()
         .flat_map(|(e, _)| e.iter().copied())
         .collect();
+    let varied: std::collections::HashSet<EdgeId> = edge_sets
+        .iter()
+        .filter(|(_, law)| !matches!(law, RadiusLaw::Constant(_)))
+        .flat_map(|(e, _)| e.iter().copied())
+        .collect();
     // Each edge cut, by its pieces; a ruling cut across a wall from one rim
     // may cut another picked rim.
     let mut cuts = std::collections::HashMap::<EdgeId, [EdgeId; 2]>::new();
     for edge in picks {
-        if cuts.contains_key(&edge) {
+        if cuts.contains_key(&edge) || varied.contains(&edge) {
             continue;
         }
-        let made = split_kinked_rim(topo, scope, solid, edge)?;
+        let made = split_kinked_rim(topo, scope, solid, edge, &varied)?;
         if !made.is_empty() {
             log::debug!("kinked closed rim {edge:?} rounded as two halves");
         }
@@ -560,12 +567,14 @@ pub fn report_by_pick(result: BlendResult, pieces: &[(EdgeId, Vec<EdgeId>)]) -> 
 }
 
 /// [`split_kinked_rims`] for one edge: the edges it cut (the rim, and the
-/// edge across the wall the ruling ends on, if that was no vertex yet).
+/// edge across the wall the ruling ends on, if that was no vertex yet). A
+/// ruling that ends inside an edge of `varied` leaves the rim whole.
 fn split_kinked_rim(
     topo: &mut Topology,
     scope: &SplitScope,
     solid: SolidId,
     edge: EdgeId,
+    varied: &std::collections::HashSet<EdgeId>,
 ) -> Result<Vec<Cut>, BlendError> {
     if !closure_kink(topo, edge).is_some_and(|kink| kink > KINK) {
         return Ok(Vec::new());
@@ -613,7 +622,12 @@ fn split_kinked_rim(
     };
     match foot {
         Foot::Vertex(vertex) if wire_passes(topo, wall, vertex)? != 1 => return Ok(Vec::new()),
-        _ if foot.edge() == Some(edge) => return Ok(Vec::new()),
+        _ if foot
+            .edge()
+            .is_some_and(|across| across == edge || varied.contains(&across)) =>
+        {
+            return Ok(Vec::new());
+        }
         _ => {}
     }
     let made = topo.transaction(|topo| -> Result<Vec<Cut>, BlendError> {
@@ -776,6 +790,18 @@ mod tests {
         (topo.add_solid(Solid::new(shell, Vec::new())), bottom, top)
     }
 
+    /// An 8 by 5 slab whose outline meets itself at a tip, its wall ruled
+    /// straight up.
+    fn upright_slab(topo: &mut Topology) -> (SolidId, EdgeId, EdgeId) {
+        let lid = ellipse(8.0, 5.0, 0.4, HEIGHT);
+        slab(
+            topo,
+            &ellipse(8.0, 5.0, 0.4, 0.0),
+            &lid,
+            EdgeCurve::NurbsCurve(lid.clone()),
+        )
+    }
+
     fn face_count(topo: &Topology, solid: SolidId) -> usize {
         let shell = topo.solid(solid).unwrap().outer_shell();
         topo.shell(shell).unwrap().faces().len()
@@ -807,5 +833,37 @@ mod tests {
         assert!(pieces.is_empty());
         assert_eq!(sets[0].0, vec![bottom]);
         assert_eq!((topo.num_edges(), face_count(&topo, solid)), (edges, faces));
+    }
+
+    /// Each half of a cut rim takes the whole law, so a ramp would start
+    /// again halfway round. A rim under a law that is not constant is left
+    /// whole, and so is a rim whose ruling would cut such a rim.
+    #[test]
+    fn a_rim_under_a_law_that_is_not_constant_is_left_whole() {
+        let ramp = || RadiusLaw::Linear {
+            start: 0.5,
+            end: 1.0,
+        };
+        for both in [false, true] {
+            let mut topo = Topology::new();
+            let (solid, bottom, top) = upright_slab(&mut topo);
+            let scope = SplitScope::of_solid(&topo, solid).unwrap();
+            let mut sets = vec![(vec![top], ramp())];
+            if both {
+                sets.insert(0, (vec![bottom], RadiusLaw::Constant(0.5)));
+            }
+            let pieces = split_kinked_rims(&mut topo, &scope, solid, &mut sets).unwrap();
+            assert!(pieces.is_empty(), "both rims {both}: {pieces:?}");
+            assert_eq!(sets.last().unwrap().0, vec![top], "both rims {both}");
+            assert_eq!(face_count(&topo, solid), 3, "both rims {both}");
+        }
+        let mut topo = Topology::new();
+        let (solid, _, top) = upright_slab(&mut topo);
+        let scope = SplitScope::of_solid(&topo, solid).unwrap();
+        let mut sets = vec![(vec![top], RadiusLaw::Constant(0.5))];
+        let pieces = split_kinked_rims(&mut topo, &scope, solid, &mut sets).unwrap();
+        assert_eq!(pieces.len(), 1);
+        assert_eq!(sets[0].0.len(), 2);
+        assert_eq!(face_count(&topo, solid), 4);
     }
 }
