@@ -829,6 +829,8 @@ struct ProfileEdge {
     /// Traversal-ordered interior samples (quarter/mid/three-quarter) for arc
     /// edges, used for the winding shoelace and torus-wall orientation.
     interior: Vec<Point3>,
+    /// A [`RevEdge::Spline`] edge's wall, as [`full_turn_wall`] builds it.
+    spline_wall: Option<(FaceSurface, bool, bool)>,
 }
 
 /// Classify one profile edge for the analytic full-revolution path, or `None`
@@ -1069,11 +1071,13 @@ fn try_analytic_full_revolution(
             // An ellipse or spline arc clear of the axis sweeps one wall of
             // its own; the lines and arcs beside it keep their exact faces.
             // So does one with an end on the axis, its wall closing to a
-            // point there (a dome), or both (an egg), so long as it meets the
-            // axis nowhere else.
+            // point there (a dome), or both (an egg), so long as it is shown
+            // to meet the axis nowhere else. A circle arc stored as a spline
+            // keeps the segmented path, which sweeps its sphere exactly.
             None if matches!(curve, EdgeCurve::Ellipse(_) | EdgeCurve::NurbsCurve(_))
                 && edge.start() != edge.end()
-                && !curved_edge_reaches_axis_between_ends(topo, oe.edge(), axis_origin, axis)? =>
+                && profile_arc_center_radius(&curve, sp, ep, axis_origin, axis).is_none()
+                && edge_clears_axis(topo, oe.edge(), normal, axis_origin, axis)? =>
             {
                 RevEdge::Spline
             }
@@ -1104,6 +1108,7 @@ fn try_analytic_full_revolution(
             forward: oe.is_forward(),
             class,
             interior,
+            spline_wall: None,
         });
     }
 
@@ -1159,6 +1164,15 @@ fn try_analytic_full_revolution(
         return Ok(None); // degenerate (zero-area) profile — defer
     }
     let ccw = area2 > 0.0;
+    let s = if ccw { 1.0 } else { -1.0 };
+    for pe in &mut profile {
+        if matches!(pe.class, RevEdge::Spline) {
+            let Some(wall) = full_turn_wall(topo, pe, axis_origin, axis, e_r, s)? else {
+                return Ok(None);
+            };
+            pe.spline_wall = Some(wall);
+        }
+    }
 
     Some(build_analytic_revolution(
         topo,
@@ -1277,8 +1291,8 @@ fn build_analytic_revolution(
                     (m, out2)
                 };
                 let outward = e_r * outm.0 + axis * outm.1;
-                let (surface, reversed, rim_fwd) = if matches!(pe.class, RevEdge::Spline) {
-                    full_turn_wall(topo, pe, axis_origin, axis, e_r, s)?
+                let (surface, reversed, rim_fwd) = if let Some(wall) = &pe.spline_wall {
+                    wall.clone()
                 } else {
                     let (surface, reversed) =
                         revolution_wall_surface(&pe.class, axis_origin, axis, probe, outward)?;
@@ -1366,8 +1380,9 @@ fn build_analytic_revolution(
 /// Returns the surface, whether the face is reversed on it to face
 /// `s`-wound material out (see [`build_analytic_revolution`]), and the sense
 /// its rims take in its wire, as `revolution_wall_surface`'s walls have them:
-/// forward when the surface's normal runs against the turn's direction
-/// crossed with the edge's traversal.
+/// forward when the surface's normal runs with the turn's direction crossed
+/// with the edge's traversal. `None` when the edge's tangent vanishes at the
+/// middle of each of its knot spans, where these senses are read.
 fn full_turn_wall(
     topo: &Topology,
     pe: &ProfileEdge,
@@ -1375,7 +1390,7 @@ fn full_turn_wall(
     axis: Vec3,
     e_r: Vec3,
     s: f64,
-) -> Result<(FaceSurface, bool, bool), crate::OperationsError> {
+) -> Result<Option<(FaceSurface, bool, bool)>, crate::OperationsError> {
     use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_4, SQRT_2};
     const CIRCLE_KNOTS: [f64; 12] = [
         0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0,
@@ -1419,13 +1434,31 @@ fn full_turn_wall(
             })
             .collect(),
     )?;
-    // Read the senses where the wall holds the edge, half way along it.
-    let (v0, v1) = curve.domain();
-    let v = f64::midpoint(v0, v1);
+    // Read the senses where the wall holds the edge, at the middle of a knot
+    // span: the wall's normal and the edge's tangent there come from the same
+    // piece of the curve. At a knot, the normal reads the span after it,
+    // which can run against the span before it, and a secant across a
+    // narrow span can run against the span itself.
+    let size = curve
+        .control_points()
+        .iter()
+        .fold(0.0_f64, |m, p| m.max((*p - a).length()));
+    let mut spans: Vec<(f64, f64)> = curve
+        .knots()
+        .windows(2)
+        .filter(|w| w[1] > w[0])
+        .map(|w| (w[0], w[1]))
+        .collect();
+    spans.sort_by(|x, y| (y.1 - y.0).total_cmp(&(x.1 - x.0)));
+    let Some((v, along)) = spans.iter().find_map(|&(lo, hi)| {
+        let v = f64::midpoint(lo, hi);
+        let tangent = curve.derivatives(v, 1)[1];
+        (tangent.length() * (hi - lo) > 1e-9 * size).then_some((v, tangent))
+    }) else {
+        return Ok(None);
+    };
     let probe = curve.evaluate(v);
     let natural = surface.normal(0.0, v)?;
-    let h = 1e-4 * (v1 - v0);
-    let along = curve.evaluate(v + h) - curve.evaluate(v - h);
     let along = if pe.forward { along } else { -along };
     let radial = {
         let off = probe - axis_origin;
@@ -1436,7 +1469,7 @@ fn full_turn_wall(
     let outward = e_r * (s * ty) + axis * (-(s * tx));
     let reversed = natural.dot(outward) < 0.0;
     let rim_fwd = natural.dot(turning.cross(along)) > 0.0;
-    Ok((FaceSurface::Nurbs(surface), reversed, rim_fwd))
+    Ok(Some((FaceSurface::Nurbs(surface), reversed, rim_fwd)))
 }
 
 /// Build the analytic wall surface (cylinder/cone/torus) for one classified
@@ -2332,14 +2365,15 @@ pub fn revolve(
                 // line and circle neighbours' bands merge into one face below.
                 // The wall is built whole with the first quarter. An end on
                 // the axis sweeps no arc, so the wall closes there (a dome),
-                // at both ends a lune (an egg); an edge meeting the axis
-                // between its ends keeps its wedges.
+                // at both ends a lune (an egg); an edge not shown to keep
+                // clear of the axis between its ends keeps its wedges.
                 let whole_wall = !is_full
                     && num_segs > 1
                     && sweeps_whole_wall(
                         topo,
                         wire_data.input_oriented[i].edge(),
                         (p0_start, p1_start),
+                        input_normal,
                         axis_origin,
                         axis,
                     )?;
@@ -2523,6 +2557,7 @@ pub fn revolve(
                         topo,
                         wire_data.input_oriented[e].edge(),
                         if e == i { (p, q) } else { (q, p) },
+                        input_normal,
                         axis_origin,
                         axis,
                     )?;
@@ -2541,7 +2576,7 @@ pub fn revolve(
                 (ends.1, ends.0)
             };
             touches_axis |= !(num_segs > 1
-                && sweeps_whole_wall(topo, oe.edge(), ends, axis_origin, axis)?)
+                && sweeps_whole_wall(topo, oe.edge(), ends, input_normal, axis_origin, axis)?)
                 && curved_edge_reaches_axis(topo, oe.edge(), axis_origin, axis)?;
         }
     }
@@ -3075,69 +3110,185 @@ fn curved_edge_reaches_axis(
 }
 
 /// Whether a part turn sweeps `edge` as one wall: an ellipse or spline edge,
-/// no circle arc or line, meeting the axis nowhere but at an end. `ends` are
-/// its first and last points as the profile runs.
+/// no circle arc or line, shown to meet the axis nowhere but at an end (see
+/// [`edge_clears_axis`]). `ends` are its first and last points as the
+/// profile runs, in the plane square to `plane_normal`.
 fn sweeps_whole_wall(
     topo: &Topology,
     edge: brepkit_topology::edge::EdgeId,
     ends: (Point3, Point3),
+    plane_normal: Vec3,
     axis_origin: Point3,
     axis: Vec3,
 ) -> Result<bool, crate::OperationsError> {
     let curve = topo.edge(edge)?.curve();
     Ok(!matches!(curve, EdgeCurve::Line)
         && profile_arc_center_radius(curve, ends.0, ends.1, axis_origin, axis).is_none()
-        && !curved_edge_reaches_axis_between_ends(topo, edge, axis_origin, axis)?)
+        && edge_clears_axis(topo, edge, plane_normal, axis_origin, axis)?)
 }
 
-/// Whether a curved profile edge comes to the axis anywhere but at an end
-/// that lies on it: from such an end it must draw away from the axis until
-/// it stands clear of it by more than a sample's chord, and then keep clear
-/// as [`curved_edge_reaches_axis`] reads it. A dome's meridian, one end on
-/// the axis, does not; an arc dipping back to the axis between its ends
-/// does.
-fn curved_edge_reaches_axis_between_ends(
+/// Whether a curved profile edge keeps clear of the axis everywhere but at
+/// an end that lies on it, as the hull of each Bezier piece of its curve
+/// shows (see [`hull_clears_axis`]): samples miss a narrow span that comes
+/// to the axis between them. A point lies at least as far from the axis as
+/// from the plane through the axis square to `plane_normal × axis`, which
+/// is affine in the point, and as far for a profile in a plane that holds
+/// the axis. `false` where the hull cannot show it: a plane square to the
+/// axis, a curve with weights of both signs, or one whose hull does not
+/// settle.
+fn edge_clears_axis(
     topo: &Topology,
     edge_id: brepkit_topology::edge::EdgeId,
+    plane_normal: Vec3,
     axis_origin: Point3,
     axis: Vec3,
 ) -> Result<bool, crate::OperationsError> {
-    const SAMPLES: usize = 256;
     let edge = topo.edge(edge_id)?;
-    let curve = edge.curve();
-    if matches!(curve, EdgeCurve::Line) {
-        return Ok(false);
-    }
-    let (a, b) = (
+    let ends = (
         topo.vertex(edge.start())?.point(),
         topo.vertex(edge.end())?.point(),
     );
-    let (t0, t1) = curve.domain_with_endpoints(a, b);
-    #[allow(clippy::cast_precision_loss)]
-    let pts: Vec<Point3> = (0..=SAMPLES)
-        .map(|k| curve.evaluate_with_endpoints(t0 + (t1 - t0) * k as f64 / SAMPLES as f64, a, b))
-        .collect();
+    let Ok(Some(curve)) = edge_span_nurbs(edge.curve(), true, ends) else {
+        return Ok(false);
+    };
+    let Ok(across) = plane_normal.cross(axis).normalize() else {
+        return Ok(false);
+    };
     let lin = Tolerance::new().linear;
-    let r: Vec<f64> = pts
+    let off = |p: Point3| (p - axis_origin).dot(across);
+    // The curve's side of the plane, read at its control point farthest
+    // from it: an end may lie on the axis.
+    let far = curve
+        .control_points()
         .iter()
-        .map(|&p| radial_axial(p, axis_origin, axis).0)
-        .collect();
-    let near = |k: usize| r[k] <= (pts[k + 1] - pts[k]).length() + lin;
-    // The runs off each on-axis end, while still near the axis and drawing
-    // away from it.
-    let mut lo = 0;
-    if r[0] <= lin {
-        while lo < SAMPLES && near(lo) && r[lo + 1] > r[lo] {
-            lo += 1;
+        .map(|&p| off(p))
+        .fold(0.0_f64, |m, x| if x.abs() > m.abs() { x } else { m });
+    let side = if far < 0.0 { -1.0 } else { 1.0 };
+    let on_axis = |p: Point3| radial_axial(p, axis_origin, axis).0 <= lin;
+    let clear = hull_clears_axis(
+        &curve,
+        &|p| side * off(p),
+        lin,
+        (on_axis(ends.0), on_axis(ends.1)),
+    );
+    Ok(matches!(clear, Ok(true)))
+}
+
+/// Whether `depth`, an affine function of the point, reads `floor` or more
+/// along `curve` but near an end that `on_axis` marks (its start, its end),
+/// as the hull of each Bezier piece shows.
+///
+/// A piece whose control points all read `floor` or more stays there. A
+/// piece from a marked end `p0` leaves it: when each of its other control
+/// points `p` reads at least `LEAVE * |p - p0|`, each point `c` of the
+/// piece, a mean of its control points with weights of one sign, reads at
+/// least `LEAVE * |c - p0| - floor`, so below `floor` only within
+/// `2 floor / LEAVE` of `p0`. A piece read below `floor` at a point farther
+/// than that from each marked end comes to the axis. Any other piece is
+/// halved, each span with its own cap on halvings, as in
+/// [`spline_dips_below`].
+///
+/// # Errors
+///
+/// A piece with a zero weight or weights of both signs, which has no such
+/// hull, or a span whose cap on halvings runs out.
+fn hull_clears_axis(
+    curve: &NurbsCurve,
+    depth: &impl Fn(Point3) -> f64,
+    floor: f64,
+    on_axis: (bool, bool),
+) -> Result<bool, crate::OperationsError> {
+    /// How steeply the curve must leave an end on the axis: about six
+    /// degrees from the axis or more.
+    const LEAVE: f64 = 0.1;
+    const MAX_HALVINGS: usize = 4096;
+    /// Which end of a piece, if either, is a marked end of the curve.
+    #[derive(Clone, Copy)]
+    enum Pole {
+        Start,
+        End,
+    }
+    let unsure = || crate::OperationsError::InvalidInput {
+        reason: "the hull of the revolve profile's span cannot show it clear of the axis".into(),
+    };
+    let segments = brepkit_math::nurbs::decompose::curve_to_bezier_segments(curve)?;
+    let poles: Vec<Point3> = [
+        (on_axis.0, curve.control_points().first()),
+        (on_axis.1, curve.control_points().last()),
+    ]
+    .iter()
+    .filter_map(|&(marked, p)| p.copied().filter(|_| marked))
+    .collect();
+    let near = 2.0 * floor / LEAVE;
+    let count = segments.len();
+    for (k, segment) in segments.into_iter().enumerate() {
+        let weights = segment.weights();
+        let piece = if weights.iter().all(|&w| w > 0.0) {
+            segment
+        } else if weights.iter().all(|&w| w < 0.0) {
+            NurbsCurve::new(
+                segment.degree(),
+                segment.knots().to_vec(),
+                segment.control_points().to_vec(),
+                weights.iter().map(|w| -w).collect(),
+            )?
+        } else {
+            return Err(unsure());
+        };
+        let (first, last) = (k == 0 && on_axis.0, k + 1 == count && on_axis.1);
+        let mut open: Vec<(NurbsCurve, Option<Pole>)> = Vec::new();
+        if first && last {
+            let (d0, d1) = piece.domain();
+            let (left, right) =
+                brepkit_math::nurbs::knot_ops::curve_split(&piece, f64::midpoint(d0, d1))?;
+            open.push((left, Some(Pole::Start)));
+            open.push((right, Some(Pole::End)));
+        } else if first {
+            open.push((piece, Some(Pole::Start)));
+        } else if last {
+            open.push((piece, Some(Pole::End)));
+        } else {
+            open.push((piece, None));
+        }
+        let mut halvings = 0;
+        while let Some((piece, pole)) = open.pop() {
+            let points = piece.control_points();
+            let settled = match pole {
+                None => points.iter().all(|&p| depth(p) >= floor),
+                Some(at) => {
+                    let (p0, rest) = match at {
+                        Pole::Start => (points[0], &points[1..]),
+                        Pole::End => (points[points.len() - 1], &points[..points.len() - 1]),
+                    };
+                    rest.iter().all(|&p| depth(p) >= LEAVE * (p - p0).length())
+                }
+            };
+            if settled {
+                continue;
+            }
+            let (d0, d1) = piece.domain();
+            let middle = f64::midpoint(d0, d1);
+            if [d0, middle, d1].iter().any(|&t| {
+                let c = piece.evaluate(t);
+                depth(c) < floor && poles.iter().all(|&p0| (c - p0).length() > near)
+            }) {
+                return Ok(false);
+            }
+            if halvings >= MAX_HALVINGS {
+                return Err(unsure());
+            }
+            halvings += 1;
+            let (left, right) = brepkit_math::nurbs::knot_ops::curve_split(&piece, middle)?;
+            let (to_left, to_right) = match pole {
+                None => (None, None),
+                Some(Pole::Start) => (Some(Pole::Start), None),
+                Some(Pole::End) => (None, Some(Pole::End)),
+            };
+            open.push((left, to_left));
+            open.push((right, to_right));
         }
     }
-    let mut hi = SAMPLES;
-    if r[SAMPLES] <= lin {
-        while hi > lo && r[hi] <= (pts[hi] - pts[hi - 1]).length() + lin && r[hi - 1] > r[hi] {
-            hi -= 1;
-        }
-    }
-    Ok((lo..hi).any(near))
+    Ok(true)
 }
 
 #[cfg(test)]
