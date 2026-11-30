@@ -1,0 +1,21 @@
+crates/check/src/properties/boundary.rs
+  s_0eaada1aff8e6a::t_26f2b9be05c4d4 947-955,968-971,1137-1145,1147-1165,1167-1170,1172-1173
+crates/check/tests/flat_cone_faces.rs
+  s_0eaada1aff8e6a::t_371ca00b0c92c7 214-267
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3417b15e430527a5528ba6258d137ca1b16984ff",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
