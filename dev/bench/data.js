@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796070942156,
+  "lastUpdate": 1796073652731,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -81269,6 +81269,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 28492690,
             "range": "± 190180",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hi@andymai.com",
+            "name": "Andy Aragon",
+            "username": "andymai"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "25786a2191a385061a755cd78585ee143ffa2eed",
+          "message": "fix(blend): a walked end on a curved cap allows the cap's stand-off too (#2961)\n\n## What\n\n`fillet_v2` refused to round a wing's top rim at r = 7.5 to its tip, from `wing_tip_rim_round.step`. The refusal read \"the fillet leaves an invalid solid: face 60: wire 75 crosses itself\". With this change, the fillet succeeds and gives a valid, closed solid of 61 faces.\n\nThe round is a walked band that runs past the tip's curved skin, its cap. `walked_run_back` cuts each contact where it crosses the cap, and it ends the cut on the cap's corner edge. It accepted a miss of up to the edge's stand-off from the contact's face, plus the walk's tolerance. The cut lies on the cap's surface, so the edge's stand-off from the cap moves the cut too.\n\nIn this file, the corner edge stands 1.08e-3 off the side skin and 1.03e-3 off the cap. The cut missed the edge by more than the old allowance. So the end went to a runout, and the result had a loop that crossed itself.\n\n## Fix\n\nFor a curved cap (`RunOnCap::Face`), the allowed miss now adds the corner edge's stand-off from the cap. A plane cap adds nothing. If the code cannot measure the stand-off, it adds nothing.\n\n## Tests\n\n- `a_rim_round_run_off_a_tip_ends_on_the_tip_s_leaning_skin` in `crates/io/tests/fillet_walked_ends_on_a_skin.rs` rounds the wing as read, turned, and mirrored. In each pose, the solid is valid and has 61 faces. No loop crosses itself, and no face is wound against its surface. The mesh is watertight, and the volume is within 1e-4 of the value that the test takes from another kernel's result. On `main`, the test fails because `fillet_v2` refuses the fillet.\n- These tests pass:\n  - blend: 236;\n  - operations lib and 112 fillet, chamfer, blend and round test files: 1859, with 10 ignored;\n  - 26 io fillet, chamfer and round test files: 86, with 3 ignored.\n- The `pose_sweep` and `truth_audit` output does not change.\n\nThe check crate's full validation finds one contact edge 2.57e-3 off its face, at the end on the corner edge. The input file has errors of the same size. Two of its vertices are 2.5e-3 off their edges, and some edges are up to 9.7e-3 off their faces.\n\nI split this from #2685 by Eric Vaughan, with credit in the commit.\n\n\n\nCo-authored-by: Eric Vaughan <eric.d.vaughan@gmail.com>",
+          "timestamp": "2026-11-30T13:17:01-08:00",
+          "tree_id": "adb5f68af3a3e173d568f6d3d5f80e0750a1dde3",
+          "url": "https://github.com/andymai/brepkit/commit/25786a2191a385061a755cd78585ee143ffa2eed"
+        },
+        "date": 1796073641038,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 809904,
+            "range": "± 30280",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 832129,
+            "range": "± 13542",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 9466,
+            "range": "± 469",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 488930,
+            "range": "± 22022",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 17983809,
+            "range": "± 743982",
             "unit": "ns/iter"
           }
         ]
