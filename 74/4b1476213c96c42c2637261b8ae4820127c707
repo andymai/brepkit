@@ -1,0 +1,25 @@
+crates/io/src/step/assembly.rs
+  s_0eaada1aff8e6a::t_271d70c1e263fe 214-223
+crates/io/src/step/reader.rs
+  s_0eaada1aff8e6a::t_4205ca5969134f 136-137,158,177,216,221,1390-1391,1394,1405-1410,1426,1485,1487,3956-3974,3980,3987-4000,4002,4007-4065
+crates/io/src/step/mod.rs
+  s_0eaada1aff8e6a::t_bb8cbd16cb5ae0 34-39,41-42,44-50
+crates/io/tests/step_curve_end_gaps.rs
+  s_0eaada1aff8e6a::t_d7cfb2a258ff06 8-11,28-29,56-58,70,79,85-91,138-166
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "744b1476213c96c42c2637261b8ae4820127c707",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
