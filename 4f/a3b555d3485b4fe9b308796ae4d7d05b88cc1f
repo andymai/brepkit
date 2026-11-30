@@ -1,0 +1,19 @@
+crates/operations/tests/fillet_tight_tip.rs
+  s_f40107bea43106::t_b9e4e8b183a893 423-442
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4fa3b555d3485b4fe9b308796ae4d7d05b88cc1f",
+  "prompts": {},
+  "sessions": {
+    "s_f40107bea43106": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-ad623b38b1ddb5222",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
