@@ -10,8 +10,8 @@ use super::TriangleMeshUV;
 use super::edge_sampling::{edge_sample_count, plane_axes, segments_for_chord_deviation_a};
 use super::nurbs::{
     compute_angular_range, compute_axial_range, compute_sphere_v_range, compute_torus_v_range,
-    compute_v_param_range, sphere_analytic_kind, tessellate_closed_nurbs_grid, tessellate_nurbs,
-    tessellate_periodic_nurbs_grid,
+    compute_v_param_range, sphere_analytic_kind, tessellate_nurbs, tessellate_periodic_nurbs_grid,
+    tessellate_pole_to_pole_nurbs_grid,
 };
 use super::planar::{tessellate_analytic, tessellate_analytic_with_boundary, tessellate_planar};
 
@@ -386,7 +386,10 @@ pub(super) fn tessellate_with_uvs_floor(
                     && poles_at_both_v_ends(surface)
                     && seam_bounded(topo, face_data)? =>
             {
-                tessellate_closed_nurbs_grid(surface, deflection, angular_tol, false)
+                match tessellate_pole_to_pole_nurbs_grid(surface, deflection, angular_tol) {
+                    Some(mesh) => Ok(mesh),
+                    None => tessellate_nurbs(surface, deflection, angular_tol),
+                }
             }
             FaceSurface::Nurbs(surface) => tessellate_nurbs(surface, deflection, angular_tol),
             FaceSurface::Cylinder(cyl) => {

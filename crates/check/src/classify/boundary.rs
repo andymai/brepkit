@@ -713,33 +713,21 @@ fn bounds_whole_closed_surface(
             .zip(row.last())
             .is_some_and(|(a, b)| (*a - *b).length() <= near)
     });
-    if !closed_u && !closed_v {
+    if closed_u == closed_v {
         return Ok(false);
     }
     // A closed rim bounds the whole surface only where it is the surface's
     // own end along its open direction: a band between two closed curves
     // round the middle of the wall has the same wire.
-    let ((u0, u1), (v0, v1)) = (surface.domain_u(), surface.domain_v());
-    let on_an_end = |p: Point3| {
-        let (u, v) = surface.project_point(p);
-        let (t, lo, hi) = if closed_u { (v, v0, v1) } else { (u, u0, u1) };
-        let reach = 1e-6 * (hi - lo);
-        ((t - lo).abs() <= reach || (t - hi).abs() <= reach)
-            && (surface.evaluate(u, v) - p).length() <= 1e-6 * size.max(1.0)
-    };
+    let ends = surface_ends(surface, closed_u);
     let wire = topo.wire(topo.face(face_id)?.outer_wire())?;
     let mut seams = 0;
     for oe in wire.edges() {
         let edge = topo.edge(oe.edge())?;
         if edge.start() == edge.end() {
             let at = topo.vertex(edge.start())?.point();
-            let (t0, t1) = edge.curve().domain_with_endpoints(at, at);
-            let on_end = [0.25, 0.5, 0.75].iter().all(|&f| {
-                on_an_end(
-                    edge.curve()
-                        .evaluate_with_endpoints(t0 + (t1 - t0) * f, at, at),
-                )
-            });
+            let on_end = rim_curve(edge.curve(), at)
+                .is_some_and(|rim| ends.iter().flatten().any(|end| same_curve(&rim, end, near)));
             if !on_end {
                 return Ok(false);
             }
@@ -758,6 +746,128 @@ fn bounds_whole_closed_surface(
     }
     // Each seam use is counted once: one seam is two uses.
     Ok(seams == 2)
+}
+
+/// The two ends of a surface closed round `u` (when `closed_u`) or round
+/// `v` along its open direction, as curves: an end row or column of its
+/// control net, where its knots there are clamped. `None` for an end that
+/// is not clamped, whose curve the net does not hold.
+fn surface_ends(
+    surface: &brepkit_math::nurbs::surface::NurbsSurface,
+    closed_u: bool,
+) -> [Option<brepkit_math::nurbs::curve::NurbsCurve>; 2] {
+    let (cps, ws) = (surface.control_points(), surface.weights());
+    let (open_knots, open_degree, knots, degree) = if closed_u {
+        (
+            surface.knots_v(),
+            surface.degree_v(),
+            surface.knots_u(),
+            surface.degree_u(),
+        )
+    } else {
+        (
+            surface.knots_u(),
+            surface.degree_u(),
+            surface.knots_v(),
+            surface.degree_v(),
+        )
+    };
+    let clamped = |run: &[f64]| run.iter().all(|k| k.to_bits() == run[0].to_bits());
+    let n = open_knots.len();
+    let at_end = |last: bool| -> Option<brepkit_math::nurbs::curve::NurbsCurve> {
+        let run = if last {
+            &open_knots[n - open_degree - 1..]
+        } else {
+            &open_knots[..=open_degree]
+        };
+        if !clamped(run) {
+            return None;
+        }
+        let (points, weights): (Vec<Point3>, Vec<f64>) = if closed_u {
+            cps.iter()
+                .zip(ws)
+                .map(|(row, w)| {
+                    let k = if last { row.len() - 1 } else { 0 };
+                    (row[k], w[k])
+                })
+                .unzip()
+        } else {
+            let k = if last { cps.len() - 1 } else { 0 };
+            (cps[k].clone(), ws[k].clone())
+        };
+        brepkit_math::nurbs::curve::NurbsCurve::new(degree, knots.to_vec(), points, weights).ok()
+    };
+    [at_end(false), at_end(true)]
+}
+
+/// A closed rim edge's curve as a B-spline from its vertex `at`: a circle or
+/// an ellipse a whole turn from there, a B-spline as it is.
+fn rim_curve(
+    curve: &brepkit_topology::edge::EdgeCurve,
+    at: Point3,
+) -> Option<brepkit_math::nurbs::curve::NurbsCurve> {
+    match curve {
+        brepkit_topology::edge::EdgeCurve::NurbsCurve(n) => Some(n.clone()),
+        brepkit_topology::edge::EdgeCurve::Circle(c) => {
+            let t0 = c.project(at);
+            brepkit_geometry::convert::circle_to_nurbs(c, t0, t0 + TAU).ok()
+        }
+        brepkit_topology::edge::EdgeCurve::Ellipse(e) => {
+            let t0 = e.project(at);
+            brepkit_geometry::convert::ellipse_to_nurbs(e, t0, t0 + TAU).ok()
+        }
+        brepkit_topology::edge::EdgeCurve::Line => None,
+    }
+}
+
+/// Whether two B-splines are one curve, run the same way or opposite ways:
+/// the same degree, knots to a common shift and scale, weights to a common
+/// factor, and control points within `near`. Points on both at a few
+/// parameters do not show it: a rational curve through each of them can
+/// leave the other between them.
+fn same_curve(
+    a: &brepkit_math::nurbs::curve::NurbsCurve,
+    b: &brepkit_math::nurbs::curve::NurbsCurve,
+    near: f64,
+) -> bool {
+    let unit = |knots: &[f64]| -> Option<Vec<f64>> {
+        let (lo, hi) = (*knots.first()?, *knots.last()?);
+        (hi > lo).then(|| knots.iter().map(|k| (k - lo) / (hi - lo)).collect())
+    };
+    let (Some(ka), Some(kb)) = (unit(a.knots()), unit(b.knots())) else {
+        return false;
+    };
+    if a.degree() != b.degree()
+        || ka.len() != kb.len()
+        || a.control_points().len() != b.control_points().len()
+    {
+        return false;
+    }
+    let (wa, wb) = (a.weights(), b.weights());
+    let matches = |reverse: bool| {
+        let pick = |i: usize| if reverse { wb.len() - 1 - i } else { i };
+        let knots = ka.iter().enumerate().all(|(i, &x)| {
+            let y = if reverse {
+                1.0 - kb[kb.len() - 1 - i]
+            } else {
+                kb[i]
+            };
+            (x - y).abs() <= 1e-12
+        });
+        let scale = wb[pick(0)] / wa[0];
+        knots
+            && scale.is_finite()
+            && scale > 0.0
+            && wa
+                .iter()
+                .enumerate()
+                .all(|(i, &w)| (w * scale - wb[pick(i)]).abs() <= 1e-12 * wb[pick(i)].abs())
+            && a.control_points()
+                .iter()
+                .enumerate()
+                .all(|(i, &p)| (p - b.control_points()[pick(i)]).length() <= near)
+    };
+    matches(false) || matches(true)
 }
 
 /// A NURBS face's outer loop and holes in its patch's parameters, as
@@ -2016,6 +2126,89 @@ mod tests {
             let got = count_face_ray_crossings(&topo, face, origin, direction, &cache, &mut unsure)
                 .unwrap();
             assert_eq!(got, crossings, "{direction:?}");
+        }
+    }
+
+    /// The same cylinder wall with its top rim's odd control points let down
+    /// from z = 10 to z = 5: the rim meets the wall's top at each quarter
+    /// turn, where its even points are, and dips below it between them, to
+    /// z = 7.9 at the eighth turns. The face is the wall below the rim, not
+    /// the whole wall: a ray through the wall above the dip crosses no part
+    /// of it, and one below the rim crosses it.
+    #[test]
+    fn a_closed_wall_under_a_rim_that_dips_from_its_top_is_not_whole() {
+        use brepkit_math::nurbs::curve::NurbsCurve;
+        use brepkit_math::nurbs::surface::NurbsSurface;
+        use brepkit_topology::edge::{Edge, EdgeCurve};
+        use brepkit_topology::face::Face;
+        use brepkit_topology::vertex::Vertex;
+        use brepkit_topology::wire::{OrientedEdge, Wire};
+
+        let h = std::f64::consts::FRAC_1_SQRT_2;
+        let ring = [
+            (1.0, 0.0, 1.0),
+            (1.0, 1.0, h),
+            (0.0, 1.0, 1.0),
+            (-1.0, 1.0, h),
+            (-1.0, 0.0, 1.0),
+            (-1.0, -1.0, h),
+            (0.0, -1.0, 1.0),
+            (1.0, -1.0, h),
+            (1.0, 0.0, 1.0),
+        ];
+        let knots = vec![
+            0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0,
+        ];
+        let weights: Vec<f64> = ring.iter().map(|&(_, _, w)| w).collect();
+        let rim = |z: f64, odd_z: f64| -> Vec<Point3> {
+            ring.iter()
+                .enumerate()
+                .map(|(k, &(x, y, _))| {
+                    Point3::new(5.0 * x, 5.0 * y, if k % 2 == 0 { z } else { odd_z })
+                })
+                .collect()
+        };
+        let (bottom, top) = (rim(0.0, 0.0), rim(10.0, 10.0));
+        let surface = NurbsSurface::new(
+            2,
+            1,
+            knots.clone(),
+            vec![0.0, 0.0, 1.0, 1.0],
+            bottom.iter().zip(&top).map(|(&b, &t)| vec![b, t]).collect(),
+            weights.iter().map(|&w| vec![w, w]).collect(),
+        )
+        .unwrap();
+        let mut topo = Topology::new();
+        let a = topo.add_vertex(Vertex::new(bottom[0], 1e-7));
+        let b = topo.add_vertex(Vertex::new(top[0], 1e-7));
+        let mut rim_edge = |v, points: Vec<Point3>| {
+            let curve = NurbsCurve::new(2, knots.clone(), points, weights.clone()).unwrap();
+            topo.add_edge(Edge::new(v, v, EdgeCurve::NurbsCurve(curve)))
+        };
+        let low = rim_edge(a, bottom);
+        let high = rim_edge(b, rim(10.0, 5.0));
+        let seam = topo.add_edge(Edge::new(a, b, EdgeCurve::Line));
+        let outer = topo.add_wire(
+            Wire::new(
+                vec![
+                    OrientedEdge::new(low, true),
+                    OrientedEdge::new(seam, true),
+                    OrientedEdge::new(high, false),
+                    OrientedEdge::new(seam, false),
+                ],
+                true,
+            )
+            .unwrap(),
+        );
+        let face = topo.add_face(Face::new(outer, vec![], FaceSurface::Nurbs(surface)));
+        let across = Vec3::new(1.0, 1.0, 0.0);
+        for (height, crossings) in [(9.0, 0), (3.0, 1)] {
+            let cache = FaceRayCache::default();
+            let mut unsure = false;
+            let origin = Point3::new(0.0, 0.0, height);
+            let got =
+                count_face_ray_crossings(&topo, face, origin, across, &cache, &mut unsure).unwrap();
+            assert_eq!(got, crossings, "at z = {height}");
         }
     }
 }

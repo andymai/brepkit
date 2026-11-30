@@ -943,3 +943,48 @@ fn a_full_turn_of_a_quarter_circle_stored_as_a_spline_keeps_its_sphere() {
     assert!(!spline.contains(&"nurbs"), "{spline:?}");
     assert_eq!(spline, kinds(false));
 }
+
+/// The farthest a mesh vertex of a full turn of `spline`'s meridian, closed
+/// along the axis, lies from the axis, off the seam: the seam's own samples
+/// hold every vertex of the meridian.
+fn meshed_reach(spline: &[(f64, f64)], knots: Vec<f64>) -> f64 {
+    let mut topo = Topology::new();
+    let face = polyline_spline_profile(&mut topo, spline, knots, &[]);
+    let solid = revolve(&mut topo, face, Point3::new(0.0, 0.0, 0.0), Z, TAU).unwrap();
+    let mesh = tessellate_solid(&topo, solid, 0.01).unwrap();
+    mesh.positions
+        .iter()
+        .filter(|p| p.x().abs() > 1e-6)
+        .map(|p| p.x().hypot(p.y()))
+        .fold(0.0, f64::max)
+}
+
+/// A degree-1 meridian pole to pole through radius 10 at its middle knot:
+/// two divisions pole to pole hold it exactly, and the mesh keeps its
+/// middle row, out at radius 10.
+#[test]
+fn a_full_turn_of_a_two_span_meridian_meshes_its_middle_row() {
+    let reach = meshed_reach(
+        &[(0.0, -20.0), (10.0, 0.0), (0.0, 20.0)],
+        vec![0.0, 0.0, 0.5, 1.0, 1.0],
+    );
+    assert!(reach >= 10.0 - 0.01, "{reach}");
+}
+
+/// A degree-1 meridian pole to pole, at radius 10 but for a spike out to
+/// radius 50 in spans a millionth of its domain wide, which no row of an
+/// even grid falls in: the mesh reaches the spike.
+#[test]
+fn a_full_turn_of_a_meridian_with_a_narrow_spike_meshes_the_spike() {
+    let reach = meshed_reach(
+        &[
+            (0.0, -20.0),
+            (10.0, -1.0),
+            (50.0, 0.0),
+            (10.0, 1.0),
+            (0.0, 20.0),
+        ],
+        vec![0.0, 0.0, 0.300_001, 0.300_002, 0.300_003, 1.0, 1.0],
+    );
+    assert!(reach >= 50.0 - 0.01, "{reach}");
+}
