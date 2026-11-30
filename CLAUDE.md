@@ -186,6 +186,8 @@ Quick reference — find the right file for any task:
 | Newton-Raphson walking engine | `walker.rs` |
 | Analytic fast paths (plane-plane, plane-cyl, etc.) | `analytic.rs` |
 | Fillet builder (orchestration) | `fillet_builder.rs` |
+| Closed B-spline rim whose curve meets itself at an angle, cut in two halves before it is rounded | `kinked_rim.rs` |
+| Closed rim whose outline bends tighter than the round's radius, rounded past its tips and folded off along a crease | `tight_tip.rs` |
 | Chamfer builder (orchestration) | `chamfer_builder.rs` |
 | Vertex blend / corner solver | `corner.rs` |
 | Corner set back along its rounds (patches and surgery) | `setback_corner.rs` |
@@ -305,6 +307,8 @@ Quick reference — find the right file for any task:
 | Helical sweep | `helix.rs` |
 | Chamfer, Fillet | `chamfer.rs`, `fillet/` (mod, rolling_ball, g1_chain, geometry, radius_law, helpers, tests) |
 | Chamfer along chains of lines and arcs (tangent joins, corners, cylinder rulings, ends on a plane), one or two distances | `chamfer_chain.rs` |
+| Chamfer the convex arcs of a cylinder's rim beside a block standing on it, by cutting each arc's bevel ring kept to its cap | `chamfer_arcs.rs` |
+| Chamfer separate straight edges between planes, ending on planes square to them, by cutting their bevels' prisms | `chamfer_prism.rs` |
 | Shell (hollow solid) | `shell_op.rs` |
 | Draft (taper faces) | `draft.rs` |
 | Section / Split | `section.rs`, `split.rs` |
@@ -332,6 +336,7 @@ Quick reference — find the right file for any task:
 | Evolution tracking | `evolution.rs` |
 | Compound operations | `compound_ops.rs` |
 | Blend v2 wrappers (fillet/chamfer) | `blend_ops.rs` |
+| Round a prism cap's whole rim when the walls are shorter than the radius (the ball rolls over the floor's rim) | `fillet_short_wall.rs` |
 | Offset v2 (delegates to brepkit-offset) | `offset_v2.rs` |
 | Shared winding utilities | `winding.rs` |
 | Edge projection with hidden-line removal | `projection.rs` |
