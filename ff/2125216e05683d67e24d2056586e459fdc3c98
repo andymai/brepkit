@@ -1,0 +1,116 @@
+Cargo.toml
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 15,58-68
+crates/io/tests/plane_face_samples.rs
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 144-158
+.github/workflows/publish.yml
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 28,52,94
+crates/operations/tests/pocket_across_a_spline_rim.rs
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 18-326,331
+  s_0eaada1aff8e6a::t_322777ce7608c3 1-17,327-330
+crates/blend/src/fillet_builder.rs
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 768,791-792,797,809,4513-4526,4528-4540,10127
+crates/algo/src/classifier/analytic.rs
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 16,1254-1263,1268-1278,1281-1306,1309-1330,1334-1362,1369-1388,1390-1392,1394-1406,1647-1691
+crates/operations/src/heal/tests.rs
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 1385-1726
+crates/math/src/nurbs/intersection/surface_marching.rs
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 1284-1289,1300-1312,1314-1315,1324
+crates/blend/src/walked_setback.rs
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 1-320
+crates/io/tests/data/leg_rounded_both_outlines.step
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 1-1092
+crates/algo/src/builder/builder_solid.rs
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 8242-8300
+crates/io/src/step/reader.rs
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 819-822,828-849,1351-1365,1374-1455,2393-2430,3832-3892
+  s_0eaada1aff8e6a::t_eb67faab5a7780 3893
+crates/io/tests/cone_conic_sections_step.rs
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 1-471
+crates/math/src/nurbs/intersection/tests.rs
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 1529-1551,3616-3656
+crates/blend/src/trimmer.rs
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 2507-2508,2513-2516,2521,2524-2527,2544-2554,2861
+crates/check/src/properties/boundary.rs
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 1279-1283,1293-1323,2133-2145,2462-2575
+crates/algo/src/builder/face_splitter/mod.rs
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 491,551,591-717,10376-10380,10383-10387,10420-10432,11248,22632-22836
+  s_0eaada1aff8e6a::t_348dc712ddd76e 22837-22838
+crates/io/tests/data/kinked_plate_halves.step
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 1-579
+.release-please-manifest.json
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 2
+crates/operations/src/heal.rs
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 667-675,686,688-690,705,709,722-731,733,751-812
+  s_0eaada1aff8e6a::t_85916c49993383 813
+crates/operations/tests/fillet_over_a_bore.rs
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 586-643
+crates/operations/tests/holes_past_an_arcs_chord.rs
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 1-271
+crates/topology/src/orientation.rs
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 229,232-246
+crates/io/tests/fillet_rounded_both_outlines_wound_out.rs
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 1-92
+crates/io/tests/fillet_kinked_plate_corners.rs
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 1-158
+crates/io/tests/data/split_wall_fuse_b.step
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 1-410
+crates/operations/tests/chamfer_into_a_two_face_corner.rs
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 1-143
+.github/workflows/osv-scan.yml
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 26,37
+.github/workflows/mutants.yml
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 26
+CLAUDE.md
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 192
+.github/workflows/ci.yml
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 47,72,117,226,283
+crates/algo/src/builder/same_domain/tests.rs
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 1743-1920
+crates/blend/src/chamfer_builder.rs
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 519,1225,1267,1271,1306-1307,1317,1326,1381,1384-1464
+crates/blend/src/lib.rs
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 27
+crates/math/src/nurbs/intersection/plane.rs
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 1434-1439,1441,1444-1449,1507-1519
+crates/operations/tests/fillet_extruded_mitre.rs
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 50-55,73,255-283
+  s_0eaada1aff8e6a::t_1b3dae9f561efa 284
+crates/algo/src/builder/same_domain.rs
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 2667-2669,2680-2683,2689,2725,2728-2730,2740-2746,2748,2751-2753,2757-2759,2780-2923,3032-3035
+crates/topology/src/edge.rs
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 198-200,269-291,754-797
+  s_0eaada1aff8e6a::t_8ba0e4246ee947 798
+package.json
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 12
+crates/io/tests/data/split_wall_fuse_a.step
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 1-282
+crates/operations/tests/fillet_rim_above_a_wall_notch.rs
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 1-96
+crates/operations/tests/box_across_plate_holes.rs
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 1-196
+crates/operations/src/blend_ops.rs
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 516-517,519,526,553-556,578-636,646,653,657,659,1161
+CHANGELOG.md
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 3-24
+crates/blend/src/corner.rs
+  s_0eaada1aff8e6a::t_1d9d1c9b751d3d 1107,1117,1157,1166-1178,1184-1197,1696-1697,1720-1744,1823-1832,1837-1874,2032,4888-4893,4901-4920,4922-4931,4961-4994
+  s_0eaada1aff8e6a::t_b2a369b1b14d5f 4995
+package-lock.json
+  s_0eaada1aff8e6a::t_2c393283a1b86d 12,802-804
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ff2125216e05683d67e24d2056586e459fdc3c98",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
