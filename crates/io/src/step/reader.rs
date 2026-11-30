@@ -816,12 +816,37 @@ impl<'a> StepBuilder<'a> {
         // write every loop as a plain FACE_BOUND, the hole first. A planar
         // face's outer loop encloses the others, so it is the one of largest
         // area, read exactly: a sampled outline can rank a thin washer's hole
-        // above its rim. Other faces fall back to the first bound.
+        // above its rim. On a curved face the outline is the one loop that
+        // runs a seam both ways (a hole never crosses its surface's seam): a
+        // tapered peg's cone with a cross hole, the hole written first, read
+        // the hole as its outline. Other faces fall back to the first bound.
         let outer = outer_wire.or_else(|| {
             if inner_wires.is_empty() {
                 return None;
             }
             let mut first = 0;
+            if !matches!(&surface, Extrusion::Surface(FaceSurface::Plane { .. }))
+                && inner_wires.len() > 1
+            {
+                let seamed: Vec<usize> = inner_wires
+                    .iter()
+                    .enumerate()
+                    .filter(|&(_, &wire)| {
+                        self.topo.wire(wire).is_ok_and(|w| {
+                            let edges = w.edges();
+                            edges.iter().enumerate().any(|(i, a)| {
+                                edges[i + 1..].iter().any(|b| {
+                                    a.edge() == b.edge() && a.is_forward() != b.is_forward()
+                                })
+                            })
+                        })
+                    })
+                    .map(|(i, _)| i)
+                    .collect();
+                if let [only] = seamed[..] {
+                    first = only;
+                }
+            }
             if let Extrusion::Surface(FaceSurface::Plane { normal, .. }) = &surface
                 && inner_wires.len() > 1
                 && let Ok(frame) = Frame3::from_normal(Point3::new(0.0, 0.0, 0.0), *normal)
@@ -1323,22 +1348,109 @@ impl<'a> StepBuilder<'a> {
         let start_vp = self.build_vertex_point(refs[0])?;
         let end_vp = self.build_vertex_point(refs[1])?;
 
-        let mut curve = self.build_curve_geometry(refs[2])?;
-        // `same_sense = .F.` runs the edge from its start vertex to its end
-        // against the curve's own direction; every consumer reads an edge's
-        // curve as running start to end.
-        let tail = attrs.trim_end_matches(')').trim();
-        if tail.ends_with(".F.") || tail.ends_with(".FALSE.") {
-            curve = curve.reversed().map_err(|e| IoError::ParseError {
-                reason: format!("EDGE_CURVE #{ec_ref}: {e}"),
-            })?;
-        }
+        let curve = if let Some(arc) = self.open_conic_arc(refs[2], start_vp, end_vp)? {
+            arc
+        } else {
+            let mut curve = self.build_curve_geometry(refs[2])?;
+            // `same_sense = .F.` runs the edge from its start vertex to its
+            // end against the curve's own direction; every consumer reads an
+            // edge's curve as running start to end.
+            let tail = attrs.trim_end_matches(')').trim();
+            if tail.ends_with(".F.") || tail.ends_with(".FALSE.") {
+                curve = curve.reversed().map_err(|e| IoError::ParseError {
+                    reason: format!("EDGE_CURVE #{ec_ref}: {e}"),
+                })?;
+            }
+            curve
+        };
 
         let edge_id = self.topo.add_edge(Edge::new(start_vp, end_vp, curve));
         brepkit_operations::heal::anchor_circle(self.topo, edge_id)?;
 
         self.edge_cache.insert(ec_ref, edge_id);
         Ok(edge_id)
+    }
+
+    /// The arc of an edge whose curve is a hyperbola or a parabola, from
+    /// its start vertex to its end, as the exact rational quadratic
+    /// B-spline; `None` for any other curve.
+    ///
+    /// These curves run without end, so an edge holds only the arc between
+    /// its vertices, read off the curve where each vertex lies (a
+    /// hyperbola's `sinh t`, a parabola's `t`, along the placement's second
+    /// axis). Running from start to end, the arc needs no `same_sense`. The
+    /// placement's reference direction is squared to its axis and made unit,
+    /// as for an ellipse, and an edge whose vertex lies off its curve (on a
+    /// hyperbola's other branch) is refused.
+    fn open_conic_arc(
+        &self,
+        curve_ref: u64,
+        start: brepkit_topology::vertex::VertexId,
+        end: brepkit_topology::vertex::VertexId,
+    ) -> Result<Option<EdgeCurve>, IoError> {
+        let plain = self.plain_curve_ref(curve_ref)?;
+        let entity = self.get_entity(plain)?;
+        let kind = entity.entity_type.clone();
+        if kind != "HYPERBOLA" && kind != "PARABOLA" {
+            return Ok(None);
+        }
+        let attrs = entity.attrs.clone();
+        let bad = |what: &str| IoError::ParseError {
+            reason: format!("{kind} #{plain}: {what}"),
+        };
+        let axis_ref = parse_refs(&attrs)
+            .first()
+            .copied()
+            .ok_or_else(|| bad("missing axis reference"))?;
+        let floats = parse_floats(&attrs);
+        let (centre, normal, ref_dir) = self.build_axis2_placement(axis_ref)?;
+        let frame = Frame3::from_normal_and_ref(centre, normal, ref_dir)
+            .map_err(|e| bad(&e.to_string()))?;
+        let (x, y) = (frame.x, frame.y);
+        let p0 = self.topo.vertex(start)?.point();
+        let p1 = self.topo.vertex(end)?.point();
+        let along = |p: Point3| (p - centre).dot(y);
+        let band = 1e-6 * (p0 - centre).length().max((p1 - centre).length()).max(1.0);
+        let on_curve = |at: &dyn Fn(f64) -> Point3, t0: f64, t1: f64| {
+            if (at(t0) - p0).length() > band || (at(t1) - p1).length() > band {
+                Err(bad("a vertex of its edge lies off the curve"))
+            } else {
+                Ok(())
+            }
+        };
+        let curve = if kind == "HYPERBOLA" {
+            let (a, b) = match floats.as_slice() {
+                [a, b, ..] if *a > 0.0 && *b > 0.0 && a.is_finite() && b.is_finite() => (*a, *b),
+                _ => return Err(bad("needs two positive semi-axes")),
+            };
+            let at = |t: f64| centre + x * (a * t.cosh()) + y * (b * t.sinh());
+            let (t0, t1) = ((along(p0) / b).asinh(), (along(p1) / b).asinh());
+            on_curve(&at, t0, t1)?;
+            hyperbola_arc_nurbs(centre, x * a, y * b, t0, t1, &at)
+        } else {
+            let f = match floats.as_slice() {
+                [f, ..] if *f > 0.0 && f.is_finite() => *f,
+                _ => return Err(bad("needs a positive focal distance")),
+            };
+            let at = |t: f64| centre + x * (f * t * t) + y * (2.0 * f * t);
+            let (t0, t1) = (along(p0) / (2.0 * f), along(p1) / (2.0 * f));
+            on_curve(&at, t0, t1)?;
+            let mid = at(0.5 * (t0 + t1));
+            let (q0, q2) = (at(t0), at(t1));
+            let q1 = Point3::new(
+                2.0 * mid.x() - 0.5 * (q0.x() + q2.x()),
+                2.0 * mid.y() - 0.5 * (q0.y() + q2.y()),
+                2.0 * mid.z() - 0.5 * (q0.z() + q2.z()),
+            );
+            brepkit_math::nurbs::NurbsCurve::new(
+                2,
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                vec![q0, q1, q2],
+                vec![1.0; 3],
+            )
+        }
+        .map_err(|e| bad(&e.to_string()))?;
+        evaluable_curve(EdgeCurve::NurbsCurve(curve), plain).map(Some)
     }
 
     /// The curve `#curve_ref` names. The file can hold any numbers, so a
@@ -2275,6 +2387,44 @@ fn conic_arc_nurbs(
     control_points.push(at(t1));
     weights.push(1.0);
     knots.extend([t1; 3]);
+    brepkit_math::nurbs::NurbsCurve::new(2, knots, control_points, weights)
+}
+
+/// The hyperbola `centre + ax cosh t + by sinh t` from `t0` to `t1` (either
+/// way) as a rational quadratic B-spline, in pieces of at most one unit of
+/// `t`: a piece of half-sweep `h` about `m` has its middle point at
+/// `centre + (ax cosh m + by sinh m) / cosh h`, of weight `cosh h`.
+fn hyperbola_arc_nurbs(
+    centre: Point3,
+    ax: Vec3,
+    by: Vec3,
+    t0: f64,
+    t1: f64,
+    at: &dyn Fn(f64) -> Point3,
+) -> Result<brepkit_math::nurbs::NurbsCurve, brepkit_math::MathError> {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let pieces = ((t1 - t0).abs().ceil() as u32).clamp(1, 64);
+    let sweep = (t1 - t0) / f64::from(pieces);
+    let half = sweep / 2.0;
+    let w = half.cosh();
+    let mut control_points = Vec::new();
+    let mut weights = Vec::new();
+    let mut knots = vec![0.0; 3];
+    for k in 0..pieces {
+        let a = t0 + sweep * f64::from(k);
+        let m = a + half;
+        control_points.push(at(a));
+        weights.push(1.0);
+        control_points.push(centre + (ax * m.cosh() + by * m.sinh()) * (1.0 / w));
+        weights.push(w);
+        if k > 0 {
+            let s = (sweep * f64::from(k)).abs();
+            knots.extend([s, s]);
+        }
+    }
+    control_points.push(at(t1));
+    weights.push(1.0);
+    knots.extend([(t1 - t0).abs(); 3]);
     brepkit_math::nurbs::NurbsCurve::new(2, knots, control_points, weights)
 }
 
@@ -3678,6 +3828,68 @@ mod tests {
         let expected = 2.0f64.madd(-std::f64::consts::PI, 200.0);
         assert!(
             (volume - expected).abs() < 1e-3 * expected,
+            "{volume} vs {expected}"
+        );
+    }
+
+    /// A rod drilled across, written with every loop a plain FACE_BOUND and
+    /// each face's holes first: the rod's wall takes the loop that runs its
+    /// seam both ways as its outline. Read with a hole as the outline, the
+    /// wall bounded the holes' outside and its area read negative.
+    #[test]
+    fn a_drilled_rods_wall_written_hole_first_reads_its_seamed_loop_as_outer() {
+        use brepkit_math::mat::Mat4;
+        use brepkit_operations::boolean::{BooleanOp, boolean};
+
+        let mut topo = Topology::new();
+        let rod = brepkit_operations::primitives::make_cylinder(&mut topo, 3.0, 10.0).unwrap();
+        let pin = brepkit_operations::primitives::make_cylinder(&mut topo, 1.0, 10.0).unwrap();
+        brepkit_operations::transform::transform_solid(
+            &mut topo,
+            pin,
+            &(Mat4::translation(-5.0, 0.0, 5.0) * Mat4::rotation_y(std::f64::consts::FRAC_PI_2)),
+        )
+        .unwrap();
+        let drilled = boolean(&mut topo, BooleanOp::Cut, rod, pin).unwrap();
+        let written = writer::write_step(&topo, &[drilled]).unwrap();
+
+        let mut swapped = 0;
+        let step: String = written
+            .replace("FACE_OUTER_BOUND", "FACE_BOUND")
+            .lines()
+            .map(|line| {
+                let Some((head, rest)) = line.split_once("ADVANCED_FACE('', (") else {
+                    return line.to_string();
+                };
+                let (bounds, tail) = rest.split_once(')').unwrap();
+                let mut bounds: Vec<&str> = bounds.split(", ").collect();
+                if bounds.len() > 1 {
+                    bounds.reverse();
+                    swapped += 1;
+                }
+                format!("{head}ADVANCED_FACE('', ({}){tail}", bounds.join(", "))
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(swapped, 1, "the rod's wall carries the holes");
+
+        let mut plain = Topology::new();
+        let as_written = read_step(&written, &mut plain).unwrap();
+        let expected =
+            brepkit_operations::measure::solid_volume(&plain, as_written[0], 0.001).unwrap();
+
+        let mut read = Topology::new();
+        let solids = read_step(&step, &mut read).unwrap();
+        assert_eq!(solids.len(), 1);
+        let report = brepkit_operations::validate::validate_solid(&read, solids[0]).unwrap();
+        assert!(report.is_valid(), "{report:?}");
+        for face in brepkit_topology::explorer::solid_faces(&read, solids[0]).unwrap() {
+            let area = brepkit_operations::measure::face_area(&read, face, 0.001).unwrap();
+            assert!(area > 0.0, "a face of negative area: its loops are swapped");
+        }
+        let volume = brepkit_operations::measure::solid_volume(&read, solids[0], 0.001).unwrap();
+        assert!(
+            (volume - expected).abs() < 1e-6 * expected,
             "{volume} vs {expected}"
         );
     }
