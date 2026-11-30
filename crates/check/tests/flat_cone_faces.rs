@@ -211,6 +211,60 @@ mod tests {
         assert!((found - area).abs() < 1e-9 * area, "{found} against {area}");
     }
 
+    /// An annulus exactly on the far nappe of a cone 1e-8 from flat, apex at
+    /// the origin, radii 10 and 2, its wires run the way that nappe's own
+    /// parameters turn. Its points lie within 2e-7 of either nappe, so none
+    /// says which one it is on; read on the near one it comes out of no area,
+    /// and is read on the far one. Upright, turned and mirrored.
+    #[test]
+    fn an_annulus_on_a_flat_cone_s_far_nappe_near_its_apex_has_its_area() {
+        let alpha: f64 = 1e-8;
+        let turned = Mat4::translation(3.0, -2.0, 5.0)
+            * Mat4::rotation_x(0.4)
+            * Mat4::rotation_y(1.1)
+            * Mat4::rotation_z(0.3);
+        let mirrored = Mat4::scale(1.0, -1.0, 1.0) * turned;
+        let origin = Point3::new(0.0, 0.0, 0.0);
+        for (pose, label) in [
+            (Mat4::identity(), "upright"),
+            (turned, "turned"),
+            (mirrored, "mirrored"),
+        ] {
+            let at = |p: Point3| pose.mul_point(p);
+            let dir = |v: Vec3| pose.mul_point(origin + v) - pose.mul_point(origin);
+            let mut t = Topology::new();
+            let mut rim = |r: f64, forward: bool| {
+                let (x, y) = (dir(X), dir(Y));
+                let centre = at(Point3::new(0.0, 0.0, -r * alpha.tan()));
+                let c = Circle3D::with_axes(centre, x.cross(y), r, x, y).unwrap();
+                let v = t.add_vertex(Vertex::new(c.evaluate(0.0), 1e-7));
+                let e = t.add_edge(Edge::new(v, v, EdgeCurve::Circle(c)));
+                wire(&mut t, &[(e, forward)])
+            };
+            let (outer, inner) = (rim(10.0, true), rim(2.0, false));
+            let cone = ConicalSurface::new(at(origin), dir(Z), alpha).unwrap();
+            let face = t.add_face(Face::new_reversed(
+                outer,
+                vec![inner],
+                FaceSurface::Cone(cone),
+            ));
+            let found = integrate_face(&t, face, 5).unwrap();
+            let area = 96.0 * PI / alpha.cos();
+            assert!(
+                (found.area - area).abs() < 1e-6 * area,
+                "{label}: area {} against {area}",
+                found.area
+            );
+            assert!(
+                found.volume.is_finite()
+                    && found.centroid_x.is_finite()
+                    && found.centroid_y.is_finite()
+                    && found.centroid_z.is_finite(),
+                "{label}: {found:?}"
+            );
+        }
+    }
+
     /// A cylinder of radius 10 about x = 3 from z = 0 to the plane, bored
     /// along the z axis to radius 2, its lid on the flat cone. Returns the
     /// solid and the lid.

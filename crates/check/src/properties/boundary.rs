@@ -944,13 +944,15 @@ pub(super) fn integrate_by_boundary<S: ParametricSurface>(
 /// the other, to say that the face is on the other: about a file's tolerance.
 const NAPPES_APART: f64 = 1e-5;
 
-/// The nappe a face on a nearly flat cone is read on, as
-/// [`ConicalSurface::foot_v`]'s `side`, from all its wires' points at once;
-/// `None` when points say one each. Near the apex plane, or near the axis, a
-/// point lies about as close to either nappe and says nothing. With none
-/// saying, the face is on the one `v` grows on, which its wires, drawn about
-/// the surface's normal, run round.
-fn flat_cone_side(cone: &ConicalSurface, samples: &[Point3]) -> Option<f64> {
+/// The nappes a face on a nearly flat cone may be read on, as
+/// [`ConicalSurface::foot_v`]'s `side`, from all its wires' points at once:
+/// the one its points say, or none when points say one each. Near the apex
+/// plane, or near the axis, a point lies about as close to either nappe and
+/// says nothing. With none saying, the face is read first on the one `v`
+/// grows on, which wires drawn about the surface's normal run round, and
+/// then on the other, which wires drawn the way its own parameters turn run
+/// round.
+fn flat_cone_sides(cone: &ConicalSurface, samples: &[Point3]) -> &'static [f64] {
     let (sin_a, cos_a) = cone.half_angle().sin_cos();
     let (mut grows, mut past) = (false, false);
     for &p in samples {
@@ -963,9 +965,10 @@ fn flat_cone_side(cone: &ConicalSurface, samples: &[Point3]) -> Option<f64> {
         grows |= to_past > NAPPES_APART && to_grows < to_past;
     }
     match (grows, past) {
-        (true, true) => None,
-        (false, true) => Some(-1.0),
-        _ => Some(1.0),
+        (true, true) => &[],
+        (false, true) => &[-1.0],
+        (true, false) => &[1.0],
+        (false, false) => &[1.0, -1.0],
     }
 }
 
@@ -1131,42 +1134,43 @@ pub(super) fn curved_face_by_boundary(
             // A nearly flat cone's projection reads each point's nappe from
             // the sign of its height alone, which rounding flips where the
             // apex lies in the face's plane, so the face is read on one.
-            let side = if s.half_angle().sin() <= ConicalSurface::FOOT_SINE {
-                let Some(side) = flat_cone_side(s, &samples) else {
-                    return Ok(None);
+            let read_on = |side: Option<f64>| {
+                let project = |p: Point3| {
+                    let (u, v) = s.project_point(p);
+                    let v = side.map_or(v, |side| {
+                        let w = p - s.apex();
+                        let h = s.axis().dot(w);
+                        s.foot_v(h, (w - s.axis() * h).length(), side)
+                    });
+                    (u, v)
                 };
-                Some(side)
+                let vs: Vec<f64> = samples.iter().map(|&p| project(p).1).collect();
+                let slack = 1e-9 * vs.iter().fold(1.0_f64, |m, v| m.max(v.abs()));
+                let (low, high) = if vs.iter().all(|&v| v >= -slack) {
+                    (Some(0.0), None)
+                } else if vs.iter().all(|&v| v <= slack) {
+                    (None, Some(0.0))
+                } else {
+                    return None;
+                };
+                let chart = Chart {
+                    surface: s,
+                    project: &project,
+                    v_ref: 0.0,
+                    low,
+                    high,
+                    v_periodic: false,
+                    revolution: Revolution::cone(s, side.unwrap_or(1.0)),
+                };
+                integrate_by_boundary(&chart, &wires, sign, about)
+            };
+            if s.half_angle().sin() <= ConicalSurface::FOOT_SINE {
+                flat_cone_sides(s, &samples)
+                    .iter()
+                    .find_map(|&side| read_on(Some(side)))
             } else {
-                None
-            };
-            let project = |p: Point3| {
-                let (u, v) = s.project_point(p);
-                let v = side.map_or(v, |side| {
-                    let w = p - s.apex();
-                    let h = s.axis().dot(w);
-                    s.foot_v(h, (w - s.axis() * h).length(), side)
-                });
-                (u, v)
-            };
-            let vs: Vec<f64> = samples.into_iter().map(|p| project(p).1).collect();
-            let slack = 1e-9 * vs.iter().fold(1.0_f64, |m, v| m.max(v.abs()));
-            let (low, high) = if vs.iter().all(|&v| v >= -slack) {
-                (Some(0.0), None)
-            } else if vs.iter().all(|&v| v <= slack) {
-                (None, Some(0.0))
-            } else {
-                return Ok(None);
-            };
-            let chart = Chart {
-                surface: s,
-                project: &project,
-                v_ref: 0.0,
-                low,
-                high,
-                v_periodic: false,
-                revolution: Revolution::cone(s, side.unwrap_or(1.0)),
-            };
-            integrate_by_boundary(&chart, &wires, sign, about)
+                read_on(None)
+            }
         }
         FaceSurface::Sphere(s) => {
             let samples = wire_samples(&wires);
