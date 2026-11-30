@@ -41,6 +41,10 @@ const KINK: f64 = 1e-3;
 /// ruling off its chord, and still be on it.
 const ON: f64 = 1e-7;
 
+/// The rounding error of a point, relative to its largest coordinate: a
+/// point far from the origin is known to fewer places.
+const ROUNDING: f64 = 64.0 * f64::EPSILON;
+
 /// The angle between the end and start tangents of a closed B-spline edge.
 fn closure_kink(topo: &Topology, edge: EdgeId) -> Option<f64> {
     // An edge the topology does not hold fails on its own later.
@@ -219,7 +223,7 @@ fn vertex_on_wire(
     point: Point3,
 ) -> Result<Option<(VertexId, Option<Cut>)>, BlendError> {
     let edges = topo.wire(topo.face(face)?.outer_wire())?.edges().to_vec();
-    let tol = 10.0 * ON * (point - Point3::new(0.0, 0.0, 0.0)).length().max(1.0);
+    let tol = on_wire_tolerance(topo, &edges, point)?;
     for oe in &edges {
         let edge = topo.edge(oe.edge())?;
         for vertex in [edge.start(), edge.end()] {
@@ -276,6 +280,33 @@ fn vertex_on_wire(
         }
     }
     Ok(None)
+}
+
+/// How far `point` may lie from a vertex or an edge of a wire and still be
+/// on it: a share of the wire's size, which does not change where the part
+/// lies, and the rounding error of a point as far from the origin.
+fn on_wire_tolerance(
+    topo: &Topology,
+    edges: &[OrientedEdge],
+    point: Point3,
+) -> Result<f64, BlendError> {
+    let mut along = Vec::with_capacity(5 * edges.len());
+    for oe in edges {
+        let edge = topo.edge(oe.edge())?;
+        let (a, b) = (
+            topo.vertex(edge.start())?.point(),
+            topo.vertex(edge.end())?.point(),
+        );
+        let (t0, t1) = edge.curve().domain_with_endpoints(a, b);
+        along.extend((0..=4).map(|k| {
+            edge.curve()
+                .evaluate_with_endpoints((t1 - t0).madd(f64::from(k) / 4.0, t0), a, b)
+        }));
+    }
+    let size = brepkit_math::aabb::Aabb3::try_from_points(along)
+        .map_or(0.0, |aabb| (aabb.max - aabb.min).length());
+    let far = point.x().abs().max(point.y().abs()).max(point.z().abs());
+    Ok((10.0 * ON).madd(1.0 + size, ROUNDING * far))
 }
 
 /// Cut `face` in two along a straight edge between `from` and `to`, two
