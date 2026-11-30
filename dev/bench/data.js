@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796011179356,
+  "lastUpdate": 1796015165783,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -80351,6 +80351,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 27970614,
             "range": "± 454665",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e3e841ec8689ce6cdd671f72551be6e670c91cbc",
+          "message": "fix(algo): split a curved face's conic edges where sections end on them (#2949)\n\n## What\n\nA box cutting a cone slice across its hyperbola edge fell back to a\nmesh. The slice (a cone cut parallel to its axis) has a hyperbola edge\nwhere the slice plane meets the cone, and the cone's seam splits its\ncone face in two. The cut leaves an arc on each cone face, from the seam\nto the hyperbola, and on each face that arc dangled: the face split into\nnothing.\n\nTwo things in `face_splitter` left it dangling:\n\n- `clip_sections_to_outer_region` reads a cylinder's or cone's outline\nas a polygon of 12 samples an edge. On the hyperbola its chords sagged\n0.009 inside the curve, so the arc's last stretch read as outside the\nface and was clipped where it crossed a chord. That point was too far\noff the curve for the clip's snap (1e-3) to reach.\n- The hyperbola, a B-spline boundary edge, was split by\n`find_splits_on_nurbs_section` only where a point lay within 1e-5 of one\nof its 64 samples (the boundary caller's narrow broad phase). The arc's\nend lies on the curve, but not at a sample.\n\n## Fix\n\n- The outline polygon samples each curved edge until its chords sag\nwithin a quarter of the fit band (up to 768 samples; straight edges keep\n12).\n- A curved face's open B-spline edges of degree two also split at the\nvertices that their pave images carry. The hyperbolas and parabolas that\na plane cuts from a cone are such edges. A three-section smooth loft has\nsuch rails too. Those vertices lie on the edge, and the faces that share\nit take the images. Only those points take the sampling-step broad\nphase, through a per-point flag in the finder. Every other\nboundary-split candidate keeps the narrow bands, and the fine gate stays\nexact.\n\nA first version widened the broad phase for every boundary-split\ncandidate. A replay of real-world booleans showed why the narrow bands\nare there. A section end split an edge, but the face that shared it\nstayed whole, and five booleans regressed. Pave splits on free-form\nB-spline edges of all degrees (a loft's walls) broke two more. For that\nreason, only open edges of degree two take pave splits. Other edges keep\nthe existing calibrated path.\n\n## Test\n\n`crates/operations/tests/cone_slice_cut_across_its_hyperbola.rs` builds\nthe slice from primitives (a cone of radius 10 and height 20,\nintersected with a box beyond x = 4) and cuts it with a box from above\nat z = 6, 3 and 9. Each cut is exact (no mesh fallback), valid, and at\nthe slice's volume below the box by Simpson's rule, to 1e-6. On the base\nof 7a1d2a9ea, the cut at z = 6 fell back to a mesh. With only one of the\ntwo changes, it still fell back.\n\n`junction_bands_accept_on_curve_points_between_samples` keeps its\nnarrow-band assertions and adds that a pave vertex between samples\nsplits the edge.\n\n`crates/operations/tests/loft_cut_across_its_rails.rs` cuts a\nthree-section smooth loft across its degree-two rails, plain and bored,\nin three poses.\n\nOne local run combined this change with #2905, #2764, #2947, #2945,\n#2914 and #2943 on `main` at 0300dc76a. In that run, the algo,\noperations and io tests passed (874, 2816 and 649 tests). Clippy and fmt\nwere clean.\n\nThe author replayed a set of real-world boolean cases on 7a1d2a9ea. That\ncommit changed no outcome by itself and regressed none. The author found\nthat free-form pave splits would fix about 16 more cases. First, a\nloft's spline face must stop its second trace of the split pieces.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-11-29T21:00:41-08:00",
+          "tree_id": "0acc6d7fe7066a03f5de2ffa120dcbadd4083847",
+          "url": "https://github.com/andymai/brepkit/commit/e3e841ec8689ce6cdd671f72551be6e670c91cbc"
+        },
+        "date": 1796015149999,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 927603,
+            "range": "± 20313",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 961676,
+            "range": "± 26375",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 10592,
+            "range": "± 32",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 572542,
+            "range": "± 3618",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 20613871,
+            "range": "± 69107",
             "unit": "ns/iter"
           }
         ]
