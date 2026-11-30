@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.12.2](https://github.com/andymai/brepkit/compare/v4.12.1...v4.12.2) (2026-11-30)
+
+
+### Bug Fixes
+
+* **algo:** take a short circular arc and the line between its ends for one block ([#2955](https://github.com/andymai/brepkit/issues/2955)) ([b2e933b](https://github.com/andymai/brepkit/commit/b2e933bea6b0460cf5724aec3eb16878faf0f955))
+
 ## [4.12.1](https://github.com/andymai/brepkit/compare/v4.12.0...v4.12.1) (2026-11-30)
 
 
