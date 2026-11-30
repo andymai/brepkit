@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use brepkit_math::mat::Mat4;
 use brepkit_math::nurbs::curve::NurbsCurve;
 use brepkit_math::nurbs::surface::NurbsSurface;
-use brepkit_math::vec::Vec3;
+use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{EdgeCurve, EdgeId};
 use brepkit_topology::face::{FaceId, FaceSurface};
@@ -46,6 +46,69 @@ pub fn transform_solid(
     let inverse = checked_inverse(matrix)?;
     let (vertex_ids, edge_ids, face_ids) = collect_solid_entities(topo, solid)?;
     transform_topology(topo, &vertex_ids, &edge_ids, &face_ids, matrix, &inverse)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The surface and curve images computed on this thread, for the tests
+    /// that count them.
+    pub(crate) static IMAGES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The refusal of `what`, whose image would not pass the load checks.
+fn not_loadable(what: &str) -> crate::OperationsError {
+    crate::OperationsError::InvalidInput {
+        reason: format!("{what}, moved, would not pass the load checks"),
+    }
+}
+
+/// The image of face `fid`'s surface, which must pass the load checks.
+pub(crate) fn checked_surface_image(
+    topo: &Topology,
+    fid: FaceId,
+    matrix: &Mat4,
+    inverse: &Mat4,
+) -> Result<SurfaceImage, crate::OperationsError> {
+    let image = surface_image(topo, fid, matrix, inverse)?;
+    if image.surface.is_well_formed() {
+        Ok(image)
+    } else {
+        Err(not_loadable(&format!(
+            "the surface of face {}",
+            fid.index()
+        )))
+    }
+}
+
+/// The image of an edge curve, which must pass the load checks, and whether
+/// its parameter origin moved (see [`curve_image`]).
+pub(crate) fn checked_curve_image(
+    curve: &EdgeCurve,
+    matrix: &Mat4,
+) -> Result<(EdgeCurve, bool), crate::OperationsError> {
+    let (image, origin_moved) = curve_image(curve, matrix)?;
+    if image.is_well_formed() {
+        Ok((image, origin_moved))
+    } else {
+        Err(not_loadable("an edge's curve"))
+    }
+}
+
+/// The image of a vertex's point, which must lie within the size limit.
+pub(crate) fn checked_point_image(
+    point: Point3,
+    matrix: &Mat4,
+) -> Result<Point3, crate::OperationsError> {
+    use brepkit_math::curves::SIZE_LIMIT;
+    let image = matrix.mul_point(point);
+    if [image.x(), image.y(), image.z()]
+        .iter()
+        .all(|c| c.abs() <= SIZE_LIMIT)
+    {
+        Ok(image)
+    } else {
+        Err(not_loadable("a vertex"))
+    }
 }
 
 /// Checks the matrix is invertible and returns its inverse.
@@ -160,6 +223,12 @@ fn invert_linear_block(matrix: &Mat4) -> Option<(Mat4, bool)> {
 }
 
 /// Transform a closed set of faces with the edges and vertices they use.
+///
+/// Every image is computed, and checked against the load checks, before any
+/// is written: an image that fails leaves the shape as it was. The images
+/// are read with the shape in place, as the NURBS fallbacks need: they take
+/// a face's parameter range from its boundary vertices on the source
+/// surface.
 fn transform_topology(
     topo: &mut Topology,
     vertex_ids: &HashSet<VertexId>,
@@ -168,26 +237,43 @@ fn transform_topology(
     matrix: &Mat4,
     inverse: &Mat4,
 ) -> Result<(), crate::OperationsError> {
-    // Surfaces go first: the NURBS fallbacks read a face's parameter range
-    // off its boundary vertices, which must still lie on the source surface.
+    let surfaces = face_ids
+        .iter()
+        .map(|&fid| Ok((fid, checked_surface_image(topo, fid, matrix, inverse)?)))
+        .collect::<Result<Vec<_>, crate::OperationsError>>()?;
+    let (points, curves) = point_and_curve_images(topo, vertex_ids, edge_ids, matrix)?;
+
     let mut stale_pcurves = HashSet::new();
     let mut flipped = HashSet::new();
-    for &fid in face_ids {
-        let (keeps_parameterization, flips_face) =
-            transform_face_surface(topo, fid, matrix, inverse)?;
-        if !keeps_parameterization {
-            stale_pcurves.insert(fid);
-        }
-        if flips_face {
+    for (fid, image) in surfaces {
+        let face = topo.face_mut(fid)?;
+        if image.flips_face {
+            let reversed = face.is_reversed();
+            face.set_reversed(!reversed);
             flipped.insert(fid);
         }
+        face.set_surface(image.surface);
+        if !image.keeps_parameterization {
+            stale_pcurves.insert(fid);
+        }
     }
-    for &vid in vertex_ids {
+    let stretch = largest_stretch(matrix);
+    for (vid, point) in points {
         let vertex = topo.vertex_mut(vid)?;
-        let new_point = matrix.mul_point(vertex.point());
-        vertex.set_point(new_point);
+        vertex.set_point(point);
+        if let Some(stretch) = stretch {
+            vertex.set_tolerance(vertex.tolerance() * stretch);
+        }
     }
-    let moved_origins = transform_edges(topo, edge_ids, matrix)?;
+    if let Some(stretch) = stretch {
+        for &eid in edge_ids {
+            let edge = topo.edge_mut(eid)?;
+            if let Some(tolerance) = edge.tolerance() {
+                edge.set_tolerance(Some(tolerance * stretch));
+            }
+        }
+    }
+    let moved_origins = write_curves(topo, curves)?;
     // A mirror turns every face's boundary clockwise about its outward
     // normal. A face with an explicit normal (plane, quadric) keeps that
     // normal outward, so its wires reverse. A NURBS image's Su × Sv turns
@@ -201,6 +287,52 @@ fn transform_topology(
     topo.pcurves_mut().remove_faces(&stale_pcurves);
     topo.pcurves_mut().remove_edges(&moved_origins);
     Ok(())
+}
+
+/// A moved vertex, and a moved curve with whether its edge is closed and
+/// its parameter origin moved.
+type PointImages = Vec<(VertexId, Point3)>;
+type CurveImages = Vec<(EdgeId, EdgeCurve, bool)>;
+
+/// The checked images of `vertex_ids`' points and of `edge_ids`' curves. A
+/// line's geometry lives in its vertices: it has no curve image.
+fn point_and_curve_images(
+    topo: &Topology,
+    vertex_ids: &HashSet<VertexId>,
+    edge_ids: &HashSet<EdgeId>,
+    matrix: &Mat4,
+) -> Result<(PointImages, CurveImages), crate::OperationsError> {
+    let points = vertex_ids
+        .iter()
+        .map(|&vid| Ok((vid, checked_point_image(topo.vertex(vid)?.point(), matrix)?)))
+        .collect::<Result<Vec<_>, crate::OperationsError>>()?;
+    let mut curves = Vec::new();
+    for &eid in edge_ids {
+        let edge = topo.edge(eid)?;
+        if matches!(edge.curve(), EdgeCurve::Line) {
+            continue;
+        }
+        let closed = edge.start() == edge.end();
+        let (curve, origin_moved) = checked_curve_image(edge.curve(), matrix)?;
+        curves.push((eid, curve, closed && origin_moved));
+    }
+    Ok((points, curves))
+}
+
+/// Write each moved curve. Returns the closed edges whose parameter origin
+/// moved: a pcurve of one no longer starts where the edge does.
+fn write_curves(
+    topo: &mut Topology,
+    curves: CurveImages,
+) -> Result<HashSet<EdgeId>, crate::OperationsError> {
+    let mut moved = HashSet::new();
+    for (eid, curve, origin_moved) in curves {
+        topo.edge_mut(eid)?.set_curve(curve);
+        if origin_moved {
+            moved.insert(eid);
+        }
+    }
+    Ok(moved)
 }
 
 /// Give each of `flipped` its own copy of any wire it shares with a face in
@@ -311,10 +443,13 @@ fn sphere_face_v_range(
     if seamed || !face.inner_wires().is_empty() {
         return Ok((v_lo, v_hi));
     }
+    // Offsets taken at a unit size by one power of two keep the sign of the
+    // sum, which products of offsets of 1e200 or 1e-200 would not.
+    let unit = brepkit_math::vec::unit_scale(sph.radius());
     let winding: f64 = samples
         .iter()
         .zip(samples.iter().cycle().skip(1))
-        .map(|(&a, &b)| (a - center).cross(b - center).dot(axis))
+        .map(|(&a, &b)| ((a - center) * unit).cross((b - center) * unit).dot(axis))
         .sum();
     let north = winding > 0.0;
     Ok(if north {
@@ -338,7 +473,11 @@ fn linear(matrix: &Mat4, v: Vec3) -> Vec3 {
 /// long", the test that a map keeps a circle a circle.
 const SHAPE_REL_TOL: f64 = 1e-9;
 
+/// Whether `a` and `b` are square to each other. Each is taken at a unit
+/// size first: their product and the product of their lengths would
+/// overflow together at 1e200, or underflow together at 1e-200, and pass.
 fn nearly_orthogonal(a: Vec3, b: Vec3) -> bool {
+    let (a, b) = (a.at_unit_size(), b.at_unit_size());
     a.dot(b).abs() <= SHAPE_REL_TOL * a.length() * b.length()
 }
 
@@ -361,6 +500,71 @@ fn similarity_scale(matrix: &Mat4) -> Option<f64> {
         && nearly_orthogonal(cols[0], cols[2])
         && nearly_orthogonal(cols[1], cols[2]);
     similar.then_some(s)
+}
+
+/// The most `matrix` stretches a length, by which it scales a tolerance:
+/// the largest singular value of its linear block, rounded up. `None` for a
+/// motion, which keeps every length.
+///
+/// The block is divided by a power of two near its largest entry first, so
+/// that no product overflows or underflows, and the result is multiplied
+/// back: both are exact.
+pub(crate) fn largest_stretch(matrix: &Mat4) -> Option<f64> {
+    let m = &matrix.0;
+    let largest = (0..3)
+        .flat_map(|i| (0..3).map(move |j| m[i][j].abs()))
+        .fold(0.0, f64::max);
+    if !(largest.is_finite() && largest > 0.0) {
+        return None;
+    }
+    let unit = 2.0_f64.powi(largest.log2().floor() as i32);
+    let row = |i: usize| [m[i][0] / unit, m[i][1] / unit, m[i][2] / unit, 0.0];
+    let block = Mat4([row(0), row(1), row(2), [0.0, 0.0, 0.0, 1.0]]);
+    if similarity_scale(&block).is_some_and(|scale| nearly_equal(scale * unit, 1.0)) {
+        return None;
+    }
+    let cols = [
+        linear(&block, Vec3::new(1.0, 0.0, 0.0)),
+        linear(&block, Vec3::new(0.0, 1.0, 0.0)),
+        linear(&block, Vec3::new(0.0, 0.0, 1.0)),
+    ];
+    let mut gram = [[0.0; 3]; 3];
+    for (i, row) in gram.iter_mut().enumerate() {
+        for (j, entry) in row.iter_mut().enumerate() {
+            *entry = cols[i].dot(cols[j]);
+        }
+    }
+    let trace = gram[0][0] + gram[1][1] + gram[2][2];
+    // Jacobi rotations keep the eigenvalues. What is left off the diagonal
+    // moves the largest one by no more than its size, and the rounding of
+    // the Gram matrix and of the rotations by a few units of the trace.
+    for _ in 0..8 {
+        for (p, q) in [(0, 1), (0, 2), (1, 2)] {
+            if gram[p][q].abs() <= f64::MIN_POSITIVE {
+                continue;
+            }
+            let theta = (gram[q][q] - gram[p][p]) / (2.0 * gram[p][q]);
+            let t = theta.signum() / (theta.abs() + theta.hypot(1.0));
+            let c = 1.0 / t.hypot(1.0);
+            let s = t * c;
+            for k in 0..3 {
+                let (kp, kq) = (gram[k][p], gram[k][q]);
+                gram[k][p] = c * kp - s * kq;
+                gram[k][q] = s * kp + c * kq;
+            }
+            for k in 0..3 {
+                let (pk, qk) = (gram[p][k], gram[q][k]);
+                gram[p][k] = c * pk - s * qk;
+                gram[q][k] = s * pk + c * qk;
+            }
+        }
+    }
+    let off = gram[0][1].abs().max(gram[1][0].abs())
+        + gram[0][2].abs().max(gram[2][0].abs())
+        + gram[1][2].abs().max(gram[2][1].abs());
+    let top = gram[0][0].max(gram[1][1]).max(gram[2][2]);
+    let bound = top + 2.0 * off + 64.0 * f64::EPSILON * trace;
+    Some(bound.sqrt() * (1.0 + 4.0 * f64::EPSILON) * unit)
 }
 
 /// For a surface of revolution with frame images `x`, `y` (radial) and `z`
@@ -408,6 +612,8 @@ pub(crate) fn surface_image(
         ConicalSurface, CylindricalSurface, SphericalSurface, ToroidalSurface,
     };
 
+    #[cfg(test)]
+    IMAGES.with(|n| n.set(n.get() + 1));
     let mirrored = is_mirror(matrix);
     let heal_err = |what: &str, e: brepkit_heal::HealError| crate::OperationsError::InvalidInput {
         reason: format!("{what} failed: {e}"),
@@ -546,25 +752,6 @@ pub(crate) fn surface_image(
     })
 }
 
-/// Transform a single face's surface to its exact image under `matrix`.
-/// Returns whether the face's stored pcurves remain valid, and whether its
-/// flag flipped with the image's normal.
-fn transform_face_surface(
-    topo: &mut Topology,
-    fid: FaceId,
-    matrix: &Mat4,
-    inverse: &Mat4,
-) -> Result<(bool, bool), crate::OperationsError> {
-    let image = surface_image(topo, fid, matrix, inverse)?;
-    let face = topo.face_mut(fid)?;
-    if image.flips_face {
-        let reversed = face.is_reversed();
-        face.set_reversed(!reversed);
-    }
-    face.set_surface(image.surface);
-    Ok((image.keeps_parameterization, image.flips_face))
-}
-
 /// The v-parameter range a face's boundary covers, sampled along every edge
 /// of every wire and padded by a twentieth of its span on each side, so a
 /// NURBS patch built on it reaches past the face everywhere. `floor` keeps the
@@ -637,6 +824,8 @@ pub(crate) fn curve_image(
     curve: &EdgeCurve,
     matrix: &Mat4,
 ) -> Result<(EdgeCurve, bool), crate::OperationsError> {
+    #[cfg(test)]
+    IMAGES.with(|n| n.set(n.get() + 1));
     Ok(match curve {
         EdgeCurve::Line => (EdgeCurve::Line, false),
         EdgeCurve::NurbsCurve(c) => {
@@ -670,30 +859,6 @@ pub(crate) fn curve_image(
     })
 }
 
-/// Transform a set of edge curves in place. Returns the closed edges whose
-/// parameter origin moved: a pcurve of one no longer starts where the edge
-/// does.
-fn transform_edges(
-    topo: &mut Topology,
-    edge_ids: &HashSet<EdgeId>,
-    matrix: &Mat4,
-) -> Result<HashSet<EdgeId>, crate::OperationsError> {
-    let mut moved = HashSet::new();
-    for &eid in edge_ids {
-        let edge = topo.edge(eid)?;
-        if matches!(edge.curve(), EdgeCurve::Line) {
-            continue;
-        }
-        let closed = edge.start() == edge.end();
-        let (curve, origin_moved) = curve_image(edge.curve(), matrix)?;
-        if closed && origin_moved {
-            moved.insert(eid);
-        }
-        topo.edge_mut(eid)?.set_curve(curve);
-    }
-    Ok(moved)
-}
-
 /// The exact image of the conic `center + p·cos(t) + q·sin(t)`.
 ///
 /// An affine map sends it to `center' + p'·cos(t) + q'·sin(t)` with `p'`,
@@ -717,7 +882,11 @@ fn transform_conic(
             (p, q)
         }
     } else {
-        let t0 = 0.5 * (2.0 * p.dot(q)).atan2(p.dot(p) - q.dot(q));
+        // One power of two for both axes keeps the angle and keeps the dot
+        // products in range.
+        let unit = brepkit_math::vec::unit_scale(p.largest_component().max(q.largest_component()));
+        let (sp, sq) = (p * unit, q * unit);
+        let t0 = 0.5 * (2.0 * sp.dot(sq)).atan2(sp.dot(sp) - sq.dot(sq));
         let (sin_t, cos_t) = t0.sin_cos();
         (p * cos_t + q * sin_t, q * cos_t - p * sin_t)
     };
@@ -749,15 +918,12 @@ pub fn transform_wire(
 ) -> Result<(), crate::OperationsError> {
     checked_inverse(matrix)?;
     let (vertex_ids, edge_ids) = collect_wire_entities(topo, wire_id)?;
-
-    // Transform vertices.
-    for vid in vertex_ids {
-        let vertex = topo.vertex_mut(vid)?;
-        let new_point = matrix.mul_point(vertex.point());
-        vertex.set_point(new_point);
+    // Every image first: one that fails leaves the wire as it was.
+    let (points, curves) = point_and_curve_images(topo, &vertex_ids, &edge_ids, matrix)?;
+    for (vid, point) in points {
+        topo.vertex_mut(vid)?.set_point(point);
     }
-
-    let moved_origins = transform_edges(topo, &edge_ids, matrix)?;
+    let moved_origins = write_curves(topo, curves)?;
     topo.pcurves_mut().remove_edges(&moved_origins);
     Ok(())
 }

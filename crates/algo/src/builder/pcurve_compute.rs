@@ -621,7 +621,7 @@ fn ellipse_sample_span(
     if matches!(surface, FaceSurface::Cone(_)) && gap < 1e-10 {
         (a0, a0 + TAU)
     } else if gap > 1e-12 {
-        (a0, a0 + shorter_arc_delta(ellipse.project(end) - a0))
+        (a0, a0 + open_arc_delta(ellipse.project(end) - a0))
     } else {
         EdgeCurve::Ellipse(ellipse.clone()).domain_with_endpoints(start, end)
     }
@@ -886,7 +886,7 @@ impl EdgeRun<'_> {
         match self {
             Self::Line(..) => 0.0,
             Self::Circle(c, _, sweep) => c.radius() * sweep.powi(4),
-            Self::Ellipse(e, _, sweep) => e.semi_major() * sweep.powi(4),
+            Self::Ellipse(e, _, sweep) => e.semi_major().max(e.semi_minor()) * sweep.powi(4),
         }
     }
 }
@@ -1272,6 +1272,18 @@ pub(super) fn edge_point_at(
     }
 }
 
+/// The sweep of an open arc from a step `raw` between its ends' parameters:
+/// the shorter way round, or counter-clockwise, the stored way, where both
+/// ways are a half turn to rounding.
+pub(super) fn open_arc_delta(raw: f64) -> f64 {
+    let shorter = shorter_arc_delta(raw);
+    if (shorter.abs() - std::f64::consts::PI).abs() <= 1e-9 {
+        raw.rem_euclid(std::f64::consts::TAU)
+    } else {
+        shorter
+    }
+}
+
 /// An edge at fraction `t`, an open circle or ellipse along its shorter arc
 /// and any other curve over its span.
 fn evaluate_open_edge_at_t(curve: &EdgeCurve, start: Point3, end: Point3, t: f64) -> Point3 {
@@ -1285,16 +1297,15 @@ fn evaluate_open_edge_at_t(curve: &EdgeCurve, start: Point3, end: Point3, t: f64
         // with tessellation and topology wire sampling: `domain_with_endpoints`
         // returns the full [0, 2pi] regardless of endpoints, which is only
         // right for closed edges — sampling an open arc over it would trace
-        // the whole circle.
+        // the whole circle. A half turn, which either way reads to rounding,
+        // runs counter-clockwise from `start`, as a stored arc does.
         EdgeCurve::Circle(c) if (start - end).length() > 1e-12 => {
             let t0 = c.project(start);
-            let d = shorter_arc_delta(c.project(end) - t0);
-            ParametricCurve::evaluate(c, t0 + d * t)
+            ParametricCurve::evaluate(c, t0 + open_arc_delta(c.project(end) - t0) * t)
         }
         EdgeCurve::Ellipse(e) if (start - end).length() > 1e-12 => {
             let t0 = e.project(start);
-            let d = shorter_arc_delta(e.project(end) - t0);
-            ParametricCurve::evaluate(e, t0 + d * t)
+            ParametricCurve::evaluate(e, t0 + open_arc_delta(e.project(end) - t0) * t)
         }
         _ => {
             // Closed curves and NURBS: parametric evaluation over the domain.
@@ -1588,7 +1599,10 @@ fn piece_stray(curve: &EdgeCurve, a: Point3, b: Point3, span: Option<(f64, f64)>
     let stray = match curve {
         EdgeCurve::Line => Some(0.0),
         EdgeCurve::Circle(c) => sagitta(c.project(b) - c.project(a), c.radius()),
-        EdgeCurve::Ellipse(e) => sagitta(e.project(b) - e.project(a), e.semi_major()),
+        EdgeCurve::Ellipse(e) => sagitta(
+            e.project(b) - e.project(a),
+            e.semi_major().max(e.semi_minor()),
+        ),
         EdgeCurve::NurbsCurve(nurbs) => {
             let (t0, t1) = span?;
             if !(t0.is_finite() && t1.is_finite()) {
@@ -1621,12 +1635,19 @@ fn piece_stray(curve: &EdgeCurve, a: Point3, b: Point3, span: Option<(f64, f64)>
 
 /// The larger of `a` and `b`, or NaN where either is NaN. `f64::max` drops
 /// a NaN, so a bound built with it could pass a term it never read.
-pub(super) fn max_or_nan(a: f64, b: f64) -> f64 {
+pub fn max_or_nan(a: f64, b: f64) -> f64 {
     if a.is_nan() || b.is_nan() {
         f64::NAN
     } else {
         a.max(b)
     }
+}
+
+/// The length of `v` for a bound: read by `hypot`, which keeps it where its
+/// square underflows to nothing (a gap of 1e-166 reads as none through its
+/// square) or overflows.
+pub fn bound_length(v: brepkit_math::vec::Vec3) -> f64 {
+    v.x().hypot(v.y()).hypot(v.z())
 }
 
 /// The distance from `p` to the segment from `a` to `b`.

@@ -130,6 +130,13 @@ fn collinear_overlap_span(a0: Point2, a1: Point2, b0: Point2, b1: Point2) -> Opt
     (tb - ta > 1e-6).then_some((ta, tb))
 }
 
+/// A section piece's two quantized ends, in either order.
+type EndsKey = (i64, i64, i64, i64, i64, i64);
+
+/// A split piece's id, the source it was cut from, its ends in that
+/// source's own direction, and the piece itself.
+type PieceOf = (usize, Option<usize>, EndsKey, SectionEdge);
+
 /// Split section edges at interior T-junctions with other sections.
 ///
 /// `all_edges[section_start..]` holds the section edges as consecutive
@@ -137,7 +144,9 @@ fn collinear_overlap_span(a0: Point2, a1: Point2, b0: Point2, b1: Point2) -> Opt
 /// section's 3D endpoint lands strictly inside another section's span, the
 /// crossed section is split there so both meet at a shared vertex — without
 /// this the dangling end is pruned as a pendant and the face never splits at
-/// that junction. Boundary edges (`..section_start`) are left untouched.
+/// that junction. Sections are split at `meetings` too, points where two of
+/// them meet inside both. Boundary edges (`..section_start`) are left
+/// untouched.
 ///
 /// This covers the analytic (cylinder/cone) faces that
 /// `try_split_crossing_plane_face` (plane-only) does not reach — e.g. a
@@ -145,6 +154,7 @@ fn collinear_overlap_span(a0: Point2, a1: Point2, b0: Point2, b1: Point2) -> Opt
 /// wall-top line on a corner cylinder. Each split piece gets a fresh unique
 /// `source_edge_idx` (forward/reverse of a piece share it) so
 /// `build_topology_face` still shares one topology edge per piece.
+#[allow(clippy::too_many_arguments)]
 fn split_sections_at_t_junctions(
     all_edges: &mut Vec<OrientedPCurveEdge>,
     section_start: usize,
@@ -153,6 +163,7 @@ fn split_sections_at_t_junctions(
     wire_pts: &[Point3],
     tol: f64,
     mut split_registry: Option<&mut std::collections::HashMap<usize, Vec<Point3>>>,
+    meetings: &[Point3],
 ) {
     // Every distinct section endpoint (3D) is a candidate split point. Dedup
     // with a fine grid (cell = tol), then index the unique points in a COARSE
@@ -176,24 +187,27 @@ fn split_sections_at_t_junctions(
         std::collections::HashMap::new();
     let mut len_sum = 0.0_f64;
     let mut len_cnt = 0.0_f64;
+    let ends = all_edges[section_start..]
+        .iter()
+        .flat_map(|e| [e.start_3d, e.end_3d]);
     for e in &all_edges[section_start..] {
         len_sum += (e.end_3d - e.start_3d).length();
         len_cnt += 1.0;
-        for p in [e.start_3d, e.end_3d] {
-            let (cx, cy, cz) = fine_cell(p);
-            let dup = (-1..=1).any(|dx| {
-                (-1..=1).any(|dy| {
-                    (-1..=1).any(|dz| {
-                        fine_grid
-                            .get(&(cx + dx, cy + dy, cz + dz))
-                            .is_some_and(|pts| pts.iter().any(|q| (*q - p).length() < tol))
-                    })
+    }
+    for p in ends.chain(meetings.iter().copied()) {
+        let (cx, cy, cz) = fine_cell(p);
+        let dup = (-1..=1).any(|dx| {
+            (-1..=1).any(|dy| {
+                (-1..=1).any(|dz| {
+                    fine_grid
+                        .get(&(cx + dx, cy + dy, cz + dz))
+                        .is_some_and(|pts| pts.iter().any(|q| (*q - p).length() < tol))
                 })
-            });
-            if !dup {
-                endpoints.push(p);
-                fine_grid.entry((cx, cy, cz)).or_default().push(p);
-            }
+            })
+        });
+        if !dup {
+            endpoints.push(p);
+            fine_grid.entry((cx, cy, cz)).or_default().push(p);
         }
     }
     // Coarse query grid: cell sized to the mean section length so a section
@@ -265,17 +279,30 @@ fn split_sections_at_t_junctions(
         .filter_map(|e| e.source_edge_idx)
         .max()
         .map_or(section_start, |m| m + 1);
-    let mut piece_src: std::collections::HashMap<(i64, i64, i64, i64, i64, i64), usize> =
+    // Pieces by their ends, each with its id, the section it was cut from,
+    // its ends in that section's own direction, and the piece as a section
+    // read from its stored start. Two pieces cut from one section between
+    // the same ends in its own direction are one curve, a piece and its
+    // reverse twin; pieces of two sections with the same ends share an id
+    // only where they are proved one curve (a circle's and an ellipse's
+    // pieces between the two points where they meet are two).
+    let mut piece_src: std::collections::HashMap<EndsKey, Vec<PieceOf>> =
         std::collections::HashMap::new();
-    let key = |a: Point3, b: Point3| -> (i64, i64, i64, i64, i64, i64) {
+    let cell = |a: Point3| {
         let q = |x: f64| (x / tol).round() as i64;
-        let ka = (q(a.x()), q(a.y()), q(a.z()));
-        let kb = (q(b.x()), q(b.y()), q(b.z()));
-        // Order-independent so forward and reverse halves map to one id.
-        if ka <= kb {
-            (ka.0, ka.1, ka.2, kb.0, kb.1, kb.2)
+        (q(a.x()), q(a.y()), q(a.z()))
+    };
+    // The ends of a piece from `a` to `b`, in that order.
+    let ordered = |a: Point3, b: Point3| -> EndsKey {
+        let (ka, kb) = (cell(a), cell(b));
+        (ka.0, ka.1, ka.2, kb.0, kb.1, kb.2)
+    };
+    // Order-independent so forward and reverse halves map to one id.
+    let key = |a: Point3, b: Point3| -> EndsKey {
+        if cell(a) <= cell(b) {
+            ordered(a, b)
         } else {
-            (kb.0, kb.1, kb.2, ka.0, ka.1, ka.2)
+            ordered(b, a)
         }
     };
 
@@ -365,13 +392,41 @@ fn split_sections_at_t_junctions(
         let mut prev_3d = edge.start_3d;
         let mut prev_uv = edge.start_uv;
         let mut push_piece = |s3: Point3, e3: Point3, s_uv: Point2, e_uv: Point2| {
-            let src = *piece_src.entry(key(s3, e3)).or_insert_with(|| {
-                let v = next_src;
-                next_src += 1;
-                v
-            });
             let pcurve =
                 compute_pcurve_on_surface(&edge.curve_3d, s3, e3, surface, wire_pts, frame);
+            let (start, end) = if edge.forward { (s3, e3) } else { (e3, s3) };
+            let piece = SectionEdge {
+                curve_3d: edge.curve_3d.clone(),
+                pcurve_a: pcurve.clone(),
+                pcurve_b: pcurve.clone(),
+                start,
+                end,
+                start_uv_a: None,
+                end_uv_a: None,
+                start_uv_b: None,
+                end_uv_b: None,
+                target_face: None,
+                pave_block_id: None,
+            };
+            let along = ordered(start, end);
+            let same_ends = piece_src.entry(key(s3, e3)).or_default();
+            let twin = same_ends.iter().find(|(_, from, ends, _)| {
+                from.is_some() && *from == edge.source_edge_idx && *ends == along
+            });
+            let alike = || {
+                same_ends.iter().find(|(_, from, _, other)| {
+                    (from.is_none() || *from != edge.source_edge_idx)
+                        && same_section_curve(other, &piece, 10.0 * tol)
+                })
+            };
+            let src = if let Some(&(src, ..)) = twin.or_else(alike) {
+                src
+            } else {
+                let v = next_src;
+                next_src += 1;
+                same_ends.push((v, edge.source_edge_idx, along, piece));
+                v
+            };
             new_sections.push(OrientedPCurveEdge {
                 curve_3d: edge.curve_3d.clone(),
                 pcurve,
@@ -389,16 +444,25 @@ fn split_sections_at_t_junctions(
                 pave_block_id: None,
             });
         };
+        // A circle or ellipse splits at the foot of the split point, which
+        // both twins read alike; along the shorter arc, a half turn reads
+        // either way to rounding.
+        let at_split = |t: f64, sp: Point3| match &edge.curve_3d {
+            EdgeCurve::Circle(c) => c.evaluate(c.project(sp)),
+            EdgeCurve::Ellipse(e) => e.evaluate(e.project(sp)),
+            EdgeCurve::Line | EdgeCurve::NurbsCurve(_) => {
+                evaluate_edge_at_t(&edge.curve_3d, edge.start_3d, edge.end_3d, t)
+            }
+        };
         if let Some(reg) = split_registry.as_deref_mut()
             && let Some(pb_id) = edge.pave_block_id
         {
-            for &(t, _) in &splits {
-                let s3 = evaluate_edge_at_t(&edge.curve_3d, edge.start_3d, edge.end_3d, t);
-                reg.entry(pb_id).or_default().push(s3);
+            for &(t, sp) in &splits {
+                reg.entry(pb_id).or_default().push(at_split(t, sp));
             }
         }
-        for &(t, _) in &splits {
-            let s3 = evaluate_edge_at_t(&edge.curve_3d, edge.start_3d, edge.end_3d, t);
+        for &(t, sp) in &splits {
+            let s3 = at_split(t, sp);
             let s_uv = project(s3, prev_uv);
             push_piece(prev_3d, s3, prev_uv, s_uv);
             prev_3d = s3;
@@ -424,6 +488,7 @@ fn split_sections_at_t_junctions(
 fn split_plane_boundary_arcs_at_points(
     edges: Vec<OrientedPCurveEdge>,
     split_pts_3d: &[Point3],
+    sections: &[OrientedPCurveEdge],
     surface: &FaceSurface,
     frame: &PlaneFrame,
     tol: f64,
@@ -483,7 +548,7 @@ fn split_plane_boundary_arcs_at_points(
                         .collect()
                 }
             }
-            EdgeCurve::NurbsCurve(_) => Vec::new(),
+            EdgeCurve::NurbsCurve(curve) => nurbs_piece_params(&edge, curve, sections, tol),
         };
         splits.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
         splits.dedup_by(|a, b| (a.0 - b.0).abs() < tol);
@@ -521,6 +586,133 @@ fn split_plane_boundary_arcs_at_points(
         push_piece(prev_3d, edge.end_3d, prev_uv, edge.end_uv);
     }
     result
+}
+
+/// The ends of `sections` on the interior of a B-spline boundary piece, each
+/// as its parameter t in (0, 1) along the piece in traversal order with its
+/// foot on the curve. A piece of a split edge keeps the whole curve, so its
+/// span is read from its own ends. A closed curve, whose parameter wraps, is
+/// left alone, as is a closed piece.
+fn nurbs_piece_params(
+    edge: &OrientedPCurveEdge,
+    curve: &brepkit_math::nurbs::curve::NurbsCurve,
+    sections: &[OrientedPCurveEdge],
+    tol: f64,
+) -> Vec<(f64, Point3)> {
+    // `EdgeCurve::domain_with_endpoints` reads a B-spline piece whose ends
+    // lie this close to the curve's two ends as the whole curve.
+    const END_EPS: f64 = 1e-6;
+    const ALONG_SAMPLES: u32 = 8;
+    let band = tol * 100.0;
+    let knots = curve.knots();
+    let (lo, hi) = (
+        knots[curve.degree()],
+        knots[knots.len() - 1 - curve.degree()],
+    );
+    let (curve_start, curve_end) = (curve.evaluate(lo), curve.evaluate(hi));
+    if (curve_start - curve_end).length() < tol || (edge.start_3d - edge.end_3d).length() < tol {
+        return Vec::new();
+    }
+    let project = |q: Point3, within: f64| {
+        brepkit_math::nurbs::projection::project_point_to_curve(curve, q, tol)
+            .ok()
+            .filter(|f| f.distance <= within)
+    };
+    let (Some(t0), Some(t1)) = (project(edge.start_3d, tol), project(edge.end_3d, tol)) else {
+        return Vec::new();
+    };
+    let (t0, t1) = (t0.parameter, t1.parameter);
+    if (t1 - t0).abs() < 1e-12 {
+        return Vec::new();
+    }
+    // The piece's control points bound it, so a point off their box is off it.
+    let (mut bmin, mut bmax) = (edge.start_3d, edge.start_3d);
+    for c in curve.control_points() {
+        bmin = Point3::new(
+            bmin.x().min(c.x()),
+            bmin.y().min(c.y()),
+            bmin.z().min(c.z()),
+        );
+        bmax = Point3::new(
+            bmax.x().max(c.x()),
+            bmax.y().max(c.y()),
+            bmax.z().max(c.z()),
+        );
+    }
+    let in_box = |p: Point3, pad: f64| {
+        p.x() >= bmin.x() - pad
+            && p.y() >= bmin.y() - pad
+            && p.z() >= bmin.z() - pad
+            && p.x() <= bmax.x() + pad
+            && p.y() <= bmax.y() + pad
+            && p.z() <= bmax.z() + pad
+    };
+    // A section whose ends and points along it all lie on the curve, to a
+    // fit's error, runs along the boundary (a coplanar face's outline lying
+    // on it): splitting at its ends would break the boundary where no section
+    // crosses into the face. A chord between two points of the curve leaves
+    // it between them and splits it at both. A straight section is exact, so
+    // it runs along the curve only within the tolerance.
+    let runs_along = |s: &OrientedPCurveEdge| {
+        let within = if matches!(s.curve_3d, EdgeCurve::Line) {
+            tol
+        } else {
+            band
+        };
+        [s.start_3d, s.end_3d]
+            .into_iter()
+            .chain((1..ALONG_SAMPLES).map(|k| {
+                let t = f64::from(k) / f64::from(ALONG_SAMPLES);
+                evaluate_edge_at_t(&s.curve_3d, s.start_3d, s.end_3d, t)
+            }))
+            .all(|q| in_box(q, within) && project(q, within).is_some())
+    };
+    let near_end = |p: Point3| {
+        [edge.start_3d, edge.end_3d, curve_start, curve_end]
+            .iter()
+            .any(|&q| (p - q).length() < END_EPS)
+    };
+    let mut pts: Vec<Point3> = Vec::new();
+    for s in sections {
+        let ends: Vec<Point3> = [s.start_3d, s.end_3d]
+            .into_iter()
+            .filter(|&p| in_box(p, tol) && !near_end(p))
+            .filter(|&p| !pts.iter().any(|&o| (o - p).length() < tol))
+            .collect();
+        if !ends.is_empty() && !runs_along(s) {
+            pts.extend(ends);
+        }
+    }
+    let mut splits: Vec<(f64, Point3)> = pts
+        .iter()
+        .filter_map(|&p| {
+            let foot = project(p, tol)?;
+            let t = (foot.parameter - t0) / (t1 - t0);
+            (t > 0.0 && t < 1.0).then_some((t, foot.point))
+        })
+        .collect();
+    splits.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // Each piece keeps the whole curve and is read back from its ends, and
+    // `EdgeCurve::domain_with_endpoints` reads a span of at most 1e-6 of the
+    // curve's parameter as the whole curve: a split is kept only where the
+    // pieces on both sides of it read as themselves.
+    let reads_as_itself = |a: Point3, b: Point3| {
+        let (s, e) = if edge.forward { (a, b) } else { (b, a) };
+        let (r0, r1) = edge.curve_3d.domain_with_endpoints(s, e);
+        let at = |t| edge.curve_3d.evaluate_with_endpoints(t, s, e);
+        (r1 - r0).abs() < hi - lo
+            && (at(r0) - s).length() < END_EPS
+            && (at(r1) - e).length() < END_EPS
+    };
+    let mut kept: Vec<(f64, Point3)> = Vec::with_capacity(splits.len());
+    let mut from = edge.start_3d;
+    for (t, p) in splits {
+        if reads_as_itself(from, p) && reads_as_itself(p, edge.end_3d) {
+            kept.push((t, p));
+            from = p;
+        }
+    }
+    kept
 }
 
 /// The boundary with each arc piece whose ends are both ends of one straight
@@ -3871,9 +4063,10 @@ struct ArrInput {
 /// Split co-endpoint SECTION arc pairs in an arrangement's input list at
 /// their geometric midpoints (see the call site in
 /// [`split_plane_face_by_arrangement`]). Only section arcs with a colliding
-/// unordered chord-endpoint pair AND distinct midpoints are split; boundary
-/// edges and identical duplicates are left untouched. A line between the
-/// same two ends collides with an arc too: its chord is the arc's chord.
+/// unordered chord-endpoint pair are split: one whose inputs are not all
+/// proved one curve ([`edges_one_curve`]); boundary edges and duplicates
+/// proved one curve are left untouched. A line between the same two ends
+/// collides with an arc too: its chord is the arc's chord.
 fn split_coendpoint_section_arc_inputs(inputs: &mut Vec<ArrInput>, frame: &PlaneFrame, tol: f64) {
     use std::collections::HashMap;
     type Q2 = (i64, i64);
@@ -3884,44 +4077,44 @@ fn split_coendpoint_section_arc_inputs(inputs: &mut Vec<ArrInput>, frame: &Plane
             (p.y() * qscale).round() as i64,
         )
     };
+    // The middle of a circle or ellipse arc, read counter-clockwise from its
+    // stored start.
     let arc_mid = |e: &OrientedPCurveEdge| -> Option<Point3> {
-        let EdgeCurve::Circle(ref c) = e.curve_3d else {
-            return None;
-        };
         let (ns, ne) = if e.forward {
             (e.start_3d, e.end_3d)
         } else {
             (e.end_3d, e.start_3d)
         };
-        let s_ang = c.project(ns);
-        let span = (c.project(ne) - s_ang).rem_euclid(std::f64::consts::TAU);
-        if span < 1e-9 {
-            return None;
-        }
-        Some(c.evaluate(s_ang + 0.5 * span))
-    };
-    let mut pair_mids: HashMap<(Q2, Q2), Vec<Q2>> = HashMap::new();
-    for inp in inputs.iter() {
-        let mid_uv = if matches!(inp.edge.curve_3d, EdgeCurve::Line) {
-            Point2::new(
-                f64::midpoint(inp.a.x(), inp.b.x()),
-                f64::midpoint(inp.a.y(), inp.b.y()),
-            )
-        } else if inp.is_section
-            && inp.is_arc
-            && let Some(mid) = arc_mid(&inp.edge)
-        {
-            frame.project(mid)
-        } else {
-            continue;
+        let middle = |s_ang: f64, e_ang: f64| {
+            let span = (e_ang - s_ang).rem_euclid(std::f64::consts::TAU);
+            (span >= 1e-9).then_some(s_ang + 0.5 * span)
         };
+        match &e.curve_3d {
+            EdgeCurve::Circle(c) => middle(c.project(ns), c.project(ne)).map(|t| c.evaluate(t)),
+            EdgeCurve::Ellipse(el) => {
+                middle(el.project(ns), el.project(ne)).map(|t| el.evaluate(t))
+            }
+            EdgeCurve::Line | EdgeCurve::NurbsCurve(_) => None,
+        }
+    };
+    let mut pairs: HashMap<(Q2, Q2), Vec<usize>> = HashMap::new();
+    for (i, inp) in inputs.iter().enumerate() {
+        if !(matches!(inp.edge.curve_3d, EdgeCurve::Line) || inp.is_section && inp.is_arc) {
+            continue;
+        }
         let (a, b) = (q2(inp.a), q2(inp.b));
         let key = if a <= b { (a, b) } else { (b, a) };
-        pair_mids.entry(key).or_default().push(q2(mid_uv));
+        pairs.entry(key).or_default().push(i);
     }
-    let colliding: std::collections::HashSet<(Q2, Q2)> = pair_mids
+    let colliding: std::collections::HashSet<(Q2, Q2)> = pairs
         .into_iter()
-        .filter(|(_, mids)| mids.iter().any(|m| *m != mids[0]))
+        .filter(|(_, members)| {
+            members.iter().enumerate().any(|(k, &i)| {
+                members[k + 1..]
+                    .iter()
+                    .any(|&j| !edges_one_curve(&inputs[i].edge, &inputs[j].edge, 10.0 * tol))
+            })
+        })
         .map(|(k, _)| k)
         .collect();
     // A line through both ends of an arc is cut at them, and its piece
@@ -4947,7 +5140,35 @@ fn arrangement_regions_from_inputs(
 
     // Deduplicate undirected sub-edges (the same physical edge can arise from
     // two overlapping input chords). Keep one record per vertex pair, preferring
-    // a whole-arc source so the true arc geometry is emitted.
+    // a whole-arc source so the true arc geometry is emitted. Two records on
+    // one pair are one edge only where they are proved one curve: two pieces
+    // of lines, or two whole inputs [`edges_one_curve`] holds together; any
+    // other pair leaves the face to the curved paths.
+    let one_curve = |l: &(UvKey, UvKey, usize, bool), r: &(UvKey, UvKey, usize, bool)| {
+        let (a, b) = (&inputs[l.2].edge, &inputs[r.2].edge);
+        l.2 == r.2
+            || matches!(a.curve_3d, EdgeCurve::Line) && matches!(b.curve_3d, EdgeCurve::Line)
+            || l.3 && r.3 && edges_one_curve(a, b, 10.0 * tol)
+    };
+    {
+        let key =
+            |e: &(UvKey, UvKey, usize, bool)| if e.0 <= e.1 { (e.0, e.1) } else { (e.1, e.0) };
+        let mut by_pair: std::collections::HashMap<(UvKey, UvKey), Vec<usize>> =
+            std::collections::HashMap::new();
+        for (k, e) in sub_edges.iter().enumerate() {
+            by_pair.entry(key(e)).or_default().push(k);
+        }
+        for members in by_pair.values() {
+            for (n, &k) in members.iter().enumerate() {
+                if members[n + 1..]
+                    .iter()
+                    .any(|&m| !one_curve(&sub_edges[k], &sub_edges[m]))
+                {
+                    return None;
+                }
+            }
+        }
+    }
     sub_edges.sort_by(|l, r| {
         let lk = if l.0 <= l.1 { (l.0, l.1) } else { (l.1, l.0) };
         let rk = if r.0 <= r.1 { (r.0, r.1) } else { (r.1, r.0) };
@@ -6317,6 +6538,50 @@ fn split_cylinder_band_by_arrangement(
     (!result.is_empty()).then_some(result)
 }
 
+/// Points along `curve` from `s3` to `e3` (in its stored order) for a curved
+/// face's outline: 12 even steps of its parameter, halved until the chords
+/// sag within `sag` of the curve, up to 768. A B-spline whose control points
+/// lie within half of `sag` of its chord lies within `sag` of every chord
+/// between its points, so it keeps its 12 steps as a line does.
+fn outline_points(curve: &EdgeCurve, s3: Point3, e3: Point3, sag: f64) -> Vec<Point3> {
+    const CURVE_SAMPLES: usize = 12;
+    const MAX_CURVE_SAMPLES: usize = 768;
+    let (t0, t1) = curve.domain_with_endpoints(s3, e3);
+    let sample = |n: usize| -> Vec<Point3> {
+        crate::perf::bump_outline_samples(n as u64 + 1);
+        #[allow(clippy::cast_precision_loss)]
+        (0..=n)
+            .map(|k| {
+                let t = (t1 - t0).madd(k as f64 / n as f64, t0);
+                curve.evaluate_with_endpoints(t, s3, e3)
+            })
+            .collect()
+    };
+    let mut n = CURVE_SAMPLES;
+    let mut pts3 = sample(n);
+    let straight = curve.is_straight_between(s3, e3, 0.5 * sag);
+    while !straight && n < MAX_CURVE_SAMPLES {
+        let finer = sample(2 * n);
+        let most = (0..n)
+            .map(|k| {
+                let (a, b) = (pts3[k], pts3[k + 1]);
+                let mid = Point3::new(
+                    f64::midpoint(a.x(), b.x()),
+                    f64::midpoint(a.y(), b.y()),
+                    f64::midpoint(a.z(), b.z()),
+                );
+                (finer[2 * k + 1] - mid).length()
+            })
+            .fold(0.0_f64, f64::max);
+        n *= 2;
+        pts3 = finer;
+        if most <= sag {
+            break;
+        }
+    }
+    pts3
+}
+
 /// Drop sections that run OFF-FACE through a concavity of the OUTER wire
 /// (a cylinder/cone wall whose boundary carries an earlier cut's bite).
 ///
@@ -6345,8 +6610,19 @@ fn clip_sections_to_outer_region(
     const FIT_BAND: f64 = 1e-3;
     // v-disagreement gate for stale parent pcurves (weld scale in UV).
     const WELD_UV: f64 = 1e-4;
-    const CURVE_SAMPLES: usize = 12;
     const SEC_SAMPLES: usize = 32;
+
+    // The outer-overhang class requires an EARLIER cut's bite in the outer
+    // wire (a marched NURBS boundary edge) and a partial-band face. A
+    // primitive full-revolution lateral (plain bore cuts) has neither, and
+    // its seam-doubled polygon would produce garbage verdicts. Return before
+    // the outline is drawn: it is the clip's costliest part.
+    if !boundary_edges
+        .iter()
+        .any(|e| matches!(e.curve_3d, EdgeCurve::NurbsCurve(_)))
+    {
+        return (sections, Vec::new());
+    }
 
     // Outer polygon in a continuous (unwrapped-u) UV window, sampled from the
     // 3D curves in native orientation (pcurve conventions are ambiguous).
@@ -6365,14 +6641,12 @@ fn clip_sections_to_outer_region(
         } else {
             (e.end_3d, e.start_3d)
         };
-        let (t0, t1) = e.curve_3d.domain_with_endpoints(s3, e3);
-        #[allow(clippy::cast_precision_loss)]
-        let mut pts3: Vec<Point3> = (0..=CURVE_SAMPLES)
-            .map(|k| {
-                let t = (t1 - t0).madd(k as f64 / CURVE_SAMPLES as f64, t0);
-                e.curve_3d.evaluate_with_endpoints(t, s3, e3)
-            })
-            .collect();
+        // A curved edge is sampled until its chords sag well inside the fit
+        // band: a section ending on a strongly curved edge (a cone slice's
+        // hyperbola, cut across) otherwise reads clearly outside the polygon
+        // over its last stretch and is clipped where it crosses a chord, too
+        // far off the curve for the snap below to reach it.
+        let mut pts3 = outline_points(&e.curve_3d, s3, e3, 0.25 * FIT_BAND);
         if let (Some(first), Some(last)) = (pts3.first(), pts3.last())
             && (*first - e.start_3d).length() > (*last - e.start_3d).length()
         {
@@ -6399,16 +6673,6 @@ fn clip_sections_to_outer_region(
         }
     }
     if poly.len() < 3 {
-        return (sections, Vec::new());
-    }
-    // The outer-overhang class requires an EARLIER cut's bite in the outer
-    // wire — a marched NURBS boundary edge — and a partial-band face. A
-    // primitive full-revolution lateral (plain bore cuts) has neither, and
-    // its seam-doubled polygon would produce garbage verdicts.
-    if !boundary_edges
-        .iter()
-        .any(|e| matches!(e.curve_3d, EdgeCurve::NurbsCurve(_)))
-    {
         return (sections, Vec::new());
     }
     let (u_lo, u_hi) = poly.iter().fold((f64::MAX, f64::MIN), |(a, b), p| {
@@ -6978,11 +7242,11 @@ pub fn split_face_2d(
     let mut rest_sections: Vec<SectionEdge> = Vec::new();
     let mut is_cap: Vec<bool> = Vec::with_capacity(sections.len());
     for s in sections {
-        // An oblique plane's ellipse lies within its semi-major axis of its
+        // An oblique plane's ellipse lies within its longer semi-axis of its
         // centre, so it clears the outline when that circle would.
         let conic = match &s.curve_3d {
             EdgeCurve::Circle(c) => Some((c.center(), c.radius())),
-            EdgeCurve::Ellipse(e) => Some((e.center(), e.semi_major())),
+            EdgeCurve::Ellipse(e) => Some((e.center(), e.semi_major().max(e.semi_minor()))),
             EdgeCurve::Line | EdgeCurve::NurbsCurve(_) => None,
         };
         let closed = (s.start - s.end).length() < tol.linear && outer_poly.len() >= 3;
@@ -7553,7 +7817,7 @@ fn sample_wire_outline_uv(
 /// the face outline by more than its radius, while a corner cylinder's section
 /// circle is exactly tangent (centre exactly one radius out); the 5% margin
 /// keeps float noise on such a tangent circle from reading as interior. An
-/// ellipse is held to its semi-major axis, so one that touches the outline
+/// ellipse is held to its longer semi-axis, so one that touches the outline
 /// anywhere is refused.
 const CAP_INTERIORITY_MARGIN: f64 = 1.05;
 
@@ -8082,7 +8346,7 @@ fn circle_cap_meets(
 /// [`Circle3D::intersect_segment`], and a circle's from
 /// [`Circle3D::intersect_circle`], kept where they lie on `other`'s arc (read
 /// along its curve or the short way round). An ellipse or a spline is only
-/// proved apart: it lies within its semi-major axis of its centre, and a
+/// proved apart: it lies within its longer semi-axis of its centre, and a
 /// spline's pieces within the hull of their control points.
 fn circle_meets(
     circle: &brepkit_math::curves::Circle3D,
@@ -8134,7 +8398,8 @@ fn circle_meets(
         }
         EdgeCurve::Ellipse(e) => {
             let apart = (e.center() - center).length();
-            ((apart - e.semi_major()).max(0.0), apart + e.semi_major())
+            let longer = e.semi_major().max(e.semi_minor());
+            ((apart - longer).max(0.0), apart + longer)
         }
         EdgeCurve::NurbsCurve(n) => {
             let (t0, t1) = other.curve_3d.domain_with_endpoints(other.start, other.end);
@@ -8190,7 +8455,7 @@ fn on_section_arc(
     let along =
         (at - t0).rem_euclid(TAU) <= (t1 - t0) + slack || (at - t0).rem_euclid(TAU) >= TAU - slack;
     let start = circle.project(section.start);
-    let delta = super::pcurve_compute::shorter_arc_delta(circle.project(section.end) - start);
+    let delta = super::pcurve_compute::open_arc_delta(circle.project(section.end) - start);
     let (from, run) = if delta >= 0.0 {
         (start, delta)
     } else {
@@ -8481,21 +8746,13 @@ fn split_face_2d_impl(
     // Duplicate sections become parallel twin edges in the trace input, and
     // the greedy walker's angular successor is ill-defined on parallel
     // twins — it grand-tours adjacent regions into one slitted loop instead
-    // of partitioning them. Drop near-exact geometric duplicates.
+    // of partitioning them. Drop duplicates: sections with the same ends
+    // that a bound over their whole length holds together, as two curves
+    // through the same ends and middle (a circle and an ellipse) can part
+    // between them.
     let deduped_sections: Option<Vec<SectionEdge>> = {
         let band = tol.linear * 10.0;
         let same_pt = |p: Point3, q: Point3| (p - q).length() <= band;
-        // Each section's own middle: a NURBS piece shares its parent's
-        // parameters, so one raw parameter is one point for every piece of a
-        // loop (the two halves of a closed section then read as twins).
-        let mids: Vec<Point3> = sections
-            .iter()
-            .map(|s| {
-                let (t0, t1) = s.curve_3d.domain_with_endpoints(s.start, s.end);
-                s.curve_3d
-                    .evaluate_with_endpoints(f64::midpoint(t0, t1), s.start, s.end)
-            })
-            .collect();
         let mut keep = vec![true; sections.len()];
         let mut any_dup = false;
         for i in 0..sections.len() {
@@ -8509,7 +8766,7 @@ fn split_face_2d_impl(
                 let (a, b) = (&sections[i], &sections[j]);
                 let ends_match = (same_pt(a.start, b.start) && same_pt(a.end, b.end))
                     || (same_pt(a.start, b.end) && same_pt(a.end, b.start));
-                if ends_match && same_pt(mids[i], mids[j]) {
+                if ends_match && same_section_curve(a, b, band) {
                     keep[j] = false;
                     any_dup = true;
                 }
@@ -9346,12 +9603,31 @@ fn split_face_2d_impl(
     // rest of the face: that tiles the face only where no two loops cross.
     // On a ball face, loops that meet (two small circles that cross) go to
     // the general split. The weld is the one the shortcut chains by.
-    let loops_apart = !matches!(surface, FaceSurface::Sphere(_))
-        || sections_meet_in_pairs(
-            deduped_line_loops.as_deref().unwrap_or(sections),
-            tol.linear * 100.0,
-        );
-    if all_sections_internal && loops_apart {
+    let loops_apart = || {
+        if is_plane {
+            // On a plane face the loops must be proved apart: two that cross
+            // or touch where neither has an end, or a pair the finder cannot
+            // settle, go to the general split.
+            let spans: Vec<_> = deduped_line_loops
+                .as_deref()
+                .unwrap_or(sections)
+                .iter()
+                .map(|s| edge_splitting::SectionSpan {
+                    curve: &s.curve_3d,
+                    start: s.start,
+                    end: s.end,
+                })
+                .collect();
+            edge_splitting::section_meeting_points(&spans, tol.linear).is_ok_and(|m| m.is_empty())
+        } else {
+            !matches!(surface, FaceSurface::Sphere(_))
+                || sections_meet_in_pairs(
+                    deduped_line_loops.as_deref().unwrap_or(sections),
+                    tol.linear * 100.0,
+                )
+        }
+    };
+    if all_sections_internal && loops_apart() {
         let secs = deduped_line_loops.as_deref().unwrap_or(sections);
         log::debug!(
             "split_face_2d: face {face_id:?} routed to internal-loops path ({} sections)",
@@ -9608,6 +9884,38 @@ fn split_face_2d_impl(
             Vec::new()
         };
 
+    // A curved face's open conic edges (a B-spline of degree two: a cone
+    // slice's hyperbola or parabola) break at every vertex their pave images
+    // carry: those lie on the edge, and the faces sharing it take the
+    // images. Found only beside one of the finder's samples, a section
+    // ending on such an edge (the slice cut across) dangled where the plane
+    // beside it was split. A free-form edge keeps its calibrated path (a
+    // loft's spline walls split at their paves went non-manifold, as the
+    // image expansion's circle-likeness gate records).
+    let mut paves: Vec<Point3> = Vec::new();
+    if !is_plane && let Ok(outer) = topo.wire(face.outer_wire()) {
+        for oe in outer.edges() {
+            let Ok(edge) = topo.edge(oe.edge()) else {
+                continue;
+            };
+            if edge.start() == edge.end()
+                || !matches!(edge.curve(), EdgeCurve::NurbsCurve(n) if n.degree() == 2)
+            {
+                continue;
+            }
+            let Some(imgs) = edge_images.get(&oe.edge()).filter(|imgs| imgs.len() > 1) else {
+                continue;
+            };
+            for &img in imgs {
+                if let Ok(piece) = topo.edge(img)
+                    && let (Ok(a), Ok(b)) = (topo.vertex(piece.start()), topo.vertex(piece.end()))
+                {
+                    paves.push(a.point());
+                    paves.push(b.point());
+                }
+            }
+        }
+    }
     let boundary_edges = if ball_chart_clear {
         edge_splitting::split_clear_ball_edges_at_3d_points(
             boundary_edges,
@@ -9616,9 +9924,10 @@ fn split_face_2d_impl(
             tol.linear,
         )
     } else {
-        split_boundary_edges_at_3d_points(
+        edge_splitting::split_boundary_edges_at_3d_points_and_paves(
             boundary_edges,
             &split_pts_3d,
+            &paves,
             if is_plane { Some(frame) } else { None },
             &surface,
             tol.linear,
@@ -10064,21 +10373,24 @@ fn split_face_2d_impl(
             let side = |a: Point2, b: Point2, p: Point2| -> f64 {
                 (b.x() - a.x()).madd(p.y() - a.y(), -((b.y() - a.y()) * (p.x() - a.x())))
             };
-            // A section's run across the hole between the ends of one rim arc
-            // lies on an edge of the vertex polygon and on the arc's chord,
-            // where the first two tests read it as outside the hole.
+            // The exact region of the hole's lines and conic arcs decides
+            // wherever it reads a side. The sampled polygon and the arcs
+            // stand in only for a hole it cannot read and for a point on its
+            // rim: the far side of an arc's chord is hole only where no other
+            // edge of the hole crosses it (a flat or a notch beside the arc).
             let exact = containment::exact_hole(orig_hole, frame);
             let in_region = |p: Point2| -> bool {
+                if let Some(inside) = exact.as_ref().and_then(|pieces| {
+                    brepkit_math::region2d::point_in_region(pieces, p, tol.linear * 10.0)
+                }) {
+                    return inside;
+                }
                 (super::classify_2d::point_in_polygon_2d(p, &poly)
                     && super::classify_2d::distance_to_polygon_boundary(p, &poly)
                         > tol.linear * 10.0)
                     || arcs.iter().any(|&(c, r, u0, u1)| {
                         let d = ((p.x() - c.x()).powi(2) + (p.y() - c.y()).powi(2)).sqrt();
                         d < r && side(u0, u1, p) * side(u0, u1, c) < 0.0
-                    })
-                    || exact.as_ref().is_some_and(|pieces| {
-                        brepkit_math::region2d::point_in_region(pieces, p, tol.linear * 10.0)
-                            == Some(true)
                     })
             };
             let mut rebuilt: Vec<OrientedPCurveEdge> = Vec::new();
@@ -10105,7 +10417,19 @@ fn split_face_2d_impl(
                     }
                 }
                 if ts.len() == 2 {
-                    rebuilt.push(e);
+                    // The filler can cut a section at this rim before the
+                    // split: a piece that ends on the rim takes the test a
+                    // piece cut here takes, and one across the opening is air.
+                    let on_rim = |p: Point3| {
+                        coincident
+                            .iter()
+                            .any(|q| (*q - p).length() < tol.linear * 10.0)
+                    };
+                    let air = (on_rim(e.start_3d) || on_rim(e.end_3d))
+                        && in_region(frame.project(e.start_3d + dir * 0.5));
+                    if !air {
+                        rebuilt.push(e);
+                    }
                     continue;
                 }
                 ts.sort_by(|x, y| x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal));
@@ -10791,6 +11115,30 @@ fn split_face_2d_impl(
     // another); runs after the partial-band u-unwrap so split UVs match the
     // face's continuous window.
     if all_edges.len() > n_boundary_edges + 2 {
+        // Two sections may also meet inside both, where no end of either
+        // lies (a circle and an ellipse touching at one point).
+        // A pair whose meetings cannot be settled leaves the face unsplit,
+        // which the builder refuses: a guess could split it wrongly.
+        let meetings: Vec<Point3> = if is_plane {
+            let spans = edge_splitting::section_spans(&all_edges[n_boundary_edges..]);
+            let Ok(found) = edge_splitting::section_meeting_points(&spans, tol.linear) else {
+                log::debug!("split_face_2d: face {face_id:?} has sections that may meet unproved");
+                return Vec::new();
+            };
+            found
+                .into_iter()
+                .map(|m| {
+                    log::debug!(
+                        "split_face_2d: face {face_id:?}: sections meet at {:?}, witnesses {:e} apart",
+                        m.at,
+                        m.apart
+                    );
+                    m.at
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         split_sections_at_t_junctions(
             &mut all_edges,
             n_boundary_edges,
@@ -10799,6 +11147,7 @@ fn split_face_2d_impl(
             &wire_pts,
             tol.linear,
             split_registry.as_deref_mut(),
+            &meetings,
         );
     }
 
@@ -10896,6 +11245,7 @@ fn split_face_2d_impl(
         let split_boundary = split_plane_boundary_arcs_at_points(
             boundary,
             &section_endpoints,
+            &all_edges[n_boundary_edges..],
             &surface,
             frame,
             tol.linear,
@@ -11393,8 +11743,11 @@ fn split_face_2d_impl(
         })
     });
     // Build wire loops via angular-sorting traversal.
+    let flat = is_plane && !u_periodic && !v_periodic;
     let mut loops = if round_a_pole {
         super::wire_builder::build_wire_loops_round_a_pole(&all_edges, tol.linear)
+    } else if flat {
+        super::wire_builder::build_wire_loops_flat(&all_edges, tol.linear, false)
     } else {
         build_wire_loops(&all_edges, tol.linear, u_periodic && !strip, v_periodic)
     };
@@ -11505,9 +11858,13 @@ fn split_face_2d_impl(
         if signed_area_2d(&boundary_pts) < 0.0 {
             cw_loops = true;
             if loops.len() <= 1 {
-                let retry = build_wire_loops_with_winding(
-                    &all_edges, tol.linear, u_periodic, v_periodic, true,
-                );
+                let retry = if flat {
+                    super::wire_builder::build_wire_loops_flat(&all_edges, tol.linear, true)
+                } else {
+                    build_wire_loops_with_winding(
+                        &all_edges, tol.linear, u_periodic, v_periodic, true,
+                    )
+                };
                 if retry.len() > loops.len() {
                     loops = retry;
                 }
@@ -11951,8 +12308,11 @@ fn split_face_2d_impl(
             // The mirrored turn rule as a legacy fallback: adopt the retry only
             // when it is strictly healthier — more loops and none of the broken
             // signatures.
-            let retry =
-                build_wire_loops_with_winding(&all_edges, tol.linear, u_periodic, v_periodic, true);
+            let retry = if flat {
+                super::wire_builder::build_wire_loops_flat(&all_edges, tol.linear, true)
+            } else {
+                build_wire_loops_with_winding(&all_edges, tol.linear, u_periodic, v_periodic, true)
+            };
             // Adoption bar: zero degenerate areas, NO NEW broken flags relative to
             // the greedy result, and a strict improvement — either the greedy had
             // degenerate loops (which the retry cleared) or the retry partitions
@@ -13902,18 +14262,248 @@ fn plane_internal_line_loops(
     Some(deduped)
 }
 
+/// Whether `a` and `b`, edges of one face that share their two ends, are
+/// proved one curve within `tol` by [`same_section_curve`], each read from
+/// its stored start.
+pub fn edges_one_curve(a: &OrientedPCurveEdge, b: &OrientedPCurveEdge, tol: f64) -> bool {
+    let section = |e: &OrientedPCurveEdge| {
+        let (start, end) = if e.forward {
+            (e.start_3d, e.end_3d)
+        } else {
+            (e.end_3d, e.start_3d)
+        };
+        SectionEdge {
+            curve_3d: e.curve_3d.clone(),
+            pcurve_a: e.pcurve.clone(),
+            pcurve_b: e.pcurve.clone(),
+            start,
+            end,
+            start_uv_a: None,
+            end_uv_a: None,
+            start_uv_b: None,
+            end_uv_b: None,
+            target_face: None,
+            pave_block_id: None,
+        }
+    };
+    same_section_curve(&section(a), &section(b), tol)
+}
+
+/// Where a section along `a` meets one along `b`, each given as its curve
+/// and its two ends: a line, or a circle or an ellipse arc of at most a half
+/// turn, the two in one plane. Each point is proved where the two come
+/// within `tol` of each other inside both, but not at an end of either,
+/// which stands for itself: two lines by their segments' nearest points
+/// (`edge_splitting::segments_meet`), any other pair by
+/// `edge_splitting::read_section_meetings`. Two arcs of one conic meet
+/// along their overlap, which their ends stand for. `None` where the
+/// meetings are not settled, and for a pair the finder leaves unread: a
+/// B-spline, an arc of more than a half turn or of none, a conic no form on
+/// unit axes reads, or two curves not in one plane. With a conic, one plane
+/// is the finder's own reading: a quarter of `tol` off it at most, a line's
+/// ends over the cosine of its slope to it.
+pub fn section_meetings(
+    (curve_a, start_a, end_a): (&EdgeCurve, Point3, Point3),
+    (curve_b, start_b, end_b): (&EdgeCurve, Point3, Point3),
+    tol: f64,
+) -> Option<Vec<Point3>> {
+    let read = |curve: &EdgeCurve, start: Point3, end: Point3| match curve {
+        EdgeCurve::Line => true,
+        EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_) => {
+            let (t0, t1) = curve.domain_with_endpoints(start, end);
+            let sweep = t1 - t0;
+            sweep > 0.0
+                && sweep <= std::f64::consts::PI
+                && (start - end).length() > 0.0
+                && crate::builder::pcurve_compute::unit_conic(curve).is_some()
+        }
+        EdgeCurve::NurbsCurve(_) => false,
+    };
+    if !(read(curve_a, start_a, end_a) && read(curve_b, start_b, end_b)) {
+        return None;
+    }
+    // A conic's plane, as its centre and unit normal.
+    let plane = |curve: &EdgeCurve| match curve {
+        EdgeCurve::Circle(c) => c.normal().normalize().ok().map(|n| (c.center(), n)),
+        EdgeCurve::Ellipse(e) => e.normal().normalize().ok().map(|n| (e.center(), n)),
+        EdgeCurve::Line | EdgeCurve::NurbsCurve(_) => None,
+    };
+    let quarter = 0.25 * tol;
+    let in_plane = |(c, n): (Point3, Vec3), p: Point3, q: Point3| {
+        let lean = (q - p).normalize().map_or(0.0, |along| {
+            along.dot(n).madd(-along.dot(n), 1.0).max(0.0).sqrt()
+        });
+        (p - c).dot(n).abs() <= quarter * lean && (q - c).dot(n).abs() <= quarter * lean
+    };
+    // How far a conic strays from a plane: its centre's distance, and its
+    // axes' reach off the plane, which its parameter turns through in full.
+    let stray = |curve: &EdgeCurve, (c, n): (Point3, Vec3)| match curve {
+        EdgeCurve::Circle(k) => {
+            (k.center() - c).dot(n).abs()
+                + (k.radius() * k.u_axis().dot(n)).hypot(k.radius() * k.v_axis().dot(n))
+        }
+        EdgeCurve::Ellipse(e) => {
+            (e.center() - c).dot(n).abs()
+                + (e.semi_major() * e.u_axis().dot(n)).hypot(e.semi_minor() * e.v_axis().dot(n))
+        }
+        EdgeCurve::Line | EdgeCurve::NurbsCurve(_) => f64::INFINITY,
+    };
+    let one_plane = match (plane(curve_a), plane(curve_b)) {
+        (Some(pa), Some(pb)) => stray(curve_b, pa) <= quarter && stray(curve_a, pb) <= quarter,
+        (Some(pa), None) => in_plane(pa, start_b, end_b),
+        (None, Some(pb)) => in_plane(pb, start_a, end_a),
+        // Two segments lie in one plane where one of their four ends lies
+        // within `tol` of the plane through the other three. The plane
+        // through the three that span the largest triangle is the one the
+        // fourth lies nearest, and the best defined: no such triangle at
+        // all puts the four on one line.
+        (None, None) => {
+            let (ab, ac, ad) = (end_a - start_a, start_b - start_a, end_b - start_a);
+            let widest = [
+                ab.cross(ac),
+                ab.cross(ad),
+                ac.cross(ad),
+                (start_b - end_a).cross(end_b - end_a),
+            ]
+            .iter()
+            .map(|n| n.length())
+            .fold(0.0_f64, f64::max);
+            ab.dot(ac.cross(ad)).abs() <= tol * widest
+        }
+    };
+    if !one_plane {
+        return None;
+    }
+    let spans = [
+        edge_splitting::SectionSpan {
+            curve: curve_a,
+            start: start_a,
+            end: end_a,
+        },
+        edge_splitting::SectionSpan {
+            curve: curve_b,
+            start: start_b,
+            end: end_b,
+        },
+    ];
+    if matches!((curve_a, curve_b), (EdgeCurve::Line, EdgeCurve::Line)) {
+        // The finder reads two lines as meeting only at their ends, as two
+        // sections of one face do: their segments are read here.
+        let off = |p: Point3, (a, b): (Point3, Point3)| {
+            let d = b - a;
+            let len2 = d.dot(d);
+            let along = if len2 > 0.0 {
+                ((p - a).dot(d) / len2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            (p - (a + d * along)).length()
+        };
+        let both = |p: Point3| off(p, (start_a, end_a)) <= tol && off(p, (start_b, end_b)) <= tol;
+        let met = edge_splitting::segments_meet((&spans[0], 0.0), (&spans[1], 0.0), tol).ok()?;
+        let ends = [start_a, end_a, start_b, end_b];
+        return Some(
+            met.filter(|m| both(m.at) && !ends.iter().any(|&k| both(k)))
+                .map(|m| m.at)
+                .into_iter()
+                .collect(),
+        );
+    }
+    let reading =
+        edge_splitting::read_section_meetings(&spans, tol, edge_splitting::OnUnread::Stop).ok()?;
+    if reading.unread.is_some() {
+        return None;
+    }
+    Some(reading.meetings.into_iter().map(|m| m.at).collect())
+}
+
+/// Whether two curves, each read from `start` to `end` the way it is
+/// stored, with ends within `tol` of each other either way round, are proved
+/// one curve within `tol` by [`same_section_curve`].
+#[must_use]
+pub fn curves_one_curve(
+    (a, a_start, a_end): (&EdgeCurve, Point3, Point3),
+    (b, b_start, b_end): (&EdgeCurve, Point3, Point3),
+    tol: f64,
+) -> bool {
+    let Ok(line) = brepkit_math::curves2d::Line2D::new(
+        Point2::new(0.0, 0.0),
+        brepkit_math::vec::Vec2::new(1.0, 0.0),
+    ) else {
+        return false;
+    };
+    let pcurve = brepkit_math::curves2d::Curve2D::Line(line);
+    let section = |curve: &EdgeCurve, start: Point3, end: Point3| SectionEdge {
+        curve_3d: curve.clone(),
+        pcurve_a: pcurve.clone(),
+        pcurve_b: pcurve.clone(),
+        start,
+        end,
+        start_uv_a: None,
+        end_uv_a: None,
+        start_uv_b: None,
+        end_uv_b: None,
+        target_face: None,
+        pave_block_id: None,
+    };
+    same_section_curve(
+        &section(a, a_start, a_end),
+        &section(b, b_start, b_end),
+        tol,
+    )
+}
+
+/// A bound on the speed of `a` in its own parameter, where `a` and `b` are
+/// one circle or one ellipse to the bit: the radius or each semi-axis times
+/// its axis's length, summed. `None` for two different curves or any other.
+fn one_conic_speed(a: &EdgeCurve, b: &EdgeCurve) -> Option<f64> {
+    let bits = |v: Vec3| [v.x().to_bits(), v.y().to_bits(), v.z().to_bits()];
+    let at = |p: Point3| [p.x().to_bits(), p.y().to_bits(), p.z().to_bits()];
+    let speed = match (a, b) {
+        (EdgeCurve::Circle(p), EdgeCurve::Circle(q))
+            if at(p.center()) == at(q.center())
+                && bits(p.normal()) == bits(q.normal())
+                && bits(p.u_axis()) == bits(q.u_axis())
+                && bits(p.v_axis()) == bits(q.v_axis())
+                && p.radius().to_bits() == q.radius().to_bits() =>
+        {
+            p.radius() * (p.u_axis().length() + p.v_axis().length())
+        }
+        (EdgeCurve::Ellipse(p), EdgeCurve::Ellipse(q))
+            if at(p.center()) == at(q.center())
+                && bits(p.normal()) == bits(q.normal())
+                && bits(p.u_axis()) == bits(q.u_axis())
+                && bits(p.v_axis()) == bits(q.v_axis())
+                && p.semi_major().to_bits() == q.semi_major().to_bits()
+                && p.semi_minor().to_bits() == q.semi_minor().to_bits() =>
+        {
+            p.semi_major()
+                .madd(p.u_axis().length(), p.semi_minor() * p.v_axis().length())
+        }
+        _ => return None,
+    };
+    (speed.is_finite() && speed > 0.0).then_some(speed * (1.0 + 8.0 * f64::EPSILON))
+}
+
 /// Whether sections `a` and `b`, whose ends lie within `tol` of each other
 /// (either way round), are one curve within `tol`, by a bound over their
-/// whole length. Two lines are. Two circular or elliptic arcs are where
-/// [`circle_arcs_apart`] or [`ellipse_arcs_apart`] holds them within `tol`,
-/// read the shorter way round between their ends and along the curve from
-/// each start alike. A B-spline is a line's segment when its control points
-/// all lie within `tol` of the segment, as the curve lies in their hull and
-/// runs from end to end; and is another B-spline's trim where
-/// [`nurbs_trims_apart`] holds them within `tol`. Their middles must meet
-/// too, a quick refusal and never a proof. Any other pair is taken for two
-/// curves.
-fn same_section_curve(a: &SectionEdge, b: &SectionEdge, tol: f64) -> bool {
+/// whole length. Two lines are, and two arcs of one stored circle or
+/// ellipse whose ends' parameters lie close enough ([`one_conic_speed`]).
+/// Two closed circles or ellipses are where
+/// [`edge_splitting::conics_apart`] holds them within `tol`. Two circular or
+/// elliptic arcs are where [`circle_arcs_apart`] or [`ellipse_arcs_apart`]
+/// holds them within `tol`, read the shorter way round between their ends
+/// and along the curve from each start alike; their middles must meet too,
+/// a quick refusal and never a proof. A B-spline trim is a line's segment
+/// when the control points of its pieces ([`nurbs_trim_hull`]) all lie
+/// within `tol` of the segment and its ends on the segment's; is an arc
+/// where its ends lie on the arc's and [`nurbs_conic_apart`] holds it
+/// within `tol` of the stored arc; is a whole circle or ellipse where it
+/// closes, winds once about the conic's centre and [`nurbs_conic_apart`]
+/// holds it within `tol` of the conic; and is another B-spline's trim where
+/// [`nurbs_trims_apart`] or [`nurbs_paths_apart`] holds them within `tol`.
+/// Any other pair is taken for two curves.
+pub fn same_section_curve(a: &SectionEdge, b: &SectionEdge, tol: f64) -> bool {
     use std::borrow::Cow;
     // Each bound reads a conic's sizes from its radius or semi-axes, true
     // only on unit, square axes. A line or a B-spline is read as it is.
@@ -13927,6 +14517,22 @@ fn same_section_curve(a: &SectionEdge, b: &SectionEdge, tol: f64) -> bool {
             }),
         };
         Some((section, gap))
+    }
+    // One stored circle or ellipse read twice, whatever its axes' lengths:
+    // its two arcs lie within its speed times the larger gap between their
+    // ends' parameters of each other, point by point along their length.
+    if let Some(speed) = one_conic_speed(&a.curve_3d, &b.curve_3d) {
+        let (t0, t1) = a.curve_3d.domain_with_endpoints(a.start, a.end);
+        let (u0, u1) = b.curve_3d.domain_with_endpoints(b.start, b.end);
+        let reach = [a.start, a.end, b.start, b.end]
+            .iter()
+            .map(|p| p.x().abs().max(p.y().abs()).max(p.z().abs()))
+            .fold(0.0f64, f64::max);
+        let gap = (t0 - u0).abs().max((t1 - u1).abs());
+        let bound = (speed * gap).madd(1.0 + 8.0 * f64::EPSILON, 64.0 * f64::EPSILON * reach);
+        if bound <= tol {
+            return true;
+        }
     }
     let (Some((a, gap_a)), Some((b, gap_b))) = (unit(a), unit(b)) else {
         return false;
@@ -13944,35 +14550,109 @@ fn same_section_curve(a: &SectionEdge, b: &SectionEdge, tol: f64) -> bool {
         s.curve_3d
             .evaluate_with_endpoints((t1 - t0).madd(t, t0), s.start, s.end)
     };
-    let middles_meet = (evaluate_edge_at_t(&a.curve_3d, a.start, a.end, 0.5)
-        - evaluate_edge_at_t(&b.curve_3d, b.start, b.end, 0.5))
-    .length()
-        <= tol
-        && (along(a, 0.5) - along(b, 0.5)).length() <= tol;
-    let straight = |nurbs: &brepkit_math::nurbs::curve::NurbsCurve, line: &SectionEdge| {
+    let bound_length = crate::builder::pcurve_compute::bound_length;
+    let middles_meet = bound_length(
+        evaluate_edge_at_t(&a.curve_3d, a.start, a.end, 0.5)
+            - evaluate_edge_at_t(&b.curve_3d, b.start, b.end, 0.5),
+    ) <= tol
+        && bound_length(along(a, 0.5) - along(b, 0.5)) <= tol;
+    // A B-spline trim is a line's segment where the control points of the
+    // trim's own pieces all lie within the tolerance of the segment, as the
+    // trim lies in their hull, and its ends lie on the segment's, as it
+    // then runs from one end to the other.
+    let straight = |nurbs: &brepkit_math::nurbs::curve::NurbsCurve,
+                    spline: &SectionEdge,
+                    line: &SectionEdge| {
         let d = line.end - line.start;
         let len2 = d.dot(d);
+        let off = |p: Point3| {
+            let t = ((p - line.start).dot(d) / len2).clamp(0.0, 1.0);
+            bound_length(line.start + d * t - p)
+        };
+        let trim = spline
+            .curve_3d
+            .domain_with_endpoints(spline.start, spline.end);
         len2 > 0.0
-            && nurbs.weights().iter().all(|&w| w > 0.0)
-            && nurbs.control_points().iter().all(|&p| {
-                let t = ((p - line.start).dot(d) / len2).clamp(0.0, 1.0);
-                (line.start + d * t - p).length() <= tol
+            && nurbs_trim_hull(nurbs, trim).is_some_and(|(hull, gap)| {
+                let (Some(&first), Some(&last)) = (hull.first(), hull.last()) else {
+                    return false;
+                };
+                // A bridge across a gap lies within the gap of the trim.
+                let room = tol - gap;
+                let ends =
+                    |x: Point3, y: Point3| bound_length(first - x).max(bound_length(last - y));
+                ends(line.start, line.end).min(ends(line.end, line.start)) <= room
+                    && hull.iter().all(|&p| off(p) <= room)
             })
     };
     // An open arc reads two ways: the shorter way round between its ends,
     // or along its curve from its start. An arc and the rest of its circle
     // stored from the other end are one arc read the first way and two the
-    // second, so the trims must meet both ways.
+    // second, so the trims must meet both ways. A half turn, which either
+    // way reads to rounding, reads the shorter way along its curve from its
+    // start too.
     let readings = |s: &SectionEdge, project: &dyn Fn(Point3) -> f64| {
         let t0 = project(s.start);
         let shorter = (
             t0,
-            crate::builder::pcurve_compute::shorter_arc_delta(project(s.end) - t0),
+            crate::builder::pcurve_compute::open_arc_delta(project(s.end) - t0),
         );
         let (n0, n1) = s.curve_3d.domain_with_endpoints(s.start, s.end);
         [shorter, (n0, n1 - n0)]
     };
     let within = |bound: f64| !bound.is_nan() && bound + off_forms <= tol;
+    let conic_against_nurbs =
+        |conic: &SectionEdge, n: &brepkit_math::nurbs::curve::NurbsCurve, spline: &SectionEdge| {
+            let trim = spline
+                .curve_3d
+                .domain_with_endpoints(spline.start, spline.end);
+            let (p, q) = (n.evaluate(trim.0), n.evaluate(trim.1));
+            let ends = |x: Point3, y: Point3| bound_length(p - x).max(bound_length(q - y));
+            // The stored arc, read along its curve from its start: its
+            // sector bounds the trim's angles, which keeps the trim off the
+            // rest of the turn.
+            let (n0, n1) = conic.curve_3d.domain_with_endpoints(conic.start, conic.end);
+            ends(conic.start, conic.end).min(ends(conic.end, conic.start)) <= tol - off_forms
+                && within(nurbs_conic_apart(
+                    n,
+                    trim,
+                    &conic.curve_3d,
+                    Some((n0, n1 - n0)),
+                ))
+        };
+    // Closed circles and ellipses are whole curves, whose middles hang on
+    // where each one's parameter starts. A section is closed where its
+    // curve reads it as a whole turn, never where its ends merely lie
+    // within the tolerance: a short arc and the rest of its circle are two.
+    let closed = |s: &SectionEdge| match &s.curve_3d {
+        EdgeCurve::Line => false,
+        EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_) => {
+            let (t0, t1) = s.curve_3d.domain_with_endpoints(s.start, s.end);
+            (t1 - t0 - std::f64::consts::TAU).abs() <= 1e-12
+        }
+        // A B-spline whose two ends are one point is read whole, and closed
+        // where its curve closes on itself.
+        EdgeCurve::NurbsCurve(n) => {
+            let (d0, d1) = n.domain();
+            (s.start - s.end).length() < 1e-9
+                && bound_length(n.evaluate(d0) - n.evaluate(d1)) <= tol
+        }
+    };
+    let whole_turn = |conic: &SectionEdge, n: &brepkit_math::nurbs::curve::NurbsCurve| {
+        within(nurbs_conic_apart(n, n.domain(), &conic.curve_3d, None))
+    };
+    match (closed(a), closed(b)) {
+        (true, true) => match (&a.curve_3d, &b.curve_3d) {
+            (EdgeCurve::NurbsCurve(_), EdgeCurve::NurbsCurve(_)) => {}
+            (_, EdgeCurve::NurbsCurve(n)) => return whole_turn(a, n),
+            (EdgeCurve::NurbsCurve(n), _) => return whole_turn(b, n),
+            _ => {
+                return edge_splitting::conics_apart(&a.curve_3d, &b.curve_3d).is_some_and(within);
+            }
+        },
+        (true, false) | (false, true) => return false,
+        (false, false) => {}
+    }
     match (&a.curve_3d, &b.curve_3d) {
         (EdgeCurve::Line, EdgeCurve::Line) => true,
         (EdgeCurve::Circle(p), EdgeCurve::Circle(q)) => {
@@ -13997,19 +14677,479 @@ fn same_section_curve(a: &SectionEdge, b: &SectionEdge, tol: f64) -> bool {
                     .all(|(&ia, &ib)| within(ellipse_arcs_apart(p, ia, q, ib)))
             }
         }
-        (EdgeCurve::Line, EdgeCurve::NurbsCurve(n)) => straight(n, a),
-        (EdgeCurve::NurbsCurve(n), EdgeCurve::Line) => straight(n, b),
-        (EdgeCurve::NurbsCurve(m), EdgeCurve::NurbsCurve(n)) => {
+        // A circle is the ellipse of two equal semi-axes on its axes, and is
+        // read so against an ellipse.
+        (EdgeCurve::Circle(c), EdgeCurve::Ellipse(q)) => {
             middles_meet
-                && within(nurbs_trims_apart(
-                    m,
-                    a.curve_3d.domain_with_endpoints(a.start, a.end),
-                    n,
-                    b.curve_3d.domain_with_endpoints(b.start, b.end),
-                ))
+                && round_ellipse(c).is_some_and(|p| {
+                    let (ra, rb) = (
+                        readings(a, &|x| p.project(x)),
+                        readings(b, &|x| q.project(x)),
+                    );
+                    ra.iter()
+                        .zip(&rb)
+                        .all(|(&ia, &ib)| within(ellipse_arcs_apart(&p, ia, q, ib)))
+                })
+        }
+        (EdgeCurve::Ellipse(p), EdgeCurve::Circle(c)) => {
+            middles_meet
+                && round_ellipse(c).is_some_and(|q| {
+                    let (ra, rb) = (
+                        readings(a, &|x| p.project(x)),
+                        readings(b, &|x| q.project(x)),
+                    );
+                    ra.iter()
+                        .zip(&rb)
+                        .all(|(&ia, &ib)| within(ellipse_arcs_apart(p, ia, &q, ib)))
+                })
+        }
+        // A circle or ellipse arc and a B-spline trim are one where the
+        // trim keeps on the arc, read both ways.
+        // A B-spline's middle hangs on its pace along its curve, so these
+        // arms rest on their bounds alone.
+        (EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_), EdgeCurve::NurbsCurve(n)) => {
+            conic_against_nurbs(a, n, b)
+        }
+        (EdgeCurve::NurbsCurve(n), EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_)) => {
+            conic_against_nurbs(b, n, a)
+        }
+        (EdgeCurve::Line, EdgeCurve::NurbsCurve(n)) => straight(n, b, a),
+        (EdgeCurve::NurbsCurve(n), EdgeCurve::Line) => straight(n, a, b),
+        (EdgeCurve::NurbsCurve(m), EdgeCurve::NurbsCurve(n)) => {
+            let (ma, na) = (
+                a.curve_3d.domain_with_endpoints(a.start, a.end),
+                b.curve_3d.domain_with_endpoints(b.start, b.end),
+            );
+            within(nurbs_trims_apart(m, ma, n, na))
+                || within(nurbs_paths_apart(m, ma, n, na, tol - off_forms))
         }
         _ => false,
     }
+}
+
+/// A bound on how far apart the trims `ma` of B-spline `m` and `na` of
+/// `n` lie, along a matching of their parameters, so the two can trace one
+/// path at different paces; NaN where no matching found holds within
+/// `budget` before [`PATHS_WORK_CAP`] pieces are compared.
+fn nurbs_paths_apart(
+    m: &brepkit_math::nurbs::curve::NurbsCurve,
+    ma: (f64, f64),
+    n: &brepkit_math::nurbs::curve::NurbsCurve,
+    na: (f64, f64),
+    budget: f64,
+) -> f64 {
+    nurbs_paths_apart_counted(m, ma, n, na, budget).0
+}
+
+/// How many pairs of pieces [`nurbs_paths_apart`] compares at most.
+const PATHS_WORK_CAP: usize = 4096;
+
+/// [`nurbs_paths_apart`], with the number of pairs of pieces it compared.
+///
+/// Each trim is cut at matched parameters: its own knots, and the other's
+/// knots read across, so each piece is one polynomial span of its curve.
+/// Where the knots of the two inside their trims lie at one affine image of
+/// each other, a knot is read across by that map; elsewhere, and at each
+/// cut made later, by a few Newton steps toward the nearest point. A matching need
+/// not be the nearest: any monotone one gives a bound, and a poor one only
+/// loosens it. Each pair of pieces is raised to one degree and bounded by
+/// [`bezier_pieces_apart`], which holds each point of one piece within the
+/// bound of the other's point at the same local parameter, so every point
+/// of each trim lies near the other. A pair whose bound passes `budget` is
+/// cut in two at its middle, until the work cap.
+fn nurbs_paths_apart_counted(
+    m: &brepkit_math::nurbs::curve::NurbsCurve,
+    (m0, m1): (f64, f64),
+    n: &brepkit_math::nurbs::curve::NurbsCurve,
+    (n0, n1): (f64, f64),
+    budget: f64,
+) -> (f64, usize) {
+    let same = |a: f64, b: f64| a.to_bits() == b.to_bits();
+    if budget.is_nan() || budget <= 0.0 || same(m0, m1) || same(n0, n1) {
+        return (f64::NAN, 0);
+    }
+    // A trim's end is a knot where one equals it, and otherwise the nearest
+    // knot within its own rounding, so the first and last pieces lie in one
+    // span each. Each move adds to the bound the reach, about the new end,
+    // of the stretch it adds or drops, read from that stretch's own control
+    // points: a dropped point lies within it of the new end, which the
+    // proof holds; an added one within twice it of the old end. A trim the
+    // moves would close is refused.
+    let snap = |curve: &brepkit_math::nurbs::curve::NurbsCurve, t: f64| {
+        let knots = curve.knots();
+        if knots.iter().any(|&k| same(k, t)) {
+            return t;
+        }
+        knots
+            .iter()
+            .copied()
+            .filter(|&k| rounding_apart(k, t))
+            .min_by(|a, b| (a - t).abs().total_cmp(&(b - t).abs()))
+            .unwrap_or(t)
+    };
+    let stretch = |curve: &brepkit_math::nurbs::curve::NurbsCurve, from: f64, to: f64| {
+        use crate::builder::pcurve_compute::{bound_length, max_or_nan};
+        if same(from, to) {
+            return 0.0;
+        }
+        let end = curve.evaluate(to);
+        nurbs_trim_hull(curve, (from, to)).map_or(f64::NAN, |(hull, _)| {
+            hull.iter()
+                .map(|&p| bound_length(p - end))
+                .fold(0.0, max_or_nan)
+        })
+    };
+    let snapped = (snap(m, m0), snap(m, m1), snap(n, n0), snap(n, n1));
+    let shift = {
+        use crate::builder::pcurve_compute::max_or_nan;
+        let reach_m = max_or_nan(stretch(m, m0, snapped.0), stretch(m, m1, snapped.1));
+        let reach_n = max_or_nan(stretch(n, n0, snapped.2), stretch(n, n1, snapped.3));
+        2.0 * (reach_m + reach_n)
+    };
+    let (m0, m1, n0, n1) = snapped;
+    if shift.is_nan() || same(m0, m1) || same(n0, n1) {
+        return (f64::NAN, 0);
+    }
+    // `n`'s trim read from the end that meets `m`'s start.
+    let start = m.evaluate(m0);
+    let bound_length = crate::builder::pcurve_compute::bound_length;
+    let (n0, n1) = if bound_length(n.evaluate(n0) - start) <= bound_length(n.evaluate(n1) - start) {
+        (n0, n1)
+    } else {
+        (n1, n0)
+    };
+    // The affine guess from `m`'s parameter to `n`'s, and back.
+    let across = |t: f64| (n1 - n0).madd((t - m0) / (m1 - m0), n0);
+    let back = |s: f64| (m1 - m0).madd((s - n0) / (n1 - n0), m0);
+    let inside = |k: f64, a: f64, b: f64| k > a.min(b) && k < a.max(b);
+    let m_knots: Vec<f64> = dedup_sorted(m.knots().iter().copied().filter(|&k| inside(k, m0, m1)));
+    let n_knots: Vec<f64> = dedup_sorted(n.knots().iter().copied().filter(|&k| inside(k, n0, n1)));
+    // Every knot of either trim is a cut, so a trim with more knots than
+    // the cap needs more pairs than the cap from the start.
+    if m_knots.len().max(n_knots.len()) >= PATHS_WORK_CAP {
+        return (f64::NAN, 0);
+    }
+    // The knots map onto each other where each of `m`'s, read across, is
+    // the one of `n`'s in the same place in order, to rounding; both lists
+    // are sorted, so they are read side by side.
+    let n_in_order: Vec<f64> = if (n1 > n0) == (m1 > m0) {
+        n_knots.clone()
+    } else {
+        n_knots.iter().rev().copied().collect()
+    };
+    let aligned = m_knots.len() == n_in_order.len()
+        && m_knots
+            .iter()
+            .zip(&n_in_order)
+            .all(|(&k, &x)| (x - across(k)).abs() <= 1e-12 * (n1 - n0).abs());
+    let near = |curve: &brepkit_math::nurbs::curve::NurbsCurve,
+                x: Point3,
+                guess: f64,
+                (a, b): (f64, f64)| {
+        let (lo, hi) = (a.min(b), a.max(b));
+        let mut s = guess.clamp(lo, hi);
+        for _ in 0..8 {
+            let d = curve.derivatives(s, 2);
+            let (Some(c), Some(c1), Some(c2)) = (d.first(), d.get(1), d.get(2)) else {
+                break;
+            };
+            let off = Vec3::new(c.x() - x.x(), c.y() - x.y(), c.z() - x.z());
+            let slope = c1.dot(*c1) + off.dot(*c2);
+            if slope.is_nan() || slope <= 0.0 {
+                break;
+            }
+            let next = (s - off.dot(*c1) / slope).clamp(lo, hi);
+            if (next - s).abs() <= 1e-15 * (hi - lo) {
+                s = next;
+                break;
+            }
+            s = next;
+        }
+        s
+    };
+    let match_t = |t: f64| near(n, m.evaluate(t), across(t), (n0, n1));
+    let mut cuts: Vec<(f64, f64)> = vec![(m0, n0), (m1, n1)];
+    if aligned {
+        // Each knot is cut against its partner, both read as they are.
+        cuts.extend(m_knots.iter().copied().zip(n_in_order.iter().copied()));
+    } else {
+        for &k in &m_knots {
+            cuts.push((k, match_t(k)));
+        }
+        for &k in &n_knots {
+            cuts.push((near(m, n.evaluate(k), back(k), (m0, m1)), k));
+        }
+    }
+    let forward_m = m1 > m0;
+    cuts.sort_by(|x, y| {
+        if forward_m {
+            x.0.total_cmp(&y.0)
+        } else {
+            y.0.total_cmp(&x.0)
+        }
+    });
+    // Two cuts at one parameter of `m` are one only where they read one
+    // parameter of `n` to rounding; else a piece of `n` would go unread.
+    if cuts
+        .windows(2)
+        .any(|w| same(w[0].0, w[1].0) && !rounding_apart(w[0].1, w[1].1))
+    {
+        return (f64::NAN, 0);
+    }
+    cuts.dedup_by(|x, y| same(x.0, y.0));
+    let rising_n = n1 > n0;
+    if cuts.windows(2).any(|w| {
+        if rising_n {
+            w[1].1 < w[0].1
+        } else {
+            w[1].1 > w[0].1
+        }
+    }) {
+        return (f64::NAN, 0);
+    }
+    let mut stack: Vec<((f64, f64), (f64, f64))> = cuts
+        .windows(2)
+        .map(|w| ((w[0].0, w[1].0), (w[0].1, w[1].1)))
+        .rev()
+        .collect();
+    let (mut worst, mut work) = (0.0_f64, 0_usize);
+    while let Some(((ta, tb), (sa, sb))) = stack.pop() {
+        if same(ta, tb) && same(sa, sb) {
+            continue;
+        }
+        work += 1;
+        if work > PATHS_WORK_CAP {
+            return (f64::NAN, work);
+        }
+        let (Ok(p), Ok(q)) = (
+            brepkit_math::nurbs::decompose::curve_bezier_between(m, ta, tb),
+            brepkit_math::nurbs::decompose::curve_bezier_between(n, sa, sb),
+        ) else {
+            return (f64::NAN, work);
+        };
+        let bound = bezier_pieces_apart(p, q) + shift;
+        if bound <= budget {
+            worst = worst.max(bound);
+            continue;
+        }
+        let tm = 0.5 * (ta + tb);
+        let guess = if aligned { across(tm) } else { 0.5 * (sa + sb) };
+        let sm = near(n, m.evaluate(tm), guess, (sa, sb));
+        if !(inside(tm, ta, tb) && inside(sm, sa, sb)) {
+            return (f64::NAN, work);
+        }
+        stack.push(((tm, tb), (sm, sb)));
+        stack.push(((ta, tm), (sa, sm)));
+    }
+    (worst, work)
+}
+
+/// Whether two parameters lie within a few units of their own rounding of
+/// each other.
+fn rounding_apart(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 8.0 * f64::EPSILON * a.abs().max(b.abs())
+}
+
+/// `values` sorted, with repeats dropped.
+fn dedup_sorted(values: impl Iterator<Item = f64>) -> Vec<f64> {
+    let mut v: Vec<f64> = values.collect();
+    v.sort_by(f64::total_cmp);
+    v.dedup();
+    v
+}
+
+/// A bound on how far apart two Bezier pieces lie at each local parameter,
+/// each given by its control points in homogeneous form `[w x, w y, w z,
+/// w]`; NaN where a weight is not positive or the weights part too far.
+///
+/// The lower degree is raised to the higher, so both read on one Bernstein
+/// basis, and the second is read at the pace whose end weights stand as the
+/// first's do (each weight times one factor to its index, which keeps the
+/// piece and changes only its pace). Each point is then the mean of its
+/// control points under the
+/// shares `B_i w_i`; with the second's weights a common scale times
+/// `w_i (1 + e_i)`, `|e_i| <= d`, each share moves by at most `2d / (1 - d)`
+/// of itself, so the second lies within `max |Q_i - P_i| + 2d / (1 - d)
+/// max |P_i - P_0|` of the first, grown by its rounding.
+fn bezier_pieces_apart(mut p: Vec<[f64; 4]>, mut q: Vec<[f64; 4]>) -> f64 {
+    use crate::builder::pcurve_compute::{bound_length, max_or_nan};
+    let raise = |c: &[[f64; 4]]| -> Vec<[f64; 4]> {
+        let k = c.len();
+        #[allow(clippy::cast_precision_loss)]
+        let degree = k as f64;
+        let mut out = Vec::with_capacity(k + 1);
+        for i in 0..=k {
+            #[allow(clippy::cast_precision_loss)]
+            let a = i as f64 / degree;
+            let mut point = [0.0; 4];
+            for (j, slot) in point.iter_mut().enumerate() {
+                let before = if i > 0 { c[i - 1][j] } else { 0.0 };
+                let here = if i < k { c[i][j] } else { 0.0 };
+                *slot = a.madd(before, (1.0 - a) * here);
+            }
+            out.push(point);
+        }
+        out
+    };
+    if p.is_empty() || q.is_empty() {
+        return f64::NAN;
+    }
+    // Each piece's homogeneous points read against a power of two near its
+    // largest weight, which changes no point and keeps the weights in range.
+    for piece in [&mut p, &mut q] {
+        let top = piece.iter().map(|h| h[3]).fold(0.0, max_or_nan);
+        if top.is_nan() || top <= 0.0 || !top.is_finite() {
+            return f64::NAN;
+        }
+        let scale = (-top.log2().floor()).exp2();
+        for h in piece.iter_mut() {
+            for x in h.iter_mut() {
+                *x *= scale;
+            }
+        }
+    }
+    while p.len() < q.len() {
+        p = raise(&p);
+    }
+    while q.len() < p.len() {
+        q = raise(&q);
+    }
+    // Weights times `lambda` to their index trace the same piece at another
+    // pace; `q` is read at the pace whose end weights stand to each other as
+    // `p`'s do.
+    let last = q.len() - 1;
+    if last > 0 {
+        let ends = (p[last][3] / p[0][3]) / (q[last][3] / q[0][3]);
+        #[allow(clippy::cast_precision_loss)]
+        let lambda = ends.powf(1.0 / last as f64);
+        if lambda.is_finite() && lambda > 0.0 {
+            let mut scale = 1.0;
+            for point in &mut q {
+                for x in point.iter_mut() {
+                    *x *= scale;
+                }
+                scale *= lambda;
+            }
+        }
+    }
+    let read = |c: &[[f64; 4]]| -> Option<Vec<(Point3, f64)>> {
+        c.iter()
+            .map(|h| {
+                (h[3] > 0.0).then(|| (Point3::new(h[0] / h[3], h[1] / h[3], h[2] / h[3]), h[3]))
+            })
+            .collect()
+    };
+    let (Some(p), Some(q)) = (read(&p), read(&q)) else {
+        return f64::NAN;
+    };
+    let top = |c: &[(Point3, f64)]| c.iter().map(|x| x.1).fold(0.0_f64, max_or_nan);
+    let (top_p, top_q) = (top(&p), top(&q));
+    let (mut moved, mut ratio, mut reach, mut size) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
+    for (&(a, wa), &(b, wb)) in p.iter().zip(&q) {
+        moved = max_or_nan(moved, bound_length(b - a));
+        ratio = max_or_nan(ratio, ((wb / top_q) / (wa / top_p) - 1.0).abs());
+        reach = max_or_nan(reach, bound_length(a - p[0].0));
+        size = max_or_nan(size, a.x().abs().max(a.y().abs()).max(a.z().abs()));
+    }
+    if ratio.is_nan() || ratio >= 0.5 {
+        return f64::NAN;
+    }
+    let bound = (2.0 * ratio / (1.0 - ratio)).madd(reach, moved);
+    bound.madd(1.0 + 8.0 * f64::EPSILON, 64.0 * f64::EPSILON * size)
+}
+
+/// Whether two pieces of curve, each read over its own parameters, are one
+/// curve within `tol` along their whole length, where either is a circle
+/// or an ellipse: a conic over `(t0, t1)` read counter-clockwise, and a
+/// whole turn only where that span is one, never where its ends merely lie
+/// close; a B-spline over `(t0, t1)` within its domain. Two conics by
+/// [`circle_arcs_apart`], [`ellipse_arcs_apart`] or
+/// [`edge_splitting::conics_apart`]; a conic and a B-spline by
+/// [`nurbs_conic_apart`], the B-spline's ends on the arc's. `None` where
+/// neither is a conic, for [`curves_one_curve`].
+#[must_use]
+pub fn conic_spans_one_curve(
+    (a, a_span): (&EdgeCurve, (f64, f64)),
+    (b, b_span): (&EdgeCurve, (f64, f64)),
+    tol: f64,
+) -> Option<bool> {
+    use crate::builder::pcurve_compute::{bound_length, unit_conic, unit_conic_arc_gap};
+    use std::f64::consts::TAU;
+    let conic = |c: &EdgeCurve| matches!(c, EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_));
+    if !conic(a) && !conic(b) {
+        return None;
+    }
+    let (Some((ua, ga)), Some((ub, gb))) = (unit_conic(a), unit_conic(b)) else {
+        return Some(false);
+    };
+    let off = unit_conic_arc_gap(ga) + unit_conic_arc_gap(gb);
+    if off.is_nan() || off > 0.25 * tol {
+        return Some(false);
+    }
+    let within = |bound: f64| bound + off <= tol;
+    let reading = |(t0, t1): (f64, f64)| (t0.min(t1), (t1 - t0).abs());
+    let whole = |(_, sweep): (f64, f64)| sweep >= TAU - 1e-12;
+    let (ra, rb) = (reading(a_span), reading(b_span));
+    let conics =
+        |ra: (f64, f64), rb: (f64, f64), bound: &dyn Fn() -> f64| match (whole(ra), whole(rb)) {
+            (true, true) => edge_splitting::conics_apart(&ua, &ub).is_some_and(within),
+            (false, false) => within(bound()),
+            _ => false,
+        };
+    let against = |conic: &EdgeCurve,
+                   r: (f64, f64),
+                   n: &brepkit_math::nurbs::curve::NurbsCurve,
+                   (t0, t1): (f64, f64)| {
+        let at = |t: f64| match conic {
+            EdgeCurve::Circle(k) => k.evaluate(t),
+            EdgeCurve::Ellipse(e) => e.evaluate(t),
+            EdgeCurve::Line | EdgeCurve::NurbsCurve(_) => Point3::new(f64::NAN, 0.0, 0.0),
+        };
+        let (p, q) = (n.evaluate(t0), n.evaluate(t1));
+        if whole(r) {
+            return bound_length(p - q) <= tol - off
+                && within(nurbs_conic_apart(n, (t0, t1), conic, None));
+        }
+        let (s, e) = (at(r.0), at(r.0 + r.1));
+        let ends = |x: Point3, y: Point3| bound_length(p - x).max(bound_length(q - y));
+        ends(s, e).min(ends(e, s)) <= tol - off
+            && within(nurbs_conic_apart(n, (t0, t1), conic, Some(r)))
+    };
+    Some(match (&*ua, &*ub) {
+        (EdgeCurve::Circle(p), EdgeCurve::Circle(q)) => {
+            conics(ra, rb, &|| circle_arcs_apart(p, ra, q, rb))
+        }
+        (EdgeCurve::Ellipse(p), EdgeCurve::Ellipse(q)) => {
+            conics(ra, rb, &|| ellipse_arcs_apart(p, ra, q, rb))
+        }
+        (EdgeCurve::Circle(c), EdgeCurve::Ellipse(q)) => {
+            round_ellipse(c).is_some_and(|p| conics(ra, rb, &|| ellipse_arcs_apart(&p, ra, q, rb)))
+        }
+        (EdgeCurve::Ellipse(p), EdgeCurve::Circle(c)) => {
+            round_ellipse(c).is_some_and(|q| conics(ra, rb, &|| ellipse_arcs_apart(p, ra, &q, rb)))
+        }
+        (EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_), EdgeCurve::NurbsCurve(n)) => {
+            against(&ua, ra, n, b_span)
+        }
+        (EdgeCurve::NurbsCurve(n), EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_)) => {
+            against(&ub, rb, n, a_span)
+        }
+        _ => false,
+    })
+}
+
+/// Circle `c` as the ellipse of two semi-axes its radius long on its axes,
+/// which it is point for point at each parameter.
+fn round_ellipse(c: &brepkit_math::curves::Circle3D) -> Option<brepkit_math::curves::Ellipse3D> {
+    brepkit_math::curves::Ellipse3D::with_axes(
+        c.center(),
+        c.normal(),
+        c.radius(),
+        c.radius(),
+        c.u_axis(),
+        c.v_axis(),
+    )
+    .ok()
 }
 
 /// How far apart, in its own parameter, the span from `a.0` on by `a.1`
@@ -14103,6 +15243,7 @@ pub fn ellipse_arcs_apart(
         let start = (sv * q0.sin()).atan2(su * q0.cos());
         let bound = p
             .semi_major()
+            .max(p.semi_minor())
             .madd(spans_apart(pa, (start, su * sv * qd)), moved);
         if bound.is_nan() {
             return f64::NAN;
@@ -14168,6 +15309,266 @@ fn nurbs_trims_apart(
     best
 }
 
+/// The control points of the Bezier pieces of trim `(t0, t1)` of B-spline
+/// `n`, one per knot span it covers, in order from `t0` to `t1`, and the
+/// widest gap between one piece's end and the next's start, read about the
+/// trim's first control point: the trim lies in their hull, and its path
+/// bridged across those gaps runs from end to end. `None` where a piece
+/// does not resolve or a weight is not positive.
+fn nurbs_trim_hull(
+    n: &brepkit_math::nurbs::curve::NurbsCurve,
+    (t0, t1): (f64, f64),
+) -> Option<(Vec<Point3>, f64)> {
+    use crate::builder::pcurve_compute::{bound_length, max_or_nan};
+    let &origin = n.control_points().first()?;
+    let offset = Vec3::new(origin.x(), origin.y(), origin.z());
+    let local = brepkit_math::nurbs::curve::NurbsCurve::new(
+        n.degree(),
+        n.knots().to_vec(),
+        n.control_points().iter().map(|&q| q - offset).collect(),
+        n.weights().to_vec(),
+    )
+    .ok()?;
+    let (lo, hi) = (t0.min(t1), t0.max(t1));
+    let mut breaks = vec![lo];
+    for &k in local.knots() {
+        if k > lo && k < hi && breaks.last().is_some_and(|&last| k > last) {
+            breaks.push(k);
+        }
+    }
+    breaks.push(hi);
+    let mut hull: Vec<Point3> = Vec::new();
+    let mut gap = 0.0f64;
+    for span in breaks.windows(2) {
+        let piece =
+            brepkit_math::nurbs::decompose::curve_bezier_between(&local, span[0], span[1]).ok()?;
+        let start = hull.len();
+        for q in piece {
+            if q[3].is_nan() || q[3] <= 0.0 {
+                return None;
+            }
+            hull.push(Point3::new(q[0] / q[3], q[1] / q[3], q[2] / q[3]));
+        }
+        if start > 0 {
+            gap = max_or_nan(gap, bound_length(*hull.get(start)? - hull[start - 1]));
+        }
+    }
+    if t0 > t1 {
+        hull.reverse();
+    }
+    Some((hull.into_iter().map(|p| p + offset).collect(), gap))
+}
+
+/// A bound on how far apart the trim `(t0, t1)` of B-spline `n` and the
+/// arc of the circle or ellipse `conic`, on unit, square axes, from its
+/// parameter `a0` on by `sweep` lie, or the whole conic where `reading` is
+/// `None`; NaN where none holds.
+///
+/// The trim is read as the Bezier pieces of its knot spans, each with its
+/// homogeneous points `(w X, w Y, w)` in the conic's frame, where the conic
+/// is the unit circle. There `X^2 + Y^2 - W^2`, with `W` the piece's
+/// weight, is a polynomial of twice the degree whose Bernstein coefficients
+/// bound it, and `W` is at least the least weight, so a point's frame radius
+/// `r` has `|r^2 - 1|`, and so `|r - 1|`, at most their largest size over
+/// the least weight squared. The point lies within the major semi-axis times
+/// that of the conic in its plane, and within the control points' largest
+/// height off the plane. A piece lies in the hull of its control points, so
+/// in the arc's sector where each point's frame angle lies in it and no two
+/// of a piece's lie half a turn apart; past the arc's ends it runs only as
+/// far as its points' angles do. The pieces are read about the trim's
+/// first control point, and bridged end to start where they do not meet;
+/// a bridge lies within its length of the trim, which the bound takes
+/// twice. The path of pieces and bridges runs through every angle between
+/// its start's and its end's, so an arc point whose angle it reaches lies
+/// within the bound of it; an angle of the arc, or of the whole turn, that
+/// it falls short of leaves its point within the semi-axis times the
+/// shortfall of one it reaches, which the bound adds.
+fn nurbs_conic_apart(
+    n: &brepkit_math::nurbs::curve::NurbsCurve,
+    (t0, t1): (f64, f64),
+    conic: &EdgeCurve,
+    reading: Option<(f64, f64)>,
+) -> f64 {
+    use crate::builder::pcurve_compute::{bound_length, max_or_nan};
+    use std::f64::consts::{PI, TAU};
+    let (c, normal, ea, eb, u, v) = match conic {
+        EdgeCurve::Circle(k) => (
+            k.center(),
+            k.normal(),
+            k.radius(),
+            k.radius(),
+            k.u_axis(),
+            k.v_axis(),
+        ),
+        EdgeCurve::Ellipse(e) => (
+            e.center(),
+            e.normal(),
+            e.semi_major(),
+            e.semi_minor(),
+            e.u_axis(),
+            e.v_axis(),
+        ),
+        EdgeCurve::Line | EdgeCurve::NurbsCurve(_) => return f64::NAN,
+    };
+    // A reading the other way round is the same arc from its other end.
+    let arc = match reading {
+        Some((a0, sweep)) => {
+            let (a0, sweep) = if sweep < 0.0 {
+                (a0 + sweep, -sweep)
+            } else {
+                (a0, sweep)
+            };
+            if !(sweep > 0.0 && sweep < TAU) {
+                return f64::NAN;
+            }
+            // How far past an end of the arc the trim may run, short of
+            // meeting the arc's other end round the rest of the turn.
+            Some((a0, sweep, 0.1f64.min(0.25 * (TAU - sweep))))
+        }
+        None => None,
+    };
+    // The trim read in a frame about its first control point, so the
+    // rounding of its pieces and of their joins is that of the trim's own
+    // size, not of its distance from the origin.
+    let Some(&origin) = n.control_points().first() else {
+        return f64::NAN;
+    };
+    let shifted: Vec<Point3> = n
+        .control_points()
+        .iter()
+        .map(|&q| Point3::new(q.x() - origin.x(), q.y() - origin.y(), q.z() - origin.z()))
+        .collect();
+    let Ok(local_curve) = brepkit_math::nurbs::curve::NurbsCurve::new(
+        n.degree(),
+        n.knots().to_vec(),
+        shifted,
+        n.weights().to_vec(),
+    ) else {
+        return f64::NAN;
+    };
+    let n = &local_curve;
+    let c = Point3::new(c.x() - origin.x(), c.y() - origin.y(), c.z() - origin.z());
+    let (lo, hi) = (t0.min(t1), t0.max(t1));
+    let mut breaks = vec![lo];
+    for &k in n.knots() {
+        if k > lo && k < hi && breaks.last().is_some_and(|&last| k > last) {
+            breaks.push(k);
+        }
+    }
+    breaks.push(hi);
+    let p = n.degree();
+    #[allow(clippy::cast_precision_loss)]
+    let choose = |m: usize, k: usize| -> f64 {
+        (0..k).fold(1.0, |acc, j| acc * (m - j) as f64 / (j + 1) as f64)
+    };
+    let (mut radial, mut height, mut over, mut size, mut joins) =
+        (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64);
+    // The trim's path: its pieces, each from its first control point to its
+    // last, bridged end to start by segments, as a B-spline may break at a
+    // knot of full multiplicity. Each bridge lies within its length of the
+    // trim, which the bound takes twice. The path's angle runs from `start`
+    // on by `turned`, so it passes every angle between.
+    let mut last_end: Option<(Point3, f64)> = None;
+    let (mut start, mut turned) = (f64::NAN, 0.0f64);
+    for span in breaks.windows(2) {
+        let Ok(points) = brepkit_math::nurbs::decompose::curve_bezier_between(n, span[0], span[1])
+        else {
+            return f64::NAN;
+        };
+        // The piece's weights read against a power of two near their
+        // largest, which changes no point and keeps their products in range.
+        let top = points.iter().map(|q| q[3]).fold(0.0, max_or_nan);
+        if top.is_nan() || top <= 0.0 || !top.is_finite() {
+            return f64::NAN;
+        }
+        let scale = (-top.log2().floor()).exp2();
+        let point = |q: &[f64; 4]| Point3::new(q[0] / q[3], q[1] / q[3], q[2] / q[3]);
+        let (Some(head), Some(tail)) = (points.first().map(point), points.last().map(point)) else {
+            return f64::NAN;
+        };
+        let angle = |p: Point3| {
+            let d = p - c;
+            (d.dot(v) / eb).atan2(d.dot(u) / ea)
+        };
+        match last_end {
+            Some((end, end_angle)) => {
+                joins = max_or_nan(joins, bound_length(head - end));
+                turned += (angle(head) - end_angle + PI).rem_euclid(TAU) - PI;
+            }
+            None => start = angle(head),
+        }
+        last_end = Some((tail, angle(tail)));
+        let mut local = Vec::with_capacity(points.len());
+        let mut least = f64::INFINITY;
+        for q in &points {
+            let w = q[3] * scale;
+            if w.is_nan() || w <= 0.0 || !w.is_finite() {
+                return f64::NAN;
+            }
+            least = least.min(w);
+            let d = Point3::new(q[0] / q[3], q[1] / q[3], q[2] / q[3]) - c;
+            size = max_or_nan(size, bound_length(d));
+            height = max_or_nan(height, d.dot(normal).abs());
+            local.push((d.dot(u) / ea, d.dot(v) / eb, w));
+        }
+        if local.len() != p + 1 {
+            return f64::NAN;
+        }
+        let mut worst = 0.0f64;
+        for k in 0..=2 * p {
+            let mut sum = 0.0;
+            for i in k.saturating_sub(p)..=k.min(p) {
+                let ((xi, yi, wi), (xj, yj, wj)) = (local[i], local[k - i]);
+                let term = (wi * xi).madd(wj * xj, (wi * yi) * (wj * yj)) - wi * wj;
+                sum = (choose(p, i) * choose(p, k - i)).madd(term, sum);
+            }
+            worst = max_or_nan(worst, (sum / choose(2 * p, k)).abs());
+        }
+        let floor = least * least;
+        if floor.is_nan() || floor <= 0.0 {
+            return f64::NAN;
+        }
+        radial = max_or_nan(radial, worst / floor);
+        // Angles along the arc from its start, read about its middle and
+        // unwrapped across the piece, so a sector that crosses the part of
+        // the turn off the arc reads as past an end.
+        let first = local[0].1.atan2(local[0].0);
+        let (mut low, mut high, mut last) = (0.0f64, 0.0f64, 0.0f64);
+        for &(x, y, _) in &local {
+            let r = x.hypot(y);
+            if r.is_nan() || r <= 0.0 {
+                return f64::NAN;
+            }
+            let turn = (y.atan2(x) - first + PI).rem_euclid(TAU) - PI;
+            (low, high, last) = (low.min(turn), high.max(turn), turn);
+        }
+        if high - low >= PI {
+            return f64::NAN;
+        }
+        turned += last;
+        if let Some((a0, sweep, reach)) = arc {
+            let from = (first - a0 + PI - 0.5 * sweep).rem_euclid(TAU) - PI + 0.5 * sweep;
+            over = max_or_nan(max_or_nan(over, -(from + low)), from + high - sweep);
+            if over.is_nan() || over > reach {
+                return f64::NAN;
+            }
+        }
+    }
+    // The angles the path covers, against those the arc or the whole turn
+    // needs: an angle short of them leaves its arc point within the
+    // semi-axis times that shortfall of the nearest one covered.
+    let short = match arc {
+        Some((a0, sweep, _)) => {
+            let from = (start - a0 + PI - 0.5 * sweep).rem_euclid(TAU) - PI + 0.5 * sweep;
+            let (low, high) = (from.min(from + turned), from.max(from + turned));
+            low.max(0.0) + (sweep - high).max(0.0)
+        }
+        None => (TAU - turned.abs()).max(0.0),
+    };
+    let rounding = 64.0 * f64::EPSILON * (size + ea);
+    ea.madd(radial + over + short, 2.0f64.madd(joins, height + rounding))
+}
+
 /// A bound on the speed of B-spline `n` in its own parameter: with `A` the
 /// homogeneous curve about its first control point `P_0` and `w` its weight,
 /// `C' = (A' - w' (C - P_0)) / w`, each of `A'` and `w'` at most its largest
@@ -14175,7 +15576,7 @@ fn nurbs_trims_apart(
 /// and `w` at least the least weight. `None` for a weight not above nothing
 /// or a bound that is not finite.
 fn nurbs_speed_bound(n: &brepkit_math::nurbs::curve::NurbsCurve) -> Option<f64> {
-    use crate::builder::pcurve_compute::max_or_nan;
+    use crate::builder::pcurve_compute::{bound_length, max_or_nan};
     let (p, pts, ws, knots) = (n.degree(), n.control_points(), n.weights(), n.knots());
     if pts.is_empty() || ws.iter().any(|&w| w.is_nan() || w <= 0.0) {
         return None;
@@ -14188,7 +15589,7 @@ fn nurbs_speed_bound(n: &brepkit_math::nurbs::curve::NurbsCurve) -> Option<f64> 
     let least = ws.iter().fold(f64::INFINITY, |m, &w| m.min(w));
     let reach = pts
         .iter()
-        .fold(0.0_f64, |m, &q| max_or_nan(m, (q - origin).length()));
+        .fold(0.0_f64, |m, &q| max_or_nan(m, bound_length(q - origin)));
     #[allow(clippy::cast_precision_loss)]
     let degree = p as f64;
     let (mut lead, mut weight_rate) = (0.0_f64, 0.0_f64);
@@ -14198,7 +15599,7 @@ fn nurbs_speed_bound(n: &brepkit_math::nurbs::curve::NurbsCurve) -> Option<f64> 
             continue;
         }
         let step = (pts[i + 1] - origin) * ws[i + 1] - (pts[i] - origin) * ws[i];
-        lead = max_or_nan(lead, step.length() * degree / du);
+        lead = max_or_nan(lead, bound_length(step) * degree / du);
         weight_rate = max_or_nan(weight_rate, (ws[i + 1] - ws[i]).abs() * degree / du);
     }
     let speed = weight_rate.madd(reach, lead) / least;
@@ -14233,9 +15634,10 @@ fn nurbs_data_apart(
     let max_or_nan = crate::builder::pcurve_compute::max_or_nan;
     let most = |w: &[f64]| w.iter().copied().fold(0.0_f64, max_or_nan);
     let (top_m, top_n) = (most(mw), most(nw));
+    let bound_length = crate::builder::pcurve_compute::bound_length;
     let reach = mp
         .iter()
-        .map(|&p| (p - mp[0]).length())
+        .map(|&p| bound_length(p - mp[0]))
         .fold(0.0_f64, max_or_nan);
     // Each set of weights is read against its own largest, so the ratios
     // stay near one whatever the scale: raw products of weights can
@@ -14243,7 +15645,7 @@ fn nurbs_data_apart(
     let apart = |pairs: &mut dyn Iterator<Item = ((Point3, f64), (Point3, f64))>| {
         let (mut moved, mut ratio) = (0.0_f64, 0.0_f64);
         for ((p, wp), (q, wq)) in pairs {
-            moved = max_or_nan(moved, (q - p).length());
+            moved = max_or_nan(moved, bound_length(q - p));
             ratio = max_or_nan(ratio, ((wq / top_n) / (wp / top_m) - 1.0).abs());
         }
         let bound = (2.0 * ratio / (1.0 - ratio)).madd(reach, moved);
@@ -18076,7 +19478,40 @@ mod tests {
                         let r = c.radius();
                         c.normal().dot(normal).signum() * 0.5 * r * r * (phi - phi.sin())
                     }
-                    other => unreachable!("a wire edge on {other:?}"),
+                    // An ellipse is a circle scaled by its semi-axes, which
+                    // scales its segments' areas by their product.
+                    EdgeCurve::Ellipse(el) => {
+                        let (t0, t1) = e.curve_3d.domain_with_endpoints(s3, e3);
+                        let phi = t1 - t0;
+                        let ab = el.semi_major() * el.semi_minor();
+                        el.normal().dot(normal).signum() * 0.5 * ab * (phi - phi.sin())
+                    }
+                    // Half of `x dy - y dx` along the curve, by five-point
+                    // Gauss-Legendre on 64 even steps of its span: exact
+                    // for a polynomial piece of low degree.
+                    EdgeCurve::NurbsCurve(n) => {
+                        let (t0, t1) = e.curve_3d.domain_with_endpoints(s3, e3);
+                        let nodes = [
+                            (0.0, 128.0 / 225.0),
+                            (0.538_469_310_105_683, 0.478_628_670_499_366_5),
+                            (-0.538_469_310_105_683, 0.478_628_670_499_366_5),
+                            (0.906_179_845_938_664, 0.236_926_885_056_189_1),
+                            (-0.906_179_845_938_664, 0.236_926_885_056_189_1),
+                        ];
+                        let h = (t1 - t0) / 64.0;
+                        let mut along = 0.0;
+                        for k in 0..64 {
+                            let mid = t0 + h * (f64::from(k) + 0.5);
+                            for (x, w) in nodes {
+                                let t = mid + 0.5 * h * x;
+                                let d = n.derivatives(t, 1);
+                                let (p, dp) = (local(Point3::new(0.0, 0.0, 0.0) + d[0]), d[1]);
+                                let (dx, dy) = (dp.dot(u), dp.dot(v));
+                                along += w * 0.5 * h * 0.5 * (p.0 * dy - p.1 * dx);
+                            }
+                        }
+                        along - chord
+                    }
                 };
                 if e.forward {
                     chord + segment
@@ -18211,6 +19646,1428 @@ mod tests {
                         );
                     }
                 }
+            }
+        }
+    }
+
+    /// A section edge along `curve` from `from` to `to`, its source `src`.
+    fn meeting_edge(curve: EdgeCurve, from: Point3, to: Point3, src: usize) -> OrientedPCurveEdge {
+        OrientedPCurveEdge {
+            curve_3d: curve,
+            pcurve: dummy_pcurve(),
+            start_uv: Point2::new(0.0, 0.0),
+            end_uv: Point2::new(0.0, 0.0),
+            start_3d: from,
+            end_3d: to,
+            forward: true,
+            source_edge_idx: Some(src),
+            pave_block_id: None,
+        }
+    }
+
+    /// The arc of the ellipse of semi-axes 3 and 2 about the origin from its
+    /// parameter -1 to 1, and the line x = 2.9 from y = -1 to 1 lifted `h`
+    /// off its plane, which crosses the arc twice in the plane's view.
+    /// Lifted half of 1e-7, the pair is reported unread, not passed over;
+    /// lifted an eighth, its two meetings are found and nothing is left.
+    #[test]
+    fn a_line_half_a_tolerance_off_an_arcs_plane_is_reported_unread() {
+        let ellipse = brepkit_math::curves::Ellipse3D::with_axes(
+            Point3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+            3.0,
+            2.0,
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+        )
+        .unwrap();
+        let (arc, line) = (EdgeCurve::Ellipse(ellipse.clone()), EdgeCurve::Line);
+        for (h, unread) in [(0.5e-7, true), (0.125e-7, false)] {
+            let spans = [
+                edge_splitting::SectionSpan {
+                    curve: &arc,
+                    start: ellipse.evaluate(-1.0),
+                    end: ellipse.evaluate(1.0),
+                },
+                edge_splitting::SectionSpan {
+                    curve: &line,
+                    start: Point3::new(2.9, -1.0, h),
+                    end: Point3::new(2.9, 1.0, h),
+                },
+            ];
+            let reading =
+                edge_splitting::read_section_meetings(&spans, 1e-7, edge_splitting::OnUnread::Stop)
+                    .unwrap();
+            if unread {
+                assert_eq!(reading.unread, Some((0, 1)), "{h:e}");
+            } else {
+                assert!(reading.unread.is_none(), "{h:e}: {reading:?}");
+                assert_eq!(reading.meetings.len(), 2, "{h:e}: {reading:?}");
+            }
+        }
+    }
+
+    /// The points where the sections meet inside both, at 1e-7.
+    fn meetings(edges: &[OrientedPCurveEdge]) -> Vec<Point3> {
+        let found =
+            edge_splitting::section_meeting_points(&edge_splitting::section_spans(edges), 1e-7)
+                .unwrap();
+        assert!(found.iter().all(|m| m.apart <= 1e-7), "{found:?}");
+        found.into_iter().map(|m| m.at).collect()
+    }
+
+    /// The half of a circle of radius 2 about the plate's (5, 5) from angle 0
+    /// round to pi, and the half of a circle of radius 0.5 outside it that
+    /// touches it at angle 0.02, `gap` off. At angle 0.02 the touch lies
+    /// within the first of 64 even steps along the first, nearer its start.
+    fn touch_near_an_arcs_start(
+        o: Point3,
+        u: Vec3,
+        v: Vec3,
+        gap: f64,
+    ) -> (Vec<OrientedPCurveEdge>, Point3) {
+        use brepkit_math::curves::Circle3D;
+        use std::f64::consts::PI;
+        let n = u.cross(v);
+        let centre = o + u * 5.0 + v * 5.0;
+        let big = Circle3D::with_axes(centre, n, 2.0, u, v).unwrap();
+        let (sin, cos) = 0.02f64.sin_cos();
+        let out = u * cos + v * sin;
+        let small = Circle3D::with_axes(centre + out * (2.5 + gap), n, 0.5, u, v).unwrap();
+        let touch = centre + out * 2.0;
+        let edges = vec![
+            meeting_edge(
+                EdgeCurve::Circle(big.clone()),
+                big.evaluate(0.0),
+                big.evaluate(PI),
+                1,
+            ),
+            meeting_edge(
+                EdgeCurve::Circle(small.clone()),
+                small.evaluate(0.02 + 0.5 * PI),
+                small.evaluate(0.02 + 1.5 * PI),
+                2,
+            ),
+        ];
+        (edges, touch)
+    }
+
+    /// Two circles touching a fiftieth of a radian from one's start, nearer
+    /// it than its first sample at 64 even steps: the touch is found in each
+    /// frame.
+    #[test]
+    fn a_touch_between_samples_near_an_arcs_start_is_found() {
+        for (pose, o, u, v) in plate_frames() {
+            let (edges, touch) = touch_near_an_arcs_start(o, u, v, 0.0);
+            let found = meetings(&edges);
+            assert!(
+                found.len() == 1 && (found[0] - touch).length() < 1e-6,
+                "{pose}: meetings {found:?}, want {touch:?}"
+            );
+        }
+    }
+
+    /// The same two circles two tolerances apart do not meet, in each frame.
+    #[test]
+    fn circles_two_tolerances_apart_do_not_meet() {
+        for (pose, o, u, v) in plate_frames() {
+            let (edges, _) = touch_near_an_arcs_start(o, u, v, 2e-7);
+            let found = meetings(&edges);
+            assert!(found.is_empty(), "{pose}: meetings {found:?}");
+        }
+    }
+
+    /// A circle of radius 1 on axes of length 2, so of radius 2 read along
+    /// them, over (-0.5, 0.5), and the line `x = 2` from `y = -1` to `1`:
+    /// they touch at (2, 0), in each frame.
+    #[test]
+    fn a_circle_on_long_axes_touching_a_line_is_found() {
+        use brepkit_math::curves::Circle3D;
+        for (pose, o, u, v) in plate_frames() {
+            let at = |x: f64, y: f64| o + u * x + v * y;
+            let circle =
+                Circle3D::with_axes(at(0.0, 0.0), u.cross(v), 1.0, u * 2.0, v * 2.0).unwrap();
+            let edges = vec![
+                meeting_edge(
+                    EdgeCurve::Circle(circle.clone()),
+                    circle.evaluate(-0.5),
+                    circle.evaluate(0.5),
+                    1,
+                ),
+                meeting_edge(EdgeCurve::Line, at(2.0, -1.0), at(2.0, 1.0), 2),
+            ];
+            let found = meetings(&edges);
+            assert!(
+                found.len() == 1 && (found[0] - at(2.0, 0.0)).length() < 1e-6,
+                "{pose}: meetings {found:?}"
+            );
+        }
+    }
+
+    /// Ellipses of semi-axes 3 and 2 about one centre, the second turned a
+    /// quarter: their arcs over the first quadrant cross at
+    /// `(6 / sqrt(13), 6 / sqrt(13))`, in each frame.
+    #[test]
+    fn concentric_ellipses_turned_a_quarter_cross() {
+        use brepkit_math::curves::Ellipse3D;
+        use std::f64::consts::FRAC_PI_2;
+        for (pose, o, u, v) in plate_frames() {
+            let n = u.cross(v);
+            let first = Ellipse3D::with_axes(o, n, 3.0, 2.0, u, v).unwrap();
+            let turned = Ellipse3D::with_axes(o, n, 3.0, 2.0, v, -u).unwrap();
+            let edges = vec![
+                meeting_edge(
+                    EdgeCurve::Ellipse(first.clone()),
+                    first.evaluate(0.0),
+                    first.evaluate(FRAC_PI_2),
+                    1,
+                ),
+                meeting_edge(
+                    EdgeCurve::Ellipse(turned.clone()),
+                    turned.evaluate(-FRAC_PI_2),
+                    turned.evaluate(0.0),
+                    2,
+                ),
+            ];
+            let s = 6.0 / 13.0f64.sqrt();
+            let want = o + (u + v) * s;
+            let found = meetings(&edges);
+            assert!(
+                found.len() == 1 && (found[0] - want).length() < 1e-6,
+                "{pose}: meetings {found:?}, want {want:?}"
+            );
+        }
+    }
+
+    /// The circle and the ellipse of
+    /// [`a_circle_and_an_ellipse_through_three_points_split_a_plate_in_four`],
+    /// and a line from (7.000005, 5), fifty tolerances off both at their
+    /// touch, to (9, 5): the touch at (7, 5) is still found, in each frame.
+    #[test]
+    fn a_point_off_both_curves_does_not_hide_their_touch() {
+        use brepkit_math::curves::{Circle3D, Ellipse3D};
+        use std::f64::consts::PI;
+        for (pose, o, u, v) in plate_frames() {
+            let n = u.cross(v);
+            let at = |x: f64, y: f64| o + u * x + v * y;
+            let circle = Circle3D::with_axes(at(5.0, 5.0), n, 2.0, u, v).unwrap();
+            let ellipse = Ellipse3D::with_axes(at(4.0, 5.0), n, 3.0, 5.4f64.sqrt(), u, v).unwrap();
+            let (p, q) = (circle.evaluate(-PI / 3.0), circle.evaluate(PI / 3.0));
+            let edges = vec![
+                meeting_edge(EdgeCurve::Circle(circle), p, q, 1),
+                meeting_edge(EdgeCurve::Ellipse(ellipse), p, q, 2),
+                meeting_edge(EdgeCurve::Line, at(7.000_005, 5.0), at(9.0, 5.0), 3),
+            ];
+            let found = meetings(&edges);
+            assert!(
+                found.len() == 1 && (found[0] - at(7.0, 5.0)).length() < 1e-6,
+                "{pose}: meetings {found:?}"
+            );
+        }
+    }
+
+    /// The regions of the plate split by `sections` match `inner`, the
+    /// regions inside the plate's edge, and the rest of the plate, in each
+    /// frame `sections(o, u, v)` is laid in.
+    fn plate_regions_match(
+        sections: &dyn Fn(Point3, Vec3, Vec3) -> Vec<SectionEdge>,
+        inner: &[f64],
+        within: f64,
+    ) {
+        let mut want: Vec<f64> = inner.to_vec();
+        want.push(100.0 - inner.iter().sum::<f64>());
+        want.sort_by(f64::total_cmp);
+        for (pose, o, u, v) in plate_frames() {
+            let areas = framed_plate_region_areas(o, u, v, &sections(o, u, v));
+            assert_eq!(
+                areas.len(),
+                want.len(),
+                "{pose}: regions of areas {areas:?}, want {want:?}"
+            );
+            for (got, want) in areas.iter().zip(&want) {
+                assert!(
+                    (got - want).abs() < within,
+                    "{pose}: regions of areas {areas:?}, want {want}"
+                );
+            }
+        }
+    }
+
+    /// A section along `curve` from `start` to `end`.
+    fn curve_section(curve: EdgeCurve, start: Point3, end: Point3) -> SectionEdge {
+        SectionEdge {
+            curve_3d: curve,
+            ..line_section(start, end)
+        }
+    }
+
+    /// Ellipses about one centre on one frame, of semi-axes (1000.00005,
+    /// 0.9999) and (1000, 1), over (-0.03, 0.03), cross twice about 0.0447
+    /// apart near the end of their long axes, and part by 5e-5 between: two
+    /// meetings, in each frame.
+    #[test]
+    fn ellipses_that_cross_twice_near_a_long_axis_end_meet_twice() {
+        use brepkit_math::curves::Ellipse3D;
+        let (aa, ab) = (1000.0f64, 1.0f64);
+        let (ba, bb) = (1_000.000_05_f64, 0.9999f64);
+        let (alpha, beta) = ((aa / ba) * (aa / ba), (ab / bb) * (ab / bb));
+        let t = ((1.0 - alpha) / (beta - alpha)).sqrt().asin();
+        for (pose, o, u, v) in plate_frames() {
+            let n = u.cross(v);
+            let at = |x: f64, y: f64| o + u * x + v * y;
+            let first = Ellipse3D::with_axes(at(-995.0, 5.0), n, ba, bb, u, v).unwrap();
+            let second = Ellipse3D::with_axes(at(-995.0, 5.0), n, aa, ab, u, v).unwrap();
+            let edges = vec![
+                meeting_edge(
+                    EdgeCurve::Ellipse(first.clone()),
+                    first.evaluate(-0.03),
+                    first.evaluate(0.03),
+                    1,
+                ),
+                meeting_edge(
+                    EdgeCurve::Ellipse(second.clone()),
+                    second.evaluate(-0.03),
+                    second.evaluate(0.03),
+                    2,
+                ),
+            ];
+            let found = meetings(&edges);
+            let crossings = [second.evaluate(-t), second.evaluate(t)];
+            assert!(
+                found.len() == 2
+                    && crossings
+                        .iter()
+                        .all(|&x| found.iter().any(|&f| (f - x).length() < 1e-6)),
+                "{pose}: meetings {found:?}, want {crossings:?}"
+            );
+        }
+    }
+
+    /// Unit circles about the plate's (5, 5) and (5.000005, 5), over a
+    /// quarter turn on each side of the top, cross at x = 5.0000025: one
+    /// meeting, in each frame, though they lie within 50 tolerances.
+    #[test]
+    fn circles_fifty_tolerances_apart_cross_where_they_meet() {
+        use brepkit_math::curves::Circle3D;
+        use std::f64::consts::FRAC_PI_4;
+        for (pose, o, u, v) in plate_frames() {
+            let n = u.cross(v);
+            let at = |x: f64, y: f64| o + u * x + v * y;
+            let first = Circle3D::with_axes(at(5.0, 5.0), n, 1.0, u, v).unwrap();
+            let second = Circle3D::with_axes(at(5.000_005, 5.0), n, 1.0, u, v).unwrap();
+            let arc = |c: &Circle3D, src| {
+                meeting_edge(
+                    EdgeCurve::Circle(c.clone()),
+                    c.evaluate(FRAC_PI_4),
+                    c.evaluate(3.0 * FRAC_PI_4),
+                    src,
+                )
+            };
+            let found = meetings(&[arc(&first, 1), arc(&second, 2)]);
+            let crossing = at(5.000_002_5, 5.0 + (1.0 - 6.25e-12f64).sqrt());
+            assert!(
+                found.len() == 1 && (found[0] - crossing).length() < 1e-9,
+                "{pose}: meetings {found:?}, want {crossing:?}"
+            );
+        }
+    }
+
+    /// Ellipses of semi-axes 300000 and 200000 about one centre, one turned
+    /// 5e-10 from the other, over 0.01 inside (-pi/4, 3pi/4): alike within 100
+    /// tolerances along their axes but more than 400 apart between, they
+    /// cross twice, near the ends of the axes, in each frame.
+    #[test]
+    fn large_ellipses_turned_a_little_cross_near_their_axes() {
+        use brepkit_math::curves::Ellipse3D;
+        use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
+        let (a, b, turn) = (300_000.0f64, 200_000.0f64, 5e-10f64);
+        for (pose, o, u, v) in plate_frames() {
+            let n = u.cross(v);
+            let centre = o + u * (5.0 - a) + v * 5.0;
+            let (ts, tc) = turn.sin_cos();
+            let (tu, tv) = (u * tc + v * ts, v * tc - u * ts);
+            let first = Ellipse3D::with_axes(centre, n, a, b, u, v).unwrap();
+            let second = Ellipse3D::with_axes(centre, n, a, b, tu, tv).unwrap();
+            let arc = |e: &Ellipse3D, src| {
+                meeting_edge(
+                    EdgeCurve::Ellipse(e.clone()),
+                    e.evaluate(0.01 - FRAC_PI_4),
+                    e.evaluate(3.0 * FRAC_PI_4 - 0.01),
+                    src,
+                )
+            };
+            let found = meetings(&[arc(&first, 1), arc(&second, 2)]);
+            // Congruent ellipses turned about their centre cross where the
+            // polar angle is half the turn, and a quarter turn on.
+            let crossings = [0.5 * turn, FRAC_PI_2 + 0.5 * turn]
+                .map(|f: f64| first.evaluate((a * f.sin()).atan2(b * f.cos())));
+            assert!(
+                found.len() == 2
+                    && crossings
+                        .iter()
+                        .all(|&x| found.iter().any(|&f| (f - x).length() < 10.0)),
+                "{pose}: meetings {found:?}, want {crossings:?}"
+            );
+        }
+    }
+
+    /// Ellipses on one frame about the plate's (5, 5), of semi-axes (3, 2)
+    /// and (3.00001, 2), 1e-5 apart at the ends of their long axes, over
+    /// 0.01 inside half a turn, touch at (5, 7): one meeting, in each frame.
+    #[test]
+    fn ellipses_apart_along_one_axis_touch_at_the_other() {
+        use brepkit_math::curves::Ellipse3D;
+        use std::f64::consts::PI;
+        for (pose, o, u, v) in plate_frames() {
+            let n = u.cross(v);
+            let at = |x: f64, y: f64| o + u * x + v * y;
+            let first = Ellipse3D::with_axes(at(5.0, 5.0), n, 3.0, 2.0, u, v).unwrap();
+            let second = Ellipse3D::with_axes(at(5.0, 5.0), n, 3.000_01, 2.0, u, v).unwrap();
+            let arc = |e: &Ellipse3D, src| {
+                meeting_edge(
+                    EdgeCurve::Ellipse(e.clone()),
+                    e.evaluate(0.01),
+                    e.evaluate(PI - 0.01),
+                    src,
+                )
+            };
+            let found = meetings(&[arc(&first, 1), arc(&second, 2)]);
+            assert!(
+                found.len() == 1 && (found[0] - at(5.0, 7.0)).length() < 1e-6,
+                "{pose}: meetings {found:?}"
+            );
+        }
+    }
+
+    /// A circle of radius 2 about the plate's (5, 5) and the ellipse of
+    /// semi-axes (2, 2) on its frame are one curve: over one span, with a
+    /// chord, they split the plate into the segment and the rest; over spans
+    /// apart, each with its chord, into two segments and the rest; over
+    /// spans that overlap they do not meet. In each frame.
+    #[test]
+    fn a_circle_and_a_round_ellipse_on_its_frame_are_one_curve() {
+        use brepkit_math::curves::{Circle3D, Ellipse3D};
+        use std::f64::consts::PI;
+        let segment = 2.0 * (2.0 * PI / 3.0 - (2.0 * PI / 3.0).sin());
+        let curves = |o: Point3, u: Vec3, v: Vec3| {
+            let n = u.cross(v);
+            let centre = o + u * 5.0 + v * 5.0;
+            (
+                Circle3D::with_axes(centre, n, 2.0, u, v).unwrap(),
+                Ellipse3D::with_axes(centre, n, 2.0, 2.0, u, v).unwrap(),
+            )
+        };
+        let one_span = |o: Point3, u: Vec3, v: Vec3| {
+            let (circle, ellipse) = curves(o, u, v);
+            let (p, q) = (circle.evaluate(-PI / 3.0), circle.evaluate(PI / 3.0));
+            vec![
+                curve_section(EdgeCurve::Circle(circle), p, q),
+                curve_section(EdgeCurve::Ellipse(ellipse), p, q),
+                line_section(q, p),
+            ]
+        };
+        plate_regions_match(&one_span, &[segment], 1e-9);
+        let apart = |o: Point3, u: Vec3, v: Vec3| {
+            let (circle, ellipse) = curves(o, u, v);
+            let (p, q) = (circle.evaluate(-PI / 3.0), circle.evaluate(PI / 3.0));
+            let (r, s) = (
+                ellipse.evaluate(2.0 * PI / 3.0),
+                ellipse.evaluate(4.0 * PI / 3.0),
+            );
+            vec![
+                curve_section(EdgeCurve::Circle(circle), p, q),
+                line_section(q, p),
+                curve_section(EdgeCurve::Ellipse(ellipse), r, s),
+                line_section(s, r),
+            ]
+        };
+        plate_regions_match(&apart, &[segment, segment], 1e-9);
+        for (pose, o, u, v) in plate_frames() {
+            let (circle, ellipse) = curves(o, u, v);
+            let edges = vec![
+                meeting_edge(
+                    EdgeCurve::Circle(circle.clone()),
+                    circle.evaluate(-PI / 3.0),
+                    circle.evaluate(PI / 3.0),
+                    1,
+                ),
+                meeting_edge(
+                    EdgeCurve::Ellipse(ellipse.clone()),
+                    ellipse.evaluate(0.0),
+                    ellipse.evaluate(2.0 * PI / 3.0),
+                    2,
+                ),
+            ];
+            let found = meetings(&edges);
+            assert!(found.is_empty(), "{pose}: meetings {found:?}");
+        }
+    }
+
+    /// Unit circles about the plate's (4, 5) and (6.0000001, 5), the halves
+    /// that face each other, lie exactly one tolerance apart at their
+    /// nearest: whether they meet there is not settled, and the finder
+    /// says so, in each frame.
+    #[test]
+    fn circles_one_tolerance_apart_are_not_settled() {
+        use brepkit_math::curves::Circle3D;
+        use std::f64::consts::FRAC_PI_2;
+        for (pose, o, u, v) in plate_frames() {
+            let n = u.cross(v);
+            let at = |x: f64, y: f64| o + u * x + v * y;
+            let first = Circle3D::with_axes(at(4.0, 5.0), n, 1.0, u, v).unwrap();
+            let second = Circle3D::with_axes(at(6.000_000_1, 5.0), n, 1.0, u, v).unwrap();
+            let edges = vec![
+                meeting_edge(
+                    EdgeCurve::Circle(first.clone()),
+                    first.evaluate(-FRAC_PI_2),
+                    first.evaluate(FRAC_PI_2),
+                    1,
+                ),
+                meeting_edge(
+                    EdgeCurve::Circle(second.clone()),
+                    second.evaluate(FRAC_PI_2),
+                    second.evaluate(3.0 * FRAC_PI_2),
+                    2,
+                ),
+            ];
+            let spans = edge_splitting::section_spans(&edges);
+            let found = edge_splitting::section_meeting_points(&spans, 1e-7);
+            assert!(found.is_err(), "{pose}: meetings {found:?}");
+        }
+    }
+
+    /// A circle of radius 2 about the plate's (5, 5) over (-0.5, 0.5), and
+    /// the segment from (7.0000001, 5.5) to (7.0000001, 5.8): the segment's
+    /// line lies one tolerance off the circle at (7, 5), but the segment
+    /// itself lies more than 0.06 from the arc. They are apart, in each
+    /// frame.
+    #[test]
+    fn an_arc_and_a_segment_whose_line_touches_it_elsewhere_are_apart() {
+        use brepkit_math::curves::Circle3D;
+        for (pose, o, u, v) in plate_frames() {
+            let n = u.cross(v);
+            let at = |x: f64, y: f64| o + u * x + v * y;
+            let circle = Circle3D::with_axes(at(5.0, 5.0), n, 2.0, u, v).unwrap();
+            let edges = vec![
+                meeting_edge(
+                    EdgeCurve::Circle(circle.clone()),
+                    circle.evaluate(-0.5),
+                    circle.evaluate(0.5),
+                    1,
+                ),
+                meeting_edge(
+                    EdgeCurve::Line,
+                    at(7.000_000_1, 5.5),
+                    at(7.000_000_1, 5.8),
+                    2,
+                ),
+            ];
+            let found = meetings(&edges);
+            assert!(found.is_empty(), "{pose}: meetings {found:?}");
+        }
+    }
+
+    /// Unit circles about the plate's (4, 5) and (6.0000001, 5), one
+    /// tolerance apart at their nearest: one arc over a half turn about its
+    /// nearest point, the other over the quarter turn about its top, far
+    /// from its own. They are apart whichever is read along, in each frame.
+    #[test]
+    fn arcs_whose_circles_touch_beyond_one_of_them_are_apart() {
+        use brepkit_math::curves::Circle3D;
+        use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
+        for (pose, o, u, v) in plate_frames() {
+            let n = u.cross(v);
+            let at = |x: f64, y: f64| o + u * x + v * y;
+            let left = Circle3D::with_axes(at(4.0, 5.0), n, 1.0, u, v).unwrap();
+            let right = Circle3D::with_axes(at(6.000_000_1, 5.0), n, 1.0, u, v).unwrap();
+            let arc = |c: &Circle3D, from: f64, to: f64, src| {
+                meeting_edge(
+                    EdgeCurve::Circle(c.clone()),
+                    c.evaluate(from),
+                    c.evaluate(to),
+                    src,
+                )
+            };
+            let near = arc(&left, -FRAC_PI_2, FRAC_PI_2, 1);
+            let top = arc(&right, FRAC_PI_4, 3.0 * FRAC_PI_4, 2);
+            for edges in [vec![near.clone(), top.clone()], vec![top, near]] {
+                let found = meetings(&edges);
+                assert!(found.is_empty(), "{pose}: meetings {found:?}");
+            }
+        }
+    }
+
+    /// Three unit circles about the plate's (3, 5), (4, 5) and (5.0000001,
+    /// 5), each cut into three arcs: the first two cross, and the first and
+    /// the last lie one tolerance apart at their nearest, which the finder
+    /// cannot settle. The loops are not proved apart, so the face is not
+    /// split into discs, in each frame.
+    #[test]
+    fn loops_that_cross_beside_a_pair_not_settled_are_refused() {
+        use brepkit_math::curves::Circle3D;
+        use std::f64::consts::PI;
+        let cuts = [0.5 * PI, 7.0 * PI / 6.0, 11.0 * PI / 6.0, 2.5 * PI];
+        let sections = |o: Point3, u: Vec3, v: Vec3| {
+            let n = u.cross(v);
+            let mut sections = Vec::new();
+            for x in [3.0, 4.0, 5.000_000_1] {
+                let c = Circle3D::with_axes(o + u * x + v * 5.0, n, 1.0, u, v).unwrap();
+                let ends: Vec<Point3> = cuts.iter().map(|&t| c.evaluate(t)).collect();
+                for w in 0..3 {
+                    let end = if w == 2 { ends[0] } else { ends[w + 1] };
+                    sections.push(curve_section(EdgeCurve::Circle(c.clone()), ends[w], end));
+                }
+            }
+            sections
+        };
+        for (pose, o, u, v) in plate_frames() {
+            let areas = framed_plate_region_areas(o, u, v, &sections(o, u, v));
+            assert!(areas.is_empty(), "{pose}: regions of areas {areas:?}");
+        }
+    }
+
+    /// An arc of the ellipse of semi-axes 2e8 along the plate's x and 2
+    /// about (100000005, 5), its centre 1e8 off, over 4 units about the
+    /// parameter `2 pi / 3`, where it passes (5, 5 + sqrt 3): flat to well
+    /// within a tolerance, its ends on the ellipse to twice the precision of
+    /// one. In each frame, with the arc and `other(o, u, v, ends)`.
+    fn flat_arc_of_an_ellipse_centred_far_off(
+        other: &dyn Fn(Point3, Vec3, Vec3, (Point3, Point3)) -> OrientedPCurveEdge,
+    ) -> Vec<(&'static str, Vec<OrientedPCurveEdge>, Point3)> {
+        use brepkit_math::curves::Ellipse3D;
+        let third = 2.0 * std::f64::consts::PI / 3.0;
+        let half = 2.0 / (2e8 * third.sin());
+        plate_frames()
+            .into_iter()
+            .map(|(pose, o, u, v)| {
+                let at = |x: f64, y: f64| o + u * x + v * y;
+                let ellipse = EdgeCurve::Ellipse(
+                    Ellipse3D::with_axes(at(5.0 + 1e8, 5.0), u.cross(v), 2e8, 2.0, u, v).unwrap(),
+                );
+                let ends = (
+                    edge_splitting::conic_point(&ellipse, third - half).unwrap(),
+                    edge_splitting::conic_point(&ellipse, third + half).unwrap(),
+                );
+                let edges = vec![
+                    meeting_edge(ellipse, ends.0, ends.1, 1),
+                    other(o, u, v, ends),
+                ];
+                (pose, edges, at(5.0, 5.0 + 3.0f64.sqrt()))
+            })
+            .collect()
+    }
+
+    /// The flat arc of [`flat_arc_of_an_ellipse_centred_far_off`] and the
+    /// line `x = 5` from `y = 6` to `7.5` across it meet where they cross,
+    /// in each frame.
+    #[test]
+    fn a_flat_arc_of_an_ellipse_centred_far_off_meets_a_line_across_it() {
+        let across = |o: Point3, u: Vec3, v: Vec3, _: (Point3, Point3)| {
+            meeting_edge(
+                EdgeCurve::Line,
+                o + u * 5.0 + v * 6.0,
+                o + u * 5.0 + v * 7.5,
+                2,
+            )
+        };
+        for (pose, edges, crossing) in flat_arc_of_an_ellipse_centred_far_off(&across) {
+            let found = meetings(&edges);
+            assert!(
+                found.len() == 1 && (found[0] - crossing).length() < 1e-6,
+                "{pose}: meetings {found:?}, want {crossing:?}"
+            );
+        }
+    }
+
+    /// The flat arc of [`flat_arc_of_an_ellipse_centred_far_off`] and the
+    /// segment along its chord two tolerances off it are apart, in each
+    /// frame.
+    #[test]
+    fn a_flat_arc_two_tolerances_from_a_line_is_apart() {
+        let beside = |_: Point3, u: Vec3, v: Vec3, (p, q): (Point3, Point3)| {
+            let off = u.cross(v).cross((q - p).normalize().unwrap()) * 2e-7;
+            meeting_edge(EdgeCurve::Line, p + off, q + off, 2)
+        };
+        for (pose, edges, _) in flat_arc_of_an_ellipse_centred_far_off(&beside) {
+            let found = meetings(&edges);
+            assert!(found.is_empty(), "{pose}: meetings {found:?}");
+        }
+    }
+
+    /// A rational quadratic from the plate's (0, 0) to (10, 0) about (5, 5)
+    /// with weights 1, -0.5 and 1, which passes (5, -5), and the line from
+    /// (5, -8) to it: the curve is split there, and each piece and its
+    /// reverse twin keep one id, though no bound reads the curve as one with
+    /// itself. In each frame.
+    #[test]
+    fn a_piece_and_its_twin_keep_one_id_whatever_their_curve() {
+        use brepkit_math::nurbs::NurbsCurve;
+        for (pose, o, u, v) in plate_frames() {
+            let n = u.cross(v);
+            let at = |x: f64, y: f64| o + u * x + v * y;
+            let frame = PlaneFrame::from_normal_and_point(n, o);
+            let surface = FaceSurface::Plane {
+                normal: n,
+                d: n.dot(o - Point3::new(0.0, 0.0, 0.0)),
+            };
+            let curve = EdgeCurve::NurbsCurve(
+                NurbsCurve::new(
+                    2,
+                    vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                    vec![at(0.0, 0.0), at(5.0, 5.0), at(10.0, 0.0)],
+                    vec![1.0, -0.5, 1.0],
+                )
+                .unwrap(),
+            );
+            let both = |curve: &EdgeCurve, from: Point3, to: Point3, src: usize| {
+                let forward = OrientedPCurveEdge {
+                    start_uv: frame.project(from),
+                    end_uv: frame.project(to),
+                    ..meeting_edge(curve.clone(), from, to, src)
+                };
+                let reverse = OrientedPCurveEdge {
+                    start_uv: forward.end_uv,
+                    end_uv: forward.start_uv,
+                    start_3d: to,
+                    end_3d: from,
+                    forward: false,
+                    ..forward.clone()
+                };
+                [forward, reverse]
+            };
+            let mut edges: Vec<OrientedPCurveEdge> = both(&curve, at(0.0, 0.0), at(10.0, 0.0), 0)
+                .into_iter()
+                .chain(both(&EdgeCurve::Line, at(5.0, -8.0), at(5.0, -5.0), 1))
+                .collect();
+            split_sections_at_t_junctions(
+                &mut edges,
+                0,
+                &surface,
+                Some(&frame),
+                &[],
+                1e-7,
+                None,
+                &[],
+            );
+            let pieces: Vec<&OrientedPCurveEdge> = edges
+                .iter()
+                .filter(|e| matches!(e.curve_3d, EdgeCurve::NurbsCurve(_)))
+                .collect();
+            assert_eq!(pieces.len(), 4, "{pose}: pieces {pieces:?}");
+            for piece in pieces.iter().filter(|e| e.forward) {
+                let twin = pieces.iter().find(|e| {
+                    !e.forward
+                        && (e.start_3d - piece.end_3d).length() < 1e-9
+                        && (e.end_3d - piece.start_3d).length() < 1e-9
+                });
+                assert!(
+                    twin.is_some_and(|t| t.source_edge_idx == piece.source_edge_idx),
+                    "{pose}: piece {piece:?} and twin {twin:?}"
+                );
+            }
+        }
+    }
+
+    /// Two segments from about (1e10, 1e10) one unit along each axis, the
+    /// second one unit of rounding off the first in its largest coordinate,
+    /// about 1e-6 apart: they never meet, in each frame.
+    #[test]
+    fn segments_far_off_a_unit_of_rounding_apart_never_meet() {
+        for (pose, o, u, v) in plate_frames() {
+            let at = |x: f64, y: f64| o + u * x + v * y;
+            let (p0, p1) = (at(1e10, 1e10), at(1e10 + 1.0, 1e10 + 1.0));
+            let axis = [p0.x(), p0.y(), p0.z()]
+                .iter()
+                .enumerate()
+                .max_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
+                .map_or(0, |(k, _)| k);
+            let bump = |p: Point3| {
+                let mut c = [p.x(), p.y(), p.z()];
+                c[axis] = c[axis].next_up();
+                Point3::new(c[0], c[1], c[2])
+            };
+            let line = EdgeCurve::Line;
+            let (a, b) = (
+                edge_splitting::SectionSpan {
+                    curve: &line,
+                    start: p0,
+                    end: p1,
+                },
+                edge_splitting::SectionSpan {
+                    curve: &line,
+                    start: bump(p0),
+                    end: bump(p1),
+                },
+            );
+            let found = edge_splitting::segments_meet((&a, 0.0), (&b, 0.0), 1e-7);
+            assert!(!matches!(found, Ok(Some(_))), "{pose}: {found:?}");
+        }
+    }
+
+    /// The flat arc of a circle of radius 1e9 over the plate's x from 4 to
+    /// 6 near y = 5, and a B-spline whose chord lies one tolerance above the
+    /// arc's but which bows a half up between: the finder leaves the
+    /// B-spline out and does not refuse the pair, in each frame.
+    #[test]
+    fn a_flat_arc_beside_a_b_spline_whose_chord_touches_it_is_left_alone() {
+        use brepkit_math::curves::Circle3D;
+        use brepkit_math::nurbs::NurbsCurve;
+        for (pose, o, u, v) in plate_frames() {
+            let n = u.cross(v);
+            let at = |x: f64, y: f64| o + u * x + v * y;
+            let circle = EdgeCurve::Circle(
+                Circle3D::with_axes(at(5.0, 5.0 - 1e9), n, 1e9, v, n.cross(v)).unwrap(),
+            );
+            let (right, left) = (
+                edge_splitting::conic_point(&circle, -1e-9).unwrap(),
+                edge_splitting::conic_point(&circle, 1e-9).unwrap(),
+            );
+            let lift = v * 1e-7;
+            let spline = EdgeCurve::NurbsCurve(
+                NurbsCurve::new(
+                    2,
+                    vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                    vec![right + lift - u * 0.5, at(5.0, 6.0), left + lift + u * 0.5],
+                    vec![1.0, 1.0, 1.0],
+                )
+                .unwrap(),
+            );
+            let edges = vec![
+                meeting_edge(circle, right, left, 1),
+                meeting_edge(spline, right + lift - u * 0.5, left + lift + u * 0.5, 2),
+            ];
+            let found = meetings(&edges);
+            assert!(found.is_empty(), "{pose}: meetings {found:?}");
+        }
+    }
+
+    /// Circles of radius 1e-3, 1, 1e6 and 1e9, about the plate's (5, 5) and
+    /// 1e8 along its x from there, each over half a radian up to an end at
+    /// angle 0 (the seam) or 1, and a circle of the same radius across each
+    /// two and a half tolerances past that end: they meet nowhere on both
+    /// sections, in each frame.
+    #[test]
+    fn an_arc_does_not_meet_another_past_its_end() {
+        use brepkit_math::curves::Circle3D;
+        for (pose, o, u, v) in plate_frames() {
+            let n = u.cross(v);
+            for r in [1e-3, 1.0, 1e6, 1e9] {
+                for offset in [0.0, 1e8] {
+                    for end in [0.0f64, 1.0] {
+                        let b = Circle3D::with_axes(o + u * (5.0 + offset) + v * 5.0, n, r, u, v)
+                            .unwrap();
+                        let past = end + 2.5e-7 / r;
+                        let across = u * (-past.sin()) + v * past.cos();
+                        let a = Circle3D::with_axes(
+                            b.evaluate(past) + across * r,
+                            n,
+                            r,
+                            -across,
+                            n.cross(-across),
+                        )
+                        .unwrap();
+                        let edges = vec![
+                            meeting_edge(
+                                EdgeCurve::Circle(b.clone()),
+                                b.evaluate(end - 0.5),
+                                b.evaluate(end),
+                                1,
+                            ),
+                            meeting_edge(
+                                EdgeCurve::Circle(a.clone()),
+                                a.evaluate(-0.3),
+                                a.evaluate(0.3),
+                                2,
+                            ),
+                        ];
+                        let spans = edge_splitting::section_spans(&edges);
+                        let found = edge_splitting::section_meeting_points(&spans, 1e-7);
+                        assert!(
+                            !matches!(&found, Ok(m) if !m.is_empty()),
+                            "{pose}, radius {r:e}, offset {offset:e}, end {end}: {found:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// The ellipse of semi-axes 3 along the plate's x and 1 about (5, 5)
+    /// over `pi / 4` to `7 pi / 6`, and the segment from (4, 6) to (6, 6),
+    /// which touches it at (5, 6) far from both its ends: one meeting there,
+    /// in each frame.
+    #[test]
+    fn a_long_ellipse_arc_touched_far_from_its_ends_meets() {
+        use brepkit_math::curves::Ellipse3D;
+        use std::f64::consts::PI;
+        for (pose, o, u, v) in plate_frames() {
+            let at = |x: f64, y: f64| o + u * x + v * y;
+            let ellipse = Ellipse3D::with_axes(at(5.0, 5.0), u.cross(v), 3.0, 1.0, u, v).unwrap();
+            let edges = vec![
+                meeting_edge(
+                    EdgeCurve::Ellipse(ellipse.clone()),
+                    ellipse.evaluate(0.25 * PI),
+                    ellipse.evaluate(7.0 * PI / 6.0),
+                    1,
+                ),
+                meeting_edge(EdgeCurve::Line, at(4.0, 6.0), at(6.0, 6.0), 2),
+            ];
+            let found = meetings(&edges);
+            assert!(
+                found.len() == 1 && (found[0] - at(5.0, 6.0)).length() < 1e-6,
+                "{pose}: meetings {found:?}"
+            );
+        }
+    }
+
+    /// The ellipse of [`a_long_ellipse_arc_touched_far_from_its_ends_meets`]
+    /// over all but a hundredth of a half turn from `pi / 4`: a segment
+    /// across it at (5, 6) meets it there, and one across its curve two and
+    /// a half tolerances past either end meets it nowhere, in each frame.
+    #[test]
+    fn an_ellipse_arc_meets_inside_its_ends_and_not_past_them() {
+        use brepkit_math::curves::Ellipse3D;
+        use std::f64::consts::PI;
+        for (pose, o, u, v) in plate_frames() {
+            let n = u.cross(v);
+            let at = |x: f64, y: f64| o + u * x + v * y;
+            let ellipse = Ellipse3D::with_axes(at(5.0, 5.0), n, 3.0, 1.0, u, v).unwrap();
+            let (t0, t1) = (0.25 * PI, 0.25 * PI + 0.99 * PI);
+            let arc = meeting_edge(
+                EdgeCurve::Ellipse(ellipse.clone()),
+                ellipse.evaluate(t0),
+                ellipse.evaluate(t1),
+                1,
+            );
+            let across = meeting_edge(EdgeCurve::Line, at(5.0, 5.5), at(5.0, 6.5), 2);
+            let found = meetings(&[arc.clone(), across]);
+            assert!(
+                found.len() == 1 && (found[0] - at(5.0, 6.0)).length() < 1e-6,
+                "{pose}: meetings {found:?}"
+            );
+            for (end, out) in [(t0, -1.0), (t1, 1.0)] {
+                let ahead = u * (-3.0 * end.sin()) + v * end.cos();
+                let past = end + out * 2.5e-7 / ahead.length();
+                let x = ellipse.evaluate(past);
+                let normal = n.cross(ahead).normalize().unwrap();
+                let edges = [
+                    arc.clone(),
+                    meeting_edge(EdgeCurve::Line, x - normal * 0.5, x + normal * 0.5, 2),
+                ];
+                let found = edge_splitting::section_meeting_points(
+                    &edge_splitting::section_spans(&edges),
+                    1e-7,
+                );
+                assert!(
+                    !matches!(&found, Ok(m) if !m.is_empty()),
+                    "{pose}, past the end at {end:.3}: {found:?}"
+                );
+            }
+        }
+    }
+
+    /// Segments of length 1e-3, 1 and 1e6 from the plate's (5, 5) and from
+    /// 1e8 along its x, each crossed on its line two tolerances past its end
+    /// by a segment square to it: they never meet, in each frame.
+    #[test]
+    fn segments_crossing_past_an_end_never_meet() {
+        for (pose, o, u, v) in plate_frames() {
+            let at = |x: f64, y: f64| o + u * x + v * y;
+            let line = EdgeCurve::Line;
+            for length in [1e-3, 1.0, 1e6] {
+                for offset in [0.0, 1e8] {
+                    let past = 5.0 + offset + length + 2e-7;
+                    let (a, b) = (
+                        edge_splitting::SectionSpan {
+                            curve: &line,
+                            start: at(5.0 + offset, 5.0),
+                            end: at(5.0 + offset + length, 5.0),
+                        },
+                        edge_splitting::SectionSpan {
+                            curve: &line,
+                            start: at(past, 4.0),
+                            end: at(past, 6.0),
+                        },
+                    );
+                    for (x, y) in [(&a, &b), (&b, &a)] {
+                        let found = edge_splitting::segments_meet((x, 0.0), (y, 0.0), 1e-7);
+                        assert!(
+                            !matches!(found, Ok(Some(_))),
+                            "{pose}, length {length:e}, offset {offset:e}: {found:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// The flat arc of a circle of radius 1e9 over the plate's x from 4 to 6
+    /// near y = 5, and a segment square to its chord two tolerances past
+    /// its end at x = 6, and another along its chord over x from 5 to 7:
+    /// neither meets it inside both, in each frame.
+    #[test]
+    fn a_flat_arc_meets_no_segment_past_its_end_or_along_its_chord() {
+        use brepkit_math::curves::Circle3D;
+        for (pose, o, u, v) in plate_frames() {
+            let n = u.cross(v);
+            let at = |x: f64, y: f64| o + u * x + v * y;
+            let circle = EdgeCurve::Circle(
+                Circle3D::with_axes(at(5.0, 5.0 - 1e9), n, 1e9, v, n.cross(v)).unwrap(),
+            );
+            let (right, left) = (
+                edge_splitting::conic_point(&circle, -1e-9).unwrap(),
+                edge_splitting::conic_point(&circle, 1e-9).unwrap(),
+            );
+            let along = (right - left) * (1.0 / (right - left).length());
+            let across = n.cross(along);
+            let past = right + along * 2e-7;
+            for other in [
+                meeting_edge(EdgeCurve::Line, past - across, past + across, 2),
+                meeting_edge(EdgeCurve::Line, right - along, right + along, 2),
+            ] {
+                let edges = vec![meeting_edge(circle.clone(), right, left, 1), other];
+                let found = edge_splitting::section_meeting_points(
+                    &edge_splitting::section_spans(&edges),
+                    1e-7,
+                );
+                assert!(
+                    !matches!(&found, Ok(m) if !m.is_empty()),
+                    "{pose}: {found:?}"
+                );
+            }
+        }
+    }
+
+    /// A half turn of a circle of radius 2 or an ellipse of semi-axes 3 and
+    /// 1.5 about the plate's (5, 5) from each of several angles, with its
+    /// chord: given twice, as is or the second stored the other way round,
+    /// it bounds the half and the rest with one arc; with the other half
+    /// from the same ends, the two halves and the rest. In each frame.
+    #[test]
+    fn half_turns_with_the_same_ends_are_one_on_one_half_and_two_on_two() {
+        use brepkit_math::curves::{Circle3D, Ellipse3D};
+        use std::f64::consts::PI;
+        for (pose, o, u, v) in plate_frames() {
+            let n = u.cross(v);
+            let centre = o + u * 5.0 + v * 5.0;
+            for (curve, ab) in [
+                (
+                    EdgeCurve::Circle(Circle3D::with_axes(centre, n, 2.0, u, v).unwrap()),
+                    4.0,
+                ),
+                (
+                    EdgeCurve::Ellipse(Ellipse3D::with_axes(centre, n, 3.0, 1.5, u, v).unwrap()),
+                    4.5,
+                ),
+            ] {
+                let half = 0.5 * PI * ab;
+                let reversed = curve.reversed().unwrap();
+                for start in [0.0, 0.3, 0.5 * PI, PI, 1.7] {
+                    let point = |t: f64| curve.evaluate_with_endpoints(t, centre, centre);
+                    let (p, q) = (point(start), point(start + PI));
+                    for case in ["twice", "reversed", "opposite"] {
+                        let second = match case {
+                            "twice" => curve_section(curve.clone(), p, q),
+                            "reversed" => curve_section(reversed.clone(), q, p),
+                            _ => curve_section(curve.clone(), q, p),
+                        };
+                        let sections = [
+                            curve_section(curve.clone(), p, q),
+                            second,
+                            line_section(q, p),
+                        ];
+                        let (topo, face_id) = plate_in_frame(o, u, v);
+                        let subs = split_face_2d(
+                            &topo,
+                            face_id,
+                            &sections,
+                            Rank::A,
+                            &brepkit_math::tolerance::Tolerance::new(),
+                            None,
+                            None,
+                            &std::collections::HashMap::new(),
+                            &std::collections::BTreeSet::new(),
+                            None,
+                        );
+                        let mut areas: Vec<f64> = subs
+                            .iter()
+                            .map(|s| {
+                                exact_wire_area(&s.outer_wire, o, u, v)
+                                    + s.inner_wires
+                                        .iter()
+                                        .map(|w| exact_wire_area(w, o, u, v))
+                                        .sum::<f64>()
+                            })
+                            .collect();
+                        areas.sort_by(f64::total_cmp);
+                        let mut want = if case == "opposite" {
+                            vec![half, half, 100.0 - 2.0 * half]
+                        } else {
+                            vec![half, 100.0 - half]
+                        };
+                        want.sort_by(f64::total_cmp);
+                        let what = format!("{pose}, {}, from {start:.3}, {case}", curve.type_tag());
+                        assert!(
+                            areas.len() == want.len()
+                                && areas.iter().zip(&want).all(|(a, w)| (a - w).abs() < 1e-9),
+                            "{what}: regions of areas {areas:?}, want {want:?}"
+                        );
+                        // Each half is bounded by its chord and one arc.
+                        for sub in &subs {
+                            let arcs = sub
+                                .outer_wire
+                                .iter()
+                                .filter(|e| !matches!(e.curve_3d, EdgeCurve::Line))
+                                .count();
+                            let lines = sub.outer_wire.len() - arcs;
+                            assert!(
+                                lines == 4 || (arcs == 1 && lines == 1),
+                                "{what}: a region of {arcs} arcs and {lines} lines"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A half turn of a circle of radius 2 about the plate's (5, 5), given
+    /// on its frame and on that frame turned a quarter, or of an ellipse of
+    /// semi-axes 3 and 1.5 given on its frame and on that frame turned a
+    /// half, with its chord: the two are one arc, so the plate splits into
+    /// the half and the rest; the other half from the same ends on the
+    /// turned frame stays a second arc. From several angles, among them one
+    /// where the turned frame's shorter way round tips to the other half, in
+    /// each frame, and about the frame's origin too.
+    #[test]
+    fn a_half_turn_given_on_two_frames_is_one_arc() {
+        use brepkit_math::curves::{Circle3D, Ellipse3D};
+        use std::f64::consts::PI;
+        for (pose, o, u, v) in plate_frames() {
+            let n = u.cross(v);
+            // About the frame's origin the arcs leave the plate, so only
+            // their reading as one curve is checked there.
+            for (centre, on_plate) in [(o + u * 5.0 + v * 5.0, true), (o, false)] {
+                let pairs = [
+                    (
+                        EdgeCurve::Circle(Circle3D::with_axes(centre, n, 2.0, u, v).unwrap()),
+                        EdgeCurve::Circle(Circle3D::with_axes(centre, n, 2.0, v, -u).unwrap()),
+                        4.0,
+                    ),
+                    (
+                        EdgeCurve::Ellipse(
+                            Ellipse3D::with_axes(centre, n, 3.0, 1.5, u, v).unwrap(),
+                        ),
+                        EdgeCurve::Ellipse(
+                            Ellipse3D::with_axes(centre, n, 3.0, 1.5, -u, -v).unwrap(),
+                        ),
+                        4.5,
+                    ),
+                ];
+                for (curve, turned, ab) in &pairs {
+                    let half = 0.5 * PI * ab;
+                    for start in [0.546_609_791_235_062_3, 0.0, 0.3, 1.7, PI] {
+                        let point = |t: f64| curve.evaluate_with_endpoints(t, centre, centre);
+                        let (p, q) = (point(start), point(start + PI));
+                        for opposite in [false, true] {
+                            let second = if opposite {
+                                curve_section(turned.clone(), q, p)
+                            } else {
+                                curve_section(turned.clone(), p, q)
+                            };
+                            let first = curve_section(curve.clone(), p, q);
+                            let what = format!(
+                                "{pose}, {}, from {start}, opposite {opposite}",
+                                curve.type_tag()
+                            );
+                            assert_eq!(
+                                same_section_curve(&first, &second, 1e-6),
+                                !opposite,
+                                "{what}: read as one curve"
+                            );
+                            if !on_plate {
+                                continue;
+                            }
+                            let sections = [first, second, line_section(q, p)];
+                            let mut want = if opposite {
+                                vec![half, half, 100.0 - 2.0 * half]
+                            } else {
+                                vec![half, 100.0 - half]
+                            };
+                            want.sort_by(f64::total_cmp);
+                            let areas = framed_plate_region_areas(o, u, v, &sections);
+                            assert!(
+                                areas.len() == want.len()
+                                    && areas.iter().zip(&want).all(|(a, w)| (a - w).abs() < 1e-9),
+                                "{what}: regions of areas {areas:?}, want {want:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Two quadratic B-splines from the plate's (3, 5) to (7, 5), one through
+    /// the control point (5, 5.3) and one through (5, 5.2), which leave their
+    /// ends 0.05 radians apart, and their chord: the plate splits into the
+    /// lower one's segment, the lens between them and the rest, in each
+    /// frame. A parabolic segment's area is two thirds of its control
+    /// triangle's.
+    #[test]
+    fn two_b_splines_leaving_their_ends_close_together_bound_a_lens() {
+        use brepkit_math::nurbs::NurbsCurve;
+        let lower = 2.0 / 3.0 * (0.5 * 4.0 * 0.2);
+        let upper = 2.0 / 3.0 * (0.5 * 4.0 * 0.3);
+        let sections = |o: Point3, u: Vec3, v: Vec3| {
+            let at = |x: f64, y: f64| o + u * x + v * y;
+            let spline = |rise: f64| {
+                EdgeCurve::NurbsCurve(
+                    NurbsCurve::new(
+                        2,
+                        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                        vec![at(3.0, 5.0), at(5.0, 5.0 + rise), at(7.0, 5.0)],
+                        vec![1.0, 1.0, 1.0],
+                    )
+                    .unwrap(),
+                )
+            };
+            vec![
+                curve_section(spline(0.3), at(3.0, 5.0), at(7.0, 5.0)),
+                curve_section(spline(0.2), at(3.0, 5.0), at(7.0, 5.0)),
+                line_section(at(7.0, 5.0), at(3.0, 5.0)),
+            ]
+        };
+        plate_regions_match(&sections, &[lower, upper - lower], 1e-9);
+    }
+
+    /// Two halves of ellipses about the plate's (5, 5) from (8, 5) to (2, 5),
+    /// of semi-axes 3 along x and 1 and 2, their chord, and lines from the
+    /// chord at x = 4 and 6 down to the plate's edge, which end on the
+    /// chord so the face takes the cells of its arrangement: the plate splits
+    /// into the inner half, the band between the halves, the strip between
+    /// the lines and the rest, though the halves share both ends. In each
+    /// frame.
+    #[test]
+    fn two_half_ellipses_with_one_pair_of_ends_are_two_cells() {
+        use brepkit_math::curves::Ellipse3D;
+        use std::f64::consts::PI;
+        let half = |b: f64| 0.5 * PI * 3.0 * b;
+        let mut want = vec![
+            half(1.0),
+            half(2.0) - half(1.0),
+            10.0,
+            100.0 - half(2.0) - 10.0,
+        ];
+        want.sort_by(f64::total_cmp);
+        for (pose, o, u, v) in plate_frames() {
+            let n = u.cross(v);
+            let at = |x: f64, y: f64| o + u * x + v * y;
+            let (p, q) = (at(8.0, 5.0), at(2.0, 5.0));
+            let mut sections: Vec<SectionEdge> = [1.0, 2.0]
+                .iter()
+                .map(|&b| {
+                    let ellipse = Ellipse3D::with_axes(at(5.0, 5.0), n, 3.0, b, u, v).unwrap();
+                    curve_section(EdgeCurve::Ellipse(ellipse), p, q)
+                })
+                .collect();
+            sections.push(line_section(q, p));
+            for x in [4.0, 6.0] {
+                sections.push(line_section(at(x, 5.0), at(x, 0.0)));
+            }
+            let (topo, face_id) = plate_in_frame(o, u, v);
+            let cells = split_plane_into_cells(&topo, face_id, &sections, Rank::B, 1e-7)
+                .unwrap_or_else(|| unreachable!("{pose}: no cells"));
+            let mut areas: Vec<f64> = cells
+                .iter()
+                .map(|s| {
+                    exact_wire_area(&s.outer_wire, o, u, v)
+                        + s.inner_wires
+                            .iter()
+                            .map(|w| exact_wire_area(w, o, u, v))
+                            .sum::<f64>()
+                })
+                .collect();
+            areas.sort_by(f64::total_cmp);
+            assert!(
+                areas.len() == want.len()
+                    && areas.iter().zip(&want).all(|(a, w)| (a - w).abs() < 1e-9),
+                "{pose}: cells of areas {areas:?}, want {want:?}"
+            );
+        }
+    }
+
+    /// A circle of radius 2 and an ellipse of semi-axes 2 and 1.5 about the
+    /// plate's (5, 5): a section over half a turn from each of several
+    /// angles, its twin with it, and a line ending on its middle split both
+    /// twins there alike, each piece and its twin one id and the two halves
+    /// two. A closed section is left whole, its twins one id. In each frame.
+    #[test]
+    fn a_half_turn_section_and_its_twin_split_alike() {
+        use brepkit_math::curves::{Circle3D, Ellipse3D};
+        use std::f64::consts::PI;
+        for (pose, o, u, v) in plate_frames() {
+            let n = u.cross(v);
+            let frame = PlaneFrame::from_normal_and_point(n, o);
+            let surface = FaceSurface::Plane {
+                normal: n,
+                d: n.dot(o - Point3::new(0.0, 0.0, 0.0)),
+            };
+            let both = |curve: &EdgeCurve, from: Point3, to: Point3, src: usize| {
+                let forward = OrientedPCurveEdge {
+                    start_uv: frame.project(from),
+                    end_uv: frame.project(to),
+                    ..meeting_edge(curve.clone(), from, to, src)
+                };
+                let reverse = OrientedPCurveEdge {
+                    start_uv: forward.end_uv,
+                    end_uv: forward.start_uv,
+                    start_3d: to,
+                    end_3d: from,
+                    forward: false,
+                    ..forward.clone()
+                };
+                [forward, reverse]
+            };
+            let centre = o + u * 5.0 + v * 5.0;
+            let curves = [
+                EdgeCurve::Circle(Circle3D::with_axes(centre, n, 2.0, u, v).unwrap()),
+                EdgeCurve::Ellipse(Ellipse3D::with_axes(centre, n, 2.0, 1.5, u, v).unwrap()),
+            ];
+            for curve in &curves {
+                let point = |t: f64| curve.evaluate_with_endpoints(t, centre, centre);
+                for start in [0.0, 0.3, 0.5 * PI, PI, 1.7] {
+                    for closed in [false, true] {
+                        let to = if closed { start } else { start + PI };
+                        let cuts = if closed {
+                            vec![start + 0.4, start + 0.4 + PI]
+                        } else {
+                            vec![start + 0.5 * PI]
+                        };
+                        let mut edges = both(curve, point(start), point(to), 0).to_vec();
+                        for (k, &t) in cuts.iter().enumerate() {
+                            let p = point(t);
+                            let out = (p - centre).normalize().unwrap();
+                            edges.extend(both(&EdgeCurve::Line, p + out * 3.0, p, 1 + k));
+                        }
+                        split_sections_at_t_junctions(
+                            &mut edges,
+                            0,
+                            &surface,
+                            Some(&frame),
+                            &[],
+                            1e-7,
+                            None,
+                            &[],
+                        );
+                        let pieces: Vec<&OrientedPCurveEdge> = edges
+                            .iter()
+                            .filter(|e| !matches!(e.curve_3d, EdgeCurve::Line))
+                            .collect();
+                        let what = format!(
+                            "{pose}, {}, from {start:.3}, closed {closed}",
+                            curve.type_tag()
+                        );
+                        assert_eq!(
+                            pieces.len(),
+                            if closed { 2 } else { 4 },
+                            "{what}: {pieces:?}"
+                        );
+                        let mut ids = std::collections::BTreeSet::new();
+                        for piece in pieces.iter().filter(|e| e.forward) {
+                            ids.insert(piece.source_edge_idx);
+                            assert!(
+                                pieces.iter().any(|e| {
+                                    !e.forward
+                                        && e.source_edge_idx == piece.source_edge_idx
+                                        && (e.start_3d - piece.end_3d).length() < 1e-9
+                                        && (e.end_3d - piece.start_3d).length() < 1e-9
+                                }),
+                                "{what}: no twin for {piece:?} in {pieces:?}"
+                            );
+                        }
+                        assert_eq!(ids.len(), if closed { 1 } else { 2 }, "{what}: ids {ids:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// An arc in the plane square to the plate along the chord from (3, 5)
+    /// to (7, 5), which is its shadow on the plate, and a line square to the
+    /// arc's plane from (6, 7) to the chord at (6, 5), a hair off square to
+    /// the plate's x: the two lie in no one plane, and the arc meets the
+    /// line nowhere, in each frame.
+    #[test]
+    fn an_arc_square_to_the_plate_meets_no_line_across_its_plane() {
+        use brepkit_math::curves::Circle3D;
+        for (pose, o, u, v) in plate_frames() {
+            let n = u.cross(v);
+            let at = |x: f64, y: f64| o + u * x + v * y;
+            let circle = Circle3D::with_axes(at(5.0, 5.0) + n * 1.5, v, 2.5, u, -n).unwrap();
+            let t0 = 0.6f64.asin();
+            let edges = vec![
+                meeting_edge(
+                    EdgeCurve::Circle(circle.clone()),
+                    circle.evaluate(t0),
+                    circle.evaluate(std::f64::consts::PI - t0),
+                    1,
+                ),
+                meeting_edge(EdgeCurve::Line, at(6.0 + 1e-14, 7.0), at(6.0, 5.0), 2),
+            ];
+            let found = meetings(&edges);
+            assert!(found.is_empty(), "{pose}: meetings {found:?}");
+        }
+    }
+
+    /// A circle of radius 2 about the plate's (5, 5) from -60 to 60 degrees,
+    /// an ellipse about (4, 5) of semi-axes 3 along the plate's x and
+    /// `sqrt(5.4)` through the same three points `P`, `M = (7, 5)` and `Q`,
+    /// and the chord from `Q` to `P`, in each frame. The two curves touch at
+    /// `M`, the ellipse inside, so the plate splits in four: the ellipse's
+    /// segment, two lenses between the curves meeting at `M`, and the rest.
+    #[test]
+    fn a_circle_and_an_ellipse_through_three_points_split_a_plate_in_four() {
+        use brepkit_math::curves::{Circle3D, Ellipse3D};
+        let pi = std::f64::consts::PI;
+        let b = 5.4f64.sqrt();
+        let s0 = (2.0f64 / 3.0).acos();
+        let circle_segment = 2.0 * (2.0 * pi / 3.0 - (2.0 * pi / 3.0).sin());
+        let ellipse_segment = 0.5 * 3.0 * b * (2.0 * s0 - (2.0 * s0).sin());
+        let lens = 0.5 * (circle_segment - ellipse_segment);
+        let mut want = [ellipse_segment, lens, lens, 100.0 - circle_segment];
+        want.sort_by(f64::total_cmp);
+        for (pose, o, u, v) in plate_frames() {
+            let normal = u.cross(v);
+            let at = |x: f64, y: f64| o + u * x + v * y;
+            let circle = Circle3D::with_axes(at(5.0, 5.0), normal, 2.0, u, v).unwrap();
+            let ellipse = Ellipse3D::with_axes(at(4.0, 5.0), normal, 3.0, b, u, v).unwrap();
+            let (p, q) = (circle.evaluate(-pi / 3.0), circle.evaluate(pi / 3.0));
+            for (x, t) in [(p, -s0), (q, s0)] {
+                assert!((ellipse.evaluate(t) - x).length() < 1e-12, "{pose}");
+            }
+            let sections = [
+                SectionEdge {
+                    curve_3d: EdgeCurve::Circle(circle),
+                    ..line_section(p, q)
+                },
+                SectionEdge {
+                    curve_3d: EdgeCurve::Ellipse(ellipse),
+                    ..line_section(p, q)
+                },
+                line_section(q, p),
+            ];
+            let areas = framed_plate_region_areas(o, u, v, &sections);
+            assert_eq!(
+                areas.len(),
+                4,
+                "{pose}: regions of areas {areas:?}, want {want:?}"
+            );
+            for (got, want) in areas.iter().zip(want) {
+                assert!(
+                    (got - want).abs() < 1e-9,
+                    "{pose}: regions of areas {areas:?}, want {want}"
+                );
             }
         }
     }
@@ -19241,5 +22098,774 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// An arc of the circle of radius 2 about (5, 5) from 30 to 150 degrees
+    /// and an arc of the ellipse about (5, 4) of semi-axes 3 along y and
+    /// `3 root 3 / root 5` along x run through the same ends and the same
+    /// middle (5, 7), and part by more than 0.02 between (the ellipse runs
+    /// inside the circle): two curves, either way round and in every frame,
+    /// also with the circle's arc as a rational quadratic. The circle's arc
+    /// is one curve with itself, with the circle read as an ellipse of equal
+    /// semi-axes, and with its rational quadratic.
+    #[test]
+    fn a_circle_arc_and_an_ellipse_arc_through_one_middle_are_two_curves() {
+        use brepkit_math::curves::{Circle3D, Ellipse3D};
+        use brepkit_math::nurbs::curve::NurbsCurve;
+        let c30 = 0.75f64.sqrt();
+        let sx = 3.0 * 3.0f64.sqrt() / 5.0f64.sqrt();
+        for (name, o, u, v) in plate_frames() {
+            let at = |x: f64, y: f64| o + u * x + v * y;
+            let n = u.cross(v);
+            let centre = at(5.0, 5.0);
+            let circle = EdgeCurve::Circle(Circle3D::with_axes(centre, n, 2.0, u, v).unwrap());
+            let round =
+                EdgeCurve::Ellipse(Ellipse3D::with_axes(centre, n, 2.0, 2.0, u, v).unwrap());
+            let oval =
+                EdgeCurve::Ellipse(Ellipse3D::with_axes(at(5.0, 4.0), n, 3.0, sx, v, -u).unwrap());
+            let (p, q) = (
+                at(2.0f64.madd(c30, 5.0), 6.0),
+                at((-2.0f64).madd(c30, 5.0), 6.0),
+            );
+            let quadratic = EdgeCurve::NurbsCurve(
+                NurbsCurve::new(
+                    2,
+                    vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                    vec![p, at(5.0, 9.0), q],
+                    vec![1.0, 0.5, 1.0],
+                )
+                .unwrap(),
+            );
+            let along = |c: &EdgeCurve, k: f64| {
+                let (t0, t1) = c.domain_with_endpoints(p, q);
+                c.evaluate_with_endpoints((t1 - t0).madd(k, t0), p, q)
+            };
+            for c in [&circle, &round, &oval] {
+                assert!((along(c, 0.5) - at(5.0, 7.0)).length() < 1e-12, "{name}");
+            }
+            let apart = (0..=1000)
+                .map(|k| ((along(&oval, f64::from(k) / 1000.0) - centre).length() - 2.0).abs())
+                .fold(0.0, f64::max);
+            assert!(apart > 0.02, "{name}: the arcs part by {apart}");
+            let one = |a: &EdgeCurve, b: &EdgeCurve| curves_one_curve((a, p, q), (b, p, q), 1e-5);
+            for (a, b) in [(&circle, &oval), (&quadratic, &oval), (&round, &oval)] {
+                assert!(!one(a, b) && !one(b, a), "{name}");
+            }
+            for (a, b) in [(&circle, &circle), (&circle, &round), (&circle, &quadratic)] {
+                assert!(one(a, b) && one(b, a), "{name}");
+            }
+        }
+    }
+
+    /// Half circles of radius 2 about (5, 5) from (7, 5) to (3, 5), one
+    /// about the plate's normal (through (5, 7)) and one about its reverse
+    /// (through (5, 3)), and half ellipses of semi-axes 2 and 1 alike: one
+    /// pair of ends, a half turn each, and opposite halves, so two curves in
+    /// every frame. Each half is one curve with itself.
+    #[test]
+    fn half_turns_on_opposite_halves_between_one_pair_of_ends_are_two_curves() {
+        use brepkit_math::curves::{Circle3D, Ellipse3D};
+        for (name, o, u, v) in plate_frames() {
+            let at = |x: f64, y: f64| o + u * x + v * y;
+            let (n, centre) = (u.cross(v), at(5.0, 5.0));
+            let (p, q) = (at(7.0, 5.0), at(3.0, 5.0));
+            let halves = [
+                EdgeCurve::Circle(Circle3D::with_axes(centre, n, 2.0, u, v).unwrap()),
+                EdgeCurve::Circle(Circle3D::with_axes(centre, -n, 2.0, u, -v).unwrap()),
+                EdgeCurve::Ellipse(Ellipse3D::with_axes(centre, n, 2.0, 1.0, u, v).unwrap()),
+                EdgeCurve::Ellipse(Ellipse3D::with_axes(centre, -n, 2.0, 1.0, u, -v).unwrap()),
+            ];
+            let one = |a: &EdgeCurve, b: &EdgeCurve| curves_one_curve((a, p, q), (b, p, q), 1e-5);
+            for (i, a) in halves.iter().enumerate() {
+                assert!(one(a, a), "{name}: half {i}");
+                for (j, b) in halves.iter().enumerate().filter(|&(j, _)| j != i) {
+                    assert!(!one(a, b), "{name}: halves {i} and {j}");
+                }
+            }
+        }
+    }
+
+    /// A quadratic B-spline over 32 even spans whose control points weave
+    /// 0.2 either side of the line from (0, 5) to (32, 5), and the polyline
+    /// through its points at its 33 knots: the two agree at each knot, the
+    /// middle among them, and part by 0.1 at each span's middle, so they
+    /// are two curves in every frame, at a tolerance of 1e-4 or 0.02. The
+    /// spline is one curve with a copy whose knots lie twice as far apart
+    /// at 0.02, and with a copy 2e-6 aside at 1e-5.
+    #[test]
+    fn b_splines_that_agree_at_33_knots_and_part_between_are_two_curves() {
+        use brepkit_math::nurbs::curve::NurbsCurve;
+        for (name, o, u, v) in plate_frames() {
+            let at = |x: f64, y: f64| o + u * x + v * y;
+            let mut points = vec![at(0.0, 5.0)];
+            for i in 1..=32_i32 {
+                let side = if i % 2 == 0 { 0.2 } else { -0.2 };
+                points.push(at(f64::from(i) - 0.5, 5.0 + side));
+            }
+            points.push(at(32.0, 5.0));
+            let mut knots = vec![0.0, 0.0];
+            knots.extend((0..=32).map(f64::from));
+            knots.extend([32.0, 32.0]);
+            let weave = NurbsCurve::new(2, knots.clone(), points.clone(), vec![1.0; 34]).unwrap();
+            let at_knots: Vec<Point3> = (0..=32).map(|k| weave.evaluate(f64::from(k))).collect();
+            let mut line_knots = vec![0.0];
+            line_knots.extend((0..=32).map(f64::from));
+            line_knots.push(32.0);
+            let polyline = NurbsCurve::new(1, line_knots, at_knots.clone(), vec![1.0; 33]).unwrap();
+            for k in 0..=32 {
+                let t = f64::from(k);
+                assert!((polyline.evaluate(t) - weave.evaluate(t)).length() < 1e-12);
+            }
+            let apart = (0..32)
+                .map(|k| {
+                    (weave.evaluate(f64::from(k) + 0.5) - polyline.evaluate(f64::from(k) + 0.5))
+                        .length()
+                })
+                .fold(f64::INFINITY, f64::min);
+            assert!(apart > 0.09, "{name}: the curves part by {apart}");
+            let slow = NurbsCurve::new(
+                2,
+                knots.iter().map(|k| 2.0 * k).collect(),
+                points.clone(),
+                vec![1.0; 34],
+            )
+            .unwrap();
+            let aside = NurbsCurve::new(
+                2,
+                knots,
+                points.iter().map(|&p| p + v * 2e-6).collect(),
+                vec![1.0; 34],
+            )
+            .unwrap();
+            let (p, q) = (at(0.0, 5.0), at(32.0, 5.0));
+            let curve = |c: &NurbsCurve| EdgeCurve::NurbsCurve(c.clone());
+            let (weave, polyline, slow, aside) =
+                (curve(&weave), curve(&polyline), curve(&slow), curve(&aside));
+            let one = |a: &EdgeCurve, b: &EdgeCurve, tol: f64| {
+                curves_one_curve((a, p, q), (b, p, q), tol)
+            };
+            for tol in [1e-4, 0.02] {
+                assert!(!one(&weave, &polyline, tol), "{name} at {tol}");
+                assert!(!one(&polyline, &weave, tol), "{name} at {tol}");
+            }
+            assert!(
+                one(&weave, &slow, 0.02) && one(&slow, &weave, 0.02),
+                "{name}"
+            );
+            assert!(
+                one(&weave, &aside, 1e-5) && one(&aside, &weave, 1e-5),
+                "{name}"
+            );
+        }
+    }
+
+    /// A quadratic B-spline over 32 even spans that weaves 0.2 about a line,
+    /// against its copy on knots twice as far apart: the knots map onto each
+    /// other, so the bound compares each span once, 32 pairs, and holds the
+    /// two within 1e-9. A quarter circle as a rational quadratic, weights 1,
+    /// root 2 / 2 and 1, against the same arc with each weight times 2 to
+    /// its index (one arc at another pace): one curve at 1e-6 in fewer than
+    /// 4096 pairs, where steps at that tolerance would need millions. The
+    /// weave and the polyline through its knots stay two curves.
+    #[test]
+    fn b_splines_at_other_paces_are_proved_one_curve_in_few_pieces() {
+        use brepkit_math::nurbs::NurbsCurve;
+        let mut points = vec![Point3::new(0.0, 5.0, 0.0)];
+        for i in 1..=32_i32 {
+            let side = if i % 2 == 0 { 0.2 } else { -0.2 };
+            points.push(Point3::new(f64::from(i) - 0.5, 5.0 + side, 0.0));
+        }
+        points.push(Point3::new(32.0, 5.0, 0.0));
+        let mut knots = vec![0.0, 0.0];
+        knots.extend((0..=32).map(f64::from));
+        knots.extend([32.0, 32.0]);
+        let weave = NurbsCurve::new(2, knots.clone(), points.clone(), vec![1.0; 34]).unwrap();
+        let slow = NurbsCurve::new(
+            2,
+            knots.iter().map(|k| 2.0 * k).collect(),
+            points,
+            vec![1.0; 34],
+        )
+        .unwrap();
+        let (bound, work) =
+            nurbs_paths_apart_counted(&weave, (0.0, 32.0), &slow, (0.0, 64.0), 1e-9);
+        assert!(bound <= 1e-9, "the copies part by {bound:e}");
+        assert_eq!(work, 32);
+        let backward = nurbs_paths_apart_counted(&weave, (0.0, 32.0), &slow, (64.0, 0.0), 1e-9);
+        assert!(backward.0 <= 1e-9 && backward.1 == 32, "{backward:?}");
+
+        let corner = [
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(1.0, 1.0, 0.0),
+            Point3::new(0.0, 1.0, 0.0),
+        ];
+        let half = std::f64::consts::FRAC_1_SQRT_2;
+        let arc = |weights: Vec<f64>| {
+            NurbsCurve::new(
+                2,
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                corner.to_vec(),
+                weights,
+            )
+            .unwrap()
+        };
+        let (even, paced) = (arc(vec![1.0, half, 1.0]), arc(vec![1.0, 2.0 * half, 4.0]));
+        assert!((even.evaluate(0.5) - paced.evaluate(0.5)).length() > 0.1);
+        let (bound, work) = nurbs_paths_apart_counted(&even, (0.0, 1.0), &paced, (0.0, 1.0), 1e-6);
+        assert!(
+            bound <= 1e-6,
+            "the arcs part by {bound:e} after {work} pairs"
+        );
+        assert!(work < PATHS_WORK_CAP, "{work} pairs");
+        let at = |c: &NurbsCurve| (EdgeCurve::NurbsCurve(c.clone()), corner[0], corner[2]);
+        let ((ce, se, ee), (cp, sp, ep)) = (at(&even), at(&paced));
+        assert!(curves_one_curve((&ce, se, ee), (&cp, sp, ep), 1e-5));
+    }
+
+    /// Two quadratics on the domain [0, 1e-16] from (0, 0) to (1, 0), one
+    /// through the control point (0.5, 1) and one through (0.5, -1), part by
+    /// 1 at their middles: a domain shorter than a unit's rounding is no
+    /// reason to read either trim as a point.
+    #[test]
+    fn b_splines_on_a_domain_below_unit_rounding_stay_two_curves() {
+        use brepkit_math::nurbs::NurbsCurve;
+        let tiny = 1e-16;
+        let quadratic = |lift: f64| {
+            NurbsCurve::new(
+                2,
+                vec![0.0, 0.0, 0.0, tiny, tiny, tiny],
+                vec![
+                    Point3::new(0.0, 0.0, 0.0),
+                    Point3::new(0.5, lift, 0.0),
+                    Point3::new(1.0, 0.0, 0.0),
+                ],
+                vec![1.0; 3],
+            )
+            .unwrap()
+        };
+        let (up, down) = (quadratic(1.0), quadratic(-1.0));
+        assert!((up.evaluate(0.5 * tiny) - down.evaluate(0.5 * tiny)).length() > 0.9);
+        let (bound, _) = nurbs_paths_apart_counted(&up, (0.0, tiny), &down, (0.0, tiny), 1e-6);
+        assert!(
+            bound.is_nan() || bound > 1e-6,
+            "the quadratics read within {bound:e}"
+        );
+        let at = |c: &NurbsCurve| EdgeCurve::NurbsCurve(c.clone());
+        let (a, b) = (Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0));
+        assert!(!curves_one_curve(
+            (&at(&up), a, b),
+            (&at(&down), a, b),
+            1e-6
+        ));
+    }
+
+    /// The quadratic through the control points (1, 0), (1.2, 1.2) and
+    /// (0, 1) with all its weights 1e200, or all 1e-200, is that polynomial
+    /// quadratic, whose middle lies 0.202 outside the unit circle: it is not
+    /// the unit quarter circle, whatever the scale of its weights. With
+    /// weights 1, root 2 / 2 and 1 on the corner (1, 1), each scaled alike,
+    /// it is.
+    #[test]
+    fn a_quarter_circle_is_read_alike_at_any_scale_of_weights() {
+        use brepkit_math::curves::Circle3D;
+        use brepkit_math::nurbs::NurbsCurve;
+        let (a, b) = (Point3::new(1.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0));
+        let circle = EdgeCurve::Circle(
+            Circle3D::new(Point3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0), 1.0).unwrap(),
+        );
+        let quadratic = |corner: Point3, weights: [f64; 3]| {
+            EdgeCurve::NurbsCurve(
+                NurbsCurve::new(
+                    2,
+                    vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                    vec![a, corner, b],
+                    weights.to_vec(),
+                )
+                .unwrap(),
+            )
+        };
+        let half = std::f64::consts::FRAC_1_SQRT_2;
+        for scale in [1e200, 1e-200, 1.0] {
+            let off = quadratic(Point3::new(1.2, 1.2, 0.0), [scale; 3]);
+            assert!(
+                !curves_one_curve((&circle, a, b), (&off, a, b), 1e-3),
+                "scale {scale:e}"
+            );
+            assert!(
+                !curves_one_curve((&off, a, b), (&circle, a, b), 1e-3),
+                "scale {scale:e}"
+            );
+            let arc = quadratic(Point3::new(1.0, 1.0, 0.0), [scale, scale * half, scale]);
+            assert!(
+                curves_one_curve((&circle, a, b), (&arc, a, b), 1e-9),
+                "scale {scale:e}"
+            );
+        }
+    }
+
+    /// A linear spline on [1, 2] through (0, 0), (1, 0), (1, 1) and
+    /// (1 + 1e-8, 0), whose two inner knots lie a rounding short of 2, runs
+    /// out to (1, 1) between them: against the segment spline from (0, 0)
+    /// to (1 + 1e-8, 0) it parts by 1, so the two are not one curve at
+    /// 1e-7, though its trim's end lies within rounding of both knots.
+    #[test]
+    fn a_trim_end_near_a_knot_never_drops_an_excursion() {
+        use brepkit_math::nurbs::NurbsCurve;
+        let (a, b) = (1.999_999_999_999_998_2, 1.999_999_999_999_999_1);
+        let spike = NurbsCurve::new(
+            1,
+            vec![1.0, 1.0, a, b, 2.0, 2.0],
+            vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(1.0, 0.0, 0.0),
+                Point3::new(1.0, 1.0, 0.0),
+                Point3::new(1.0 + 1e-8, 0.0, 0.0),
+            ],
+            vec![1.0; 4],
+        )
+        .unwrap();
+        let segment = NurbsCurve::new(
+            1,
+            vec![1.0, 1.0, 2.0, 2.0],
+            vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(1.0 + 1e-8, 0.0, 0.0),
+            ],
+            vec![1.0; 2],
+        )
+        .unwrap();
+        let (bound, _) = nurbs_paths_apart_counted(&spike, (1.0, 2.0), &segment, (1.0, 2.0), 1e-7);
+        assert!(
+            bound.is_nan() || bound > 1e-7,
+            "the spike reads within {bound:e}"
+        );
+    }
+
+    /// Quadratics from (0, 0) to (1e-166, 0) through the control points
+    /// (0.5e-166, 1e-166) and (0.5e-166, -1e-166) part by 1e-166 at their
+    /// middles, a gap whose square is below the smallest float: they are
+    /// two curves at a tolerance of 1e-170.
+    #[test]
+    fn b_splines_parting_below_the_square_of_the_smallest_float_stay_two() {
+        use brepkit_math::nurbs::NurbsCurve;
+        let quadratic = |lift: f64| {
+            EdgeCurve::NurbsCurve(
+                NurbsCurve::new(
+                    2,
+                    vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                    vec![
+                        Point3::new(0.0, 0.0, 0.0),
+                        Point3::new(0.5e-166, lift, 0.0),
+                        Point3::new(1e-166, 0.0, 0.0),
+                    ],
+                    vec![1.0; 3],
+                )
+                .unwrap(),
+            )
+        };
+        let (up, down) = (quadratic(1e-166), quadratic(-1e-166));
+        let (a, b) = (Point3::new(0.0, 0.0, 0.0), Point3::new(1e-166, 0.0, 0.0));
+        assert!(!curves_one_curve((&up, a, b), (&down, a, b), 1e-170));
+    }
+
+    /// A quadratic of two pieces that do not meet, the unit circle's
+    /// quarters from 0 to 90 degrees and from 180 to 270, runs from the
+    /// 270 degree arc's start to its end but skips its second quarter, 0.765
+    /// away at most: it is not that arc.
+    #[test]
+    fn a_b_spline_that_skips_a_quarter_is_not_the_arc() {
+        use brepkit_math::curves::Circle3D;
+        use brepkit_math::nurbs::NurbsCurve;
+        let half = std::f64::consts::FRAC_1_SQRT_2;
+        let gapped = EdgeCurve::NurbsCurve(
+            NurbsCurve::new(
+                2,
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0],
+                vec![
+                    Point3::new(1.0, 0.0, 0.0),
+                    Point3::new(1.0, 1.0, 0.0),
+                    Point3::new(0.0, 1.0, 0.0),
+                    Point3::new(-1.0, 0.0, 0.0),
+                    Point3::new(-1.0, -1.0, 0.0),
+                    Point3::new(0.0, -1.0, 0.0),
+                ],
+                vec![1.0, half, 1.0, 1.0, half, 1.0],
+            )
+            .unwrap(),
+        );
+        let circle = EdgeCurve::Circle(
+            Circle3D::new(Point3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0), 1.0).unwrap(),
+        );
+        let (a, b) = (Point3::new(1.0, 0.0, 0.0), Point3::new(0.0, -1.0, 0.0));
+        assert!(!curves_one_curve((&circle, a, b), (&gapped, a, b), 1e-6));
+        assert!(!curves_one_curve((&gapped, a, b), (&circle, a, b), 1e-6));
+    }
+
+    /// A linear spline with 1,000 inner knots and its copy on knots twice
+    /// as far apart are one curve, proved in one pass over their 1,001
+    /// spans; two such copies with 10,000 inner knots need more than the
+    /// cap of pairs of pieces from the start and are refused before any
+    /// pair is read.
+    #[test]
+    fn b_splines_past_the_work_cap_are_refused_unread() {
+        use brepkit_math::nurbs::NurbsCurve;
+        let spline = |inner: i32, scale: f64| {
+            let poles: Vec<Point3> = (0..inner + 2)
+                .map(|i| Point3::new(f64::from(i), (0.1 * f64::from(i)).sin(), 0.0))
+                .collect();
+            let mut k = vec![0.0, 0.0];
+            k.extend((1..=inner).map(|i| scale * f64::from(i)));
+            let last = scale * f64::from(inner + 1);
+            k.extend([last, last]);
+            let count = poles.len();
+            NurbsCurve::new(1, k, poles, vec![1.0; count]).unwrap()
+        };
+        let (m, n) = (spline(1_000, 1.0), spline(1_000, 2.0));
+        let (bound, work) = nurbs_paths_apart_counted(&m, (0.0, 1_001.0), &n, (0.0, 2_002.0), 1e-9);
+        assert!(bound <= 1e-9, "the copies read {bound:e} apart");
+        assert_eq!(work, 1_001);
+        let (m, n) = (spline(10_000, 1.0), spline(10_000, 2.0));
+        let (bound, work) =
+            nurbs_paths_apart_counted(&m, (0.0, 10_001.0), &n, (0.0, 20_002.0), 1e-9);
+        assert!(bound.is_nan());
+        assert_eq!(work, 0);
+    }
+
+    /// The unit circle about (1e9, 0, 0) from -1e-4 to 1e-4 radians, and a
+    /// linear spline of two pieces up the line x = 1e9 + 1 that leave a gap
+    /// of 1e-5 about the arc's middle: far from the origin, rounding is no
+    /// reason to take the gap for a join, and the spline misses the arc's
+    /// middle by 5e-6, so the two are not one curve at 1e-7.
+    #[test]
+    fn a_broken_spline_far_from_the_origin_is_not_the_arc() {
+        use brepkit_math::curves::Circle3D;
+        use brepkit_math::nurbs::NurbsCurve;
+        let centre = Point3::new(1e9, 0.0, 0.0);
+        let circle = Circle3D::new_with_ref(
+            centre,
+            Vec3::new(0.0, 0.0, 1.0),
+            1.0,
+            Vec3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap();
+        let (a, b) = (circle.evaluate(-1e-4), circle.evaluate(1e-4));
+        let broken = EdgeCurve::NurbsCurve(
+            NurbsCurve::new(
+                1,
+                vec![0.0, 0.0, 0.5, 0.5, 1.0, 1.0],
+                [-1e-4, -5e-6, 5e-6, 1e-4]
+                    .iter()
+                    .map(|&y| Point3::new(1e9 + 1.0, y, 0.0))
+                    .collect(),
+                vec![1.0; 4],
+            )
+            .unwrap(),
+        );
+        let arc = EdgeCurve::Circle(circle);
+        assert!(!curves_one_curve((&arc, a, b), (&broken, a, b), 1e-7));
+        assert!(!curves_one_curve((&broken, a, b), (&arc, a, b), 1e-7));
+        let EdgeCurve::NurbsCurve(n) = &broken else {
+            unreachable!("a spline")
+        };
+        let bound = nurbs_conic_apart(n, (0.0, 1.0), &arc, Some((-1e-4, 2e-4)));
+        assert!(
+            bound.is_nan() || bound > 1e-7,
+            "the broken spline reads within {bound:e}"
+        );
+    }
+
+    /// The unit circle's arc from 0 to 2 pi - 1e-8 and a rational quadratic
+    /// over its first 1e-8 radians: their ends lie 2e-8 apart and the
+    /// quadratic keeps to the arc's sector, but it runs a sliver of the arc
+    /// and leaves (-1, 0) two units away, so the two are not one curve.
+    #[test]
+    fn a_sliver_spline_does_not_cover_the_major_arc() {
+        use brepkit_math::curves::Circle3D;
+        use brepkit_math::nurbs::NurbsCurve;
+        let circle = Circle3D::new_with_ref(
+            Point3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+            1.0,
+            Vec3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap();
+        let (start, end) = (circle.evaluate(0.0), circle.evaluate(-1e-8));
+        let half = 0.5e-8f64;
+        let sliver = EdgeCurve::NurbsCurve(
+            NurbsCurve::new(
+                2,
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                vec![
+                    start,
+                    Point3::new(1.0, half.tan(), 0.0),
+                    circle.evaluate(1e-8),
+                ],
+                vec![1.0, half.cos(), 1.0],
+            )
+            .unwrap(),
+        );
+        let arc = EdgeCurve::Circle(circle.clone());
+        let (t0, t1) = arc.domain_with_endpoints(start, end);
+        assert!(t1 - t0 > 6.0);
+        let sliver_end = circle.evaluate(1e-8);
+        assert!(!curves_one_curve(
+            (&arc, start, end),
+            (&sliver, start, sliver_end),
+            1e-7
+        ));
+        assert!(!curves_one_curve(
+            (&sliver, start, sliver_end),
+            (&arc, start, end),
+            1e-7
+        ));
+        let EdgeCurve::NurbsCurve(n) = &sliver else {
+            unreachable!("a spline")
+        };
+        let sweep = std::f64::consts::TAU - 1e-8;
+        let bound = nurbs_conic_apart(n, (0.0, 1.0), &arc, Some((0.0, sweep)));
+        assert!(
+            bound.is_nan() || bound > 1e-7,
+            "the sliver reads within {bound:e}"
+        );
+    }
+
+    /// A cubic arch from (0, 0) to (10, 0) rising to y = 4.5 in the plane
+    /// z = 0, as a plane face's boundary edge, with the plane and its frame.
+    fn arch_boundary() -> (
+        OrientedPCurveEdge,
+        brepkit_math::nurbs::curve::NurbsCurve,
+        FaceSurface,
+        PlaneFrame,
+    ) {
+        let curve = brepkit_math::nurbs::curve::NurbsCurve::new(
+            3,
+            vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(3.0, 6.0, 0.0),
+                Point3::new(7.0, 6.0, 0.0),
+                Point3::new(10.0, 0.0, 0.0),
+            ],
+            vec![1.0; 4],
+        )
+        .unwrap();
+        let surface = FaceSurface::Plane {
+            normal: Vec3::new(0.0, 0.0, 1.0),
+            d: 0.0,
+        };
+        let frame =
+            PlaneFrame::from_normal_and_point(Vec3::new(0.0, 0.0, 1.0), Point3::new(0.0, 0.0, 0.0));
+        let (start, end) = (curve.evaluate(0.0), curve.evaluate(1.0));
+        let edge = OrientedPCurveEdge {
+            curve_3d: EdgeCurve::NurbsCurve(curve.clone()),
+            pcurve: dummy_pcurve(),
+            start_uv: frame.project(start),
+            end_uv: frame.project(end),
+            start_3d: start,
+            end_3d: end,
+            forward: true,
+            source_edge_idx: None,
+            pave_block_id: None,
+        };
+        (edge, curve, surface, frame)
+    }
+
+    fn section_edge(curve_3d: EdgeCurve, start: Point3, end: Point3) -> OrientedPCurveEdge {
+        OrientedPCurveEdge {
+            curve_3d,
+            pcurve: dummy_pcurve(),
+            start_uv: Point2::new(start.x(), start.y()),
+            end_uv: Point2::new(end.x(), end.y()),
+            start_3d: start,
+            end_3d: end,
+            forward: true,
+            source_edge_idx: None,
+            pave_block_id: None,
+        }
+    }
+
+    fn split_arch(sections: &[OrientedPCurveEdge]) -> Vec<OrientedPCurveEdge> {
+        let (edge, _, surface, frame) = arch_boundary();
+        let ends: Vec<Point3> = sections
+            .iter()
+            .flat_map(|s| [s.start_3d, s.end_3d])
+            .collect();
+        split_plane_boundary_arcs_at_points(vec![edge], &ends, sections, &surface, &frame, 1e-7)
+    }
+
+    /// A section along a B-spline boundary edge, its far end a fit's 1e-6 off
+    /// the curve, runs along the edge and splits nothing.
+    #[test]
+    fn a_section_along_a_spline_boundary_with_a_fitted_end_splits_nothing() {
+        let (_, curve, _, _) = arch_boundary();
+        let start = curve.evaluate(0.3);
+        let end = curve.evaluate(0.6) + Vec3::new(0.0, 1e-6, 0.0);
+        let along = section_edge(EdgeCurve::NurbsCurve(curve), start, end);
+        assert_eq!(split_arch(&[along]).len(), 1);
+    }
+
+    /// A straight chord between two points of one B-spline boundary edge
+    /// crosses the face: the edge splits at both its ends.
+    #[test]
+    fn a_chord_between_two_points_of_one_spline_splits_it_at_both() {
+        let (_, curve, _, _) = arch_boundary();
+        let (a, b) = (curve.evaluate(0.3), curve.evaluate(0.6));
+        let pieces = split_arch(&[section_edge(EdgeCurve::Line, a, b)]);
+        assert_eq!(pieces.len(), 3);
+        assert!((pieces[0].end_3d - a).length() < 1e-7);
+        assert!((pieces[1].end_3d - b).length() < 1e-7);
+    }
+
+    /// A section ending a hair (5e-7) short of a B-spline edge's end does
+    /// not split it: the piece from the edge's start to that point would read
+    /// as the whole curve.
+    #[test]
+    fn a_split_a_hair_from_a_spline_end_is_refused() {
+        let (edge, curve, _, _) = arch_boundary();
+        let speed = 3.0 * (Point3::new(10.0, 0.0, 0.0) - Point3::new(7.0, 6.0, 0.0)).length();
+        let p = curve.evaluate(1.0 - 5e-7 / speed);
+        let gap = (p - edge.end_3d).length();
+        assert!(gap > 1e-7 && gap < 1e-6, "{gap:e}");
+        let pieces = split_arch(&[section_edge(EdgeCurve::Line, p, Point3::new(5.0, 1.0, 0.0))]);
+        let whole = curve.domain();
+        for piece in &pieces {
+            let (t0, t1) = piece
+                .curve_3d
+                .domain_with_endpoints(piece.start_3d, piece.end_3d);
+            assert!(
+                pieces.len() == 1 || (t1 - t0).abs() < (whole.1 - whole.0) - 1e-9,
+                "a piece of {} reads as the whole curve",
+                pieces.len()
+            );
+        }
+    }
+
+    /// Whether each of `pieces` reads back as its own span of the arch:
+    /// `domain_with_endpoints` on its ends, the way it is stored, gives a
+    /// span whose ends are its own.
+    fn pieces_read_as_themselves(pieces: &[OrientedPCurveEdge]) -> bool {
+        pieces.iter().all(|piece| {
+            let (s, e) = if piece.forward {
+                (piece.start_3d, piece.end_3d)
+            } else {
+                (piece.end_3d, piece.start_3d)
+            };
+            let (t0, t1) = piece.curve_3d.domain_with_endpoints(s, e);
+            let at = |t| piece.curve_3d.evaluate_with_endpoints(t, s, e);
+            (at(t0) - s).length() < 1e-6 && (at(t1) - e).length() < 1e-6
+        })
+    }
+
+    /// Sections ending 5e-7 of the arch's parameter from its end, or from
+    /// each other, would leave a piece over at most 1e-6 of the parameter,
+    /// which `domain_with_endpoints` reads as the whole arch. Every piece
+    /// the edge splits into reads as itself.
+    #[test]
+    fn every_piece_of_a_split_spline_reads_as_itself() {
+        let (_, curve, _, _) = arch_boundary();
+        let inside = Point3::new(5.0, 1.0, 0.0);
+        let near_end = curve.evaluate(1.0 - 5e-7);
+        assert!((near_end - curve.evaluate(1.0)).length() > 1e-6);
+        let pieces = split_arch(&[section_edge(EdgeCurve::Line, near_end, inside)]);
+        assert!(
+            pieces_read_as_themselves(&pieces),
+            "{} pieces",
+            pieces.len()
+        );
+        let (a, b) = (curve.evaluate(0.5), curve.evaluate(0.5 + 5e-7));
+        let pieces = split_arch(&[
+            section_edge(EdgeCurve::Line, a, inside),
+            section_edge(EdgeCurve::Line, b, inside),
+        ]);
+        assert!(
+            pieces_read_as_themselves(&pieces),
+            "{} pieces",
+            pieces.len()
+        );
+        assert!(pieces.len() >= 2, "the arch split at neither end");
+        // The arch run against its curve takes the same splits.
+        let (edge, _, surface, frame) = arch_boundary();
+        let backward = OrientedPCurveEdge {
+            start_uv: edge.end_uv,
+            end_uv: edge.start_uv,
+            start_3d: edge.end_3d,
+            end_3d: edge.start_3d,
+            forward: false,
+            ..edge
+        };
+        let sections = [
+            section_edge(EdgeCurve::Line, near_end, inside),
+            section_edge(EdgeCurve::Line, a, inside),
+            section_edge(EdgeCurve::Line, b, inside),
+        ];
+        let ends: Vec<Point3> = sections.iter().map(|s| s.start_3d).collect();
+        let pieces = split_plane_boundary_arcs_at_points(
+            vec![backward],
+            &ends,
+            &sections,
+            &surface,
+            &frame,
+            1e-7,
+        );
+        assert!(
+            pieces_read_as_themselves(&pieces),
+            "{} pieces",
+            pieces.len()
+        );
+        assert!(pieces.len() >= 2, "the arch run back split at neither end");
+    }
+
+    /// A straight chord from the arch's parameter 0.3 to 0.301 leaves the
+    /// curve by about 4e-6: it crosses into the face and splits the edge at
+    /// both of its ends.
+    #[test]
+    fn a_shallow_chord_between_two_points_of_one_spline_splits_it_at_both() {
+        let (_, curve, _, _) = arch_boundary();
+        let (a, b) = (curve.evaluate(0.3), curve.evaluate(0.301));
+        let mid = curve.evaluate(0.3005);
+        let sag = (mid
+            - Point3::new(
+                f64::midpoint(a.x(), b.x()),
+                f64::midpoint(a.y(), b.y()),
+                0.0,
+            ))
+        .length();
+        assert!(sag > 1e-6 && sag < 1e-5, "{sag:e}");
+        let pieces = split_arch(&[section_edge(EdgeCurve::Line, a, b)]);
+        assert_eq!(pieces.len(), 3);
+        assert!(pieces_read_as_themselves(&pieces));
+    }
+
+    /// A straight B-spline edge (a quadratic Bezier with its control points
+    /// at 0, 50 and 1000 along one line) has no sag, but its parameter runs
+    /// unevenly, so the midpoint of a chord's parameter misses the chord's
+    /// middle. Its outline keeps the 12 steps of a line, and a curved edge
+    /// still refines.
+    #[test]
+    fn a_straight_spline_draws_its_outline_in_twelve_steps() {
+        let along = |z: f64| Point3::new(2.0, 0.0, z);
+        let straight = EdgeCurve::NurbsCurve(
+            brepkit_math::nurbs::curve::NurbsCurve::new(
+                2,
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                vec![along(0.0), along(50.0), along(1000.0)],
+                vec![1.0; 3],
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            outline_points(&straight, along(0.0), along(1000.0), 2.5e-4).len(),
+            13
+        );
+        let arc = EdgeCurve::Circle(
+            brepkit_math::curves::Circle3D::new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vec3::new(0.0, 0.0, 1.0),
+                10.0,
+            )
+            .unwrap(),
+        );
+        let (a, b) = (Point3::new(10.0, 0.0, 0.0), Point3::new(0.0, 10.0, 0.0));
+        assert!(outline_points(&arc, a, b, 2.5e-4).len() > 13);
     }
 }

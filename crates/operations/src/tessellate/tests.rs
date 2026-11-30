@@ -192,7 +192,7 @@ fn tessellate_flat_surface_few_triangles() {
     )
     .unwrap();
 
-    let mesh = tessellate_nurbs(&surface, 0.1, 0.0).mesh;
+    let mesh = tessellate_nurbs(&surface, 0.1, 0.0).unwrap().mesh;
 
     assert_eq!(
         mesh.indices.len() / 3,
@@ -243,8 +243,8 @@ fn tessellate_curved_surface_more_at_curves() {
     .unwrap();
 
     let deflection = 0.05;
-    let flat_mesh = tessellate_nurbs(&flat, deflection, 0.0).mesh;
-    let curved_mesh = tessellate_nurbs(&curved, deflection, 0.0).mesh;
+    let flat_mesh = tessellate_nurbs(&flat, deflection, 0.0).unwrap().mesh;
+    let curved_mesh = tessellate_nurbs(&curved, deflection, 0.0).unwrap().mesh;
 
     let flat_tris = flat_mesh.indices.len() / 3;
     let curved_tris = curved_mesh.indices.len() / 3;
@@ -1007,8 +1007,8 @@ fn curvature_adaptive_refines_high_curvature() {
     )
     .unwrap();
 
-    let fine_mesh = tessellate_nurbs(&dome, 0.01, 0.0).mesh;
-    let coarse_mesh = tessellate_nurbs(&dome, 0.5, 0.0).mesh;
+    let fine_mesh = tessellate_nurbs(&dome, 0.01, 0.0).unwrap().mesh;
+    let coarse_mesh = tessellate_nurbs(&dome, 0.5, 0.0).unwrap().mesh;
 
     assert!(
         fine_mesh.indices.len() / 3 > coarse_mesh.indices.len() / 3,
@@ -1046,7 +1046,7 @@ fn curvature_adaptive_midpoint_sag_check() {
     .unwrap();
 
     let deflection = 0.05;
-    let mesh = tessellate_nurbs(&surface, deflection, 0.0).mesh;
+    let mesh = tessellate_nurbs(&surface, deflection, 0.0).unwrap().mesh;
 
     let tri_count = mesh.indices.len() / 3;
     assert!(
@@ -4179,6 +4179,7 @@ fn a_flat_trapezoid_needs_no_grid_for_its_twist() {
         let surface = patch(lift);
         let at = |u: f64, v: f64| surface.evaluate(u, v);
         super::nurbs::untwisted_grid(&at, ((0.0, 1.0), (0.0, 1.0)), (1, 1), 0.01, 1024, None)
+            .unwrap()
     };
     assert_eq!(grid(0.0), (1, 1));
     let (n_u, n_v) = grid(10.0);
@@ -4255,7 +4256,8 @@ fn a_saddle_flattening_mid_patch_is_meshed_at_its_middle() {
         );
         let at = |u: f64, v: f64| saddle.evaluate(u, v);
         let (n_u, n_v) =
-            super::nurbs::untwisted_grid(&at, ((0.0, 1.0), (0.0, 1.0)), (1, 1), 0.05, 1024, None);
+            super::nurbs::untwisted_grid(&at, ((0.0, 1.0), (0.0, 1.0)), (1, 1), 0.05, 1024, None)
+                .unwrap();
         #[allow(clippy::cast_precision_loss)]
         let (du, dv) = (1.0 / n_u as f64, 1.0 / n_v as f64);
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -4314,7 +4316,8 @@ fn a_twisted_patch_grows_its_grid_by_what_its_worst_cell_needs() {
         deflection,
         1024,
         None,
-    );
+    )
+    .unwrap();
     assert!(
         worst(grid) <= 0.5 * deflection,
         "{grid:?} strays {}",
@@ -4354,11 +4357,13 @@ fn a_twisted_grid_keeps_two_creases_in_separate_chords() {
             unit,
             deflection,
             angular_tol,
-            1024,
+            (1024, 1024),
         )
+        .unwrap()
     };
     let start = (sized(true), sized(false));
-    let grid = super::nurbs::untwisted_grid(&at, unit, start, deflection, 1024, Some(&holds));
+    let grid =
+        super::nurbs::untwisted_grid(&at, unit, start, deflection, 1024, Some(&holds)).unwrap();
     assert!(grid != start, "{start:?} needs no refinement");
     assert!(
         holds(true, grid.0) && holds(false, grid.1),
@@ -4404,7 +4409,8 @@ fn a_twisted_grid_steps_on_to_a_count_its_chords_hold() {
         deflection,
         1024,
         Some(&thirds),
-    );
+    )
+    .unwrap();
     assert!(
         thirds(true, grid.0) && thirds(false, grid.1),
         "grew to {grid:?}"
@@ -4440,12 +4446,118 @@ fn a_twisted_grid_keeps_a_narrow_peak_it_has_found() {
         deflection,
         1024,
         None,
-    );
+    )
+    .unwrap();
     let stray = stray_in_grid(&at, grid, (0.125, 0.125));
     assert!(
         stray <= 0.5 * deflection,
         "{grid:?}: the peak stands {stray} off"
     );
+}
+
+/// The narrow peak above with no room for witnesses: the search takes only
+/// whole multiples of its grids, each with the probes of the one before on
+/// its vertices or probes, and the grid taken still holds the peak.
+#[test]
+fn a_twisted_grid_with_no_room_for_witnesses_keeps_a_narrow_peak() {
+    let h = |t: f64| (1.0 - (t - 0.125).abs() / 0.003).max(0.0);
+    let at = |u: f64, v: f64| Point3::new(u, v, 0.7 * u * v + 0.217 * h(u) * h(v));
+    let deflection = 0.2;
+    let mut held = 0;
+    let grid = super::nurbs::untwisted_grid_keeping(
+        &at,
+        ((0.0, 1.0), (0.0, 1.0)),
+        (1, 1),
+        deflection,
+        1024,
+        (None, None),
+        (0, &mut held),
+    )
+    .unwrap();
+    let stray = stray_in_grid(&at, grid, (0.125, 0.125));
+    assert!(
+        stray <= 0.5 * deflection,
+        "{grid:?}: the peak stands {stray} off"
+    );
+    assert_eq!(held, 1, "the probes held at once");
+}
+
+/// S(u, v) = (u, v, 0.0192uv + 0.003 h(u) h(v)), h(t) = max(0, 1 - |t - 1/6|
+/// / 0.006), at deflection 0.002 from a 2 by 2 grid with room for 4
+/// witnesses: the 2 by 2 grid's four cells stray at their middles and fill
+/// the room, and the 3 by 3 grid tried next finds the peak at a cell's
+/// middle with no room left to keep it. A 4 by 4 grid leaves the peak
+/// between its probes, 0.0031 off their triangles. The grid taken goes on
+/// from multiples of the 3 by 3 grid and holds the peak within half the
+/// deflection, in three poses.
+#[test]
+fn a_twisted_grid_out_of_room_on_a_grid_tried_between_keeps_its_peak() {
+    let turn = |angle: f64, axis: Vec3, shift: Vec3| {
+        let k = axis * (1.0 / axis.length());
+        let (sin, cos) = angle.sin_cos();
+        move |p: Point3| {
+            let v = Vec3::new(p.x(), p.y(), p.z());
+            let r = v * cos + k.cross(v) * sin + k * (k.dot(v) * (1.0 - cos));
+            Point3::new(r.x() + shift.x(), r.y() + shift.y(), r.z() + shift.z())
+        }
+    };
+    let poses = [
+        turn(0.0, Vec3::new(0.0, 0.0, 1.0), Vec3::new(0.0, 0.0, 0.0)),
+        turn(0.7, Vec3::new(1.0, 2.0, 3.0), Vec3::new(5.0, -3.0, 2.0)),
+        turn(2.1, Vec3::new(-2.0, 1.0, 0.5), Vec3::new(-100.0, 40.0, 7.0)),
+    ];
+    let h = |t: f64| (1.0 - (t - 1.0 / 6.0).abs() / 0.006).max(0.0);
+    let deflection = 0.002;
+    for pose in &poses {
+        let at = |u: f64, v: f64| pose(Point3::new(u, v, 0.0192 * u * v + 0.003 * h(u) * h(v)));
+        let mut held = 0;
+        let found = super::nurbs::untwisted_grid_keeping(
+            &at,
+            ((0.0, 1.0), (0.0, 1.0)),
+            (2, 2),
+            deflection,
+            1024,
+            (None, None),
+            (4, &mut held),
+        );
+        match found {
+            Ok(grid) => {
+                let stray = stray_in_grid(&at, grid, (1.0 / 6.0, 1.0 / 6.0));
+                assert!(
+                    stray <= 0.5 * deflection,
+                    "{grid:?}: the peak stands {stray} off"
+                );
+            }
+            Err(e) => assert!(
+                matches!(e, crate::OperationsError::TooManySamples { .. }),
+                "{e:?}"
+            ),
+        }
+    }
+}
+
+/// The saddle S(u, v) = (u, v, uv) at deflection 1e-6 needs some 700
+/// divisions each way, past a limit of 128. Every probe of every grid up to
+/// 128 by 128 strays, some 110,000 in all; with room for 1,000 witnesses
+/// the search holds at most twice that at once, and is refused.
+#[test]
+fn a_twisted_grid_past_its_limit_holds_its_witnesses_to_their_room() {
+    let at = |u: f64, v: f64| Point3::new(u, v, u * v);
+    let mut held = 0;
+    let found = super::nurbs::untwisted_grid_keeping(
+        &at,
+        ((0.0, 1.0), (0.0, 1.0)),
+        (1, 1),
+        1e-6,
+        128,
+        (None, None),
+        (1000, &mut held),
+    );
+    assert!(
+        matches!(found, Err(crate::OperationsError::TooManySamples { .. })),
+        "{found:?}"
+    );
+    assert!(held <= 2001, "{held} probes held at once");
 }
 
 /// The stray of the grid's cell holding `(u, v)` there, from either split.
@@ -4488,7 +4600,8 @@ fn a_twisted_grid_keeps_a_narrow_peak_where_its_chords_hold() {
         deflection,
         1024,
         Some(&not_eight),
-    );
+    )
+    .unwrap();
     assert!(
         not_eight(true, grid.0) && not_eight(false, grid.1),
         "{grid:?}"
@@ -4515,7 +4628,8 @@ fn a_tapered_patch_strays_most_toward_its_narrow_end() {
     );
     let at = |u: f64, v: f64| taper.evaluate(u, v);
     let (n_u, n_v) =
-        super::nurbs::untwisted_grid(&at, ((0.0, 1.0), (0.0, 1.0)), (1, 1), 0.11, 1024, None);
+        super::nurbs::untwisted_grid(&at, ((0.0, 1.0), (0.0, 1.0)), (1, 1), 0.11, 1024, None)
+            .unwrap();
     #[allow(clippy::cast_precision_loss)]
     let (du, dv) = (1.0 / n_u as f64, 1.0 / n_v as f64);
     let worst = (0..n_u)
@@ -4527,6 +4641,696 @@ fn a_tapered_patch_strays_most_toward_its_narrow_end() {
         })
         .fold(0.0_f64, f64::max);
     assert!(worst <= 0.11, "{n_u} x {n_v}: a cell strays {worst}");
+}
+
+/// Three poses of a patch: as it is, and turned and moved two ways.
+fn twist_poses() -> Vec<Box<dyn Fn(Point3) -> Point3>> {
+    let turn = |angle: f64, axis: Vec3, shift: Vec3| -> Box<dyn Fn(Point3) -> Point3> {
+        let k = axis * (1.0 / axis.length());
+        let (sin, cos) = angle.sin_cos();
+        Box::new(move |p: Point3| {
+            let v = Vec3::new(p.x(), p.y(), p.z());
+            let r = v * cos + k.cross(v) * sin + k * (k.dot(v) * (1.0 - cos));
+            Point3::new(r.x() + shift.x(), r.y() + shift.y(), r.z() + shift.z())
+        })
+    };
+    vec![
+        turn(0.0, Vec3::new(0.0, 0.0, 1.0), Vec3::new(0.0, 0.0, 0.0)),
+        turn(0.7, Vec3::new(1.0, 2.0, 3.0), Vec3::new(5.0, -3.0, 2.0)),
+        turn(2.1, Vec3::new(-2.0, 1.0, 0.5), Vec3::new(-100.0, 40.0, 7.0)),
+    ]
+}
+
+/// The degree-1 patch of one span over the unit square on the corners
+/// `[p00, p10, p01, p11]`, moved by `pose`, weighted `[[w00, w01], [w10,
+/// w11]]`.
+fn posed_patch(
+    pose: &dyn Fn(Point3) -> Point3,
+    [p00, p10, p01, p11]: [Point3; 4],
+    weights: [[f64; 2]; 2],
+) -> NurbsSurface {
+    let knots = vec![0.0, 0.0, 1.0, 1.0];
+    NurbsSurface::new(
+        1,
+        1,
+        knots.clone(),
+        knots,
+        vec![vec![pose(p00), pose(p01)], vec![pose(p10), pose(p11)]],
+        weights.iter().map(|row| row.to_vec()).collect(),
+    )
+    .unwrap()
+}
+
+/// The corners of the twisted patch on (0, 0, 0), (1, 0, 0), (0, 1, 0) and
+/// (1, 1, 1).
+const TWIST: [Point3; 4] = [
+    Point3::new(0.0, 0.0, 0.0),
+    Point3::new(1.0, 0.0, 0.0),
+    Point3::new(0.0, 1.0, 0.0),
+    Point3::new(1.0, 1.0, 1.0),
+];
+
+/// The twisted patch ([`TWIST`]), weighted `w` along `u = 0` and 1 along
+/// `u = 1`, in three poses: the patch of equal weights on its corners,
+/// reached at a pace crowded toward `u = 0`, and a corner crowded alone.
+fn crowded_twists() -> Vec<(f64, NurbsSurface)> {
+    let mut patches = Vec::new();
+    for w in [1.0, 1e-3, 1e-6] {
+        for pose in &twist_poses() {
+            patches.push((w, posed_patch(pose, TWIST, [[w, w], [1.0, 1.0]])));
+        }
+    }
+    patches
+}
+
+/// The grid the search for a twisted face's straight edges takes on
+/// `patch` over its whole box: even at its weights' pace, each cell read by
+/// its twist's bound.
+fn bounded_grid(
+    patch: &NurbsSurface,
+    deflection: f64,
+) -> Result<(usize, usize), crate::OperationsError> {
+    let full = ((0.0, 1.0), (0.0, 1.0));
+    let (pace_u, pace_v) = super::nurbs::weight_paces(patch, full.0, full.1);
+    let at = |s: f64, t: f64| patch.evaluate(pace_u.at(s), pace_v.at(t));
+    let bound = |(s0, s1): (f64, f64), (t0, t1): (f64, f64)| {
+        super::nurbs::bilinear_cell_stray(
+            patch,
+            (pace_u.at(s0), pace_u.at(s1)),
+            (pace_v.at(t0), pace_v.at(t1)),
+        )
+    };
+    super::nurbs::untwisted_grid_bounded(
+        &at,
+        &bound,
+        full,
+        (1, 1),
+        deflection,
+        super::MAX_DIVISIONS,
+    )
+}
+
+/// The lines a face's grid search cuts on `patch`, from its box's sides.
+fn paced_lines(
+    patch: &NurbsSurface,
+    deflection: f64,
+) -> Result<(Vec<f64>, Vec<f64>), crate::OperationsError> {
+    let (mut us, mut vs) = (vec![0.0, 1.0], vec![0.0, 1.0]);
+    let at = |u: f64, v: f64| patch.evaluate(u, v);
+    super::nurbs::untwist_paced_lines(patch, &at, &mut us, &mut vs, deflection)?;
+    Ok((us, vs))
+}
+
+/// The farthest any cell of the grid `us` by `vs` on `patch` strays from its
+/// triangles by the proved bound ([`super::nurbs::bilinear_cell_stray`]),
+/// and, as a check on it, the farthest that points of every `stride`th cell,
+/// spread at the patch's pace, stand off them on `frame`, the patch in
+/// another pose.
+fn proved_cell_strays(
+    patch: &NurbsSurface,
+    frame: &NurbsSurface,
+    us: &[f64],
+    vs: &[f64],
+    stride: usize,
+) -> (f64, f64) {
+    use super::nurbs::{bilinear_cell_stray, point_triangle_distance, weight_paces};
+    let (Some(&u_hi), Some(&v_hi)) = (us.last(), vs.last()) else {
+        return (0.0, 0.0);
+    };
+    let (pace_u, pace_v) = weight_paces(patch, (us[0], u_hi), (vs[0], v_hi));
+    let (mut bound, mut sampled) = (0.0_f64, 0.0_f64);
+    for i in 0..us.len() - 1 {
+        for j in 0..vs.len() - 1 {
+            let cell = ((us[i], us[i + 1]), (vs[j], vs[j + 1]));
+            bound = bound.max(bilinear_cell_stray(patch, cell.0, cell.1).unwrap());
+            if i % stride != 0 || j % stride != 0 {
+                continue;
+            }
+            let at = |u: f64, v: f64| frame.evaluate(u, v);
+            let (p00, p10, p01, p11) = (
+                at(us[i], vs[j]),
+                at(us[i + 1], vs[j]),
+                at(us[i], vs[j + 1]),
+                at(us[i + 1], vs[j + 1]),
+            );
+            let (s0, s1) = (pace_u.fraction(us[i]), pace_u.fraction(us[i + 1]));
+            let (t0, t1) = (pace_v.fraction(vs[j]), pace_v.fraction(vs[j + 1]));
+            for a in 0..=4 {
+                for b in 0..=4 {
+                    let s = (s1 - s0).madd(f64::from(a) / 4.0, s0);
+                    let t = (t1 - t0).madd(f64::from(b) / 4.0, t0);
+                    let p = at(pace_u.at(s), pace_v.at(t));
+                    let split = |a: Point3, b: Point3, c: Point3, d: Point3| {
+                        point_triangle_distance(p, a, b, c).min(point_triangle_distance(p, a, c, d))
+                    };
+                    sampled = sampled.max(split(p00, p10, p11, p01).max(split(p10, p11, p01, p00)));
+                }
+            }
+        }
+    }
+    (bound, sampled)
+}
+
+/// A twisted patch whose weights crowd its pace toward one side: its probes
+/// at the quarters of its parameters all fall past the twist, and it kept
+/// one cell 0.186 off its triangles at weight 1e-6. Its grid is now even at
+/// its weights' pace and read by its cells' proved bound: at each weight
+/// and in each pose it takes the grid the patch of equal weights takes, 25
+/// by 25 at a deflection of 1e-3 and 778 by 778 at 1e-6, and every cell
+/// strays within half the deflection. Its straight edges are sampled alike.
+#[test]
+fn a_crowded_twisted_patchs_grid_holds_its_twist() {
+    use brepkit_topology::builder::make_polygon_wire;
+    for deflection in [1e-3, 1e-6] {
+        let mut counts = Vec::new();
+        for (w, patch) in crowded_twists() {
+            let full = ((0.0, 1.0), (0.0, 1.0));
+            let (pace_u, pace_v) = super::nurbs::weight_paces(&patch, full.0, full.1);
+            let at = |s: f64, t: f64| patch.evaluate(pace_u.at(s), pace_v.at(t));
+            let bound = |(s0, s1): (f64, f64), (t0, t1): (f64, f64)| {
+                super::nurbs::bilinear_cell_stray(
+                    &patch,
+                    (pace_u.at(s0), pace_u.at(s1)),
+                    (pace_v.at(t0), pace_v.at(t1)),
+                )
+            };
+            let (n_u, n_v) = super::nurbs::untwisted_grid_bounded(
+                &at,
+                &bound,
+                full,
+                (1, 1),
+                deflection,
+                super::MAX_DIVISIONS,
+            )
+            .unwrap();
+            #[allow(clippy::cast_precision_loss)]
+            let lines = |n: usize, pace: &super::nurbs::Pace| -> Vec<f64> {
+                (0..=n).map(|k| pace.at(k as f64 / n as f64)).collect()
+            };
+            let stride = if deflection < 1e-4 { 97 } else { 1 };
+            let (most, sampled) = proved_cell_strays(
+                &patch,
+                &patch,
+                &lines(n_u, &pace_u),
+                &lines(n_v, &pace_v),
+                stride,
+            );
+            assert!(
+                most <= 0.5 * deflection,
+                "w {w}: {n_u} x {n_v} strays {most}"
+            );
+            assert!(
+                sampled <= most * (1.0 + 1e-9),
+                "w {w}: sampled {sampled} past {most}"
+            );
+            let on = |u: f64, v: f64| patch.evaluate(u, v);
+            let mut topo = Topology::new();
+            let wire = make_polygon_wire(
+                &mut topo,
+                &[on(0.0, 0.0), on(1.0, 0.0), on(1.0, 1.0), on(0.0, 1.0)],
+                1e-7,
+            )
+            .unwrap();
+            let face = Face::new(wire, vec![], FaceSurface::Nurbs(patch.clone()));
+            let mut edges: Vec<usize> = super::edge_sampling::twisted_straight_edge_samples(
+                &topo, &face, deflection, 0.0, false,
+            )
+            .unwrap()
+            .iter()
+            .map(|(_, points)| points.len())
+            .collect();
+            edges.sort_unstable();
+            counts.push(((n_u, n_v), edges));
+        }
+        assert!(
+            counts.windows(2).all(|pair| pair[0] == pair[1]),
+            "{counts:?}"
+        );
+    }
+}
+
+/// The face's own grid lines on the crowded twisted patch, cut by halving
+/// at its weights' pace and read by its cells' proved bound: at each weight
+/// and in each pose its cells stray within the deflection, on the lines the
+/// patch of equal weights takes, 17 by 17 at 1e-3 and 513 by 513 at 1e-6.
+/// Read at the quarters of its parameters, it kept 10 by 129 lines at
+/// weight 1e-3 and 1e-3, 1.2e-3 off.
+#[test]
+fn a_crowded_twisted_patchs_lines_hold_its_twist() {
+    for deflection in [1e-3, 1e-6] {
+        let mut counts = Vec::new();
+        for (w, patch) in crowded_twists() {
+            let (mut us, mut vs) = (vec![0.0, 1.0], vec![0.0, 1.0]);
+            let at = |u: f64, v: f64| patch.evaluate(u, v);
+            super::nurbs::untwist_paced_lines(&patch, &at, &mut us, &mut vs, deflection).unwrap();
+            let stride = if deflection < 1e-4 { 61 } else { 1 };
+            let (most, sampled) = proved_cell_strays(&patch, &patch, &us, &vs, stride);
+            assert!(
+                most <= deflection,
+                "w {w}: {} x {} strays {most}",
+                us.len(),
+                vs.len()
+            );
+            assert!(
+                sampled <= most * (1.0 + 1e-9),
+                "w {w}: sampled {sampled} past {most}"
+            );
+            assert_eq!(
+                (us[0], vs[0], us[us.len() - 1], vs[vs.len() - 1]),
+                (0.0, 0.0, 1.0, 1.0)
+            );
+            counts.push((us.len(), vs.len()));
+        }
+        assert!(
+            counts.windows(2).all(|pair| pair[0] == pair[1]),
+            "{counts:?}"
+        );
+    }
+}
+
+/// A flat square and a flat trapezoid, weighted 1e-6 along `u = 0`: their
+/// cells lie in their triangles however their pace crowds, and the
+/// trapezoid's twist lies in its plane, so the grid keeps its first cell,
+/// the straight edges no samples, and the lines the face is given.
+#[test]
+fn a_crowded_patch_with_no_twist_keeps_its_first_grid() {
+    use brepkit_topology::builder::make_polygon_wire;
+    let knots = vec![0.0, 0.0, 1.0, 1.0];
+    let patch = |p11: Point3| {
+        NurbsSurface::new(
+            1,
+            1,
+            knots.clone(),
+            knots.clone(),
+            vec![
+                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+                vec![Point3::new(1.0, 0.0, 0.0), p11],
+            ],
+            vec![vec![1e-6, 1e-6], vec![1.0, 1.0]],
+        )
+        .unwrap()
+    };
+    for flat in [
+        patch(Point3::new(1.0, 1.0, 0.0)),
+        patch(Point3::new(0.3, 1.0, 0.0)),
+    ] {
+        for deflection in [1e-3, 1e-6] {
+            let on = |u: f64, v: f64| flat.evaluate(u, v);
+            let mut topo = Topology::new();
+            let wire = make_polygon_wire(
+                &mut topo,
+                &[on(0.0, 0.0), on(1.0, 0.0), on(1.0, 1.0), on(0.0, 1.0)],
+                1e-7,
+            )
+            .unwrap();
+            let face = Face::new(wire, vec![], FaceSurface::Nurbs(flat.clone()));
+            let samples = super::edge_sampling::twisted_straight_edge_samples(
+                &topo, &face, deflection, 0.0, false,
+            )
+            .unwrap();
+            assert!(samples.is_empty(), "{samples:?}");
+            let (mut us, mut vs) = (vec![0.0, 1.0], vec![0.0, 1.0]);
+            super::nurbs::untwist_paced_lines(&flat, &on, &mut us, &mut vs, deflection).unwrap();
+            assert_eq!((us, vs), (vec![0.0, 1.0], vec![0.0, 1.0]));
+        }
+    }
+}
+
+/// The grid, the lines and the straight edges' samples a twisted patch
+/// takes at `deflection`, the edges' counts sorted.
+type Taken = (
+    Result<(usize, usize), String>,
+    Result<(Vec<f64>, Vec<f64>), String>,
+    Result<Vec<usize>, String>,
+);
+
+fn taken(patch: &NurbsSurface, deflection: f64) -> Taken {
+    use brepkit_topology::builder::make_polygon_wire;
+    let on = |u: f64, v: f64| patch.evaluate(u, v);
+    let mut topo = Topology::new();
+    let wire = make_polygon_wire(
+        &mut topo,
+        &[on(0.0, 0.0), on(1.0, 0.0), on(1.0, 1.0), on(0.0, 1.0)],
+        1e-7,
+    )
+    .unwrap();
+    let face = Face::new(wire, vec![], FaceSurface::Nurbs(patch.clone()));
+    let edges =
+        super::edge_sampling::twisted_straight_edge_samples(&topo, &face, deflection, 0.0, false)
+            .map(|samples| {
+                let mut counts: Vec<usize> =
+                    samples.iter().map(|(_, points)| points.len()).collect();
+                counts.sort_unstable();
+                counts
+            });
+    (
+        bounded_grid(patch, deflection).map_err(|e| e.to_string()),
+        paced_lines(patch, deflection).map_err(|e| e.to_string()),
+        edges.map_err(|e| e.to_string()),
+    )
+}
+
+/// The twisted patch ([`TWIST`]) in three poses, with all four weights 1,
+/// 1e200 or 1e-200, and with the crowded weights 1e-3 along `u = 0` and 1
+/// along `u = 1` times each: the surface is the same at each scale. The
+/// products of its weights overflowed or underflowed at 1e200 and 1e-200,
+/// and the pace they gave was not a number: the grid stayed one cell, the
+/// straight edges had no samples, and the lines it was given came back as
+/// two lines at 1. At each scale it now takes the grid, the lines and the
+/// edges' samples of the weights unscaled, the same lines bit for bit where
+/// the weights are all alike, and 25 by 25 cells, 17 by 17 lines and 26
+/// samples along each edge in all.
+#[test]
+fn a_common_weight_scale_keeps_a_twisted_patchs_grid() {
+    let deflection = 1e-3;
+    let expected = (Ok((25, 25)), (17, 17), Ok(vec![26; 4]));
+    for (crowd, alike) in [(1.0, true), (1e-3, false)] {
+        for pose in &twist_poses() {
+            let at = |scale: f64| {
+                taken(
+                    &posed_patch(
+                        pose,
+                        TWIST,
+                        [[crowd * scale, crowd * scale], [scale, scale]],
+                    ),
+                    deflection,
+                )
+            };
+            let unscaled = at(1.0);
+            let (us, vs) = unscaled.1.clone().unwrap();
+            assert_eq!(
+                (unscaled.0.clone(), (us.len(), vs.len()), unscaled.2.clone()),
+                expected,
+                "crowd {crowd}"
+            );
+            for scale in [1e200, 1e-200] {
+                let scaled = at(scale);
+                let (su, sv) = scaled.1.clone().unwrap();
+                assert_eq!(
+                    (&scaled.0, su.len(), sv.len(), &scaled.2),
+                    (&unscaled.0, us.len(), vs.len(), &unscaled.2),
+                    "crowd {crowd} at {scale}"
+                );
+                let near = |a: &[f64], b: &[f64]| {
+                    a.iter().zip(b).all(|(x, y)| {
+                        if alike {
+                            x.to_bits() == y.to_bits()
+                        } else {
+                            (x - y).abs() <= 1e-12
+                        }
+                    })
+                };
+                assert!(
+                    near(&su, &us) && near(&sv, &vs),
+                    "crowd {crowd} at {scale}: {su:?} {us:?}"
+                );
+            }
+        }
+    }
+}
+
+/// The sliver patch on (0, 0, 0), (1e8, 0, 0), (-1e8, 1, 0) and (0, 2, 1):
+/// its sides are 1e8 long and its twist (0, 1, 1). The Gram determinant of
+/// its sides, 1e16, rounded to zero beside their squares of 1e32, and its
+/// bound read the gap between its splits as zero, so both searches kept it
+/// one cell, whose middle strays 0.11 from its triangles. In three poses
+/// its bound now reads 0.25, and at a deflection of 1e-3 the grid search
+/// takes 30 by 30 cells, bounded within 3.9e-4, and the line search 29 by
+/// 29 lines, bounded within 6.5e-4. The strays are sampled on the patch as
+/// it is, where its triangles' planes round least: 2.7e-4 and 3.3e-4.
+#[test]
+fn a_sliver_cells_bound_holds_its_twist() {
+    let sliver = [
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(1e8, 0.0, 0.0),
+        Point3::new(-1e8, 1.0, 0.0),
+        Point3::new(0.0, 2.0, 1.0),
+    ];
+    let deflection = 1e-3;
+    let poses = twist_poses();
+    let upright = posed_patch(&poses[0], sliver, [[1.0; 2]; 2]);
+    let at = |u: f64, v: f64| upright.evaluate(u, v);
+    let whole = cell_strays(&at, (0.0, 0.0), (1.0, 1.0));
+    assert!(whole > 0.1, "{whole}");
+    #[allow(clippy::cast_precision_loss)]
+    let even = |n: usize| -> Vec<f64> { (0..=n).map(|k| k as f64 / n as f64).collect() };
+    for pose in &poses {
+        let patch = posed_patch(pose, sliver, [[1.0; 2]; 2]);
+        let bound = super::nurbs::bilinear_cell_stray(&patch, (0.0, 1.0), (0.0, 1.0)).unwrap();
+        assert!(bound >= whole, "{bound} below {whole}");
+        let (n_u, n_v) = bounded_grid(&patch, deflection).unwrap();
+        let (most, sampled) = proved_cell_strays(&patch, &upright, &even(n_u), &even(n_v), 1);
+        assert!(
+            most <= 0.5 * deflection && sampled <= most,
+            "{n_u} x {n_v}: bound {most}, sampled {sampled}"
+        );
+        let (us, vs) = paced_lines(&patch, deflection).unwrap();
+        let (most, sampled) = proved_cell_strays(&patch, &upright, &us, &vs, 1);
+        assert!(
+            most <= deflection && sampled <= most,
+            "{} x {} lines: bound {most}, sampled {sampled}",
+            us.len(),
+            vs.len()
+        );
+    }
+}
+
+/// The twisted patch ([`TWIST`]) in three poses, with a control point or a
+/// weight that is not a number: the surface is not a number anywhere, and
+/// a plain maximum dropped each probe's stray, so both searches kept one
+/// cell and the lines they were given. Both now refuse it.
+#[test]
+fn a_twisted_patch_that_is_not_a_number_is_refused() {
+    let refused = |found: Option<&crate::OperationsError>| {
+        matches!(found, Some(crate::OperationsError::TooManySamples { .. }))
+    };
+    for pose in &twist_poses() {
+        let mut patches = vec![posed_patch(pose, TWIST, [[1.0, f64::NAN], [1.0, 1.0]])];
+        for k in 0..4 {
+            let mut corners = TWIST;
+            corners[k] = Point3::new(f64::NAN, 0.0, 0.0);
+            patches.push(posed_patch(pose, corners, [[1.0; 2]; 2]));
+        }
+        for patch in &patches {
+            let grid = bounded_grid(patch, 1e-3);
+            let lines = paced_lines(patch, 1e-3);
+            assert!(
+                refused(grid.as_ref().err()) && refused(lines.as_ref().err()),
+                "{grid:?} {lines:?}"
+            );
+        }
+    }
+}
+
+/// The corners of the flat unit square.
+const FLAT: [Point3; 4] = [
+    Point3::new(0.0, 0.0, 0.0),
+    Point3::new(1.0, 0.0, 0.0),
+    Point3::new(0.0, 1.0, 0.0),
+    Point3::new(1.0, 1.0, 0.0),
+];
+
+/// The triangles of `mesh`, and the total length of the edges that only
+/// one triangle holds.
+fn mesh_rim(mesh: &crate::tessellate::TriangleMesh) -> (Vec<[Point3; 3]>, f64) {
+    let triangles: Vec<[Point3; 3]> = mesh
+        .indices
+        .chunks(3)
+        .map(|t| [t[0], t[1], t[2]].map(|i| mesh.positions[i as usize]))
+        .collect();
+    let mut uses: DetHashMap<(u32, u32), usize> = DetHashMap::default();
+    for t in mesh.indices.chunks(3) {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            *uses.entry((a.min(b), a.max(b))).or_default() += 1;
+        }
+    }
+    let rim = uses
+        .iter()
+        .filter(|&(_, &n)| n == 1)
+        .map(|(&(a, b), _)| (mesh.positions[a as usize] - mesh.positions[b as usize]).length())
+        .sum();
+    (triangles, rim)
+}
+
+/// A segment of the circle of radius 0.9 about (0.5, -0.3), cut off by its
+/// chord from 60 to 120 degrees, on the flat unit square weighted 1, 1e-3
+/// and 1e-6 along `u = 0`, in three poses. The ears along the arc were
+/// tested against the trim with their paced middles read as parameters:
+/// at weight 1e-3 the first pass read 9 of the 11 ears' middles, all inside
+/// the face, as outside, and the mesh took 15 triangles where the even
+/// face takes 33. Read back
+/// through the chart, the paced faces split their ears as the even face
+/// does: 33 triangles, none of them on the arc alone.
+#[test]
+fn a_paced_faces_ears_split_as_an_even_faces_do() {
+    use brepkit_math::curves::Circle3D;
+    for pose in &twist_poses() {
+        let mut counts = Vec::new();
+        for w in [1.0, 1e-3, 1e-6] {
+            let patch = posed_patch(pose, FLAT, [[w, w], [1.0, 1.0]]);
+            let at =
+                |a: f64| Point3::new(0.9_f64.madd(a.cos(), 0.5), 0.9_f64.madd(a.sin(), -0.3), 0.0);
+            let third = std::f64::consts::FRAC_PI_3;
+            let (center, x, y) = (
+                pose(Point3::new(0.5, -0.3, 0.0)),
+                pose(at(third)),
+                pose(at(2.0 * third)),
+            );
+            let axis = pose(Point3::new(0.5, -0.3, 1.0)) - center;
+            let mut topo = Topology::new();
+            let v = [x, y].map(|p| topo.add_vertex(Vertex::new(p, 1e-7)));
+            let arc = EdgeCurve::Circle(Circle3D::new(center, axis, 0.9).unwrap());
+            let edges = [
+                topo.add_edge(Edge::new(v[0], v[1], arc)),
+                topo.add_edge(Edge::new(v[1], v[0], EdgeCurve::Line)),
+            ];
+            let wire = Wire::new(
+                edges.iter().map(|&e| OrientedEdge::new(e, true)).collect(),
+                true,
+            )
+            .unwrap();
+            let wid = topo.add_wire(wire);
+            let face = topo.add_face(Face::new(wid, vec![], FaceSurface::Nurbs(patch)));
+            let mesh =
+                crate::tessellate::tessellate_with_tolerance(&topo, face, 1e-3, 0.0).unwrap();
+            let (triangles, _) = mesh_rim(&mesh);
+            let on_arc = |p: Point3| ((p - center).length() - 0.9).abs() < 1e-9;
+            let ears = triangles
+                .iter()
+                .filter(|t| t.iter().all(|&p| on_arc(p)))
+                .count();
+            assert_eq!(ears, 0, "w {w}");
+            counts.push(triangles.len());
+        }
+        assert!(
+            counts.windows(2).all(|pair| pair[0] == pair[1]),
+            "{counts:?}"
+        );
+    }
+}
+
+/// The twisted patch ([`TWIST`]) weighted 1, 1e-3 and 1e-6 along `u = 0`
+/// in three poses, trimmed to nine tenths of each way at its pace, meshed
+/// as a face at a deflection of 1e-3 with no angular tolerance. Its
+/// triangulation read the grid's raw parameters, which a crowded pace packs
+/// closer than it merges points: at weight 1e-3 the surface stood 2.1e-3
+/// off the mesh. It now reads the paced fractions, and at each weight and
+/// in each pose the mesh takes 540 triangles and every sample of the
+/// surface lies within 7e-4 of it, as with equal weights.
+#[test]
+fn a_crowded_twisted_face_meshes_within_its_deflection() {
+    use super::nurbs::{point_triangle_distance, weight_paces};
+    use brepkit_topology::builder::make_polygon_wire;
+    for (w, patch) in crowded_twists() {
+        let on = |u: f64, v: f64| patch.evaluate(u, v);
+        let (pace_u, pace_v) = weight_paces(&patch, (0.0, 1.0), (0.0, 1.0));
+        let (u_hi, v_hi) = (pace_u.at(0.9), pace_v.at(0.9));
+        let mut topo = Topology::new();
+        let wire = make_polygon_wire(
+            &mut topo,
+            &[on(0.0, 0.0), on(u_hi, 0.0), on(u_hi, v_hi), on(0.0, v_hi)],
+            1e-7,
+        )
+        .unwrap();
+        let face = topo.add_face(Face::new(wire, vec![], FaceSurface::Nurbs(patch.clone())));
+        let mesh = crate::tessellate::tessellate_with_tolerance(&topo, face, 1e-3, 0.0).unwrap();
+        let triangles: Vec<[Point3; 3]> = mesh
+            .indices
+            .chunks(3)
+            .map(|t| [t[0], t[1], t[2]].map(|i| mesh.positions[i as usize]))
+            .collect();
+        let mut worst = 0.0_f64;
+        for a in 0..=24 {
+            for b in 0..=24 {
+                let p = on(
+                    pace_u.at(0.9 * f64::from(a) / 24.0),
+                    pace_v.at(0.9 * f64::from(b) / 24.0),
+                );
+                let near = triangles
+                    .iter()
+                    .map(|t| point_triangle_distance(p, t[0], t[1], t[2]))
+                    .fold(f64::INFINITY, f64::min);
+                worst = worst.max(near);
+            }
+        }
+        assert!(
+            worst <= 1e-3,
+            "w {w}: the surface stands {worst} off the mesh"
+        );
+    }
+}
+
+/// A flat square and the twisted patch ([`TWIST`]) weighted 1e-20 along
+/// `u = 0`, in three poses. The lines at 0.5 and 1 read one fraction of the
+/// pace, 1, so the square's lines 0, 0.5 and 1 came back as 0, 1 and 1.
+/// Such lines are now cut in the face's own parameters: the given lines
+/// stay bit for bit and rise strictly, the square keeps them, and every
+/// cell's bound holds the deflection.
+#[test]
+fn lines_at_one_paced_fraction_keep_their_parameters() {
+    let square = [
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(1.0, 0.0, 0.0),
+        Point3::new(0.0, 1.0, 0.0),
+        Point3::new(1.0, 1.0, 0.0),
+    ];
+    for pose in &twist_poses() {
+        for corners in [square, TWIST] {
+            let patch = posed_patch(pose, corners, [[1e-20, 1e-20], [1.0, 1.0]]);
+            let (mut us, mut vs) = (vec![0.0, 0.5, 1.0], vec![0.0, 1.0]);
+            let at = |u: f64, v: f64| patch.evaluate(u, v);
+            let found = super::nurbs::untwist_paced_lines(&patch, &at, &mut us, &mut vs, 1e-3);
+            found.unwrap();
+            let rising = |lines: &[f64]| lines.windows(2).all(|pair| pair[0] < pair[1]);
+            let kept =
+                |lines: &[f64], line: f64| lines.iter().any(|x| x.to_bits() == line.to_bits());
+            assert!(rising(&us) && rising(&vs), "{us:?} {vs:?}");
+            assert!(
+                [0.0, 0.5, 1.0].iter().all(|&line| kept(&us, line)),
+                "{us:?}"
+            );
+            for i in 0..us.len() - 1 {
+                for j in 0..vs.len() - 1 {
+                    let bound = super::nurbs::bilinear_cell_stray(
+                        &patch,
+                        (us[i], us[i + 1]),
+                        (vs[j], vs[j + 1]),
+                    )
+                    .unwrap();
+                    assert!(bound <= 1e-3, "{i} {j}: {bound}");
+                }
+            }
+        }
+    }
+}
+
+/// A flat unit square with equal weights, in three poses moved by 0, 1e3
+/// and 1e9: its two triangles hold it. The rounding of its corners, read
+/// at their distance from the origin, came to 3.6e-6 at 1e9, so at a
+/// deflection of 1e-6 both searches cut it until they were refused. Read
+/// from the net's first point, the rounding follows the cell, and both
+/// keep their first grid and lines.
+#[test]
+fn a_flat_square_far_from_the_origin_keeps_its_first_grid() {
+    let square = [
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(1.0, 0.0, 0.0),
+        Point3::new(0.0, 1.0, 0.0),
+        Point3::new(1.0, 1.0, 0.0),
+    ];
+    for shift in [0.0, 1e3, 1e9] {
+        for pose in &twist_poses() {
+            let moved = |p: Point3| {
+                let q = pose(p);
+                Point3::new(q.x() + shift, q.y() - 0.5 * shift, q.z() + 0.25 * shift)
+            };
+            let patch = posed_patch(&moved, square, [[1.0; 2]; 2]);
+            let grid = bounded_grid(&patch, 1e-6);
+            let lines = paced_lines(&patch, 1e-6);
+            assert_eq!(grid.unwrap(), (1, 1), "{shift}");
+            assert_eq!(lines.unwrap(), (vec![0.0, 1.0], vec![0.0, 1.0]), "{shift}");
+        }
+    }
 }
 
 /// The saddle S(u, v) = (20u, 20v, 10uv) trimmed to its corner u, v in 0
@@ -4787,8 +5591,10 @@ fn grid_lines_stand_close_only_where_the_surface_turns() {
         }
     };
     let unit = ((0.0, 1.0), (0.0, 1.0));
-    let us = super::nurbs::iso_breaks_over(&at, &normal_at, true, unit, &[], 0.01, 0.3, 1024);
-    let vs = super::nurbs::iso_breaks_over(&at, &normal_at, false, unit, &[], 0.01, 0.3, 1024);
+    let us =
+        super::nurbs::iso_breaks_over(&at, &normal_at, true, unit, &[], 0.01, 0.3, 1024).unwrap();
+    let vs =
+        super::nurbs::iso_breaks_over(&at, &normal_at, false, unit, &[], 0.01, 0.3, 1024).unwrap();
     assert_eq!(vs, vec![0.0, 1.0], "the extruded direction is straight");
     let on_run = us.iter().filter(|&&u| u < 0.85).count();
     let on_curl = us.iter().filter(|&&u| u > 0.9).count();
@@ -4796,6 +5602,42 @@ fn grid_lines_stand_close_only_where_the_surface_turns() {
     assert!(on_curl >= 10, "{on_curl} lines on the curl: {us:?}");
     // Even lines at the curl's spacing would take ten times as many.
     assert!(us.len() < 40, "{} lines", us.len());
+}
+
+/// A span with no parameter strictly between its ends cannot be cut: one
+/// that still fails its chord test is refused at once. Here a cylinder turns
+/// 1e16 radians a unit of `u`, so the span from 1 to the next float after
+/// it turns some 2.2 radians and sags far past the deflection.
+#[test]
+fn a_span_that_cannot_be_halved_is_refused_at_once() {
+    let at = |u: f64, v: f64| Point3::new((1e16 * u).cos(), (1e16 * u).sin(), v);
+    let normal_at = |u: f64, _: f64| Vec3::new((1e16 * u).cos(), (1e16 * u).sin(), 0.0);
+    let span = ((1.0, 1.0 + f64::EPSILON), (0.0, 1.0));
+    let started = std::time::Instant::now();
+    let found =
+        super::nurbs::iso_breaks_over(&at, &normal_at, true, span, &[], 0.001, 0.3, 999_999);
+    assert!(
+        matches!(found, Err(crate::OperationsError::TooManySamples { .. })),
+        "{found:?}"
+    );
+    assert!(started.elapsed().as_secs() < 1, "{:?}", started.elapsed());
+}
+
+/// A sag that every span keeps cut eightfold passes the division limit in
+/// one level: z = u (1 - u) to 1e-14 needs some 2.5e6 lines. The lines are
+/// refused as the count passes the limit, not after the level is filled.
+#[test]
+fn lines_past_the_division_limit_are_refused_as_they_pass_it() {
+    let at = |u: f64, v: f64| Point3::new(u, v, u * (1.0 - u));
+    let normal_at = |_: f64, _: f64| Vec3::new(0.0, 0.0, 1.0);
+    let unit = ((0.0, 1.0), (0.0, 1.0));
+    let found =
+        super::nurbs::iso_breaks_over(&at, &normal_at, true, unit, &[], 1e-14, 0.0, 999_999);
+    assert!(
+        matches!(&found, Err(crate::OperationsError::TooManySamples { samples, .. })
+            if *samples <= 1_000_008.0),
+        "{found:?}"
+    );
 }
 
 #[test]
@@ -4816,12 +5658,12 @@ fn a_span_is_cut_by_what_it_needs() {
 fn only_twisted_cells_are_cut() {
     let flat = |u: f64, v: f64| Point3::new(10.0 * u, 10.0 * v, 0.0);
     let (mut us, mut vs) = (vec![0.0, 0.5, 1.0], vec![0.0, 1.0]);
-    super::nurbs::untwist_lines(&flat, &mut us, &mut vs, 0.01);
+    super::nurbs::untwist_lines(&flat, &mut us, &mut vs, 0.01, None).unwrap();
     assert_eq!((us.len(), vs.len()), (3, 2));
 
     let twisted = |u: f64, v: f64| Point3::new(10.0 * u, 10.0 * v, 4.0 * u * v);
     let (mut us, mut vs) = (vec![0.0, 1.0], vec![0.0, 1.0]);
-    super::nurbs::untwist_lines(&twisted, &mut us, &mut vs, 0.01);
+    super::nurbs::untwist_lines(&twisted, &mut us, &mut vs, 0.01, None).unwrap();
     assert!(us.len() > 2 && vs.len() > 2, "{} x {}", us.len(), vs.len());
     // A bilinear cell's middle stands a quarter of its twist off its
     // triangles: 4 du dv / 4 here.
@@ -6866,5 +7708,923 @@ fn a_cone_whose_wires_read_far_out_along_it_is_refused() {
             p.x().abs() <= 11.0 + 1e-9 && p.y().abs() <= 11.0 + 1e-9 && p.z().abs() <= 0.01 + 1e-9,
             "{p:?}"
         );
+    }
+}
+
+/// A ball of radius 1e10 meshed to a deflection of 0.1 asks the chord
+/// formula for about 2e6 samples round its seam and 2e12 across it: the
+/// solid and face meshers refuse it with an error before they allocate them.
+/// A ball of radius 1e6 at the same deflection keeps each edge and
+/// direction to 2e4 samples, and its grid of about 2e8 is refused where a
+/// mesher sizes it. A circle of radius 1e11 drawn to a deflection of 1e-3
+/// asks for about 6e7 samples, and the wireframe sampler refuses it. A ball
+/// of radius 10, and the large ball at a deflection its size allows, still
+/// mesh closed.
+#[test]
+fn a_face_or_edge_past_the_sample_limit_is_refused() {
+    let refused = |found: &Result<usize, crate::OperationsError>, part: &str| {
+        matches!(found, Err(crate::OperationsError::TooManySamples { what, .. })
+            if what.contains(part))
+    };
+    let mut topo = Topology::new();
+    for (radius, what) in [(1e10, ""), (1e6, "grid")] {
+        let ball = crate::primitives::make_sphere(&mut topo, radius, 16).unwrap();
+        let solid = tessellate_solid(&topo, ball, 0.1).map(|m| m.positions.len());
+        assert!(refused(&solid, what), "{radius}: {solid:?}");
+        for face in brepkit_topology::explorer::solid_faces(&topo, ball).unwrap() {
+            let found = tessellate(&topo, face, 0.1).map(|m| m.positions.len());
+            assert!(refused(&found, what), "{radius}: {found:?}");
+        }
+    }
+
+    let ball = crate::primitives::make_sphere(&mut topo, 1e10, 16).unwrap();
+    let coarse = tessellate_solid(&topo, ball, 1e7).unwrap();
+    assert!(is_watertight(&coarse));
+    let small = crate::primitives::make_sphere(&mut topo, 10.0, 16).unwrap();
+    let mesh = tessellate_solid(&topo, small, 0.1).unwrap();
+    assert!(is_watertight(&mesh));
+
+    let rod = crate::primitives::make_cylinder(&mut topo, 1e11, 1.0).unwrap();
+    let drawn = sample_solid_edges(&topo, rod, 1e-3).map(|lines| lines.positions.len());
+    assert!(refused(&drawn, "edge"), "{drawn:?}");
+
+    // A deflection so fine its chord count passes the largest `usize` is
+    // refused, not wrapped round to a small count.
+    let pin = crate::primitives::make_cylinder(&mut topo, 1.0, 1.0).unwrap();
+    let solid = tessellate_solid(&topo, pin, 1e-300).map(|m| m.positions.len());
+    assert!(refused(&solid, ""), "{solid:?}");
+    for face in brepkit_topology::explorer::solid_faces(&topo, pin).unwrap() {
+        let found = tessellate(&topo, face, 1e-300).map(|m| m.positions.len());
+        assert!(refused(&found, ""), "{found:?}");
+    }
+}
+
+/// The cone meshers count a face's columns at a radius of at least 0.01,
+/// however small the cone. A cone 1e-6 across meshed to 1e-15 has edges of
+/// 2e5 samples, but its meshers would count 2e7 columns at that floor: the
+/// face and solid meshers refuse it before they sample. At 1e-9 it meshes
+/// closed.
+#[test]
+fn a_small_cone_counted_at_the_meshers_radius_floor_is_refused() {
+    let mut topo = Topology::new();
+    let cone = crate::primitives::make_cone(&mut topo, 1e-6, 0.0, 1e-6).unwrap();
+    let refused = |found: &Result<usize, crate::OperationsError>| {
+        matches!(found, Err(crate::OperationsError::TooManySamples { .. }))
+    };
+    let side = brepkit_topology::explorer::solid_faces(&topo, cone)
+        .unwrap()
+        .into_iter()
+        .find(|&f| matches!(topo.face(f).unwrap().surface(), FaceSurface::Cone(_)))
+        .unwrap();
+    let face = tessellate(&topo, side, 1e-15).map(|m| m.positions.len());
+    assert!(refused(&face), "{face:?}");
+    let solid = tessellate_solid(&topo, cone, 1e-15).map(|m| m.positions.len());
+    assert!(refused(&solid), "{solid:?}");
+    let mesh = tessellate_solid(&topo, cone, 1e-9).unwrap();
+    assert!(is_watertight(&mesh));
+}
+
+/// A torus band whose rims are joined from several arcs takes a column at
+/// each rim sample as well as its even columns. A torus notched by a box and
+/// meshed to 3e-5 has 1987 even columns over 3725 rows, within the limit,
+/// but samples 3005 columns, past it: the band mesher refuses the grid it
+/// would sample, before it samples a row.
+#[test]
+fn a_band_grid_is_checked_on_the_columns_it_samples() {
+    use brepkit_math::mat::Mat4;
+
+    let mut topo = Topology::new();
+    let tor = crate::primitives::make_torus(&mut topo, 10.0, 3.0, 32).unwrap();
+    let bx = crate::primitives::make_box(&mut topo, 8.0, 8.0, 8.0).unwrap();
+    crate::transform::transform_solid(&mut topo, bx, &Mat4::translation(6.0, -4.0, -4.0)).unwrap();
+    let notched =
+        crate::boolean::boolean(&mut topo, crate::boolean::BooleanOp::Cut, tor, bx).unwrap();
+    let found = tessellate_solid(&topo, notched, 3e-5).map(|m| m.positions.len());
+    assert!(
+        matches!(&found, Err(crate::OperationsError::TooManySamples { what, samples, .. })
+            if what == "a face's grid" && (1.1e7..1.2e7).contains(samples)),
+        "{found:?}"
+    );
+}
+
+/// A torus face with holes goes to the holed-face mesher, which tries the
+/// torus bands and then the constrained triangulation. A ring with a rod
+/// cut through its tube, meshed to 1e-5, asks for a triangulation grid of
+/// about 2e7: the holed-face mesher passes that refusal on, and does not
+/// give the caller an empty mesh to fill with another grid.
+#[test]
+fn a_holed_torus_face_passes_its_sample_refusal_on() {
+    use brepkit_math::mat::Mat4;
+
+    let mut topo = Topology::new();
+    let ring = crate::primitives::make_torus(&mut topo, 10.0, 3.0, 32).unwrap();
+    let rod = crate::primitives::make_cylinder(&mut topo, 1.0, 20.0).unwrap();
+    crate::transform::transform_solid(&mut topo, rod, &Mat4::translation(10.0, 0.0, -10.0))
+        .unwrap();
+    let cut =
+        crate::boolean::boolean(&mut topo, crate::boolean::BooleanOp::Cut, ring, rod).unwrap();
+    let wall = brepkit_topology::explorer::solid_faces(&topo, cut)
+        .unwrap()
+        .into_iter()
+        .find(|&f| {
+            let face = topo.face(f).unwrap();
+            matches!(face.surface(), FaceSurface::Torus(_)) && !face.inner_wires().is_empty()
+        })
+        .unwrap();
+    let face = topo.face(wall).unwrap();
+    let local = super::nonplanar::tessellate_holed_face_local(
+        &topo,
+        wall,
+        face,
+        1e-5,
+        brepkit_math::chord::DEFAULT_ANGULAR_TOL,
+        false,
+    )
+    .map(|m| m.mesh.positions.len());
+    assert!(
+        matches!(local, Err(crate::OperationsError::TooManySamples { .. })),
+        "{local:?}"
+    );
+    let mesh = tessellate(&topo, wall, 0.05).unwrap();
+    assert!(!mesh.indices.is_empty());
+}
+
+/// A pointed cone with a hole in its side is meshed with each side of its
+/// seam sampled down to the apex at the spacing of its rim. A cone 0.02
+/// across and 1000 tall with a rod cut through it, meshed to 1e-4, spaces
+/// its rim 2.6e-4 apart and would take 3.4e6 samples down its 900 long
+/// seam: the mesher refuses it before it takes them. A cone 10 across and
+/// 20 tall, cut the same way, meshes.
+#[test]
+fn a_ruling_past_the_sample_limit_is_refused() {
+    use brepkit_math::mat::Mat4;
+
+    let holed_wall = |rb: f64, h: f64| {
+        let mut topo = Topology::new();
+        let cone = crate::primitives::make_cone(&mut topo, rb, 0.0, h).unwrap();
+        let rod = crate::primitives::make_cylinder(&mut topo, rb * 0.2, rb * 4.0).unwrap();
+        let place = Mat4::translation(0.0, 0.0, h * 0.1)
+            * Mat4::rotation_y(std::f64::consts::FRAC_PI_2)
+            * Mat4::translation(0.0, 0.0, -rb * 2.0);
+        crate::transform::transform_solid(&mut topo, rod, &place).unwrap();
+        let cut =
+            crate::boolean::boolean(&mut topo, crate::boolean::BooleanOp::Cut, cone, rod).unwrap();
+        let wall = brepkit_topology::explorer::solid_faces(&topo, cut)
+            .unwrap()
+            .into_iter()
+            .find(|&f| {
+                let face = topo.face(f).unwrap();
+                matches!(face.surface(), FaceSurface::Cone(_)) && !face.inner_wires().is_empty()
+            })
+            .unwrap();
+        (topo, wall)
+    };
+    let (topo, wall) = holed_wall(1e-2, 1e3);
+    let found = tessellate(&topo, wall, 1e-4).map(|m| m.positions.len());
+    assert!(
+        matches!(&found, Err(crate::OperationsError::TooManySamples { samples, .. })
+            if *samples > 3e6),
+        "{found:?}"
+    );
+    let (topo, wall) = holed_wall(5.0, 20.0);
+    assert!(tessellate(&topo, wall, 1e-2).is_ok());
+}
+
+/// An ellipse is sampled as finely as its deflection needs, with no cap on
+/// its segments. One of equal semi-axes 1e6 drawn to a deflection of 0.1
+/// takes 19,870 segments and keeps each chord within 0.1 of it, where a cap
+/// of 4096 left chords 0.29 off. A face bounded by it is meshed alike. An
+/// ellipse with semi-axes 1e4 and 1e-2 asks for 6.3e6 segments at 0.01, past
+/// the limit for one edge: the wireframe and the face meshers refuse it.
+#[test]
+fn an_ellipse_is_sampled_as_finely_as_its_deflection_needs() {
+    let ellipse_face = |topo: &mut Topology, a: f64, b: f64| {
+        let rim = brepkit_topology::builder::make_ellipse_edge(
+            topo,
+            Point3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+            a,
+            b,
+            1e-7,
+        )
+        .unwrap();
+        let wire = topo.add_wire(Wire::new(vec![OrientedEdge::new(rim, true)], true).unwrap());
+        (
+            rim,
+            brepkit_topology::builder::make_face_from_wire(topo, wire).unwrap(),
+        )
+    };
+    let mut topo = Topology::new();
+    let (rim, disc) = ellipse_face(&mut topo, 1e6, 1e6);
+    let EdgeCurve::Ellipse(ellipse) = topo.edge(rim).unwrap().curve().clone() else {
+        unreachable!("make_ellipse_edge gives an ellipse");
+    };
+    let points = super::edge_sampling::sample_edge(
+        &topo,
+        topo.edge(rim).unwrap(),
+        0.1,
+        brepkit_math::chord::DEFAULT_ANGULAR_TOL,
+        false,
+    )
+    .unwrap();
+    assert!(points.len() > 4097, "{}", points.len());
+    let off = points
+        .windows(2)
+        .map(|w| {
+            let mid = w[0] + (w[1] - w[0]) * 0.5;
+            (ellipse.evaluate(ellipse.project(mid)) - mid).length()
+        })
+        .fold(0.0_f64, f64::max);
+    assert!(off <= 0.1, "{off}");
+    let mesh = tessellate(&topo, disc, 0.1).unwrap();
+    assert!(mesh.positions.len() > 4097, "{}", mesh.positions.len());
+
+    let (_, sliver) = ellipse_face(&mut topo, 1e4, 1e-2);
+    let prism = crate::extrude::extrude(&mut topo, sliver, Vec3::new(0.0, 0.0, 1.0), 1.0).unwrap();
+    let drawn = sample_solid_edges(&topo, prism, 0.01).map(|lines| lines.positions.len());
+    assert!(
+        matches!(drawn, Err(crate::OperationsError::TooManySamples { .. })),
+        "{drawn:?}"
+    );
+    let cap = tessellate(&topo, sliver, 0.01).map(|m| m.positions.len());
+    assert!(
+        matches!(cap, Err(crate::OperationsError::TooManySamples { .. })),
+        "{cap:?}"
+    );
+}
+
+/// A circle arc and a sphere patch are counted over their own spans, not
+/// over a whole turn. A plate bounded by an arc of radius 1e10 across 1e-4
+/// of a turn, and a patch 2e-7 across of a ball of radius 1e10, meshed to
+/// 0.01, take a few dozen samples each: a whole turn of either would ask
+/// for 6e6, past the limit for one edge, but neither mesher samples one.
+#[test]
+fn an_arc_and_a_patch_of_a_huge_circle_and_ball_are_counted_over_their_span() {
+    use brepkit_math::curves::Circle3D;
+    use brepkit_math::surfaces::SphericalSurface;
+
+    let r = 1e10;
+    let mut topo = Topology::new();
+    let half = 5e-5_f64;
+    let at = |t: f64| Point3::new(r * t.cos(), r * t.sin(), 0.0);
+    let (v0, v1) = (
+        topo.add_vertex(Vertex::new(at(-half), 1e-7)),
+        topo.add_vertex(Vertex::new(at(half), 1e-7)),
+    );
+    let arc = Circle3D::new(Point3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0), r).unwrap();
+    let rim = topo.add_edge(Edge::new(v0, v1, EdgeCurve::Circle(arc)));
+    let chord = topo.add_edge(Edge::new(v1, v0, EdgeCurve::Line));
+    let wire = topo.add_wire(
+        Wire::new(
+            vec![OrientedEdge::new(rim, true), OrientedEdge::new(chord, true)],
+            true,
+        )
+        .unwrap(),
+    );
+    let plate = topo.add_face(Face::new(
+        wire,
+        vec![],
+        FaceSurface::Plane {
+            normal: Vec3::new(0.0, 0.0, 1.0),
+            d: 0.0,
+        },
+    ));
+    let mesh = tessellate(&topo, plate, 0.01).unwrap();
+    assert!(mesh.positions.len() < 100, "{}", mesh.positions.len());
+
+    let d = 1e-7_f64;
+    let corner =
+        |u: f64, v: f64| Point3::new(r * v.cos() * u.cos(), r * v.cos() * u.sin(), r * v.sin());
+    let vs = [(-d, -d), (d, -d), (d, d), (-d, d)]
+        .map(|(u, v)| topo.add_vertex(Vertex::new(corner(u, v), 1e-7)));
+    let latitude = |v: f64| {
+        EdgeCurve::Circle(
+            Circle3D::with_axes(
+                Point3::new(0.0, 0.0, r * v.sin()),
+                Vec3::new(0.0, 0.0, 1.0),
+                r * v.cos(),
+                Vec3::new(1.0, 0.0, 0.0),
+                Vec3::new(0.0, 1.0, 0.0),
+            )
+            .unwrap(),
+        )
+    };
+    let meridian = |u: f64| {
+        EdgeCurve::Circle(
+            Circle3D::with_axes(
+                Point3::new(0.0, 0.0, 0.0),
+                Vec3::new(u.sin(), -u.cos(), 0.0),
+                r,
+                Vec3::new(u.cos(), u.sin(), 0.0),
+                Vec3::new(0.0, 0.0, 1.0),
+            )
+            .unwrap(),
+        )
+    };
+    let bottom = topo.add_edge(Edge::new(vs[0], vs[1], latitude(-d)));
+    let right = topo.add_edge(Edge::new(vs[1], vs[2], meridian(d)));
+    let top = topo.add_edge(Edge::new(vs[3], vs[2], latitude(d)));
+    let left = topo.add_edge(Edge::new(vs[0], vs[3], meridian(-d)));
+    let wire = topo.add_wire(
+        Wire::new(
+            vec![
+                OrientedEdge::new(bottom, true),
+                OrientedEdge::new(right, true),
+                OrientedEdge::new(top, false),
+                OrientedEdge::new(left, false),
+            ],
+            true,
+        )
+        .unwrap(),
+    );
+    let ball = SphericalSurface::new(Point3::new(0.0, 0.0, 0.0), r).unwrap();
+    let patch = topo.add_face(Face::new(wire, vec![], FaceSurface::Sphere(ball)));
+    let mesh = tessellate(&topo, patch, 0.01).unwrap();
+    assert!(
+        !mesh.indices.is_empty() && mesh.positions.len() < 1000,
+        "{}",
+        mesh.positions.len()
+    );
+}
+
+/// A grid is checked along each of its directions as well as over its
+/// whole. A cone 1e-6 across and 1e-6 tall meshed to 1e-14 has its columns
+/// counted at the meshers' radius floor of 0.01: 2.2e6 of them, past the
+/// limit for one direction, in a grid of only 4.4e6. The face mesher
+/// refuses it, as the solid mesher's rim check does.
+#[test]
+fn a_grid_past_the_limit_in_one_direction_is_refused() {
+    let mut topo = Topology::new();
+    let cone = crate::primitives::make_cone(&mut topo, 1e-6, 0.0, 1e-6).unwrap();
+    let side = brepkit_topology::explorer::solid_faces(&topo, cone)
+        .unwrap()
+        .into_iter()
+        .find(|&f| matches!(topo.face(f).unwrap().surface(), FaceSurface::Cone(_)))
+        .unwrap();
+    let refused = |found: &Result<usize, crate::OperationsError>| {
+        matches!(found, Err(crate::OperationsError::TooManySamples { samples, .. })
+            if (2e6..3e6).contains(samples))
+    };
+    let face = tessellate(&topo, side, 1e-14).map(|m| m.positions.len());
+    assert!(refused(&face), "{face:?}");
+    let solid = tessellate_solid(&topo, cone, 1e-14).map(|m| m.positions.len());
+    assert!(refused(&solid), "{solid:?}");
+}
+
+/// A closed spline broken at one corner (its two halves meet at a knot as
+/// deep as its degree, at a turn) has two spans between the same two points.
+/// Each is within a coarse deflection of its chord, but two samples enclose
+/// nothing: the edge keeps three spans, and its face meshes to a triangle
+/// inside its outline, not to nothing. Finer, the mesh reaches the outline's
+/// area, 4/3.
+#[test]
+fn a_closed_spline_with_one_corner_meshes_its_face() {
+    use brepkit_math::nurbs::curve::NurbsCurve;
+
+    let mut topo = Topology::new();
+    let points = [(0.0, 0.0), (1.0, 1.0), (2.0, 0.0), (1.0, -1.0), (0.0, 0.0)]
+        .map(|(x, y)| Point3::new(x, y, 0.0));
+    let curve = NurbsCurve::new(
+        2,
+        vec![0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0],
+        points.to_vec(),
+        vec![1.0; 5],
+    )
+    .unwrap();
+    let v = topo.add_vertex(Vertex::new(Point3::new(0.0, 0.0, 0.0), 1e-7));
+    let edge = topo.add_edge(Edge::new(v, v, EdgeCurve::NurbsCurve(curve)));
+    let wire = topo.add_wire(Wire::new(vec![OrientedEdge::new(edge, true)], true).unwrap());
+    let face = topo.add_face(Face::new(
+        wire,
+        vec![],
+        FaceSurface::Plane {
+            normal: Vec3::new(0.0, 0.0, -1.0),
+            d: 0.0,
+        },
+    ));
+    let area = |deflection: f64| {
+        let mesh = tessellate_with_tolerance(&topo, face, deflection, 0.0).unwrap();
+        mesh.indices
+            .chunks_exact(3)
+            .map(|t| {
+                let [a, b, c] = [t[0], t[1], t[2]].map(|i| mesh.positions[i as usize]);
+                0.5 * (b - a).cross(c - a).length()
+            })
+            .sum::<f64>()
+    };
+    let coarse = area(1.0);
+    assert!(coarse > 0.0 && coarse <= 4.0 / 3.0, "{coarse}");
+    let fine = area(1e-4);
+    assert!((fine - 4.0 / 3.0).abs() < 1e-3, "{fine}");
+}
+
+/// A sliver of a ball of radius 1e8, between two meridians 1e-4 rad apart
+/// from its pole to its equator, meshed to 2 at an angle of 2e-4: its
+/// meridians take about 7.9e3 samples each, and its rows a segment or two
+/// each, about 1.6e4 samples in all. The rows are counted as the mesher cuts
+/// them, not each as wide as its level: counted so, they came to 3.1e7,
+/// past the limit for one face, and the sliver was refused.
+#[test]
+fn a_sliver_of_a_ball_is_counted_by_its_own_rows() {
+    use brepkit_math::curves::Circle3D;
+    use brepkit_math::surfaces::SphericalSurface;
+    use brepkit_topology::shell::Shell;
+    use brepkit_topology::solid::Solid;
+
+    let (r, width) = (1e8, 1e-4_f64);
+    let center = Point3::new(0.0, 0.0, 0.0);
+    let axes = [
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(width.cos(), width.sin(), 0.0),
+        Vec3::new(0.0, 0.0, 1.0),
+    ];
+    let mut topo = Topology::new();
+    let corners = axes.map(|a| topo.add_vertex(Vertex::new(center + a * r, 1e-7)));
+    let edges: Vec<OrientedEdge> = (0..3)
+        .map(|k| {
+            let (a, b) = (axes[k], axes[(k + 1) % 3]);
+            let circle = Circle3D::new(center, a.cross(b), r).unwrap();
+            let edge = Edge::new(corners[k], corners[(k + 1) % 3], EdgeCurve::Circle(circle));
+            OrientedEdge::new(topo.add_edge(edge), true)
+        })
+        .collect();
+    let wire = topo.add_wire(Wire::new(edges, true).unwrap());
+    let sphere = SphericalSurface::new(center, r).unwrap();
+    let face = topo.add_face(Face::new(wire, vec![], FaceSurface::Sphere(sphere)));
+    let shell = topo.add_shell(Shell::new(vec![face]).unwrap());
+    let solid = topo.add_solid(Solid::new(shell, vec![]));
+    let mesh = tessellate_solid_with_tolerance(&topo, solid, 2.0, 2e-4);
+    let samples = mesh
+        .as_ref()
+        .map(|m| (m.positions.len(), m.indices.len() / 3));
+    assert!(
+        matches!(samples, Ok((positions, triangles)) if triangles > 0 && positions < 100_000),
+        "{samples:?}"
+    );
+}
+
+/// A solid of the one face `face`, as a sheet is.
+fn one_face_solid(topo: &mut Topology, face: brepkit_topology::face::FaceId) -> SolidId {
+    use brepkit_topology::shell::Shell;
+    use brepkit_topology::solid::Solid;
+    let shell = topo.add_shell(Shell::new(vec![face]).unwrap());
+    topo.add_solid(Solid::new(shell, vec![]))
+}
+
+/// The rational quadratic quarter arcs of a circle about z, as control
+/// points `(x, y)` and weights, from `(1, 0)` to `(0, 1)`.
+const QUARTER: [((f64, f64), f64); 3] = [
+    ((1.0, 0.0), 1.0),
+    ((1.0, 1.0), std::f64::consts::FRAC_1_SQRT_2),
+    ((0.0, 1.0), 1.0),
+];
+
+/// A rational B-spline quarter cylinder of radius 1 about z, from z = 0 to
+/// z = 1: exact, so a point's distance from the cylinder is how far it
+/// stands off the face's surface.
+fn nurbs_quarter_cylinder(topo: &mut Topology) -> brepkit_topology::face::FaceId {
+    let points = QUARTER
+        .iter()
+        .map(|&((x, y), _)| vec![Point3::new(x, y, 0.0), Point3::new(x, y, 1.0)])
+        .collect();
+    let weights = QUARTER.iter().map(|&(_, w)| vec![w, w]).collect();
+    let surface = NurbsSurface::new(
+        2,
+        1,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        vec![0.0, 0.0, 1.0, 1.0],
+        points,
+        weights,
+    )
+    .unwrap();
+    iso_bounded_face(topo, surface)
+}
+
+/// A rational B-spline patch of a torus of radii 3 and 1 about z: a quarter
+/// of the way round its axis by a quarter of the way round its tube, from
+/// its outer equator up to its top.
+fn nurbs_torus_patch(topo: &mut Topology) -> brepkit_topology::face::FaceId {
+    let tube = [
+        ((4.0, 0.0), 1.0),
+        ((4.0, 1.0), std::f64::consts::FRAC_1_SQRT_2),
+        ((3.0, 1.0), 1.0),
+    ];
+    let points = QUARTER
+        .iter()
+        .map(|&((cx, cy), _)| {
+            tube.iter()
+                .map(|&((r, z), _)| Point3::new(cx * r, cy * r, z))
+                .collect()
+        })
+        .collect();
+    let weights = QUARTER
+        .iter()
+        .map(|&(_, wa)| tube.iter().map(|&(_, wt)| wa * wt).collect())
+        .collect();
+    let surface = NurbsSurface::new(
+        2,
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        points,
+        weights,
+    )
+    .unwrap();
+    iso_bounded_face(topo, surface)
+}
+
+/// A face on the whole of `surface`, bounded by its four iso-curves at the
+/// ends of its domain, each a B-spline edge on the surface. A surface closed
+/// both ways is bounded by its two seams from one vertex, each run there
+/// and back.
+fn iso_bounded_face(topo: &mut Topology, surface: NurbsSurface) -> brepkit_topology::face::FaceId {
+    use brepkit_math::nurbs::curve::NurbsCurve;
+    let cps = surface.control_points().to_vec();
+    let ws = surface.weights().to_vec();
+    let (rows, cols) = (cps.len(), cps[0].len());
+    let along_u = |j: usize| {
+        NurbsCurve::new(
+            surface.degree_u(),
+            surface.knots_u().to_vec(),
+            (0..rows).map(|i| cps[i][j]).collect(),
+            (0..rows).map(|i| ws[i][j]).collect(),
+        )
+        .unwrap()
+    };
+    let along_v = |i: usize| {
+        NurbsCurve::new(
+            surface.degree_v(),
+            surface.knots_v().to_vec(),
+            cps[i].clone(),
+            ws[i].clone(),
+        )
+        .unwrap()
+    };
+    // A degree-1 direction's iso-curves are straight: lines, as a file holds
+    // them.
+    let curve = |nurbs: NurbsCurve| {
+        if nurbs.degree() == 1 && nurbs.control_points().len() == 2 {
+            EdgeCurve::Line
+        } else {
+            EdgeCurve::NurbsCurve(nurbs)
+        }
+    };
+    let closed = surface.is_periodic_u() && surface.is_periodic_v();
+    let wire = if closed {
+        let corner = topo.add_vertex(Vertex::new(cps[0][0], 1e-7));
+        let u_seam = topo.add_edge(Edge::new(corner, corner, EdgeCurve::NurbsCurve(along_u(0))));
+        let v_seam = topo.add_edge(Edge::new(corner, corner, EdgeCurve::NurbsCurve(along_v(0))));
+        vec![
+            OrientedEdge::new(u_seam, true),
+            OrientedEdge::new(v_seam, true),
+            OrientedEdge::new(u_seam, false),
+            OrientedEdge::new(v_seam, false),
+        ]
+    } else {
+        let mut corner = |i: usize, j: usize| topo.add_vertex(Vertex::new(cps[i][j], 1e-7));
+        let (c00, c10, c11, c01) = (
+            corner(0, 0),
+            corner(rows - 1, 0),
+            corner(rows - 1, cols - 1),
+            corner(0, cols - 1),
+        );
+        let bottom = topo.add_edge(Edge::new(c00, c10, curve(along_u(0))));
+        let right = topo.add_edge(Edge::new(c10, c11, curve(along_v(rows - 1))));
+        let top = topo.add_edge(Edge::new(c01, c11, curve(along_u(cols - 1))));
+        let left = topo.add_edge(Edge::new(c00, c01, curve(along_v(0))));
+        vec![
+            OrientedEdge::new(bottom, true),
+            OrientedEdge::new(right, true),
+            OrientedEdge::new(top, false),
+            OrientedEdge::new(left, false),
+        ]
+    };
+    let wire = topo.add_wire(Wire::new(wire, true).unwrap());
+    topo.add_face(Face::new(wire, vec![], FaceSurface::Nurbs(surface)))
+}
+
+/// A smooth, closed rational B-spline torus of radii 3 and 1 about z: each
+/// way a whole circle of four rational quadratic quarters.
+fn closed_rational_torus() -> NurbsSurface {
+    let s = std::f64::consts::FRAC_1_SQRT_2;
+    let circle: [((f64, f64), f64); 9] = [
+        ((1.0, 0.0), 1.0),
+        ((1.0, 1.0), s),
+        ((0.0, 1.0), 1.0),
+        ((-1.0, 1.0), s),
+        ((-1.0, 0.0), 1.0),
+        ((-1.0, -1.0), s),
+        ((0.0, -1.0), 1.0),
+        ((1.0, -1.0), s),
+        ((1.0, 0.0), 1.0),
+    ];
+    let knots = vec![
+        0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0,
+    ];
+    let points = circle
+        .iter()
+        .map(|&((cx, cy), _)| {
+            circle
+                .iter()
+                .map(|&((a, b), _)| {
+                    let r = 3.0 + a;
+                    Point3::new(cx * r, cy * r, b)
+                })
+                .collect()
+        })
+        .collect();
+    let weights = circle
+        .iter()
+        .map(|&(_, wa)| circle.iter().map(|&(_, wt)| wa * wt).collect())
+        .collect();
+    NurbsSurface::new(2, 2, knots.clone(), knots, points, weights).unwrap()
+}
+
+fn off_cylinder(p: Point3) -> f64 {
+    (p.x().hypot(p.y()) - 1.0).abs()
+}
+
+fn off_torus(p: Point3) -> f64 {
+    ((p.x().hypot(p.y()) - 3.0).hypot(p.z()) - 1.0).abs()
+}
+
+/// The farthest any corner, edge middle or centroid of `mesh`'s triangles
+/// stands off a surface, by `off`.
+fn worst_off(mesh: &TriangleMesh, off: &dyn Fn(Point3) -> f64) -> f64 {
+    worst_off_inside(mesh, off, &|_| false)
+}
+
+/// [`worst_off`] over the triangles with no corner on the boundary, by
+/// `on_boundary`.
+fn worst_off_inside(
+    mesh: &TriangleMesh,
+    off: &dyn Fn(Point3) -> f64,
+    on_boundary: &dyn Fn(Point3) -> bool,
+) -> f64 {
+    let mid = |a: Point3, b: Point3| {
+        Point3::new(
+            0.5 * (a.x() + b.x()),
+            0.5 * (a.y() + b.y()),
+            0.5 * (a.z() + b.z()),
+        )
+    };
+    mesh.indices
+        .chunks_exact(3)
+        .map(|t| [0, 1, 2].map(|k| mesh.positions[t[k] as usize]))
+        .filter(|corners| !corners.iter().any(|&p| on_boundary(p)))
+        .map(|[a, b, c]| {
+            let centroid = Point3::new(
+                (a.x() + b.x() + c.x()) / 3.0,
+                (a.y() + b.y() + c.y()) / 3.0,
+                (a.z() + b.z() + c.z()) / 3.0,
+            );
+            [a, b, c, mid(a, b), mid(b, c), mid(c, a), centroid]
+                .into_iter()
+                .map(off)
+                .fold(0.0, f64::max)
+        })
+        .fold(0.0, f64::max)
+}
+
+/// A B-spline quarter cylinder of radius 1 meshed to 1e-9 needs some 20,000
+/// divisions round its arc, past the solid mesher's former cap of 1024 a
+/// direction, which left the mesh 2.0e-8 off the cylinder. Meshed to 1e-15
+/// it needs some 2.5e7, past the sample limit, and is refused.
+#[test]
+fn a_spline_face_past_1024_divisions_a_direction_meshes_within_its_deflection() {
+    let mut topo = Topology::new();
+    let face = nurbs_quarter_cylinder(&mut topo);
+    let solid = one_face_solid(&mut topo, face);
+    let deflection = 1e-9;
+    let mesh = tessellate_solid(&topo, solid, deflection).unwrap();
+    let worst = worst_off(&mesh, &off_cylinder);
+    assert!(worst <= deflection, "{worst:e} off the cylinder");
+    let fine = tessellate_solid(&topo, solid, 1e-15).map(|m| m.positions.len());
+    assert!(
+        matches!(fine, Err(crate::OperationsError::TooManySamples { .. })),
+        "{fine:?}"
+    );
+}
+
+/// A B-spline patch of a torus of radii 3 and 1, a quarter round each way,
+/// meshed to 4e-6 needs a grid of some 450,000 samples, past the solid
+/// mesher's former cap of 65,536 cells, which thinned the lines and left the
+/// grid 2.8e-5 off the torus. The grid's triangles now lie within the
+/// deflection. Those that reach a boundary sample are left out: the
+/// boundary is sampled to the whole deflection, and a triangle across its
+/// strip can stand off by more. Meshed to 1e-9 the patch needs some 2.5e9
+/// cells, past the sample limit, and is refused.
+#[test]
+fn a_spline_face_past_65536_grid_cells_meshes_within_its_deflection() {
+    let mut topo = Topology::new();
+    let face = nurbs_torus_patch(&mut topo);
+    let solid = one_face_solid(&mut topo, face);
+    let deflection = 4e-6;
+    let mesh = tessellate_solid(&topo, solid, deflection).unwrap();
+    // A point on the patch's boundary lies a quarter turn or none round the
+    // axis or round the tube.
+    let on_boundary = |p: Point3| {
+        let round = p.y().atan2(p.x());
+        let tube = p.z().atan2(p.x().hypot(p.y()) - 3.0);
+        [round, tube]
+            .iter()
+            .any(|&a| a.abs() < 1e-9 || (a - std::f64::consts::FRAC_PI_2).abs() < 1e-9)
+    };
+    let worst = worst_off_inside(&mesh, &off_torus, &on_boundary);
+    assert!(worst <= deflection, "{worst:e} off the torus");
+    let fine = tessellate_solid(&topo, solid, 1e-9).map(|m| m.positions.len());
+    assert!(
+        matches!(fine, Err(crate::OperationsError::TooManySamples { .. })),
+        "{fine:?}"
+    );
+}
+
+/// A twisted bilinear patch, z = x y over the unit square, has straight
+/// iso-lines: its grid is cut for its twist alone, and meshed to 1e-6 it
+/// needs some 500 by 500 cells. The twist pass used to stop at 65,536 cells,
+/// 6.8e-6 off the patch.
+#[test]
+fn a_twisted_spline_face_past_65536_cells_meshes_within_its_deflection() {
+    let mut topo = Topology::new();
+    let points = vec![
+        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+        vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 1.0)],
+    ];
+    let surface = NurbsSurface::new(
+        1,
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![0.0, 0.0, 1.0, 1.0],
+        points,
+        vec![vec![1.0; 2]; 2],
+    )
+    .unwrap();
+    let face = iso_bounded_face(&mut topo, surface);
+    let solid = one_face_solid(&mut topo, face);
+    let deflection = 1e-6;
+    let mesh = tessellate_solid(&topo, solid, deflection).unwrap();
+    // How far a point stands off the surface along z bounds how far it
+    // stands off it at all.
+    let worst = worst_off(&mesh, &|p| (p.z() - p.x() * p.y()).abs());
+    assert!(worst <= deflection, "{worst:e} off the patch");
+}
+
+/// The grid a twisted patch's straight edges are sampled by grows until no
+/// cell strays past half the deflection. Past the divisions it may take, it
+/// is refused: it used to stop at its cap, still straying.
+#[test]
+fn a_twisted_grid_past_its_divisions_is_refused() {
+    let at = |u: f64, v: f64| Point3::new(u, v, u * v);
+    let unit = ((0.0, 1.0), (0.0, 1.0));
+    let (n_u, n_v) = super::nurbs::untwisted_grid(&at, unit, (1, 1), 1e-4, 1024, None).unwrap();
+    assert!(n_u <= 1024 && n_v <= 1024);
+    #[allow(clippy::cast_precision_loss)]
+    let stray = 0.25 / (n_u as f64 * n_v as f64);
+    assert!(stray <= 0.5e-4, "{n_u} x {n_v} strays {stray}");
+    let past = super::nurbs::untwisted_grid(&at, unit, (1, 1), 1e-8, 1024, None);
+    assert!(
+        matches!(past, Err(crate::OperationsError::TooManySamples { .. })),
+        "{past:?}"
+    );
+}
+
+/// The face mesher's tree stopped six levels below its 4 by 4 roots, 256
+/// cells across: a B-spline quarter cylinder meshed to 1e-6 needs some 560
+/// round its arc, and the tree left it 5.2e-6 off the cylinder.
+#[test]
+fn the_face_mesher_meshes_a_spline_face_past_its_former_tree_depth() {
+    let mut topo = Topology::new();
+    let face = nurbs_quarter_cylinder(&mut topo);
+    let deflection = 1e-6;
+    let mesh = tessellate(&topo, face, deflection).unwrap();
+    let worst = worst_off(&mesh, &off_cylinder);
+    assert!(worst <= deflection, "{worst:e} off the cylinder");
+}
+
+/// A whole B-spline torus of radii 3 and 1, closed both ways, goes to the
+/// face mesher's periodic grid, which capped its grid at 65,536 cells:
+/// meshed to 1e-4 it needs 1024 by 512, and the cap left it 3.1e-4 off the
+/// torus.
+#[test]
+fn a_closed_spline_torus_past_65536_cells_meshes_within_its_deflection() {
+    let mut topo = Topology::new();
+    let surface = closed_rational_torus();
+    assert!(surface.is_periodic_u() && surface.is_periodic_v());
+    let face = iso_bounded_face(&mut topo, surface);
+    let deflection = 1e-4;
+    let mesh = tessellate(&topo, face, deflection).unwrap();
+    let worst = worst_off(&mesh, &off_torus);
+    assert!(worst <= deflection, "{worst:e} off the torus");
+}
+
+/// A straight profile x in [0, 1] whose pace crowds to x = 0 under weights
+/// `w`, 1, 1, extruded 1 along z, and a flat sheet crowded so both ways, in
+/// three poses: each iso-line lies on its chord, so every refiner holds the
+/// patch on its first lines at deflections 1e-3, 1e-6 and 1e-9. A conic
+/// profile crowded alike still divides.
+#[test]
+fn flat_patches_with_crowded_weights_hold_on_their_first_lines() {
+    let turn = |angle: f64, axis: Vec3, shift: Vec3| {
+        let k = axis * (1.0 / axis.length());
+        let (sin, cos) = angle.sin_cos();
+        move |p: Point3| {
+            let v = Vec3::new(p.x(), p.y(), p.z());
+            let r = v * cos + k.cross(v) * sin + k * (k.dot(v) * (1.0 - cos));
+            Point3::new(r.x() + shift.x(), r.y() + shift.y(), r.z() + shift.z())
+        }
+    };
+    let poses = [
+        turn(0.0, Vec3::new(0.0, 0.0, 1.0), Vec3::new(0.0, 0.0, 0.0)),
+        turn(0.7, Vec3::new(1.0, 2.0, 3.0), Vec3::new(5.0, -3.0, 2.0)),
+        turn(2.1, Vec3::new(-2.0, 1.0, 0.5), Vec3::new(-100.0, 40.0, 7.0)),
+    ];
+    let (q2, q1) = (vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], vec![0.0, 0.0, 1.0, 1.0]);
+    let unit = ((0.0, 1.0), (0.0, 1.0));
+    let max = super::MAX_DIVISIONS;
+    for w in [1e-3, 1e-6, 2.0_f64.powi(-20)] {
+        for pose in &poses {
+            let extrude = |profile: [(f64, f64); 3], weights: [f64; 3]| {
+                NurbsSurface::new(
+                    2,
+                    1,
+                    q2.clone(),
+                    q1.clone(),
+                    profile
+                        .iter()
+                        .map(|&(x, y)| {
+                            vec![pose(Point3::new(x, y, 0.0)), pose(Point3::new(x, y, 1.0))]
+                        })
+                        .collect(),
+                    weights.iter().map(|&k| vec![k, k]).collect(),
+                )
+                .unwrap()
+            };
+            let straight = extrude([(0.0, 0.0), (0.5, 0.0), (1.0, 0.0)], [w, 1.0, 1.0]);
+            let crowd = [w, 1.0, 1.0];
+            let sheet = NurbsSurface::new(
+                2,
+                2,
+                q2.clone(),
+                q2.clone(),
+                [0.0, 0.5, 1.0]
+                    .iter()
+                    .map(|&x| {
+                        [0.0, 0.5, 1.0]
+                            .iter()
+                            .map(|&y| pose(Point3::new(x, y, 0.0)))
+                            .collect()
+                    })
+                    .collect(),
+                crowd
+                    .iter()
+                    .map(|&a| crowd.iter().map(|&b| a * b).collect())
+                    .collect(),
+            )
+            .unwrap();
+            for surface in [&straight, &sheet] {
+                let at = |u: f64, v: f64| surface.evaluate(u, v);
+                let normal_at = |u: f64, v: f64| surface.normal(u, v).unwrap();
+                for deflection in [1e-3, 1e-6, 1e-9] {
+                    for along_u in [true, false] {
+                        let divisions = super::nurbs::iso_divisions_over(
+                            &at,
+                            &normal_at,
+                            along_u,
+                            unit,
+                            deflection,
+                            0.3,
+                            (4096, max),
+                        );
+                        assert_eq!(divisions.ok(), Some(1), "w {w} at {deflection}");
+                        let knots = if along_u {
+                            surface.knots_u()
+                        } else {
+                            surface.knots_v()
+                        };
+                        let lines = super::nurbs::iso_breaks_over(
+                            &at, &normal_at, along_u, unit, knots, deflection, 0.3, max,
+                        );
+                        assert_eq!(lines.map(|l| l.len()).ok(), Some(2));
+                    }
+                    let tree = tessellate_nurbs(surface, deflection, 0.3).map(|m| m.uvs.len());
+                    assert_eq!(tree.ok(), Some(25), "w {w} at {deflection}");
+                }
+            }
+            let half = std::f64::consts::FRAC_1_SQRT_2;
+            let conic = extrude([(1.0, 0.0), (1.0, 1.0), (0.0, 1.0)], [w, w * half, 1.0]);
+            let at = |u: f64, v: f64| conic.evaluate(u, v);
+            let normal_at = |u: f64, v: f64| conic.normal(u, v).unwrap();
+            let divisions = super::nurbs::iso_divisions_over(
+                &at,
+                &normal_at,
+                true,
+                unit,
+                1e-3,
+                0.3,
+                (4096, max),
+            )
+            .unwrap();
+            assert!(divisions > 1, "the conic's divisions");
+        }
     }
 }

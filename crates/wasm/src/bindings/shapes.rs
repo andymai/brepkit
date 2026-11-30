@@ -11,7 +11,10 @@ use brepkit_topology::vertex::Vertex;
 use brepkit_topology::wire::{OrientedEdge, Wire};
 use wasm_bindgen::prelude::*;
 
-use crate::error::{WasmError, validate_finite, validate_positive};
+use crate::error::{
+    MAX_COUNT, WasmError, validate_count, validate_finite, validate_point, validate_positive,
+    validate_size, validate_vector,
+};
 use crate::handles::{
     edge_id_to_u32, face_id_to_u32, solid_id_to_u32, vertex_id_to_u32, wire_id_to_u32,
 };
@@ -78,17 +81,7 @@ impl BrepKernel {
             .into());
         }
 
-        if let Some(pos) = coords.iter().position(|v| !v.is_finite()) {
-            return Err(WasmError::InvalidInput {
-                reason: format!("coordinate at index {pos} is not finite"),
-            }
-            .into());
-        }
-
-        let points: Vec<Point3> = coords
-            .chunks_exact(3)
-            .map(|c| Point3::new(c[0], c[1], c[2]))
-            .collect();
+        let points = parse_points(&coords)?;
 
         let face_id = self.make_planar_face(&points)?;
         Ok(face_id_to_u32(face_id))
@@ -102,27 +95,11 @@ impl BrepKernel {
     ///
     /// # Errors
     ///
-    /// Returns an error if fewer than 3 segments are specified.
+    /// Returns an error if fewer than 3 or more than `MAX_COUNT` segments
+    /// are specified.
     #[wasm_bindgen(js_name = "makeCircle")]
     pub fn make_circle(&mut self, radius: f64, segments: u32) -> Result<u32, JsError> {
-        validate_positive(radius, "radius")?;
-        if segments < 3 {
-            return Err(WasmError::InvalidInput {
-                reason: format!("circle requires at least 3 segments, got {segments}"),
-            }
-            .into());
-        }
-
-        let n = segments as usize;
-        let mut points = Vec::with_capacity(n);
-        for i in 0..n {
-            #[allow(clippy::cast_precision_loss)]
-            let angle = 2.0 * PI * (i as f64) / (n as f64);
-            points.push(Point3::new(radius * angle.cos(), radius * angle.sin(), 0.0));
-        }
-
-        let face_id = self.make_planar_face(&points)?;
-        Ok(face_id_to_u32(face_id))
+        Ok(self.make_circle_impl(radius, segments)?)
     }
 
     // ── Shape construction (low-level) ────────────────────────────
@@ -132,9 +109,7 @@ impl BrepKernel {
     /// Returns a vertex handle (`u32`).
     #[wasm_bindgen(js_name = "makeVertex")]
     pub fn make_vertex(&mut self, x: f64, y: f64, z: f64) -> Result<u32, JsError> {
-        validate_finite(x, "x")?;
-        validate_finite(y, "y")?;
-        validate_finite(z, "z")?;
+        validate_point(Point3::new(x, y, z), "the vertex")?;
         let id = self
             .topo_mut()
             .add_vertex(Vertex::new(Point3::new(x, y, z), TOL));
@@ -156,6 +131,8 @@ impl BrepKernel {
     ) -> Result<u32, JsError> {
         let start = Point3::new(x1, y1, z1);
         let end = Point3::new(x2, y2, z2);
+        validate_point(start, "the start")?;
+        validate_point(end, "the end")?;
         let eid = brepkit_topology::builder::make_line_edge(self.topo_mut(), start, end, TOL)?;
         Ok(edge_id_to_u32(eid))
     }
@@ -172,7 +149,8 @@ impl BrepKernel {
     /// # Errors
     ///
     /// Returns an error if any coordinate is NaN/infinite, `radius` is
-    /// non-positive, or the normal vector is zero.
+    /// non-positive, the radius or a centre coordinate is larger than
+    /// `SIZE_LIMIT`, or the normal vector is zero.
     #[wasm_bindgen(js_name = "makeCircleEdge")]
     pub fn make_circle_edge(
         &mut self,
@@ -184,27 +162,7 @@ impl BrepKernel {
         nz: f64,
         radius: f64,
     ) -> Result<u32, JsError> {
-        validate_finite(cx, "cx")?;
-        validate_finite(cy, "cy")?;
-        validate_finite(cz, "cz")?;
-        validate_finite(nx, "nx")?;
-        validate_finite(ny, "ny")?;
-        validate_finite(nz, "nz")?;
-        validate_positive(radius, "radius")?;
-
-        let center = Point3::new(cx, cy, cz);
-        let normal = Vec3::new(nx, ny, nz);
-        normal.normalize().map_err(|e| WasmError::InvalidInput {
-            reason: format!("invalid normal: {e}"),
-        })?;
-        let eid = brepkit_topology::builder::make_circle_edge(
-            self.topo_mut(),
-            center,
-            normal,
-            radius,
-            TOL,
-        )?;
-        Ok(edge_id_to_u32(eid))
+        Ok(self.make_circle_edge_impl([cx, cy, cz], [nx, ny, nz], radius)?)
     }
 
     /// Create a closed elliptical edge with true `Ellipse` curve geometry.
@@ -218,8 +176,9 @@ impl BrepKernel {
     /// # Errors
     ///
     /// Returns an error if any coordinate is NaN/infinite, either
-    /// semi-axis is non-positive, `semi_minor` exceeds `semi_major`, or
-    /// the normal vector is zero.
+    /// semi-axis is non-positive, a semi-axis or a centre coordinate is
+    /// larger than `SIZE_LIMIT`, `semi_minor` exceeds `semi_major`, or the
+    /// normal vector is zero.
     #[wasm_bindgen(js_name = "makeEllipseEdge")]
     pub fn make_ellipse_edge(
         &mut self,
@@ -232,9 +191,9 @@ impl BrepKernel {
         semi_major: f64,
         semi_minor: f64,
     ) -> Result<u32, JsError> {
-        validate_finite(cx, "cx")?;
-        validate_finite(cy, "cy")?;
-        validate_finite(cz, "cz")?;
+        validate_size(cx, "cx")?;
+        validate_size(cy, "cy")?;
+        validate_size(cz, "cz")?;
         validate_finite(nx, "nx")?;
         validate_finite(ny, "ny")?;
         validate_finite(nz, "nz")?;
@@ -283,7 +242,8 @@ impl BrepKernel {
     /// # Errors
     ///
     /// Returns an error if any coordinate is NaN/infinite, `radius` is
-    /// non-positive, or the normal vector or `ref_dir` is zero.
+    /// non-positive, the radius or a centre coordinate is larger than
+    /// `SIZE_LIMIT`, or the normal vector or `ref_dir` is zero.
     #[wasm_bindgen(js_name = "makeCircleEdgeWithRef")]
     pub fn make_circle_edge_with_ref(
         &mut self,
@@ -298,9 +258,9 @@ impl BrepKernel {
         ry: f64,
         rz: f64,
     ) -> Result<u32, JsError> {
-        validate_finite(cx, "cx")?;
-        validate_finite(cy, "cy")?;
-        validate_finite(cz, "cz")?;
+        validate_size(cx, "cx")?;
+        validate_size(cy, "cy")?;
+        validate_size(cz, "cz")?;
         validate_finite(nx, "nx")?;
         validate_finite(ny, "ny")?;
         validate_finite(nz, "nz")?;
@@ -349,8 +309,9 @@ impl BrepKernel {
     /// # Errors
     ///
     /// Returns an error if any coordinate is NaN/infinite, either
-    /// semi-axis is non-positive, `semi_minor` exceeds `semi_major`, or
-    /// the normal vector or `ref_dir` is zero.
+    /// semi-axis is non-positive, a semi-axis or a centre coordinate is
+    /// larger than `SIZE_LIMIT`, `semi_minor` exceeds `semi_major`, or the
+    /// normal vector or `ref_dir` is zero.
     #[wasm_bindgen(js_name = "makeEllipseEdgeWithRef")]
     pub fn make_ellipse_edge_with_ref(
         &mut self,
@@ -366,9 +327,9 @@ impl BrepKernel {
         ry: f64,
         rz: f64,
     ) -> Result<u32, JsError> {
-        validate_finite(cx, "cx")?;
-        validate_finite(cy, "cy")?;
-        validate_finite(cz, "cz")?;
+        validate_size(cx, "cx")?;
+        validate_size(cy, "cy")?;
+        validate_size(cz, "cz")?;
         validate_finite(nx, "nx")?;
         validate_finite(ny, "ny")?;
         validate_finite(nz, "nz")?;
@@ -434,6 +395,10 @@ impl BrepKernel {
         let end_pt = Point3::new(end_x, end_y, end_z);
         let center = Point3::new(center_x, center_y, center_z);
         let axis = Vec3::new(axis_x, axis_y, axis_z);
+        validate_point(start_pt, "the start")?;
+        validate_point(end_pt, "the end")?;
+        validate_point(center, "the center")?;
+        validate_vector(axis, "the axis")?;
 
         let n = axis.normalize().map_err(|e| WasmError::InvalidInput {
             reason: format!("invalid axis: {e}"),
@@ -487,7 +452,8 @@ impl BrepKernel {
     /// # Errors
     ///
     /// Returns an error if any coordinate is NaN/infinite, a semi-axis is
-    /// non-positive, `semi_minor` exceeds `semi_major`, or `axis`/`ref` is
+    /// non-positive, a semi-axis or a centre coordinate is larger than
+    /// `SIZE_LIMIT`, `semi_minor` exceeds `semi_major`, or `axis`/`ref` is
     /// a zero vector.
     #[wasm_bindgen(js_name = "makeEllipseArc3d")]
     #[allow(clippy::too_many_arguments)]
@@ -511,16 +477,9 @@ impl BrepKernel {
         semi_major: f64,
         semi_minor: f64,
     ) -> Result<u32, JsError> {
+        validate_point(Point3::new(start_x, start_y, start_z), "the start")?;
+        validate_point(Point3::new(end_x, end_y, end_z), "the end")?;
         for (v, name) in [
-            (start_x, "start_x"),
-            (start_y, "start_y"),
-            (start_z, "start_z"),
-            (end_x, "end_x"),
-            (end_y, "end_y"),
-            (end_z, "end_z"),
-            (center_x, "center_x"),
-            (center_y, "center_y"),
-            (center_z, "center_z"),
             (axis_x, "axis_x"),
             (axis_y, "axis_y"),
             (axis_z, "axis_z"),
@@ -529,6 +488,13 @@ impl BrepKernel {
             (ref_z, "ref_z"),
         ] {
             validate_finite(v, name)?;
+        }
+        for (v, name) in [
+            (center_x, "center_x"),
+            (center_y, "center_y"),
+            (center_z, "center_z"),
+        ] {
+            validate_size(v, name)?;
         }
         validate_positive(semi_major, "semi_major")?;
         validate_positive(semi_minor, "semi_minor")?;
@@ -789,10 +755,7 @@ impl BrepKernel {
             }
             .into());
         }
-        let points: Vec<Point3> = coords
-            .chunks_exact(3)
-            .map(|c| Point3::new(c[0], c[1], c[2]))
-            .collect();
+        let points = parse_points(&coords)?;
         if points.len() < 4 {
             return Err(WasmError::InvalidInput {
                 reason: format!(
@@ -843,47 +806,117 @@ impl BrepKernel {
     /// Create a regular polygon wire on the XY plane.
     ///
     /// Returns a wire handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `n_sides` is less than 3 or more than
+    /// `MAX_COUNT`.
     #[wasm_bindgen(js_name = "makeRegularPolygonWire")]
     pub fn make_regular_polygon_wire(&mut self, radius: f64, n_sides: u32) -> Result<u32, JsError> {
-        validate_positive(radius, "radius")?;
-        if n_sides < 3 {
-            return Err(WasmError::InvalidInput {
-                reason: format!("polygon needs at least 3 sides, got {n_sides}"),
-            }
-            .into());
-        }
-        let wid = brepkit_topology::builder::make_regular_polygon_wire(
-            self.topo_mut(),
-            radius,
-            n_sides as usize,
-            TOL,
-        )?;
-        Ok(wire_id_to_u32(wid))
+        Ok(self.make_regular_polygon_wire_impl(radius, n_sides)?)
     }
 
     /// Create a circular face on the XY plane (using NURBS arcs).
     ///
     /// Returns a face handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `segments` is less than 3 or more than
+    /// `MAX_COUNT`.
     #[wasm_bindgen(js_name = "makeCircleFace")]
     pub fn make_circle_face(&mut self, radius: f64, segments: u32) -> Result<u32, JsError> {
-        validate_positive(radius, "radius")?;
-        if segments < 3 {
+        Ok(self.make_circle_face_impl(radius, segments)?)
+    }
+}
+
+/// Bodies of the bindings that take a count, shared with their batch arms
+/// so the count is checked the same way on both paths.
+impl BrepKernel {
+    /// The caller's count of polygon sides or segments, at least 3 and at
+    /// most [`MAX_COUNT`].
+    fn polygon_count(count: u32, what: &str) -> Result<usize, WasmError> {
+        if count < 3 {
             return Err(WasmError::InvalidInput {
-                reason: format!("circle face needs at least 3 segments, got {segments}"),
-            }
-            .into());
+                reason: format!("{what} needs at least 3, got {count}"),
+            });
         }
-        let fid = brepkit_topology::builder::make_circle_face(
-            self.topo_mut(),
-            radius,
-            segments as usize,
-            TOL,
-        )?;
+        validate_count(count, what, MAX_COUNT)
+    }
+
+    pub(crate) fn make_circle_impl(
+        &mut self,
+        radius: f64,
+        segments: u32,
+    ) -> Result<u32, WasmError> {
+        validate_positive(radius, "radius")?;
+        let n = Self::polygon_count(segments, "circle segments")?;
+        let mut points = Vec::with_capacity(n);
+        for i in 0..n {
+            #[allow(clippy::cast_precision_loss)]
+            let angle = 2.0 * PI * (i as f64) / (n as f64);
+            points.push(Point3::new(radius * angle.cos(), radius * angle.sin(), 0.0));
+        }
+        let face_id = self.make_planar_face(&points)?;
+        Ok(face_id_to_u32(face_id))
+    }
+
+    pub(crate) fn make_regular_polygon_wire_impl(
+        &mut self,
+        radius: f64,
+        n_sides: u32,
+    ) -> Result<u32, WasmError> {
+        validate_positive(radius, "radius")?;
+        let n = Self::polygon_count(n_sides, "polygon sides")?;
+        let wid =
+            brepkit_topology::builder::make_regular_polygon_wire(self.topo_mut(), radius, n, TOL)?;
+        Ok(wire_id_to_u32(wid))
+    }
+
+    pub(crate) fn make_circle_face_impl(
+        &mut self,
+        radius: f64,
+        segments: u32,
+    ) -> Result<u32, WasmError> {
+        validate_positive(radius, "radius")?;
+        let n = Self::polygon_count(segments, "circle face segments")?;
+        let fid = brepkit_topology::builder::make_circle_face(self.topo_mut(), radius, n, TOL)?;
         Ok(face_id_to_u32(fid))
     }
 }
 
 impl BrepKernel {
+    /// Inner implementation for `make_circle_edge`, shared with its batch
+    /// arm.
+    pub(crate) fn make_circle_edge_impl(
+        &mut self,
+        center: [f64; 3],
+        normal: [f64; 3],
+        radius: f64,
+    ) -> Result<u32, WasmError> {
+        for (v, name) in center.iter().zip(["cx", "cy", "cz"]) {
+            validate_size(*v, name)?;
+        }
+        for (v, name) in normal.iter().zip(["nx", "ny", "nz"]) {
+            validate_finite(*v, name)?;
+        }
+        validate_positive(radius, "radius")?;
+
+        let center = Point3::new(center[0], center[1], center[2]);
+        let normal = Vec3::new(normal[0], normal[1], normal[2]);
+        normal.normalize().map_err(|e| WasmError::InvalidInput {
+            reason: format!("invalid normal: {e}"),
+        })?;
+        let eid = brepkit_topology::builder::make_circle_edge(
+            self.topo_mut(),
+            center,
+            normal,
+            radius,
+            TOL,
+        )?;
+        Ok(edge_id_to_u32(eid))
+    }
+
     /// Inner implementation for `make_nurbs_edge`: `control_points` holds x,
     /// y and z for each point.
     pub(crate) fn make_nurbs_edge_impl(
@@ -1062,5 +1095,73 @@ mod tests {
     fn resolve_edge_invalid_handle_is_error() {
         let k = BrepKernel::new();
         assert!(k.resolve_edge(999).is_err());
+    }
+
+    /// One batch result: the handle, or the error text.
+    fn batch_one(k: &mut BrepKernel, op: &str, args: &serde_json::Value) -> serde_json::Value {
+        let ops = serde_json::json!([{ "op": op, "args": args }]).to_string();
+        let parsed: serde_json::Value = serde_json::from_str(&k.execute_batch(&ops)).unwrap();
+        parsed[0].clone()
+    }
+
+    /// A radius or centre coordinate past `SIZE_LIMIT` gives a circle the
+    /// load checks refuse: `makeCircleEdge` refuses it through the batch,
+    /// and builds a well-formed circle at the limit.
+    #[test]
+    fn make_circle_edge_refuses_a_size_past_the_load_checks_limit() {
+        use brepkit_math::curves::SIZE_LIMIT;
+        use serde_json::json;
+
+        let past = SIZE_LIMIT * 10.0;
+        let mut k = BrepKernel::new();
+        for args in [
+            json!({"radius": past}),
+            json!({"radius": -past}),
+            json!({"cx": past, "radius": 1.0}),
+            json!({"cz": -past, "nx": 1.0, "nz": 0.0, "radius": 1.0}),
+        ] {
+            let found = batch_one(&mut k, "makeCircleEdge", &args);
+            let error = found["error"].as_str().unwrap_or_default();
+            assert!(error.contains("must be at most 1e300"), "{args}: {found}");
+        }
+        for args in [
+            json!({"radius": 2.0}),
+            json!({"cx": -SIZE_LIMIT, "radius": SIZE_LIMIT}),
+        ] {
+            let found = batch_one(&mut k, "makeCircleEdge", &args);
+            let handle = u32::try_from(found["ok"].as_u64().unwrap()).unwrap();
+            let edge = k.topo.edge(k.resolve_edge(handle).unwrap()).unwrap();
+            assert!(edge.curve().is_well_formed(), "{args}");
+            assert!(matches!(edge.curve(), EdgeCurve::Circle(_)), "{args}");
+        }
+    }
+
+    /// A signed size past `SIZE_LIMIT` puts a plane past the load checks'
+    /// bound: `extrude`, `offsetSolid` and `thicken` refuse it through the
+    /// batch.
+    #[test]
+    fn signed_sizes_past_the_load_checks_limit_are_refused() {
+        use brepkit_math::curves::SIZE_LIMIT;
+        use serde_json::json;
+
+        let mut k = BrepKernel::new();
+        let face = k.make_rectangle(1.0, 1.0).unwrap();
+        let solid = k.make_box_impl(1.0, 1.0, 1.0).unwrap();
+        for past in [SIZE_LIMIT * 10.0, -SIZE_LIMIT * 10.0] {
+            for (op, args) in [
+                ("extrude", json!({"face": face, "distance": past})),
+                ("offsetSolid", json!({"solid": solid, "distance": past})),
+                ("thicken", json!({"face": face, "thickness": past})),
+            ] {
+                let found = batch_one(&mut k, op, &args);
+                let error = found["error"].as_str().unwrap_or_default();
+                assert!(
+                    error.contains("must be at most 1e300"),
+                    "{op} {args}: {found}"
+                );
+            }
+        }
+        let built = batch_one(&mut k, "extrude", &json!({"face": face, "distance": 2.0}));
+        assert!(built["ok"].is_number(), "{built}");
     }
 }

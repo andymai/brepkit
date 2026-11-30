@@ -196,7 +196,8 @@ impl Params {
     }
 
     fn point(&mut self) -> Result<Point3, IoError> {
-        Ok(Point3::new(self.real()?, self.real()?, self.real()?))
+        let point = Point3::new(self.real()?, self.real()?, self.real()?);
+        crate::bounded_point(point, || "an IGES point".to_string())
     }
 
     /// A count of things the entity goes on to list. It can be no more than the
@@ -952,16 +953,29 @@ mod tests {
         read_plane(&mut Params::of(&entity(1, 108, params))).is_ok()
     }
 
-    /// A plane's normal comes from the file. A normal whose length
-    /// overflows scales to no normal at all, and the reader refuses it, as it
-    /// refuses a parameter that is not finite. A circle, which the file holds
-    /// as a rational spline, is refused when a coordinate that sets its
-    /// radius is NaN or infinite.
+    /// A plane's normal comes from the file. A normal of any finite size,
+    /// one whose squares overflow too, gives the plane its direction; the
+    /// reader refuses a zero normal, as it refuses a parameter that is not
+    /// finite. A circle, which the file holds as a rational spline, is
+    /// refused when a coordinate that sets its radius is NaN or infinite.
     #[test]
     fn a_plane_or_circle_must_be_one_evaluation_can_walk() {
         assert!(plane_is_read("108,0.,0.,2.,3.,0,0.,0.,0.,0.;"));
-        for bad in [
+        let far = read_plane(&mut Params::of(&entity(
+            1,
+            108,
             "108,1E300,1E300,1E300,0.,0,0.,0.,0.,0.;",
+        )))
+        .unwrap();
+        assert!(
+            matches!(
+                far,
+                FaceSurface::Plane { normal, .. }
+                    if (normal.x() - 1.0 / 3.0_f64.sqrt()).abs() < 1e-15
+            ),
+            "{far:?}"
+        );
+        for bad in [
             "108,0.,0.,0.,3.,0,0.,0.,0.,0.;",
             "108,NaN,0.,1.,3.,0,0.,0.,0.,0.;",
             "108,0.,0.,1.,1E400,0,0.,0.,0.,0.;",
@@ -977,6 +991,21 @@ mod tests {
         assert!(curve_is_read(&arc("1.,1.,0.")));
         for corner in ["NaN,1.,0.", "1E400,1.,0.", "1.,-inf,0."] {
             assert!(!curve_is_read(&arc(corner)), "{corner}");
+        }
+    }
+
+    /// The parameters of a point are each finite, and a point past the size
+    /// limit is refused as well.
+    #[test]
+    fn a_point_past_the_size_limit_is_refused() {
+        let point = |params: &str| Params::of(&entity(1, 116, params)).point();
+        assert!(point("116,1.,2.,3.,0;").is_ok());
+        for bad in [
+            "116,1E305,0.,0.,0;",
+            "116,0.,-1E305,0.,0;",
+            "116,0.,0.,NaN,0;",
+        ] {
+            assert!(point(bad).is_err(), "{bad}");
         }
     }
 

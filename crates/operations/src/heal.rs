@@ -653,6 +653,200 @@ pub fn close_wire_gaps(
     Ok(gaps_closed)
 }
 
+/// Raises the tolerance of each vertex of `faces` that lies off the end of
+/// one of its edges' curves to that gap.
+///
+/// The gap is read as [`crate::validate::validate_solid`] reads it, at the
+/// end of the edge's span, and the new tolerance is the gap plus the linear
+/// tolerance. A file gives each vertex as a point and each curve as its own
+/// control points, so a curve can end off its vertex by more than the
+/// file's tolerance, and a file has no vertex tolerance to cover it.
+///
+/// A gap of a tenth of the edge's size or more is not raised: such a vertex
+/// does not lie at its curve's end, and the edge is read on another part of
+/// its curve or is broken, unless the edge is a B-spline, the new tolerance
+/// is under half the edge's size, the gap is under 1e-4 of the faces' extent
+/// (a distance between two of their vertices, at least half the largest one),
+/// and the vertex stands beside its end of the curve (see `beside_curve_end`):
+/// a file's short edge stands off its curve so, by its tolerance. An open
+/// edge's size is the distance
+/// between its two vertices, and a closed edge's is the size of its whole
+/// curve. A vertex with such a gap on one edge keeps its tolerance for all
+/// its edges, so that the gap is still reported.
+///
+/// Returns the number of vertices whose tolerance was raised.
+///
+/// # Errors
+/// Returns an error if a topology lookup fails.
+pub fn cover_curve_end_gaps(
+    topo: &mut Topology,
+    faces: &[FaceId],
+) -> Result<usize, crate::OperationsError> {
+    const PART_OF_EDGE: f64 = 0.1;
+    const PART_OF_EXTENT: f64 = 1e-4;
+    let linear = Tolerance::new().linear;
+    // A gap small against the faces' extent is a file's tolerance though it
+    // is large against its edge. Read only once a gap asks for it.
+    let mut extent = None;
+    let mut seen = HashSet::new();
+    // The largest gap at each vertex, or `None` once an edge's gap at it is
+    // past that edge's limit.
+    let mut gaps: HashMap<VertexId, Option<f64>> = HashMap::new();
+    for &face in faces {
+        for eid in brepkit_topology::explorer::face_edges(topo, face)? {
+            if !seen.insert(eid) {
+                continue;
+            }
+            let edge = topo.edge(eid)?;
+            if !edge.curve().is_well_formed() {
+                continue;
+            }
+            let (start, end) = (edge.start(), edge.end());
+            let ends_at = (topo.vertex(start)?.point(), topo.vertex(end)?.point());
+            let (ends, size) = if start == end {
+                (vec![start], closed_curve_size(edge.curve()))
+            } else {
+                (vec![start, end], (ends_at.1 - ends_at.0).length())
+            };
+            for vid in ends {
+                let found = brepkit_check::validate::check_vertex_on_curve(topo, vid, eid, 0.0)
+                    .map_err(|e| crate::OperationsError::InvalidInput {
+                        reason: e.to_string(),
+                    })?;
+                let Some(gap) = found.first().and_then(|issue| issue.deviation) else {
+                    continue;
+                };
+                if gap <= topo.vertex(vid)?.tolerance() {
+                    continue;
+                }
+                let covered = gap < PART_OF_EDGE * size
+                    || (start != end
+                        && beside_curve_end(edge, ends_at, vid == start, gap + linear, size)
+                        && {
+                            let extent = match extent {
+                                Some(known) => known,
+                                None => *extent.insert(faces_extent(topo, faces)?),
+                            };
+                            gap < PART_OF_EXTENT * extent
+                        });
+                let entry = gaps.entry(vid).or_insert(Some(0.0));
+                *entry = if covered {
+                    entry.map(|largest| largest.max(gap))
+                } else {
+                    None
+                };
+            }
+        }
+    }
+    let mut raised = 0;
+    for (&vid, &gap) in &gaps {
+        if let Some(gap) = gap {
+            topo.vertex_mut(vid)?.set_tolerance(gap + linear);
+            raised += 1;
+        }
+    }
+    Ok(raised)
+}
+
+/// [`extent_lower_bound`] of the vertices of `faces`.
+fn faces_extent(topo: &Topology, faces: &[FaceId]) -> Result<f64, crate::OperationsError> {
+    let mut counted = HashSet::new();
+    let mut points = Vec::new();
+    for &face in faces {
+        for vid in brepkit_topology::explorer::face_vertices(topo, face)? {
+            if counted.insert(vid) {
+                points.push(topo.vertex(vid)?.point());
+            }
+        }
+    }
+    Ok(extent_lower_bound(&points, &mut |a, b| (b - a).length()))
+}
+
+/// A distance between two of `points` no less than half the largest, the same
+/// in any pose, from two readings of `apart` per point: from the first point
+/// to the farthest from it, A, then the farthest distance from A. Of the
+/// points as far as the farthest to 1 part in 1e9, A is the first, so that
+/// rounding in another pose picks the same one.
+fn extent_lower_bound(points: &[Point3], apart: &mut dyn FnMut(Point3, Point3) -> f64) -> f64 {
+    let Some(&first) = points.first() else {
+        return 0.0;
+    };
+    let reaches: Vec<f64> = points.iter().map(|&p| apart(first, p)).collect();
+    let farthest = reaches.iter().fold(0.0_f64, |most, &r| most.max(r));
+    let from = reaches
+        .iter()
+        .position(|&r| r >= farthest * (1.0 - 1e-9))
+        .map_or(first, |i| points[i]);
+    points
+        .iter()
+        .fold(0.0_f64, |most, &p| most.max(apart(from, p)))
+}
+
+/// Whether an open edge's vertex stands beside its end of the edge's span:
+/// the `tolerance` it would take, its gap from that end and the linear
+/// tolerance, is less than half the edge's `size`, so the two ends'
+/// tolerances do not reach each other, and the vertex's nearest point on the
+/// edge's B-spline curve lies within a quarter of the span from the end it
+/// bounds, so the span is not read on another part of the curve. A file's
+/// edge much shorter than its tolerance stands off its curve so by more than
+/// a tenth of its length (3.9e-3 on an edge 0.03 long). `ends` are the
+/// edge's start and end points.
+fn beside_curve_end(
+    edge: &Edge,
+    ends: (Point3, Point3),
+    at_start: bool,
+    tolerance: f64,
+    size: f64,
+) -> bool {
+    const PART_OF_SPAN: f64 = 0.25;
+    let EdgeCurve::NurbsCurve(curve) = edge.curve() else {
+        return false;
+    };
+    if tolerance >= 0.5 * size {
+        return false;
+    }
+    let (t0, t1) = edge.curve().domain_with_endpoints(ends.0, ends.1);
+    let (own, point) = if at_start { (t0, ends.0) } else { (t1, ends.1) };
+    brepkit_math::nurbs::projection::project_point_to_curve(curve, point, 1e-9)
+        .is_ok_and(|nearest| (nearest.parameter - own).abs() < PART_OF_SPAN * (t1 - t0).abs())
+}
+
+/// The size of a closed curve as a whole, wherever its ends lie on it and
+/// in any pose: a circle's diameter, an ellipse's longer axis, and the
+/// largest distance between two of a B-spline's control points.
+fn closed_curve_size(curve: &EdgeCurve) -> f64 {
+    match curve {
+        EdgeCurve::Line => 0.0,
+        EdgeCurve::Circle(circle) => 2.0 * circle.radius(),
+        EdgeCurve::Ellipse(ellipse) => 2.0 * ellipse.semi_major().max(ellipse.semi_minor()),
+        EdgeCurve::NurbsCurve(curve) => widest_apart(curve.control_points()),
+    }
+}
+
+/// The largest distance between two of `points`. Past 512 points, twice the
+/// largest distance from the first point, which is no less and at most
+/// twice as much, so that the cost stays linear.
+fn widest_apart(points: &[Point3]) -> f64 {
+    const PAIRS_UP_TO: usize = 512;
+    let Some(&first) = points.first() else {
+        return 0.0;
+    };
+    if points.len() > PAIRS_UP_TO {
+        return 2.0
+            * points
+                .iter()
+                .map(|&p| (p - first).length())
+                .fold(0.0, f64::max);
+    }
+    let mut widest = 0.0_f64;
+    for (i, &p) in points.iter().enumerate() {
+        for &q in &points[i + 1..] {
+            widest = widest.max((q - p).length());
+        }
+    }
+    widest
+}
+
 /// The control hull of a NURBS curve over `[t0, t1]` alone: the curve is
 /// split to that span, and the span lies inside its control points.
 fn nurbs_span_hull(
@@ -2082,3 +2276,517 @@ pub fn convert_to_elementary(
 
 #[cfg(test)]
 mod tests;
+
+/// `solid`'s copy with each B-spline tube split in two, or `None` when it
+/// has none.
+///
+/// A tube is a face on a B-spline surface closed in one direction, bounded
+/// by its two rims and the seam between them, run once each way. The
+/// boolean engine reads a B-spline face's parameters as bounded, so the
+/// tube's rims close up to points there and the seam's two runs lie on one
+/// line: a tube cut by sections splits into nothing. Each half lies on its
+/// own piece of the surface, cut at the middle of the closed direction, and
+/// the halves meet along the seam and the line across the middle.
+///
+/// # Errors
+///
+/// Returns an error if a topology lookup or the copy fails.
+pub(crate) fn with_tubes_split(
+    topo: &mut Topology,
+    solid: SolidId,
+) -> Result<Option<SolidId>, crate::OperationsError> {
+    let any = brepkit_topology::explorer::solid_faces(topo, solid)?
+        .into_iter()
+        .map(|f| tube_split_plan(topo, f).map(|p| p.is_some()))
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .any(|t| t);
+    if !any {
+        return Ok(None);
+    }
+    let copy = crate::copy::copy_solid(topo, solid)?;
+    let shells: Vec<_> = {
+        let s = topo.solid(copy)?;
+        std::iter::once(s.outer_shell())
+            .chain(s.inner_shells().iter().copied())
+            .collect()
+    };
+    let mut split = 0;
+    let mut rims: Vec<(EdgeId, [EdgeId; 2])> = Vec::new();
+    for &shell in &shells {
+        let faces = topo.shell(shell)?.faces().to_vec();
+        let mut kept = Vec::with_capacity(faces.len() + 2);
+        for f in faces {
+            match tube_split_plan(topo, f)? {
+                Some(plan) => match split_tube(topo, f, &plan, &mut rims) {
+                    Ok(halves) => {
+                        kept.extend(halves);
+                        split += 1;
+                    }
+                    Err(e) => {
+                        log::debug!("with_tubes_split: face {f:?} kept whole: {e}");
+                        kept.push(f);
+                    }
+                },
+                None => kept.push(f),
+            }
+        }
+        *topo.shell_mut(shell)? = Shell::new(kept).map_err(crate::OperationsError::Topology)?;
+    }
+    // The other faces on a split rim (a prism's caps) take its two pieces,
+    // so they share edges with the tube's halves.
+    if !rims.is_empty() {
+        for &shell in &shells {
+            for f in topo.shell(shell)?.faces().to_vec() {
+                let data = topo.face(f)?;
+                let wires: Vec<_> = std::iter::once(data.outer_wire())
+                    .chain(data.inner_wires().iter().copied())
+                    .collect();
+                for wid in wires {
+                    let edges = topo.wire(wid)?.edges().to_vec();
+                    if !edges
+                        .iter()
+                        .any(|oe| rims.iter().any(|(r, _)| *r == oe.edge()))
+                    {
+                        continue;
+                    }
+                    let mut out = Vec::with_capacity(edges.len() + 1);
+                    for oe in edges {
+                        match rims.iter().find(|(r, _)| *r == oe.edge()) {
+                            Some((_, [first, second])) if oe.is_forward() => {
+                                out.push(OrientedEdge::new(*first, true));
+                                out.push(OrientedEdge::new(*second, true));
+                            }
+                            Some((_, [first, second])) => {
+                                out.push(OrientedEdge::new(*second, false));
+                                out.push(OrientedEdge::new(*first, false));
+                            }
+                            None => out.push(oe),
+                        }
+                    }
+                    let closed = topo.wire(wid)?.is_closed();
+                    *topo.wire_mut(wid)? =
+                        Wire::new(out, closed).map_err(crate::OperationsError::Topology)?;
+                }
+            }
+        }
+    }
+    Ok((split > 0).then_some(copy))
+}
+
+/// A tube's surface, the way round it closes (`true` for u), and its wire's
+/// four edges from the first rim: rim, seam, the other rim, seam back.
+struct TubePlan {
+    surface: brepkit_math::nurbs::surface::NurbsSurface,
+    along_u: bool,
+    edges: [OrientedEdge; 4],
+}
+
+fn tube_split_plan(
+    topo: &Topology,
+    face: FaceId,
+) -> Result<Option<TubePlan>, crate::OperationsError> {
+    let data = topo.face(face)?;
+    let FaceSurface::Nurbs(surface) = data.surface() else {
+        return Ok(None);
+    };
+    if !data.inner_wires().is_empty() {
+        return Ok(None);
+    }
+    let wire = topo.wire(data.outer_wire())?.edges().to_vec();
+    if wire.len() != 4 {
+        return Ok(None);
+    }
+    let closed = |oe: &OrientedEdge| -> Result<bool, crate::OperationsError> {
+        Ok(topo.edge(oe.edge())?.is_closed())
+    };
+    let Some(first) = (0..4).find(|&i| closed(&wire[i]).unwrap_or(false)) else {
+        return Ok(None);
+    };
+    let edges: [OrientedEdge; 4] = std::array::from_fn(|k| wire[(first + k) % 4]);
+    if !closed(&edges[2])?
+        || closed(&edges[1])?
+        || edges[1].edge() != edges[3].edge()
+        || edges[1].is_forward() == edges[3].is_forward()
+    {
+        return Ok(None);
+    }
+    // The surface meets itself across one direction: its two boundary
+    // lines there coincide.
+    let ((u0, u1), (v0, v1)) = (surface.domain_u(), surface.domain_v());
+    let size = {
+        let rows = surface.control_points();
+        let mut lo = rows[0][0];
+        let mut hi = lo;
+        for p in rows.iter().flatten() {
+            lo = Point3::new(lo.x().min(p.x()), lo.y().min(p.y()), lo.z().min(p.z()));
+            hi = Point3::new(hi.x().max(p.x()), hi.y().max(p.y()), hi.z().max(p.z()));
+        }
+        (hi - lo).length().max(1e-9)
+    };
+    let meets = |a: &dyn Fn(f64) -> Point3, b: &dyn Fn(f64) -> Point3| {
+        (0..=16).all(|k| {
+            let t = f64::from(k) / 16.0;
+            (a(t) - b(t)).length() <= 1e-7 * size
+        })
+    };
+    let closes_u = meets(&|t| surface.evaluate(u0, (v1 - v0).madd(t, v0)), &|t| {
+        surface.evaluate(u1, (v1 - v0).madd(t, v0))
+    });
+    let closes_v = meets(&|t| surface.evaluate((u1 - u0).madd(t, u0), v0), &|t| {
+        surface.evaluate((u1 - u0).madd(t, u0), v1)
+    });
+    if closes_u == closes_v {
+        return Ok(None);
+    }
+    // The halves are cut from the surface's own two halves, so the whole
+    // seam must lie on the line where the surface closes: off it by no more
+    // than the seam and its vertices allow, and no more than a millionth of
+    // the surface's size.
+    let seam = topo.edge(edges[1].edge())?;
+    let (start, end) = (topo.vertex(seam.start())?, topo.vertex(seam.end())?);
+    let linear = Tolerance::new().linear;
+    let allowed = linear
+        .max(seam.tolerance().unwrap_or(0.0))
+        .max(start.tolerance())
+        .max(end.tolerance());
+    let within = allowed.min((1e-6 * size).max(linear));
+    let ends = (start.point(), end.point());
+    if !seam_on_closing_line(surface, closes_u, seam.curve(), ends, within) {
+        return Ok(None);
+    }
+    Ok(Some(TubePlan {
+        surface: surface.clone(),
+        along_u: closes_u,
+        edges,
+    }))
+}
+
+/// Whether the seam on `seam` from `ends.0` to `ends.1` lies, all along it,
+/// within `within` of the line where `surface` closes: its first line across
+/// the closed direction (u when `along_u`). Proved in one of two ways: the
+/// line and the seam are one straight segment, or the seam's curve is the
+/// line's own B-spline, run either way. Anything else is not proved.
+fn seam_on_closing_line(
+    surface: &brepkit_math::nurbs::surface::NurbsSurface,
+    along_u: bool,
+    seam: &EdgeCurve,
+    ends: (Point3, Point3),
+    within: f64,
+) -> bool {
+    use brepkit_math::nurbs::curve::NurbsCurve;
+    // The first row of control points is the surface's own boundary only
+    // where the knots across it are clamped.
+    let (across, degree) = if along_u {
+        (surface.knots_u(), surface.degree_u())
+    } else {
+        (surface.knots_v(), surface.degree_v())
+    };
+    #[allow(clippy::float_cmp)]
+    if across.iter().take(degree + 1).any(|&k| k != across[0]) {
+        return false;
+    }
+    let rows = surface.control_points();
+    let line = if along_u {
+        NurbsCurve::new(
+            surface.degree_v(),
+            surface.knots_v().to_vec(),
+            rows[0].clone(),
+            surface.weights()[0].clone(),
+        )
+    } else {
+        NurbsCurve::new(
+            surface.degree_u(),
+            surface.knots_u().to_vec(),
+            rows.iter().map(|r| r[0]).collect(),
+            surface.weights().iter().map(|r| r[0]).collect(),
+        )
+    };
+    let Ok(line) = line else {
+        return false;
+    };
+    let (d0, d1) = brepkit_math::traits::ParametricCurve::domain(&line);
+    let (foot, head) = (line.evaluate(d0), line.evaluate(d1));
+    let meet = |a: Point3, b: Point3| (a - b).length() <= within;
+    if !(meet(ends.0, foot) && meet(ends.1, head) || meet(ends.0, head) && meet(ends.1, foot)) {
+        return false;
+    }
+    let straight = EdgeCurve::NurbsCurve(line.clone()).is_straight_between(foot, head, within)
+        && seam.is_straight_between(ends.0, ends.1, within);
+    straight || match seam {
+        EdgeCurve::NurbsCurve(curve) => same_spline(curve, &line, within)
+            || seam.reversed().is_ok_and(
+                |back| matches!(&back, EdgeCurve::NurbsCurve(b) if same_spline(b, &line, within)),
+            ),
+        EdgeCurve::Line | EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_) => false,
+    }
+}
+
+/// Whether two B-splines have one degree, the same knots up to a shift and a
+/// scale, positive weights in one ratio, and control points within `within`:
+/// then their points at matching parameters lie within `within` too.
+fn same_spline(
+    a: &brepkit_math::nurbs::curve::NurbsCurve,
+    b: &brepkit_math::nurbs::curve::NurbsCurve,
+    within: f64,
+) -> bool {
+    let (ka, kb) = (a.knots(), b.knots());
+    if a.degree() != b.degree()
+        || ka.len() != kb.len()
+        || a.control_points().len() != b.control_points().len()
+    {
+        return false;
+    }
+    let along = |k: &[f64], i: usize| (k[i] - k[0]) / (k[k.len() - 1] - k[0]);
+    let ratio = a.weights()[0] / b.weights()[0];
+    (0..ka.len()).all(|i| (along(ka, i) - along(kb, i)).abs() <= 1e-12)
+        && a.weights()
+            .iter()
+            .zip(b.weights())
+            .all(|(&wa, &wb)| wa > 0.0 && wb > 0.0 && (wa - ratio * wb).abs() <= 1e-12 * wa)
+        && a.control_points()
+            .iter()
+            .zip(b.control_points())
+            .all(|(&pa, &pb)| (pa - pb).length() <= within)
+}
+
+/// The closed B-spline `curve` started over at `from`, a point on it: the
+/// same points in the same order round, from there. `None` when `from` is off
+/// the curve by more than `within`, or when the curve starts elsewhere and is
+/// not clamped and closed.
+fn started_at(
+    curve: &brepkit_math::nurbs::curve::NurbsCurve,
+    from: Point3,
+    within: f64,
+) -> Option<brepkit_math::nurbs::curve::NurbsCurve> {
+    let (a, b) = brepkit_math::traits::ParametricCurve::domain(curve);
+    if (curve.evaluate(a) - from).length() <= within {
+        return Some(curve.clone());
+    }
+    let (degree, knots) = (curve.degree(), curve.knots());
+    #[allow(clippy::float_cmp)]
+    let clamped = knots.iter().take(degree + 1).all(|&k| k == a)
+        && knots.iter().rev().take(degree + 1).all(|&k| k == b);
+    if !clamped || (curve.evaluate(a) - curve.evaluate(b)).length() > within {
+        return None;
+    }
+    let at = brepkit_math::nurbs::projection::project_point_to_curve(curve, from, 1e-10).ok()?;
+    if at.distance > within {
+        return None;
+    }
+    let pieces =
+        brepkit_heal::upgrade::split_curve::split_curve_at_params(curve, &[at.parameter]).ok()?;
+    let [head, tail] = <[_; 2]>::try_from(pieces).ok()?;
+    // One factor on all of a piece's weights leaves its points where they
+    // are, so the head's are scaled to meet the tail's where the curve closed.
+    let scale = tail.weights().last()? / head.weights().first()?;
+    let mut knots = tail.knots()[..tail.knots().len() - 1].to_vec();
+    knots.extend(head.knots()[degree + 1..].iter().map(|&k| k - a + b));
+    let mut points = tail.control_points().to_vec();
+    points.extend_from_slice(&head.control_points()[1..]);
+    let mut weights = tail.weights().to_vec();
+    weights.extend(head.weights()[1..].iter().map(|&w| w * scale));
+    brepkit_math::nurbs::curve::NurbsCurve::new(degree, knots, points, weights).ok()
+}
+
+/// The nearest point of `curve` to `p`, as a parameter for a B-spline or an
+/// angle for a conic, with its distance; `None` for a line.
+fn nearest_on(curve: &EdgeCurve, p: Point3) -> Option<(f64, f64)> {
+    match curve {
+        EdgeCurve::Line => None,
+        EdgeCurve::Circle(c) => {
+            let t = c.project(p);
+            Some((t, (c.evaluate(t) - p).length()))
+        }
+        EdgeCurve::Ellipse(e) => {
+            let t = e.project(p);
+            Some((t, (e.evaluate(t) - p).length()))
+        }
+        EdgeCurve::NurbsCurve(n) => {
+            brepkit_math::nurbs::projection::project_point_to_curve(n, p, 1e-10)
+                .ok()
+                .map(|r| (r.parameter, r.distance))
+        }
+    }
+}
+
+/// The two pieces of the closed edge `edge` either side of `at` (a new
+/// vertex on it), in the curve's own order: from the edge's vertex to `at`,
+/// and on round. `within` is how far the vertex may stand off a B-spline's
+/// curve, at least.
+fn split_rim(
+    topo: &mut Topology,
+    edge: EdgeId,
+    at: VertexId,
+    within: f64,
+) -> Result<[EdgeId; 2], crate::OperationsError> {
+    let (curve, start, tolerance) = {
+        let e = topo.edge(edge)?;
+        (e.curve().clone(), e.start(), e.tolerance())
+    };
+    let p = topo.vertex(at)?.point();
+    let fail = |why: &str| crate::OperationsError::InvalidInput {
+        reason: format!("splitting a tube's rim: {why}"),
+    };
+    let (first, second) = match &curve {
+        EdgeCurve::NurbsCurve(n) => {
+            // A closed edge's vertex may stand anywhere on its curve, and the
+            // two pieces must meet there.
+            let vertex = topo.vertex(start)?;
+            let within = within.max(vertex.tolerance());
+            let n = started_at(n, vertex.point(), within)
+                .ok_or_else(|| fail("the curve cannot start at the edge's vertex"))?;
+            let curve = EdgeCurve::NurbsCurve(n.clone());
+            let (t, _) = nearest_on(&curve, p).ok_or_else(|| fail("no nearest point"))?;
+            let pieces = brepkit_heal::upgrade::split_curve::split_curve_at_params(&n, &[t])
+                .map_err(|e| fail(&e.to_string()))?;
+            let [a, b] = <[_; 2]>::try_from(pieces).map_err(|_| fail("the point is an end"))?;
+            (EdgeCurve::NurbsCurve(a), EdgeCurve::NurbsCurve(b))
+        }
+        EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_) => (curve.clone(), curve),
+        EdgeCurve::Line => return Err(fail("a line is not closed")),
+    };
+    let make =
+        |topo: &mut Topology, s, e, c| topo.add_edge(Edge::with_tolerance(s, e, c, tolerance));
+    Ok([make(topo, start, at, first), make(topo, at, start, second)])
+}
+
+fn split_tube(
+    topo: &mut Topology,
+    face: FaceId,
+    plan: &TubePlan,
+    rims: &mut Vec<(EdgeId, [EdgeId; 2])>,
+) -> Result<[FaceId; 2], crate::OperationsError> {
+    let fail = |why: String| crate::OperationsError::InvalidInput {
+        reason: format!("splitting a tube: {why}"),
+    };
+    let surface = &plan.surface;
+    let (lo, hi, iso) = if plan.along_u {
+        let (u0, u1) = surface.domain_u();
+        let (lo, hi) =
+            brepkit_heal::upgrade::split_surface::split_surface_at_u(surface, 0.5 * (u0 + u1))
+                .map_err(|e| fail(e.to_string()))?;
+        let rows = lo.control_points();
+        let last = rows.len() - 1;
+        let iso = brepkit_math::nurbs::curve::NurbsCurve::new(
+            lo.degree_v(),
+            lo.knots_v().to_vec(),
+            rows[last].clone(),
+            lo.weights()[last].clone(),
+        );
+        (lo, hi, iso)
+    } else {
+        let (v0, v1) = surface.domain_v();
+        let (lo, hi) =
+            brepkit_heal::upgrade::split_surface::split_surface_at_v(surface, 0.5 * (v0 + v1))
+                .map_err(|e| fail(e.to_string()))?;
+        let iso = brepkit_math::nurbs::curve::NurbsCurve::new(
+            lo.degree_u(),
+            lo.knots_u().to_vec(),
+            lo.control_points().iter().map(|r| r[r.len() - 1]).collect(),
+            lo.weights().iter().map(|r| r[r.len() - 1]).collect(),
+        );
+        (lo, hi, iso)
+    };
+    let iso = iso.map_err(|e| fail(e.to_string()))?;
+    let (p0, p1) = {
+        let (a, b) = brepkit_math::traits::ParametricCurve::domain(&iso);
+        (iso.evaluate(a), iso.evaluate(b))
+    };
+    let [rim_a, seam_x, rim_b, seam_y] = plan.edges;
+    // The middle line runs from the first rim to the other, or the other way.
+    let reach = |topo: &Topology, e: EdgeId, p: Point3| -> Result<f64, crate::OperationsError> {
+        Ok(nearest_on(topo.edge(e)?.curve(), p).map_or(f64::INFINITY, |(_, d)| d))
+    };
+    let band = 1e-6 * (p1 - p0).length().max(1.0);
+    let (iso, p0, p1) =
+        if reach(topo, rim_a.edge(), p0)? <= band && reach(topo, rim_b.edge(), p1)? <= band {
+            (EdgeCurve::NurbsCurve(iso), p0, p1)
+        } else if reach(topo, rim_a.edge(), p1)? <= band && reach(topo, rim_b.edge(), p0)? <= band {
+            (
+                EdgeCurve::NurbsCurve(iso)
+                    .reversed()
+                    .map_err(|e| fail(e.to_string()))?,
+                p1,
+                p0,
+            )
+        } else {
+            return Err(fail("the middle line misses the rims".into()));
+        };
+    let tol_of = |topo: &Topology, e: EdgeId| -> Result<f64, crate::OperationsError> {
+        Ok(topo.vertex(topo.edge(e)?.start())?.tolerance())
+    };
+    let va = topo.add_vertex(brepkit_topology::vertex::Vertex::new(
+        p0,
+        tol_of(topo, rim_a.edge())?,
+    ));
+    let vb = topo.add_vertex(brepkit_topology::vertex::Vertex::new(
+        p1,
+        tol_of(topo, rim_b.edge())?,
+    ));
+    let middle = topo.add_edge(Edge::new(va, vb, iso));
+    // Each rim's pieces in the wire's order round it: through the new
+    // vertex half way.
+    let mut in_order = |topo: &mut Topology,
+                        oe: OrientedEdge,
+                        at|
+     -> Result<[OrientedEdge; 2], crate::OperationsError> {
+        let [first, second] = split_rim(topo, oe.edge(), at, band)?;
+        rims.push((oe.edge(), [first, second]));
+        Ok(if oe.is_forward() {
+            [
+                OrientedEdge::new(first, true),
+                OrientedEdge::new(second, true),
+            ]
+        } else {
+            [
+                OrientedEdge::new(second, false),
+                OrientedEdge::new(first, false),
+            ]
+        })
+    };
+    let [a_in, a_out] = in_order(topo, rim_a, va)?;
+    let [b_in, b_out] = in_order(topo, rim_b, vb)?;
+    // The wire runs round the first rim to the new vertex and on to the seam,
+    // up it, round the other rim through its new vertex, and down the seam's
+    // other run. One half takes the rims' second pieces and the seam's first
+    // run, closed by the middle line from the other rim back; the other
+    // half the rest.
+    let one = vec![a_out, seam_x, b_in, OrientedEdge::new(middle, false)];
+    let two = vec![a_in, OrientedEdge::new(middle, true), b_out, seam_y];
+    let midpoint = |topo: &Topology, oe: OrientedEdge| -> Result<Point3, crate::OperationsError> {
+        let e = topo.edge(oe.edge())?;
+        let (s, t) = (
+            topo.vertex(e.start())?.point(),
+            topo.vertex(e.end())?.point(),
+        );
+        let (d0, d1) = e.curve().domain_with_endpoints(s, t);
+        Ok(e.curve().evaluate_with_endpoints(0.5 * (d0 + d1), s, t))
+    };
+    let probe = midpoint(topo, a_out)?;
+    let off = |s: &brepkit_math::nurbs::surface::NurbsSurface| {
+        brepkit_math::nurbs::projection::project_point_to_surface(s, probe, 1e-9)
+            .map_or(f64::INFINITY, |r| (r.point - probe).length())
+    };
+    let (surface_one, surface_two) = if off(&lo) <= off(&hi) {
+        (lo, hi)
+    } else {
+        (hi, lo)
+    };
+    let reversed = topo.face(face)?.is_reversed();
+    let mut halves = [face; 2];
+    for (k, (edges, surface)) in [(one, surface_one), (two, surface_two)]
+        .into_iter()
+        .enumerate()
+    {
+        let wire = topo.add_wire(Wire::new(edges, true).map_err(crate::OperationsError::Topology)?);
+        let surface = FaceSurface::Nurbs(surface);
+        let half = if reversed {
+            Face::new_reversed(wire, Vec::new(), surface)
+        } else {
+            Face::new(wire, Vec::new(), surface)
+        };
+        halves[k] = topo.add_face(half);
+    }
+    Ok(halves)
+}
