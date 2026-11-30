@@ -1,5 +1,27 @@
 # Changelog
 
+## [4.11.62](https://github.com/andymai/brepkit/compare/v4.11.61...v4.11.62) (2026-11-29)
+
+
+### Bug Fixes
+
+* **algo:** cut plane sections at a hole's rim, and read a touch at a section's end there ([#2925](https://github.com/andymai/brepkit/issues/2925)) ([d8874ad](https://github.com/andymai/brepkit/commit/d8874ad623c350a3f9292abe6499ad1975b721eb))
+* **algo:** drop a section piece across a hole that the filler cut at the rim ([#2951](https://github.com/andymai/brepkit/issues/2951)) ([aed29eb](https://github.com/andymai/brepkit/commit/aed29ebd7f1ae4b472ca77de03911f325c774bf7))
+* **blend:** merge a chamfer end's two coplanar faces at an inside corner ([#2808](https://github.com/andymai/brepkit/issues/2808)) ([a1dfa66](https://github.com/andymai/brepkit/commit/a1dfa6681cb8380b72180c99be671918e7355fa7))
+* **blend:** mitre full rounds whose pinches meet on the sharp edge ([#2863](https://github.com/andymai/brepkit/issues/2863)) ([ad9d5eb](https://github.com/andymai/brepkit/commit/ad9d5eb28bd14c9237bb2c56075fe0e47900cce7))
+* **blend:** read a wall's arcs by their own extent under a rim's round ([#2782](https://github.com/andymai/brepkit/issues/2782)) ([7f342ae](https://github.com/andymai/brepkit/commit/7f342ae1daba5c4154331be76709edbcd7489eab))
+* **blend:** set walked rounds back to their common ball at a convex corner, and split curved junction spokes ([#2795](https://github.com/andymai/brepkit/issues/2795)) ([c9981fa](https://github.com/andymai/brepkit/commit/c9981fa6adfd1ae7c2ffb8f470ba0b02b9dc4379))
+* **io:** read a curved face's outline as the loop that runs its seam both ways ([#2950](https://github.com/andymai/brepkit/issues/2950)) ([581e88e](https://github.com/andymai/brepkit/commit/581e88e1f93ee6cde79f6b9d70ede456b54929f9))
+* **math:** keep a plane section near the faces it is kept for ([#2752](https://github.com/andymai/brepkit/issues/2752)) ([3617d24](https://github.com/andymai/brepkit/commit/3617d24b7bc7b3292de2bd2f42e6b9f8eaa11d1f))
+* **math:** read a long chord's sag from the arc it spans, not its turn ([#2787](https://github.com/andymai/brepkit/issues/2787)) ([2a5b72f](https://github.com/andymai/brepkit/commit/2a5b72f6df3a6229c3226de39f6c33b91917e2f9))
+* **operations:** follow a bore's wall through the circles it is split along ([#2783](https://github.com/andymai/brepkit/issues/2783)) ([de32b22](https://github.com/andymai/brepkit/commit/de32b228582e133c9f9fffadbae14f87f39f4a47))
+* **topology:** read a B-spline loop's winding past a sample where a partial vanishes ([#2724](https://github.com/andymai/brepkit/issues/2724)) ([a8c9deb](https://github.com/andymai/brepkit/commit/a8c9deb14c6637c4c517cc5b9314f783d6b8ff12))
+
+
+### Performance
+
+* **check:** integrate a wall closed along u over its domain ([#2941](https://github.com/andymai/brepkit/issues/2941)) ([d277b99](https://github.com/andymai/brepkit/commit/d277b99b0d21106caf2246de9db0cc06df8f5de1))
+
 ## [4.11.61](https://github.com/andymai/brepkit/compare/v4.11.60...v4.11.61) (2026-11-26)
 
 
