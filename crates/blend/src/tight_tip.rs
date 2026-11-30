@@ -30,7 +30,9 @@ use brepkit_topology::solid::SolidId;
 use brepkit_topology::vertex::{Vertex, VertexId};
 use brepkit_topology::wire::{OrientedEdge, Wire};
 
-use crate::kinked_rim::{KINK, ON, Pieces, closure_kink, faces_using, ruling, vertex_on_wire};
+use crate::kinked_rim::{
+    KINK, ON, Pieces, closure_kink, faces_using, ruling, tolerance, vertex_on_wire,
+};
 use crate::radius_law::RadiusLaw;
 use crate::section::CircSection;
 use crate::trimmer::SplitScope;
@@ -44,6 +46,9 @@ const SAMPLES: u32 = 4000;
 #[derive(Clone)]
 pub struct Outline {
     curve: NurbsCurve,
+    /// The curve moved to lie about the origin, where its points are known
+    /// to as many places however far the part lies from the origin.
+    local: NurbsCurve,
     /// The cap's plane normal.
     normal: Vec3,
     /// The cap's outward normal.
@@ -51,6 +56,8 @@ pub struct Outline {
     /// +1 when the material lies on `normal x tangent`'s side, else -1.
     side: f64,
     radius: f64,
+    /// The size of the curve's control polygon, which bounds the curve.
+    size: f64,
 }
 
 impl Outline {
@@ -70,6 +77,14 @@ impl Outline {
         let tangent = self.curve.derivatives(self.at(s), 1)[1];
         let inward = self.normal.cross(tangent).normalize().ok()? * self.side;
         Some(self.point(s) + inward * self.radius)
+    }
+
+    /// [`Self::inset`] on the curve moved to lie about the origin.
+    fn local_inset(&self, s: f64) -> Option<Point3> {
+        let u = self.at(s);
+        let tangent = self.local.derivatives(u, 1)[1];
+        let inward = self.normal.cross(tangent).normalize().ok()? * self.side;
+        Some(self.local.evaluate(u) + inward * self.radius)
     }
 }
 
@@ -170,9 +185,9 @@ fn refine(outline: &Outline, mut a: f64, mut b: f64) -> Option<(f64, f64)> {
         .normalize()
         .ok()?;
     let y = outline.normal.cross(x).normalize().ok()?;
-    let origin = outline.point(a);
+    let origin = outline.local.evaluate(outline.at(a));
     let gap = |a: f64, b: f64| -> Option<(f64, f64)> {
-        let d = outline.inset(a)? - outline.inset(b)?;
+        let d = outline.local_inset(a)? - outline.local_inset(b)?;
         Some((d.dot(x), d.dot(y)))
     };
     let h = 1e-7;
@@ -195,8 +210,8 @@ fn refine(outline: &Outline, mut a: f64, mut b: f64) -> Option<(f64, f64)> {
         }
     }
     let g = gap(a, b)?;
-    let scale = (origin - Point3::new(0.0, 0.0, 0.0)).length().max(1.0);
-    (g.0.hypot(g.1) <= 10.0 * ON * scale).then_some((a.rem_euclid(1.0), b.rem_euclid(1.0)))
+    (g.0.hypot(g.1) <= tolerance(outline.size, origin))
+        .then_some((a.rem_euclid(1.0), b.rem_euclid(1.0)))
 }
 
 /// Whether fraction `s` lies on the tip running forward from `a` to `b`.
@@ -244,12 +259,31 @@ fn split_tight_rim(
     let wall_face = topo.face(wall)?;
     let (wall_surface, reversed) = (wall_face.surface().clone(), wall_face.is_reversed());
     let cap_reversed = topo.face(cap)?.is_reversed();
+    let Some(bounds) =
+        brepkit_math::aabb::Aabb3::try_from_points(curve.control_points().iter().copied())
+    else {
+        return Ok(None);
+    };
+    let centre = bounds.min + (bounds.max - bounds.min) * 0.5;
+    let local = NurbsCurve::new(
+        curve.degree(),
+        curve.knots().to_vec(),
+        curve
+            .control_points()
+            .iter()
+            .map(|&p| Point3::new(0.0, 0.0, 0.0) + (p - centre))
+            .collect(),
+        curve.weights().to_vec(),
+    )?;
+    let size = (bounds.max - bounds.min).length();
     let mut outline = Outline {
         curve: curve.clone(),
+        local,
         normal,
         up: if cap_reversed { -normal } else { normal },
         side: 1.0,
         radius,
+        size,
     };
     // The wall must stand square to the cap all round, so that the round
     // touches the cap the radius in from the outline.
@@ -725,10 +759,7 @@ fn round_each_tip(topo: &mut Topology, solid: SolidId, tips: &[Tip]) -> Result<(
     for tip in tips {
         let o = &tip.outline;
         let r = o.radius;
-        let scale = (o.point(tip.a) - Point3::new(0.0, 0.0, 0.0))
-            .length()
-            .max(1.0);
-        let tol = 1e-6 * scale;
+        let tol = tolerance(o.size, o.point(tip.a));
         let (q, bend) = tightest(o, tip.a, tip.b);
         if bend >= r {
             return Err(tip_failure("the outline does not bend past the radius"));
@@ -749,7 +780,7 @@ fn round_each_tip(topo: &mut Topology, solid: SolidId, tips: &[Tip]) -> Result<(
                     (s1, s2) = (n1, n2);
                     crease.push((s1, s2, theta));
                 }
-                _ => break,
+                _ => return Err(tip_failure("the crease stops short of the fold's end")),
             }
         }
         let point_q = o

@@ -20,13 +20,16 @@ use brepkit_blend::radius_law::RadiusLaw;
 use brepkit_check::classify::{ClassifyOptions, PointClassification, classify_point};
 use brepkit_geometry::convert::ellipse_to_nurbs;
 use brepkit_math::curves::Ellipse3D;
+use brepkit_math::mat::Mat4;
 use brepkit_math::nurbs::curve::NurbsCurve;
 use brepkit_math::nurbs::knot_ops::curve_split;
 use brepkit_math::nurbs::surface::NurbsSurface;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_operations::blend_ops::fillet_v2;
 use brepkit_operations::measure::solid_volume;
+use brepkit_operations::mirror::mirror;
 use brepkit_operations::tessellate::{is_watertight, tessellate, tessellate_solid};
+use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{Edge, EdgeCurve, EdgeId};
@@ -333,4 +336,87 @@ fn a_tight_rim_picked_in_two_sets_is_refused() {
         error.to_string().contains("requested more than once"),
         "{error}"
     );
+}
+
+/// Where the slab lies when it is rounded.
+#[derive(Clone, Copy, Debug)]
+enum Pose {
+    AsBuilt,
+    Moved(f64),
+    Mirrored,
+}
+
+/// Rounds the rims at `zs` of the slab on `spline`, in `pose`, at radius
+/// `r`, and checks that the result has `faces` faces and that each of its
+/// faces faces out. The volume the round takes off, read back where the
+/// slab was built, and the smooth round's.
+fn round_in(
+    spline: &NurbsCurve,
+    zs: &[f64],
+    r: f64,
+    pose: Pose,
+    faces: usize,
+    what: &str,
+) -> (f64, f64) {
+    let mut topo = Topology::new();
+    let built = slab(&mut topo, spline);
+    let before = solid_volume(&topo, built, 1e-3).unwrap();
+    let solid = match pose {
+        Pose::AsBuilt => built,
+        Pose::Moved(x) => {
+            transform_solid(&mut topo, built, &Mat4::translation(x, 0.0, 0.0)).unwrap();
+            built
+        }
+        Pose::Mirrored => mirror(
+            &mut topo,
+            built,
+            Point3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+    };
+    let what = format!("{what}, r {r}, rims {zs:?}, {pose:?}");
+    let edges: Vec<EdgeId> = zs.iter().map(|&z| rim_at(&topo, solid, z)).collect();
+    let result = fillet_v2(&mut topo, solid, &edges, r).unwrap();
+    assert!(result.failed.is_empty(), "{what}: {:?}", result.failed);
+    assert_eq!(result.succeeded, edges, "{what}");
+    let report = validate_solid(&topo, result.solid).unwrap();
+    assert!(report.is_valid(), "{what}: {:?}", report.issues);
+    let mesh = tessellate_solid(&topo, result.solid, 0.01).unwrap();
+    assert!(is_watertight(&mesh), "{what}: mesh not watertight");
+    assert_eq!(
+        solid_faces(&topo, result.solid).unwrap().len(),
+        faces,
+        "{what}"
+    );
+    assert_faces_face_out(&topo, result.solid, 0.01 * r, &what);
+    if let Pose::Moved(x) = pose {
+        transform_solid(&mut topo, result.solid, &Mat4::translation(-x, 0.0, 0.0)).unwrap();
+    }
+    let c = r * 3.0f64.mul_add(-PI, 10.0) / (3.0 * (4.0 - PI));
+    #[allow(clippy::cast_precision_loss)]
+    let removed =
+        zs.len() as f64 * r * r * (1.0 - PI / 4.0) * 2.0f64.mul_add(-PI * c, length(spline));
+    let lost = before - solid_volume(&topo, result.solid, 1e-3).unwrap();
+    (lost, removed)
+}
+
+/// Both rims rounded six million along x and mirrored, as where the slab was
+/// built: each face faces out, and the volume taken off is the smooth
+/// round's, within the allowance of the test above (the volume is read from
+/// a mesh, which moving the result back by six million changes by about
+/// 0.025 here). A tolerance read from how far the outline lay from the
+/// origin, a millionth of it, took two of a tip's corners as one six million
+/// out.
+#[test]
+fn a_round_past_the_tightest_bend_is_the_same_far_from_the_origin_and_mirrored() {
+    let spline = outline(PI / 2.0);
+    let r = 3.5;
+    for pose in [Pose::AsBuilt, Pose::Moved(6.0e6), Pose::Mirrored] {
+        let (lost, removed) = round_in(&spline, &[0.0, HEIGHT], r, pose, 15, "8 by 5");
+        assert!(
+            (lost - removed).abs() <= 2.0 * r * r * r * 1e-3,
+            "{pose:?}: lost {lost}, the smooth round {removed}"
+        );
+    }
 }

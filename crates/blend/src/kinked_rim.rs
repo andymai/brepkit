@@ -356,8 +356,17 @@ fn on_wire_tolerance(
     }
     let size = brepkit_math::aabb::Aabb3::try_from_points(along)
         .map_or(0.0, |aabb| (aabb.max - aabb.min).length());
+    Ok(tolerance(size, point))
+}
+
+/// How far a point at `point` on a part of size `size` may lie from another
+/// and be at it: ten times [`ON`] of one more than the size, which does not
+/// change where the part lies, and the rounding error of a point as far
+/// from the origin.
+#[must_use]
+pub fn tolerance(size: f64, point: Point3) -> f64 {
     let far = point.x().abs().max(point.y().abs()).max(point.z().abs());
-    Ok((10.0 * ON).madd(1.0 + size, ROUNDING * far))
+    (10.0 * ON).madd(1.0 + size, ROUNDING * far)
 }
 
 /// Cut `face` in two along a straight edge between `from` and `to`, two
