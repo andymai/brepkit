@@ -1,5 +1,15 @@
 # Changelog
 
+## [4.12.3](https://github.com/andymai/brepkit/compare/v4.12.2...v4.12.3) (2026-11-30)
+
+
+### Bug Fixes
+
+* **algo:** drop arcs of a closed rim already among a face's sections ([#2953](https://github.com/andymai/brepkit/issues/2953)) ([aff28f9](https://github.com/andymai/brepkit/commit/aff28f9cdf0c4dc317c5678c82fe04a5d187b905))
+* **blend:** a walked end on a curved cap allows the cap's stand-off too ([#2961](https://github.com/andymai/brepkit/issues/2961)) ([25786a2](https://github.com/andymai/brepkit/commit/25786a2191a385061a755cd78585ee143ffa2eed))
+* **io:** run a B-spline edge's curve onto vertices its writer left off it ([#2956](https://github.com/andymai/brepkit/issues/2956)) ([c9f0473](https://github.com/andymai/brepkit/commit/c9f0473d4356269559dd3455442fe1b13e2aade9))
+* **operations:** answer a contained boolean by its containment when every exact path fails ([#2954](https://github.com/andymai/brepkit/issues/2954)) ([8d984a5](https://github.com/andymai/brepkit/commit/8d984a59d1eb9ffb362cbde01521d63d55bb0015))
+
 ## [4.12.2](https://github.com/andymai/brepkit/compare/v4.12.1...v4.12.2) (2026-11-30)
 
 
