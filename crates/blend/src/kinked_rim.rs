@@ -461,6 +461,10 @@ fn cut_face(
     topo.face_mut(face)?.set_outer_wire(kept_wire);
     topo.face_mut(face)?
         .set_surface(FaceSurface::Nurbs(kept_surface));
+    // Its pcurves were read on the whole wall, and one on its half need not
+    // lie on it (a seam's, on the side the half does not reach).
+    topo.pcurves_mut()
+        .remove_faces(&std::iter::once(face).collect());
     let other_surface = FaceSurface::Nurbs(other_surface);
     let new_face = if data.is_reversed() {
         Face::new_reversed(other_wire, Vec::new(), other_surface)
@@ -1159,5 +1163,85 @@ mod tests {
             error_by_pick(built(other), &pieces),
             BlendError::WalkingFailure { edge, .. } if edge == other
         ));
+    }
+
+    /// Each pcurve on a face of `solid`, of an edge of that face, reads
+    /// through the face's surface to its edge's ends.
+    fn assert_pcurves_follow_their_edges(topo: &Topology, solid: SolidId) {
+        let shell = topo.solid(solid).unwrap().outer_shell();
+        for &face in topo.shell(shell).unwrap().faces() {
+            let data = topo.face(face).unwrap();
+            let edges: Vec<EdgeId> = topo
+                .wire(data.outer_wire())
+                .unwrap()
+                .edges()
+                .iter()
+                .map(OrientedEdge::edge)
+                .collect();
+            for (edge, pcurve) in topo.pcurves().pcurves_for_face(face) {
+                if !edges.contains(&edge) {
+                    continue;
+                }
+                let ends = topo.edge(edge).unwrap();
+                let ends = [ends.start(), ends.end()].map(|v| topo.vertex(v).unwrap().point());
+                for t in [pcurve.t_start(), pcurve.t_end()] {
+                    let uv = pcurve.evaluate(t);
+                    let Some(at) = data.surface().evaluate(uv.x(), uv.y()) else {
+                        panic!(
+                            "the pcurve of edge {edge:?} on face {face:?} reads off its surface"
+                        );
+                    };
+                    assert!(
+                        ends.iter().any(|&end| (at - end).length() < 1e-6),
+                        "the pcurve of edge {edge:?} on face {face:?} reads to {at:?}, off its ends {ends:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The wall holds pcurves of its rims and of its seam, the seam's at
+    /// u = 0, before the cut. The half of the wall that keeps the face runs
+    /// from the middle round to u = 1, where it meets the seam: a pcurve
+    /// read on the whole wall is no pcurve of the half.
+    #[test]
+    fn a_cut_wall_keeps_no_pcurve_read_on_the_whole_wall() {
+        use brepkit_math::curves2d::{Curve2D, Line2D};
+        use brepkit_math::vec::{Point2, Vec2};
+        use brepkit_topology::pcurve::PCurve;
+        let mut topo = Topology::new();
+        let (solid, bottom, top) = upright_slab(&mut topo);
+        let shell = topo.solid(solid).unwrap().outer_shell();
+        let wall = topo.shell(shell).unwrap().faces()[0];
+        let seam = topo
+            .wire(topo.face(wall).unwrap().outer_wire())
+            .unwrap()
+            .edges()
+            .iter()
+            .map(OrientedEdge::edge)
+            .find(|&e| matches!(topo.edge(e).unwrap().curve(), EdgeCurve::Line))
+            .unwrap();
+        let line = |from: (f64, f64), to: (f64, f64)| {
+            let chord = Vec2::new(to.0 - from.0, to.1 - from.1);
+            PCurve::new(
+                Curve2D::Line(Line2D::new(Point2::new(from.0, from.1), chord).unwrap()),
+                0.0,
+                chord.length(),
+            )
+        };
+        for (edge, pcurve) in [
+            (bottom, line((0.0, 0.0), (1.0, 0.0))),
+            (top, line((0.0, 1.0), (1.0, 1.0))),
+            (seam, line((0.0, 0.0), (0.0, 1.0))),
+        ] {
+            topo.pcurves_mut().set(edge, wall, pcurve);
+        }
+        assert_pcurves_follow_their_edges(&topo, solid);
+        let scope = SplitScope::of_solid(&topo, solid).unwrap();
+        let mut sets = vec![(vec![bottom], RadiusLaw::Constant(0.5))];
+        let pieces = split_kinked_rims(&mut topo, &scope, solid, &mut sets).unwrap();
+        assert_eq!(pieces.len(), 1);
+        assert_eq!(face_count(&topo, solid), 4);
+        assert_pcurves_follow_their_edges(&topo, solid);
     }
 }
