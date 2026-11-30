@@ -383,6 +383,7 @@ pub fn fill_images_faces<S: BuildHasher, S2: BuildHasher>(
         let sections =
             drop_boundary_duplicates_beside_real_sections(topo, face_id, sections, tol.linear);
         let sections = drop_sections_covered_by_others(topo, face_id, sections);
+        let sections = drop_arcs_on_closed_sections(sections);
         log::debug!(
             "fill_images_faces: face {:?} has_sections={} sections={}",
             face_id,
@@ -4243,6 +4244,47 @@ fn drop_sections_covered_by_others(
             i += 1;
         }
     }
+    sections
+}
+
+/// `sections` less each open circle or ellipse arc lying wholly on a closed
+/// circle or ellipse among them. A coplanar cap's rim lying flush on a
+/// plane arrives whole from the wall it bounds and again, cut into arcs at
+/// its half turns, from the coplanar phase; traced twice, the disc it
+/// bounds came out twice and the cut kept the part whole (a zome's pin
+/// sockets).
+fn drop_arcs_on_closed_sections(mut sections: Vec<SectionEdge>) -> Vec<SectionEdge> {
+    const GAP: f64 = 1e-6;
+    let conic = |c: &EdgeCurve| matches!(c, EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_));
+    let closed: Vec<EdgeCurve> = sections
+        .iter()
+        .filter(|s| conic(&s.curve_3d) && (s.start - s.end).length() <= GAP)
+        .map(|s| s.curve_3d.clone())
+        .collect();
+    if closed.is_empty() {
+        return sections;
+    }
+    let on = |curve: &EdgeCurve, p: Point3| match curve {
+        EdgeCurve::Circle(c) => (c.evaluate(c.project(p)) - p).length() <= GAP,
+        EdgeCurve::Ellipse(e) => (e.evaluate(e.project(p)) - p).length() <= GAP,
+        EdgeCurve::Line | EdgeCurve::NurbsCurve(_) => false,
+    };
+    sections.retain(|s| {
+        if !conic(&s.curve_3d) || (s.start - s.end).length() <= GAP {
+            return true;
+        }
+        let (t0, t1) = s.curve_3d.domain_with_endpoints(s.start, s.end);
+        let points: Vec<Point3> = (0..=8)
+            .map(|k| {
+                s.curve_3d.evaluate_with_endpoints(
+                    t0 + (t1 - t0) * f64::from(k) / 8.0,
+                    s.start,
+                    s.end,
+                )
+            })
+            .collect();
+        !closed.iter().any(|c| points.iter().all(|&p| on(c, p)))
+    });
     sections
 }
 
