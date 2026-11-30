@@ -28,9 +28,9 @@ use brepkit_topology::solid::SolidId;
 use brepkit_topology::vertex::{Vertex, VertexId};
 use brepkit_topology::wire::{OrientedEdge, Wire};
 
-use crate::BlendError;
 use crate::radius_law::RadiusLaw;
 use crate::trimmer::{self, SplitScope};
+use crate::{BlendError, BlendResult};
 
 /// Angle between two tangents, in radians, past which the curves meet in a
 /// corner rather than running on: a closed walk across a kink of `a` misses
@@ -378,6 +378,8 @@ fn cut_face(
 /// there; the halves are picked in the rim's place. A rim with no such wall
 /// is left whole.
 ///
+/// Returns each pick it cut, with the pieces picked in its place.
+///
 /// # Errors
 ///
 /// Returns [`BlendError`] if a topology lookup or a curve's split fails.
@@ -387,7 +389,7 @@ pub(crate) fn split_kinked_rims(
     scope: &SplitScope,
     solid: SolidId,
     edge_sets: &mut [(Vec<EdgeId>, RadiusLaw)],
-) -> Result<(), BlendError> {
+) -> Result<Pieces, BlendError> {
     let picks: Vec<EdgeId> = edge_sets
         .iter()
         .flat_map(|(e, _)| e.iter().copied())
@@ -405,21 +407,93 @@ pub(crate) fn split_kinked_rims(
         }
         cuts.extend(made);
     }
-    for (edges, _) in edge_sets.iter_mut() {
-        let mut picked = Vec::with_capacity(edges.len() + 2);
-        let mut stack: Vec<EdgeId> = edges.iter().rev().copied().collect();
+    let pieces_of = |edge: EdgeId| {
+        let mut pieces = Vec::new();
+        let mut stack = vec![edge];
         while let Some(edge) = stack.pop() {
             match cuts.get(&edge) {
                 Some(&[first, second]) => {
                     stack.push(second);
                     stack.push(first);
                 }
-                None => picked.push(edge),
+                None => pieces.push(edge),
             }
+        }
+        pieces
+    };
+    let mut pieces: Pieces = Vec::new();
+    for (edges, _) in edge_sets.iter_mut() {
+        let mut picked = Vec::with_capacity(edges.len() + 2);
+        for &edge in edges.iter() {
+            let parts = pieces_of(edge);
+            if parts != [edge] && !pieces.iter().any(|(pick, _)| *pick == edge) {
+                pieces.push((edge, parts.clone()));
+            }
+            picked.extend(parts);
         }
         *edges = picked;
     }
-    Ok(())
+    Ok(pieces)
+}
+
+/// Each pick a pre-pass cut, and the pieces picked in its place.
+pub type Pieces = Vec<(EdgeId, Vec<EdgeId>)>;
+
+/// `result`, built from the pieces of the picks in `pieces`, told in the
+/// picks: a pick is rounded when each of its pieces is, and fails with the
+/// first of its pieces that fails.
+#[must_use]
+pub fn report_by_pick(result: BlendResult, pieces: &[(EdgeId, Vec<EdgeId>)]) -> BlendResult {
+    if pieces.is_empty() {
+        return result;
+    }
+    let pick_of = |edge: EdgeId| {
+        pieces
+            .iter()
+            .find(|(_, parts)| parts.contains(&edge))
+            .map_or(edge, |(pick, _)| *pick)
+    };
+    let BlendResult {
+        solid,
+        succeeded,
+        failed,
+        mut is_partial,
+    } = result;
+    let mut failed_picks: Vec<(EdgeId, BlendError)> = Vec::with_capacity(failed.len());
+    for (edge, error) in failed {
+        let pick = pick_of(edge);
+        if !failed_picks.iter().any(|(e, _)| *e == pick) {
+            failed_picks.push((pick, error));
+        }
+    }
+    let mut succeeded_picks = Vec::with_capacity(succeeded.len());
+    for &edge in &succeeded {
+        let pick = pick_of(edge);
+        if succeeded_picks.contains(&pick) || failed_picks.iter().any(|(e, _)| *e == pick) {
+            continue;
+        }
+        let whole = pieces
+            .iter()
+            .find(|(p, _)| *p == pick)
+            .is_none_or(|(_, parts)| parts.iter().all(|part| succeeded.contains(part)));
+        if whole {
+            succeeded_picks.push(pick);
+        } else {
+            is_partial = true;
+            failed_picks.push((
+                pick,
+                BlendError::PlanningFailure {
+                    reason: format!("edge {pick:?} was rounded in part only"),
+                },
+            ));
+        }
+    }
+    BlendResult {
+        solid,
+        succeeded: succeeded_picks,
+        failed: failed_picks,
+        is_partial,
+    }
 }
 
 /// [`split_kinked_rims`] for one edge: the edges it cut (the rim, and the

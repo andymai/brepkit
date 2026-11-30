@@ -225,3 +225,17 @@ fn a_dimple_where_the_outline_meets_itself_pivots_the_round() {
         assert_kinked_rims_round(-0.4, &[0.0, HEIGHT], r);
     }
 }
+
+#[test]
+fn a_rim_rounded_as_two_halves_is_reported_as_the_rim_picked() {
+    for zs in [&[HEIGHT][..], &[0.0, HEIGHT]] {
+        let spline = outline(0.4);
+        let mut topo = Topology::new();
+        let solid = slab(&mut topo, &spline);
+        let edges: Vec<EdgeId> = zs.iter().map(|&z| rim_at(&topo, solid, z)).collect();
+        let result = fillet_v2(&mut topo, solid, &edges, 0.5).unwrap();
+        assert!(result.failed.is_empty(), "rims {zs:?}: {:?}", result.failed);
+        assert_eq!(result.succeeded, edges, "rims {zs:?}");
+        assert!(!result.is_partial, "rims {zs:?}");
+    }
+}
