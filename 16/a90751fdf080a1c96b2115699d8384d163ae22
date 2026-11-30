@@ -1,0 +1,19 @@
+crates/io/tests/fillet_kinked_spline_plate.rs
+  s_0eaada1aff8e6a::t_0bec6b1db42be3 11,18,58-68,72,78-79
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "16a90751fdf080a1c96b2115699d8384d163ae22",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
