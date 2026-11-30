@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796016237610,
+  "lastUpdate": 1796017728290,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -80459,6 +80459,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 22900046,
             "range": "± 140161",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d09463ceb04b6e0563230f0683af69650ae4a18a",
+          "message": "fix(operations): retry a boolean with B-spline walls closed round a turn split in two (#2943)\n\n## What\n\nA wall closed round a turn as one B-spline surface (a tube, or a prism's\nside on a closed profile, as many STEP writers write them) splits into\nnothing in a boolean. The face splitter reads every B-spline surface as\nan open patch, so the wall's rims close to points in (u, v) and its\nseam's two runs lie on one line.\n\nWhen the exact boolean fails, such a wall is now split along its middle\ninto two open halves (`heal.rs`). Its rims are cut where the middle line\nmeets them, and the other faces on those rims (a prism's caps) take the\ntwo pieces. The boolean then runs again. The boolean keeps the result of\nthe second run only when it stays exact. If it does not, the boolean\ncontinues as before with the original inputs.\n\nThe code splits a wall only when it proves that the whole seam is on the\nline where the surface closes. The seam must be one straight segment\nwith that line, or that line's own B-spline. The seam can be off that\nline only within its own tolerance and its vertex tolerances (at least\nthe linear tolerance). First, each rim curve starts again at its vertex.\nAll other walls stay whole.\n\n## Test\n\n`crates/operations/tests/closed_bspline_wall_cut.rs` builds a prism on a\nclosed cubic B-spline profile with its wall as one face, as a file holds\nit, and cuts a box through the wall, across a cap and between the caps.\nEach cut must be exact (no mesh fallback), valid and watertight, with\nthe volume of the same cut on the prism `extrude` builds from the\nprofile. The tests also cover these cases:\n\n- rim curves that start away from the seam\n- a wall closed along v\n- a wall with its seam off the closing line\n- a seam that meets the closing line only at its ends\n\nOn the author's base, the exact-cut test failed without the new second\nrun.\n\nOn real designs, the author's first version (c617a2841) made 12 of 116\nfailed boolean steps exact, at a reference kernel's volume. The set was\nthe 116 steps whose first fault was such a wall. Most of the other steps\nfailed next on a different face.\n\nOne local run combined this change with #2905, #2764, #2947, #2945,\n#2914 and #2949 on `main` at 0300dc76a. In that run, the algo,\noperations and io tests passed (874, 2816 and 649 tests). Clippy and fmt\nwere clean.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-11-29T21:43:57-08:00",
+          "tree_id": "9868497380ed54bc982384bd321ae598cc191e0c",
+          "url": "https://github.com/andymai/brepkit/commit/d09463ceb04b6e0563230f0683af69650ae4a18a"
+        },
+        "date": 1796017713068,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1268586,
+            "range": "± 4091",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1340711,
+            "range": "± 3867",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 14798,
+            "range": "± 37",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 778837,
+            "range": "± 2686",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 29411112,
+            "range": "± 198103",
             "unit": "ns/iter"
           }
         ]
