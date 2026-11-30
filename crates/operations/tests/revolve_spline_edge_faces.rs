@@ -797,6 +797,26 @@ fn check_turn(
     }
 }
 
+/// The egg's meridian stored from the top, against its spline's parameters:
+/// it sweeps one face, the same as stored from the bottom.
+#[test]
+fn a_full_turn_of_a_half_ellipse_stored_against_its_spline_sweeps_one_face() {
+    let mut topo = Topology::new();
+    let face = profile(
+        &mut topo,
+        &[Point3::new(0.0, 0.0, 20.0), Point3::new(0.0, 0.0, -20.0)],
+        &[(0, meridian(true))],
+    );
+    let solid = revolve(&mut topo, face, Point3::new(0.0, 0.0, 0.0), Z, TAU).unwrap();
+    check_turn(
+        &topo,
+        solid,
+        1,
+        4.0 / 3.0 * PI * 10.0 * 10.0 * 20.0,
+        &Mat4::identity(),
+    );
+}
+
 /// A full turn of a half ellipse closed along its axis sweeps one wall, pole
 /// to pole, as a reference kernel's does.
 #[test]
