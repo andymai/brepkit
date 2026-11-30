@@ -639,8 +639,11 @@ fn cut_rings(
         mesh_fallback: false,
         ..crate::boolean::BooleanOptions::default()
     };
-    let before = crate::measure::solid_volume(topo, solid, 0.01)?;
-    let mut removed = 0.0;
+    let before = measured_volume(topo, solid)?;
+    let mut removed = Measured {
+        volume: 0.0,
+        spread: 0.0,
+    };
     let mut result = solid;
     for cap in caps {
         let ring = &rings[cap];
@@ -665,7 +668,9 @@ fn cut_rings(
                 return Ok(None);
             }
         };
-        removed += crate::measure::solid_volume(topo, cutter, 0.01)?;
+        let ring_volume = measured_volume(topo, cutter)?;
+        removed.volume += ring_volume.volume;
+        removed.spread += ring_volume.spread;
         match crate::boolean::boolean_with_options(
             topo,
             crate::boolean::BooleanOp::Cut,
@@ -684,17 +689,47 @@ fn cut_rings(
         log::debug!("chamfer of rim arcs: the result is not valid");
         return Ok(None);
     }
-    let after = crate::measure::solid_volume(topo, result, 0.01)?;
-    // The cutters reach a little past the corner, into the air.
-    let tol = 1e-3 * removed + 1e-7 * before;
-    if ((before - after) - removed).abs() > tol {
+    let after = measured_volume(topo, result)?;
+    if !takes_off(before, after, removed) {
         log::debug!(
-            "chamfer of rim arcs: took off {}, the rings hold {removed}",
-            before - after
+            "chamfer of rim arcs: took off {} (to within {}), the rings hold {} (to within {})",
+            before.volume - after.volume,
+            before.spread + after.spread,
+            removed.volume,
+            removed.spread
         );
         return Ok(None);
     }
     Ok(Some(result))
+}
+
+/// A solid's volume, and how far from it the true volume may lie.
+#[derive(Clone, Copy, Debug)]
+struct Measured {
+    volume: f64,
+    spread: f64,
+}
+
+/// The volume of `solid` at a deflection of its own size and at a quarter
+/// of it: the spread is their difference, and the rounding of the sum.
+fn measured_volume(topo: &Topology, solid: SolidId) -> Result<Measured, crate::OperationsError> {
+    let bbox = crate::measure::solid_bounding_box(topo, solid)?;
+    let deflection = ((bbox.max - bbox.min).length() * 5e-5).max(1e-9);
+    let coarse = crate::measure::solid_volume(topo, solid, deflection)?;
+    let fine = crate::measure::solid_volume(topo, solid, 0.25 * deflection)?;
+    Ok(Measured {
+        volume: fine,
+        spread: (fine - coarse).abs() + 1e-12 * fine.abs(),
+    })
+}
+
+/// Whether a cut from `before` to `after` takes off the rings' volume
+/// `removed`, to a ten-thousandth of it. False when the volumes are not
+/// known that closely.
+fn takes_off(before: Measured, after: Measured, removed: Measured) -> bool {
+    let tol = 1e-4 * removed.volume;
+    before.spread + after.spread + removed.spread <= tol
+        && ((before.volume - after.volume) - removed.volume).abs() <= tol
 }
 
 #[cfg(test)]
@@ -710,6 +745,35 @@ mod tests {
     use super::chamfer_rim_arcs;
     use crate::boolean::{BooleanOp, boolean};
     use crate::primitives::{make_box, make_cylinder};
+
+    fn exact(volume: f64) -> super::Measured {
+        super::Measured {
+            volume,
+            spread: 1e-12 * volume,
+        }
+    }
+
+    /// On a part of 2e8 (a block 600 on a side), rings holding 10: a cut
+    /// that takes off nothing, or 1% short of the rings, is not the rings'
+    /// cut.
+    #[test]
+    fn a_wrong_or_empty_cut_on_a_large_part_is_not_the_rings() {
+        use super::takes_off;
+        let (before, rings) = (2.0e8, exact(10.0));
+        assert!(!takes_off(exact(before), exact(before), rings));
+        assert!(!takes_off(exact(before), exact(before - 9.9), rings));
+        assert!(takes_off(exact(before), exact(before - 10.0), rings));
+    }
+
+    #[test]
+    fn volumes_that_cannot_resolve_the_rings_decline() {
+        use super::{Measured, takes_off};
+        let rough = |volume| Measured {
+            volume,
+            spread: 0.01,
+        };
+        assert!(!takes_off(rough(1.0e6), rough(1.0e6 - 10.0), exact(10.0)));
+    }
 
     #[test]
     fn a_reference_face_off_the_edge_declines() {
