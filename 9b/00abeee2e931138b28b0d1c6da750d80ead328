@@ -1,0 +1,21 @@
+crates/blend/src/fillet_builder.rs
+  s_0eaada1aff8e6a::t_c77c1500f5fa30 645,650-651
+crates/io/tests/fillet_walked_round_off_a_spline_wall.rs
+  s_0eaada1aff8e6a::t_2327a41aff4ddc 4-7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9b00abeee2e931138b28b0d1c6da750d80ead328",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
