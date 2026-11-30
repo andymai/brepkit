@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796027884506,
+  "lastUpdate": 1796032232654,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -80783,6 +80783,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 23033677,
             "range": "± 461418",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "265643962+brepkit[bot]@users.noreply.github.com",
+            "name": "brepkit[bot]",
+            "username": "brepkit[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d859d42d26ff53a62f9e6bba4dcc75aba9a35632",
+          "message": "chore(main): release 4.12.0 (#2952)\n\n:robot: I have created a release *beep* *boop*\n---\n\n\n##\n[4.12.0](https://github.com/andymai/brepkit/compare/v4.11.62...v4.12.0)\n(2026-11-30)\n\n\n### Features\n\n* **operations:** chamfer a rim's convex arcs beside a block by cutting\ntheir bevel rings\n([#2788](https://github.com/andymai/brepkit/issues/2788))\n([7cf55a0](https://github.com/andymai/brepkit/commit/7cf55a00f941e353e089199fa2cebfe5f45b2473))\n* **operations:** chamfer separate straight edges by cutting their\nprisms ([#2784](https://github.com/andymai/brepkit/issues/2784))\n([ed73392](https://github.com/andymai/brepkit/commit/ed733926fe01ba416afa3029b9d853a54e5ad622))\n* **operations:** round a cap's rim over walls shorter than the radius\n([#2850](https://github.com/andymai/brepkit/issues/2850))\n([b781507](https://github.com/andymai/brepkit/commit/b78150761e0c0e3175b36740583d019879bc7cdd))\n\n\n### Bug Fixes\n\n* **algo:** cut a plane through rounds meeting in mitres\n([#2846](https://github.com/andymai/brepkit/issues/2846))\n([edf1a9d](https://github.com/andymai/brepkit/commit/edf1a9d50c147c6b777443b1d1430265c7b4ec9f))\n* **algo:** keep a holed plane face's section whose line crosses its\noutline beyond one end\n([#2946](https://github.com/andymai/brepkit/issues/2946))\n([ae5ad13](https://github.com/andymai/brepkit/commit/ae5ad1317636eb67c0dca7321aec8e7c1fbc4e3d))\n* **algo:** split a curved face's conic edges where sections end on them\n([#2949](https://github.com/andymai/brepkit/issues/2949))\n([e3e841e](https://github.com/andymai/brepkit/commit/e3e841ec8689ce6cdd671f72551be6e670c91cbc))\n* **algo:** split a plane face's B-spline boundary edges where sections\nend on them ([#2945](https://github.com/andymai/brepkit/issues/2945))\n([9af81b1](https://github.com/andymai/brepkit/commit/9af81b1d34ac61f898b6f8fff440d04990f0526b))\n* **algo:** the halves of a closed B-spline wall lie on one surface\n([#2764](https://github.com/andymai/brepkit/issues/2764))\n([de792f9](https://github.com/andymai/brepkit/commit/de792f9557d584001efba002729b5f870c396a3f))\n* **blend:** round a closed rim whose curve meets itself at an angle\n([#2876](https://github.com/andymai/brepkit/issues/2876))\n([a3c9f36](https://github.com/andymai/brepkit/commit/a3c9f3675daba8de3178a8ba65f4ef22fe3beb02))\n* **io,algo:** read STEP hyperbola and parabola edges; bound cones by\ntheir edges' samples\n([#2947](https://github.com/andymai/brepkit/issues/2947))\n([435809a](https://github.com/andymai/brepkit/commit/435809a3a2cf95d8de9263658ed26044249e35e3))\n* **operations:** cover a short B-spline edge's vertex gap beside its\ncurve's end ([#2914](https://github.com/andymai/brepkit/issues/2914))\n([e6b9d59](https://github.com/andymai/brepkit/commit/e6b9d5925bd6b545e50b1939623a03041e80c92b))\n* **operations:** retry a boolean with B-spline walls closed round a\nturn split in two\n([#2943](https://github.com/andymai/brepkit/issues/2943))\n([d09463c](https://github.com/andymai/brepkit/commit/d09463ceb04b6e0563230f0683af69650ae4a18a))\n* **topology:** read a B-spline edge's ends within a file's tolerance at\ntheir projections\n([#2905](https://github.com/andymai/brepkit/issues/2905))\n([2287fce](https://github.com/andymai/brepkit/commit/2287fce034fe270490e9925e3c1a999c6b95c6fe))\n\n---\nThis PR was generated with [Release\nPlease](https://github.com/googleapis/release-please). See\n[documentation](https://github.com/googleapis/release-please#release-please).\n\nCo-authored-by: brepkit[bot] <265643962+brepkit[bot]@users.noreply.github.com>",
+          "timestamp": "2026-11-30T09:46:36Z",
+          "tree_id": "c0c26f0cad04460650c0e226e4e1ee78759c84ae",
+          "url": "https://github.com/andymai/brepkit/commit/d859d42d26ff53a62f9e6bba4dcc75aba9a35632"
+        },
+        "date": 1796032222023,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 802096,
+            "range": "± 17697",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 863508,
+            "range": "± 27645",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 9399,
+            "range": "± 70",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 510420,
+            "range": "± 3513",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 18450004,
+            "range": "± 215611",
             "unit": "ns/iter"
           }
         ]
