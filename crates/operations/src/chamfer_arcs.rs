@@ -377,7 +377,7 @@ fn bevel_fits(
             else {
                 return Ok(false);
             };
-            if shallowest >= ring.depth - tol || deepest <= -tol {
+            if shallowest > ring.depth + tol || deepest <= -tol {
                 continue;
             }
             let on_rim_circle = match topo.edge(edge)?.curve() {
@@ -782,6 +782,37 @@ mod tests {
             spread: 0.01,
         };
         assert!(!takes_off(rough(1.0e6), rough(1.0e6 - 10.0), exact(10.0)));
+    }
+
+    /// A boss of radius 250 and 0.69999 tall on a plate: a bevel 0.7 down
+    /// its wall would run 0.00001 into the plate, the cutter's excess lying
+    /// in the plate's material where the volume cannot tell it apart.
+    #[test]
+    fn a_wall_a_hair_shorter_than_the_bevel_declines() {
+        let mut topo = Topology::new();
+        let plate = make_box(&mut topo, 600.0, 600.0, 5.0).unwrap();
+        crate::transform::transform_solid(
+            &mut topo,
+            plate,
+            &Mat4::translation(-300.0, -300.0, 0.0),
+        )
+        .unwrap();
+        let boss = make_cylinder(&mut topo, 250.0, 0.69999).unwrap();
+        crate::transform::transform_solid(&mut topo, boss, &Mat4::translation(0.0, 0.0, 5.0))
+            .unwrap();
+        let part = boolean(&mut topo, BooleanOp::Fuse, plate, boss).unwrap();
+        let rim: Vec<_> = solid_edges(&topo, part)
+            .unwrap()
+            .into_iter()
+            .filter(|&e| match topo.edge(e).unwrap().curve() {
+                EdgeCurve::Circle(c) => (c.center().z() - 5.69999).abs() < 1e-9,
+                _ => false,
+            })
+            .map(|e| (e, None))
+            .collect();
+        assert!(!rim.is_empty(), "the boss's top rim");
+        let got = chamfer_rim_arcs(&mut topo, part, &rim, 0.7, 0.7).unwrap();
+        assert!(got.is_none(), "a bevel past the wall's foot");
     }
 
     #[test]

@@ -308,10 +308,10 @@ mod tests {
         let blended = chamfer_v2(&mut topo, part, &edges, D, D)
             .and_then(all_blended)
             .map_err(|e| e.to_string());
-        let got = chamfer(&mut topo, part, &edges, D).map_err(|e| e.to_string());
-        if let Err(message) = &got {
-            assert!(!message.contains("revolve"), "{message}");
-            assert_eq!(Err(message.clone()), blended.map(|_| ()));
-        }
+        let message = chamfer(&mut topo, part, &edges, D)
+            .map_err(|e| e.to_string())
+            .expect_err("a chamfer whose ring cannot be built");
+        assert!(!message.contains("revolve"), "{message}");
+        assert_eq!(Err(message), blended.map(|_| ()));
     }
 }
