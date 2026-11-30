@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796006138904,
+  "lastUpdate": 1796006442393,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -80243,6 +80243,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 22678947,
             "range": "± 68553",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e6b9d5925bd6b545e50b1939623a03041e80c92b",
+          "message": "fix(operations): cover a short B-spline edge's vertex gap beside its curve's end (#2914)\n\n## Summary\n\n`heal::cover_curve_end_gaps` (#2861) raises a vertex's tolerance to the\ngap between it and its edge's curve end, but not when the gap is a tenth\nof the edge's size or more: such a vertex is taken to lie on another\npart of the curve.\n\nSome files have B-spline edges far shorter than their tolerance: 0.01 to\n0.03 long, with vertices standing 2e-3 to 4e-3 to the side of the\ncurve's ends, in parts a few hundred long. Those gaps are past a tenth\nof the edge, so the vertices keep their tolerance, and `validate_solid`\nreports the curve as missing its vertices. A fillet anywhere on such a\npart is then refused, though the round is nowhere near the short edge.\n\nA gap past a tenth of the edge is now raised too when all of these hold:\n- the edge is an open B-spline;\n- the gap is under 1e-4 of the faces' extent (the diagonal of their\nvertices' box) and under the edge's size;\n- the vertex's nearest point on the curve lies within a quarter of the\nedge's span from the end it bounds.\n\nA vertex read on another part of the curve still fails the last test,\nand a gap that is large for the part still fails the second. #2861's\ntest of a gap of 0.25 on a 2 long edge is still refused, since its part\nis too small for that gap.\n\n## Tests\n\n-\n`heal::tests::a_short_edge_s_vertices_beside_its_curve_take_the_gap_as_their_tolerance`:\na 0.03 x 200 x 200 box whose 0.03 edge is a cubic standing (0, 7e-4,\n-3.9e-3) to the side of its vertices, in three poses. Both vertices take\nthe gap (about 4e-3) as their tolerance, and the validator no longer\nfinds the curve missing them. It fails on main: the vertices keep their\ntolerance.\n- The other `heal` tests pass, among them #2861's.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes `heal::cover_curve_end_gaps` so vertices of short B-spline edges\ntake the gap to their curve's end as their tolerance, even past a tenth\nof the edge's size.\n\nPreviously such a gap meant the vertex was read on another part of the\ncurve, so files with B-spline edges far shorter than their tolerance\n(0.01–0.03 long, vertices 2e-3 to 4e-3 off the ends) kept missing their\nvertices. `validate_solid` then refused fillets near such edges, though\nthe round was far away.\n\nThe gap is now covered when the edge is an open B-spline, the gap is\nunder 1e-4 of the faces' extent (a lower bound on their largest vertex\ndistance, at least half it, read with two distances per vertex so it is\nthe same in any pose and however the edges are cut, and cheap on large\nparts), the vertex's new tolerance stays under half the edge's size so\nthe two ends' tolerance spheres do not overlap, and the vertex's nearest\npoint on the curve lies within a quarter of the edge's span from the end\nit bounds. Vertices read on another part of the curve still fail the\nlast test, gaps large for the part still fail the extent check, and the\nextent is read only when a gap needs it.\n\n<sup>Written for commit 6e7427f7f84722742e00342e4ffaf6b78d5b402d.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/2914?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-11-29T18:31:54-08:00",
+          "tree_id": "fbe1a14baf06fac0760796ed7a9a039039622dc8",
+          "url": "https://github.com/andymai/brepkit/commit/e6b9d5925bd6b545e50b1939623a03041e80c92b"
+        },
+        "date": 1796006426993,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1247162,
+            "range": "± 4754",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1322369,
+            "range": "± 16311",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 14695,
+            "range": "± 404",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 772748,
+            "range": "± 5940",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 28686233,
+            "range": "± 510973",
             "unit": "ns/iter"
           }
         ]
