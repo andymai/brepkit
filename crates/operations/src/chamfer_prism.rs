@@ -157,8 +157,8 @@ fn prism(
 /// with `None`) and `d2` into the other, by cutting away each edge's bevel
 /// prism. `None` unless every edge is a straight convex edge between two
 /// planes, ending at both ends on planes square to it, and no two share a
-/// vertex; or when a cut fails, leaves an invalid solid, or takes off other
-/// than the prisms' own volume.
+/// vertex; or when a cut fails, takes off other than its own prism's volume,
+/// or leaves an invalid solid.
 ///
 /// # Errors
 ///
@@ -191,12 +191,13 @@ pub fn chamfer_by_prisms(
         };
         prisms.push(p);
     }
-    let before = measured_volume(topo, solid)?;
-    let removed: f64 = prisms.iter().map(|p| p.section * p.length).sum();
     let opts = crate::boolean::BooleanOptions {
         mesh_fallback: false,
         ..crate::boolean::BooleanOptions::default()
     };
+    // Each cut is read on its own: a long edge's bevel would hide a short
+    // one's shortfall in their sum.
+    let mut volume = measured_volume(topo, solid)?;
     let mut result = solid;
     for p in &prisms {
         let base = brepkit_topology::builder::make_planar_face(topo, &p.triangle, 1e-7)?;
@@ -214,18 +215,20 @@ pub fn chamfer_by_prisms(
                 return Ok(None);
             }
         }
+        let after = measured_volume(topo, result)?;
+        let removed = p.section * p.length;
+        if !takes_off(volume, after, removed) {
+            log::debug!(
+                "chamfer by prisms: a cut took off {} (to within {}), its prism holds {removed}",
+                volume.volume - after.volume,
+                volume.spread + after.spread
+            );
+            return Ok(None);
+        }
+        volume = after;
     }
     if !crate::validate::validate_solid(topo, result)?.is_valid() {
         log::debug!("chamfer by prisms: the result is not valid");
-        return Ok(None);
-    }
-    let after = measured_volume(topo, result)?;
-    if !takes_off(before, after, removed) {
-        log::debug!(
-            "chamfer by prisms: took off {} (to within {}), the prisms hold {removed}",
-            before.volume - after.volume,
-            before.spread + after.spread
-        );
         return Ok(None);
     }
     Ok(Some(result))
@@ -251,12 +254,12 @@ fn measured_volume(topo: &Topology, solid: SolidId) -> Result<Measured, crate::O
     })
 }
 
-/// Whether a cut from `before` to `after` takes off `removed`, the prisms'
-/// volume, to a ten-thousandth of it. False when the two volumes are not
-/// known that closely.
+/// Whether a cut from `before` to `after` takes off `removed`, a prism's
+/// volume, to a ten-thousandth of it: the measured shortfall and the two
+/// volumes' spreads together stay within that.
 fn takes_off(before: Measured, after: Measured, removed: f64) -> bool {
-    let tol = 1e-4 * removed;
-    before.spread + after.spread <= tol && ((before.volume - after.volume) - removed).abs() <= tol
+    let off = ((before.volume - after.volume) - removed).abs();
+    off + before.spread + after.spread <= 1e-4 * removed
 }
 
 #[cfg(test)]
@@ -280,6 +283,21 @@ mod tests {
             exact(94_000.0 - removed),
             removed
         ));
+    }
+
+    /// Prisms holding 100, to a ten-thousandth: 0.01. A cut measured to take
+    /// off 99.991 with the volumes known to 0.009 may take off 99.982.
+    #[test]
+    fn a_cut_measured_near_the_prisms_within_its_spread_alone_declines() {
+        let before = Measured {
+            volume: 1000.0,
+            spread: 0.0045,
+        };
+        let after = Measured {
+            volume: 1000.0 - 99.991,
+            spread: 0.0045,
+        };
+        assert!(!takes_off(before, after, 100.0));
     }
 
     #[test]
