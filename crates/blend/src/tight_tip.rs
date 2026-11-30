@@ -711,7 +711,10 @@ fn edges_paired(topo: &Topology, solid: SolidId) -> Result<bool, BlendError> {
 /// The farthest a point along an edge of `face`'s outer wire lies off the
 /// face's surface.
 fn farthest_off(topo: &Topology, face: FaceId) -> Result<f64, BlendError> {
-    const ALONG: u32 = 32;
+    // Four to each of the 48 spans between the sections a face is fitted
+    // through: a count near theirs can step from section to section, where
+    // the gap is least.
+    const ALONG: u32 = 192;
     let data = topo.face(face)?;
     let surface = data.surface();
     let mut farthest: f64 = 0.0;
