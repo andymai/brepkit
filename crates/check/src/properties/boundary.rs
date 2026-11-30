@@ -170,9 +170,10 @@ fn spend(budget: &AtomicI64) -> Option<()> {
 /// (a wiggle the rule does not follow shrinks no faster). The noise is read
 /// off `f` itself ([`sample_noise`]): a reading of the interval sums
 /// samples with weights that add to its width, so noise of `e` in each
-/// sample moves each reading by at most `(b - a) e`, and the gap by twice
+/// sample moves each reading by at most `|b - a| e`, and the gap by twice
 /// that. The halves are kept when each term's gap is at most twice the
-/// interval's width times the noise read for that term; otherwise the
+/// interval's width (a piece of a boundary may run from `a` back to a
+/// smaller `b`) times the noise read for that term; otherwise the
 /// halving goes on, so a smooth integrand still settles to 1e-12.
 fn adaptive(
     f: &mut dyn FnMut(f64) -> Option<[f64; 8]>,
@@ -220,7 +221,7 @@ fn adaptive_below(
         let noise = sample_noise(f, m)?;
         let settled = whole.iter().zip(&halves).zip(&noise).all(|((x, y), e)| {
             let term = (x - y).abs();
-            term <= (1e-12 * size).max(floor) || term <= 2.0 * (b - a) * e
+            term <= (1e-12 * size).max(floor) || term <= 2.0 * (b - a).abs() * e
         });
         if settled {
             return Some(halves);
@@ -2688,22 +2689,25 @@ mod tests {
 
     /// A sample noisy at 1e-11 of its value (as a surface's partials are in
     /// a knot span far narrower than its domain) settles once its halving
-    /// stops shrinking the gap, rather than halving to the depth limit.
+    /// stops shrinking the gap, rather than halving to the depth limit,
+    /// read either way along its interval (as a boundary's pieces run).
     #[test]
     fn a_noisy_integrand_settles_at_its_noise() {
-        let mut calls = 0_usize;
-        let mut f = |x: f64| {
-            calls += 1;
-            // Deterministic noise in [-1, 1) from the sample's bits.
-            let h = x.to_bits().wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 11;
-            #[allow(clippy::cast_precision_loss)]
-            let noise = (h as f64 / (1_u64 << 53) as f64).madd(2.0, -1.0);
-            let y = (1.0 + x * x) * 1e-11_f64.madd(noise, 1.0);
-            Some([y, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
-        };
-        let got = adaptive(&mut f, 0.0, 1.0, gauss_legendre_points(7), 16, 0.0).expect("settles");
-        assert!((got[0] - 4.0 / 3.0).abs() <= 1e-9, "{}", got[0]);
-        assert!(calls < 1000, "{calls} samples");
+        for (a, b, integral) in [(0.0, 1.0, 4.0 / 3.0), (1.0, 0.0, -4.0 / 3.0)] {
+            let mut calls = 0_usize;
+            let mut f = |x: f64| {
+                calls += 1;
+                // Deterministic noise in [-1, 1) from the sample's bits.
+                let h = x.to_bits().wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 11;
+                #[allow(clippy::cast_precision_loss)]
+                let noise = (h as f64 / (1_u64 << 53) as f64).madd(2.0, -1.0);
+                let y = (1.0 + x * x) * 1e-11_f64.madd(noise, 1.0);
+                Some([y, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+            };
+            let got = adaptive(&mut f, a, b, gauss_legendre_points(7), 16, 0.0).expect("settles");
+            assert!((got[0] - integral).abs() <= 1e-9, "{a} to {b}: {}", got[0]);
+            assert!(calls < 1000, "{a} to {b}: {calls} samples");
+        }
     }
 
     /// A surface degree 1 by 5, its `v` knots spaced unevenly with a narrow
@@ -2773,13 +2777,15 @@ mod tests {
             let y = 1e-8_f64.madd((180.0 * x).sin(), 1.0);
             Some([y, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
         };
-        let got = adaptive(&mut f, 0.0, 1.0, gauss_legendre_points(7), 16, 0.0).expect("settles");
         let exact = 1e-8 * (1.0 - 180.0_f64.cos()) / 180.0 + 1.0;
-        assert!(
-            (got[0] - exact).abs() <= 1e-14,
-            "{:e} off",
-            (got[0] - exact).abs()
-        );
+        for (a, b, integral) in [(0.0, 1.0, exact), (1.0, 0.0, -exact)] {
+            let got = adaptive(&mut f, a, b, gauss_legendre_points(7), 16, 0.0).expect("settles");
+            assert!(
+                (got[0] - integral).abs() <= 1e-14,
+                "{a} to {b}: {:e} off",
+                (got[0] - integral).abs()
+            );
+        }
     }
 
     /// A bicubic patch of 70 by 70 control points, the plane z = 1 over the
