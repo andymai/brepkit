@@ -90,6 +90,18 @@ fn a_part_held_inside_a_holder_intersects_to_itself() {
                 (volume - want).abs() < 1e-9 * want,
                 "{name}, {op:?}: {volume} vs {want}"
             );
+            // The faces chosen, not only their volume: the link kept and the
+            // slot open.
+            for p in link {
+                let read = classify_point(&topo, out, pose.mul_point(p), 0.01, 1e-7).unwrap();
+                assert_eq!(read, PointClassification::Inside, "{name}, {op:?}: {p:?}");
+            }
+            let read = classify_point(&topo, out, pose.mul_point(slot), 0.01, 1e-7).unwrap();
+            assert_eq!(
+                read,
+                PointClassification::Outside,
+                "{name}, {op:?}: the slot"
+            );
         }
         assert!(
             matches!(
