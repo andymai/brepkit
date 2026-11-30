@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796061344606,
+  "lastUpdate": 1796063404714,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -81053,6 +81053,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 27368542,
             "range": "± 25917",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b2e933bea6b0460cf5724aec3eb16878faf0f955",
+          "message": "fix(algo): take a short circular arc and the line between its ends for one block (#2955)\n\n## What\n\n#2902 makes two blocks common only where a proof shows that they lie on\none curve along their whole length. The proof had no case for a line\nagainst a circular arc, so such a pair always read as two curves.\n\n## Fix\n\nIn `spans_lie_on_one_curve`, a line and a circular arc through the same\ntwo points are one curve where all of these hold:\n\n- the arc sweeps less than half a turn;\n- its sagitta, `2 r sin²(sweep / 4)`, plus the gaps at the ends and the\ngap of its frame, fits within the tolerance.\n\nThe code reads the circle in a unit frame, so a circle stored on longer\naxes keeps its true radius. It reads both blocks in place instead of\ncopying them for each pair.\n\n## Tests\n\n- `a_short_arc_and_its_chord_share_a_block`: a 0.0013 arc of a radius-25\ncircle and its chord share a block. A line across half the circle does\nnot.\n- `an_arc_on_long_axes_and_its_chord_keep_two_blocks`: on axes 25 long,\nan arc 1e-6 off its chord keeps two blocks.\n- The algo crate's 883 tests pass. The `pose_sweep` and `truth_audit`\noutput does not change.\n\nThe author reported that an earlier version made 3 mesh-fallback fuses\nin real parts exact. We could not reproduce this with a rod and a flat\ntab in several sizes and poses. On those, `main` already gave exact\nresults, and this PR gave the same output.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-11-30T10:25:21-08:00",
+          "tree_id": "02b7c934b4f039969fd5fa5028b6454464d1dce7",
+          "url": "https://github.com/andymai/brepkit/commit/b2e933bea6b0460cf5724aec3eb16878faf0f955"
+        },
+        "date": 1796063391822,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1261869,
+            "range": "± 5854",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1346627,
+            "range": "± 20132",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 14652,
+            "range": "± 65",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 773615,
+            "range": "± 15106",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 28853409,
+            "range": "± 157559",
             "unit": "ns/iter"
           }
         ]
