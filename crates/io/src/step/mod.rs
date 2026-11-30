@@ -31,12 +31,23 @@ const ISO_CONE_ANGLES: &str = "cone semi-angles per ISO 10303-42";
 /// Gives each vertex of `solids` the linear tolerance, in the millimetres
 /// the solids are placed in, raised where one of its edges' curves ends off
 /// it. The reader builds each vertex with the linear tolerance in the
-/// file's unit, and a placement scales the tolerance with the unit.
-fn settle_tolerances(topo: &mut Topology, solids: &[SolidId]) -> Result<(), IoError> {
+/// file's unit, and a placement scales the tolerance with the unit, the
+/// millimetres per unit given with each solid. Where the reader raised a
+/// vertex's tolerance by a gap (a B-spline edge's curve run onto a vertex
+/// off it), the vertex takes the linear tolerance plus that gap, in
+/// millimetres.
+fn settle_tolerances(topo: &mut Topology, solids: &[(SolidId, f64)]) -> Result<(), IoError> {
     let linear = Tolerance::new().linear;
-    for &solid in solids {
+    for &(solid, unit) in solids {
+        let built = linear * unit;
         for vertex in solid_vertices(topo, solid)? {
-            topo.vertex_mut(vertex)?.set_tolerance(linear);
+            let vertex = topo.vertex_mut(vertex)?;
+            let gap = vertex.tolerance() - built;
+            vertex.set_tolerance(if gap > 1e-6 * built {
+                linear + gap
+            } else {
+                linear
+            });
         }
         let faces = solid_faces(topo, solid)?;
         brepkit_operations::heal::cover_curve_end_gaps(topo, &faces)?;
