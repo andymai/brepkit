@@ -7278,17 +7278,26 @@ fn wire_all_degenerate(
         })
 }
 
+/// A torus patch's wires drawn in its `(u, v)`, and how far inside its
+/// wires the polygon drawn from their samples may stray.
+struct TorusPatch {
+    loops: crate::classifier::FaceLoops2d,
+    slack: f64,
+}
+
 /// A torus face's wires drawn in its `(u, v)`, when they bound a patch the
 /// polygon reads: the face is not read by its angles already (`read`), has
-/// no holes, and its outer wire is no seam placeholder and turns round
-/// neither of the torus's angles. A whole torus less its holes, a face with
-/// holes, and a face that runs round the axis or the tube keep their box.
+/// no holes, and its outer wire is no seam placeholder, turns round neither
+/// of the torus's angles, runs counterclockwise in `(u, v)` (the face lies
+/// to its left), and spans less than a turn in each angle. Any other face
+/// keeps its box.
 fn torus_patch_loops(
     topo: &Topology,
     fid: FaceId,
     read: bool,
     tol: Tolerance,
-) -> Option<crate::classifier::FaceLoops2d> {
+) -> Option<TorusPatch> {
+    use crate::builder::classify_2d::distance_to_polygon_boundary;
     let face = topo.face(fid).ok()?;
     let FaceSurface::Torus(torus) = face.surface() else {
         return None;
@@ -7300,7 +7309,67 @@ fn torus_patch_loops(
     {
         return None;
     }
-    crate::classifier::FaceLoops2d::new(topo, fid).ok()
+    let loops = crate::classifier::FaceLoops2d::new(topo, fid).ok()?;
+    let outer = &loops.outer;
+    if outer.len() < 3 {
+        return None;
+    }
+    let twice_area: f64 = outer
+        .iter()
+        .zip(outer.iter().cycle().skip(1))
+        .map(|(a, b)| a.x() * b.y() - b.x() * a.y())
+        .sum();
+    let span = |coord: fn(&brepkit_math::vec::Point2) -> f64| {
+        let (lo, hi) = outer
+            .iter()
+            .map(coord)
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), c| {
+                (lo.min(c), hi.max(c))
+            });
+        hi - lo
+    };
+    let turn = std::f64::consts::TAU - 1e-9;
+    if twice_area <= 0.0 || span(|p| p.x()) >= turn || span(|p| p.y()) >= turn {
+        return None;
+    }
+    // The polygon joins the wires' samples by chords; its farthest from the
+    // wires sampled eight times as finely bounds how far a point inside them
+    // may stand outside it.
+    let mut slack = 0.0f64;
+    for p in wire_samples(topo, face.outer_wire(), 128)? {
+        slack = slack.max(distance_to_polygon_boundary(loops.to_uv(p)?, outer));
+    }
+    Some(TorusPatch {
+        loops,
+        slack: 1.25 * slack,
+    })
+}
+
+/// Points along a wire in its order, `per_edge` to each edge; `None` on a
+/// lookup failure.
+fn wire_samples(
+    topo: &Topology,
+    wire_id: brepkit_topology::wire::WireId,
+    per_edge: u32,
+) -> Option<Vec<Point3>> {
+    let mut points = Vec::new();
+    for oe in topo.wire(wire_id).ok()?.edges() {
+        let edge = topo.edge(oe.edge()).ok()?;
+        let (sp, ep) = (
+            topo.vertex(edge.start()).ok()?.point(),
+            topo.vertex(edge.end()).ok()?.point(),
+        );
+        let (t0, t1) = edge.curve().domain_with_endpoints(sp, ep);
+        for k in 0..per_edge {
+            let f = f64::from(k) / f64::from(per_edge);
+            let f = if oe.is_forward() { f } else { 1.0 - f };
+            points.push(
+                edge.curve()
+                    .evaluate_with_endpoints((t1 - t0).madd(f, t0), sp, ep),
+            );
+        }
+    }
+    Some(points)
 }
 
 /// How many times a wire turns round a torus's axis and round its tube, read
@@ -7310,7 +7379,6 @@ fn torus_wire_turns(
     wire_id: brepkit_topology::wire::WireId,
     torus: &brepkit_math::surfaces::ToroidalSurface,
 ) -> Option<(i64, i64)> {
-    const SAMPLES: u32 = 64;
     let wrap = |d: f64| {
         let d = d.rem_euclid(std::f64::consts::TAU);
         if d > std::f64::consts::PI {
@@ -7319,24 +7387,10 @@ fn torus_wire_turns(
             d
         }
     };
-    let mut points = Vec::new();
-    for oe in topo.wire(wire_id).ok()?.edges() {
-        let edge = topo.edge(oe.edge()).ok()?;
-        let (sp, ep) = (
-            topo.vertex(edge.start()).ok()?.point(),
-            topo.vertex(edge.end()).ok()?.point(),
-        );
-        let (t0, t1) = edge.curve().domain_with_endpoints(sp, ep);
-        for k in 0..SAMPLES {
-            let f = f64::from(k) / f64::from(SAMPLES);
-            let f = if oe.is_forward() { f } else { 1.0 - f };
-            points.push(
-                edge.curve()
-                    .evaluate_with_endpoints((t1 - t0).madd(f, t0), sp, ep),
-            );
-        }
-    }
-    let angles: Vec<(f64, f64)> = points.iter().map(|&p| torus.project_point(p)).collect();
+    let angles: Vec<(f64, f64)> = wire_samples(topo, wire_id, 64)?
+        .into_iter()
+        .map(|p| torus.project_point(p))
+        .collect();
     let (mut du, mut dv) = (0.0, 0.0);
     for (i, &(u, v)) in angles.iter().enumerate() {
         let (un, vn) = angles[(i + 1) % angles.len()];
@@ -7348,16 +7402,15 @@ fn torus_wire_turns(
     Some((turns(du), turns(dv)))
 }
 
-/// Whether `p` lies on the torus patch `loops` draw (inside them, or on
-/// their boundary), or there are no loops to read.
-fn on_torus_patch(loops: Option<&crate::classifier::FaceLoops2d>, p: Point3) -> bool {
+/// Whether `p` lies on the torus patch (inside its polygon, or within the
+/// polygon's slack of its boundary), or there is no patch to read.
+fn on_torus_patch(patch: Option<&TorusPatch>, p: Point3) -> bool {
     use crate::builder::classify_2d::{boundary_eps, distance_to_polygon_boundary};
-    loops.is_none_or(|l| {
+    patch.is_none_or(|t| {
+        let l = &t.loops;
         l.to_uv(p).is_none_or(|q| {
             l.contains(q)
-                || std::iter::once(&l.outer).chain(l.holes.iter()).any(|lp| {
-                    lp.len() >= 3 && distance_to_polygon_boundary(q, lp) <= boundary_eps(lp)
-                })
+                || distance_to_polygon_boundary(q, &l.outer) <= boundary_eps(&l.outer) + t.slack
         })
     })
 }
@@ -9634,7 +9687,8 @@ fn circle_face_hits(
                 // on either side clear of the plane. An edge within the fit's
                 // reach of the circle all along, running with it (a contact
                 // curve wavering about the circle's plane), only runs along
-                // it.
+                // it. An edge so short it lies within the plane's band crosses
+                // it only standing steeply across it.
                 let along = (0..=PIECES).all(|k| {
                     let f = f64::from(k) / f64::from(PIECES);
                     let q = at(f);
@@ -9645,7 +9699,10 @@ fn circle_face_hits(
                             run.dot(circle.tangent(circle.project(q))).abs() >= 0.99
                         })
                 });
-                if !in_plane && !along {
+                let chord = ev.point() - sv.point();
+                let steep = circle.normal().dot(chord).abs() >= 0.5 * chord.length()
+                    && chord.length() > 0.0;
+                if !along && (!in_plane || steep) {
                     let clear = tol.linear * 10.0;
                     let side = |f: f64| circle.normal().dot(at(f) - circle.center());
                     let mut last: Option<(f64, f64)> = None;
@@ -13059,32 +13116,35 @@ mod tests {
         }
     }
 
-    /// A straight spline 1e-4 long standing across the circle's plane at
-    /// the circle: it stays within the fit's reach of the circle, but runs
-    /// across it, and the face leaves the circle where it crosses.
+    /// A straight spline 1e-4 long, and one 1e-5 long that lies within the
+    /// plane's band, each standing across the circle's plane at the circle:
+    /// each stays within the fit's reach of the circle, but runs across it,
+    /// and the face leaves the circle where it crosses.
     #[test]
     fn a_short_spline_across_the_circle_crosses_it() {
         let circle = unit_circle_xy();
         let tol = Tolerance::default();
-        let spline = brepkit_math::nurbs::curve::NurbsCurve::new(
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![Point3::new(1.0, 0.0, -5e-5), Point3::new(1.0, 0.0, 5e-5)],
-            vec![1.0, 1.0],
-        )
-        .unwrap();
-        let mut topo = Topology::new();
-        let face = face_with_spline_side(
-            &mut topo,
-            spline,
-            &[Point3::new(1.0, 1.0, 5e-5), Point3::new(1.0, 1.0, -5e-5)],
-        );
-        let hits = circle_face_hits(&topo, face, &circle, false, tol);
-        assert_eq!(hits.len(), 1, "{hits:?}");
-        assert!(
-            (hits[0].1 - Point3::new(1.0, 0.0, 0.0)).length() < 1e-9,
-            "{hits:?}"
-        );
+        for half in [5e-5, 5e-6] {
+            let spline = brepkit_math::nurbs::curve::NurbsCurve::new(
+                1,
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![Point3::new(1.0, 0.0, -half), Point3::new(1.0, 0.0, half)],
+                vec![1.0, 1.0],
+            )
+            .unwrap();
+            let mut topo = Topology::new();
+            let face = face_with_spline_side(
+                &mut topo,
+                spline,
+                &[Point3::new(1.0, 1.0, half), Point3::new(1.0, 1.0, -half)],
+            );
+            let hits = circle_face_hits(&topo, face, &circle, false, tol);
+            assert_eq!(hits.len(), 1, "half length {half}: {hits:?}");
+            assert!(
+                (hits[0].1 - Point3::new(1.0, 0.0, 0.0)).length() < 1e-9,
+                "half length {half}: {hits:?}"
+            );
+        }
     }
 
     /// A quarter of the circle as a spline wavering up to 6e-5 about its
@@ -15045,6 +15105,144 @@ mod tests {
             vec![]
         };
         topo.add_face(Face::new(outer, holes, FaceSurface::Torus(torus)))
+    }
+
+    /// A face of the ring torus bounded by splines through `curves`' points,
+    /// each spline running on from the last one's end.
+    fn torus_face_by_splines(topo: &mut Topology, curves: &[Vec<Point3>]) -> FaceId {
+        use brepkit_topology::face::Face;
+        use brepkit_topology::wire::{OrientedEdge, Wire};
+        let starts: Vec<_> = curves
+            .iter()
+            .map(|c| topo.add_vertex(Vertex::new(c[0], 1e-7)))
+            .collect();
+        let mut edges = Vec::new();
+        for (i, points) in curves.iter().enumerate() {
+            let spline = brepkit_math::nurbs::fitting::interpolate(points, 3).unwrap();
+            let end = starts[(i + 1) % starts.len()];
+            edges.push(OrientedEdge::new(
+                topo.add_edge(Edge::new(starts[i], end, EdgeCurve::NurbsCurve(spline))),
+                true,
+            ));
+        }
+        let wire = topo.add_wire(Wire::new(edges, true).unwrap());
+        topo.add_face(Face::new(wire, vec![], FaceSurface::Torus(ring_torus())))
+    }
+
+    /// The patch of the ring torus beyond the plane `x = 5`, round the outer
+    /// equator at `u = 0`: its rim, the plane's section, in two halves from
+    /// `(u, v) = (0.43, 0)` over `v > 0` to `(-0.43, 0)` and back, the way
+    /// round that keeps the patch on the left, or the other way.
+    fn patch_beyond_x_5(topo: &mut Topology, left: bool) -> FaceId {
+        let torus = ring_torus();
+        let top = (2.0_f64 / 3.0).acos();
+        let at = |theta: f64| {
+            let v = top * theta.sin();
+            let u = (5.0 / 1.5f64.madd(v.cos(), 4.0)).min(1.0).acos();
+            torus.evaluate(if theta.cos() >= 0.0 { u } else { -u }, v)
+        };
+        let half = |from: f64| -> Vec<Point3> {
+            (0..=32)
+                .map(|k| at(std::f64::consts::PI.madd(f64::from(k) / 32.0, from)))
+                .collect()
+        };
+        let (first, second) = (half(0.0), half(std::f64::consts::PI));
+        if left {
+            torus_face_by_splines(topo, &[first, second])
+        } else {
+            let back = |c: Vec<Point3>| c.into_iter().rev().collect::<Vec<_>>();
+            torus_face_by_splines(topo, &[back(second), back(first)])
+        }
+    }
+
+    /// Points just inside the patch's rim, between the samples its polygon
+    /// joins by chords, stay on it: the polygon's slack covers their sag.
+    #[test]
+    fn a_point_just_inside_a_curved_torus_rim_is_on_its_patch() {
+        let torus = ring_torus();
+        let mut topo = Topology::new();
+        let face = patch_beyond_x_5(&mut topo, true);
+        let patch = torus_patch_loops(&topo, face, false, Tolerance::new()).unwrap();
+        let tight = TorusPatch {
+            loops: crate::classifier::FaceLoops2d::new(&topo, face).unwrap(),
+            slack: 0.0,
+        };
+        let mut missed = 0;
+        for oe in topo
+            .wire(topo.face(face).unwrap().outer_wire())
+            .unwrap()
+            .edges()
+        {
+            let edge = topo.edge(oe.edge()).unwrap();
+            let (sp, ep) = (
+                topo.vertex(edge.start()).unwrap().point(),
+                topo.vertex(edge.end()).unwrap().point(),
+            );
+            let (t0, t1) = edge.curve().domain_with_endpoints(sp, ep);
+            for k in 0..16 {
+                let t = (t1 - t0).madd((f64::from(k) + 0.5) / 16.0, t0);
+                let (u, v) = torus.project_point(edge.curve().evaluate_with_endpoints(t, sp, ep));
+                let inward = 1e-4 / u.hypot(v);
+                let p = torus.evaluate(u * (1.0 - inward), v * (1.0 - inward));
+                assert!(on_torus_patch(Some(&patch), p), "({u}, {v}) moved in");
+                if !on_torus_patch(Some(&tight), p) {
+                    missed += 1;
+                }
+            }
+        }
+        assert!(missed > 0, "no point lies between the polygon and its rim");
+    }
+
+    /// The same patch bounded the other way round is the rest of the torus,
+    /// which the polygon does not read: the face keeps its box.
+    #[test]
+    fn a_torus_patch_bounded_clockwise_keeps_its_box() {
+        let mut topo = Topology::new();
+        let face = patch_beyond_x_5(&mut topo, false);
+        assert!(torus_patch_loops(&topo, face, false, Tolerance::new()).is_none());
+        let left = patch_beyond_x_5(&mut topo, true);
+        assert!(torus_patch_loops(&topo, left, false, Tolerance::new()).is_some());
+    }
+
+    /// A strip winding twice round the axis, `0.1 u <= v <= 0.1 u + 0.1` for
+    /// `u` from 0 to `4 pi`, turns round neither angle, but spans two turns of
+    /// `u`: the polygon does not read it, and the face keeps its box.
+    #[test]
+    fn a_torus_strip_spanning_two_turns_keeps_its_box() {
+        let torus = ring_torus();
+        let four_pi = 2.0 * std::f64::consts::TAU;
+        let helix = |lift: f64, back: bool| -> Vec<Point3> {
+            let mut points: Vec<Point3> = (0..=128)
+                .map(|k| {
+                    let u = four_pi * f64::from(k) / 128.0;
+                    torus.evaluate(u, 0.1f64.madd(u, lift))
+                })
+                .collect();
+            if back {
+                points.reverse();
+            }
+            points
+        };
+        let rung = |u: f64, up: bool| -> Vec<Point3> {
+            (0..=4)
+                .map(|k| {
+                    let s = f64::from(k) / 4.0;
+                    let s = if up { s } else { 1.0 - s };
+                    torus.evaluate(u, 0.1f64.madd(u, 0.1 * s))
+                })
+                .collect()
+        };
+        let mut topo = Topology::new();
+        let face = torus_face_by_splines(
+            &mut topo,
+            &[
+                helix(0.0, false),
+                rung(four_pi, true),
+                helix(0.1, true),
+                rung(0.0, false),
+            ],
+        );
+        assert!(torus_patch_loops(&topo, face, false, Tolerance::new()).is_none());
     }
 
     /// The upper tube clipped to `x <= 3` runs round the axis, and with its
