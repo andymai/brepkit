@@ -390,6 +390,145 @@ fn an_unclamped_spline_sweeps_a_wall_facing_out() {
     }
 }
 
+/// A quadratic spline whose end knots repeat only up to its degree, and one
+/// with a `-0.0` among its end knots: each is the curve its clamped form is,
+/// and turns into the same solid.
+#[test]
+fn a_spline_clamped_short_of_its_ends_turns_as_its_clamped_form() {
+    let at = |&(r, z): &(f64, f64)| Point3::new(0.0, r, z);
+    let bulge = [(7.0, 0.0), (9.0, 0.5), (9.0, 2.5), (7.0, 3.0)];
+    let clamped = [0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0];
+    let turned = |knots: &[f64], angle: f64| {
+        let mut topo = Topology::new();
+        let curve = NurbsCurve::new(
+            2,
+            knots.to_vec(),
+            bulge.iter().map(at).collect(),
+            vec![1.0; bulge.len()],
+        )
+        .unwrap();
+        let corners = [
+            at(&bulge[0]),
+            at(&bulge[3]),
+            at(&(5.0, 3.0)),
+            at(&(5.0, 0.0)),
+        ];
+        let face = profile(&mut topo, &corners, &[(0, curve)]);
+        let solid = revolve(&mut topo, face, Point3::new(0.0, 0.0, 0.0), Z, angle).unwrap();
+        let report = validate_solid(&topo, solid).unwrap();
+        assert!(report.is_valid(), "{knots:?}: {:?}", report.issues);
+        assert!(
+            is_watertight(&tessellate_solid(&topo, solid, 0.01).unwrap()),
+            "{knots:?}"
+        );
+        (
+            solid_faces(&topo, solid).unwrap().len(),
+            oriented_solid_volume(&topo, solid, 0.001).unwrap(),
+        )
+    };
+    for knots in [
+        [-1.0, 0.0, 0.0, 1.0, 2.0, 2.0, 3.0],
+        [-0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0],
+    ] {
+        for angle in [TAU, 0.7 * PI] {
+            let (faces, volume) = turned(&knots, angle);
+            let (same_faces, same_volume) = turned(&clamped, angle);
+            assert_eq!(faces, same_faces, "{knots:?} {angle}");
+            assert!(
+                volume > 0.0 && (volume - same_volume).abs() < 1e-6 * same_volume,
+                "{knots:?} {angle}: {volume} against {same_volume}"
+            );
+        }
+    }
+}
+
+/// A degree-1 spline whose shape lies in the first five 32nds of its domain,
+/// before a small kink that takes the rest: samples at the quarters of the
+/// whole domain all fall on the kink, and give the profile the wrong
+/// winding.
+#[test]
+fn a_spline_with_its_shape_in_narrow_spans_sweeps_a_wall_facing_out() {
+    let spline = [
+        (7.0, 2.0),
+        (7.0, 0.0),
+        (11.0, 0.0),
+        (11.0, 4.0),
+        (5.0, 4.0),
+        (5.0, 2.001),
+        (5.0005, 2.0005),
+        (5.0, 2.0),
+    ];
+    let mut knots = vec![0.0];
+    knots.extend([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 18.5, 32.0, 32.0].map(|k| k / 32.0));
+    let rest = [(6.0, 3.0)];
+    let polygon: Vec<(f64, f64)> = spline.iter().chain(&rest).copied().collect();
+    let probes = [
+        ((9.0, 1.0), true),
+        ((6.0, 1.0), false),
+        ((12.0, 1.0), false),
+    ];
+    let mut topo = Topology::new();
+    let face = polyline_spline_profile(&mut topo, &spline, knots, &rest);
+    let solid = revolve(&mut topo, face, Point3::new(0.0, 0.0, 0.0), Z, TAU).unwrap();
+    // Pappus' volume of a polygon wound clockwise comes out negative.
+    let volume = polygon_turn_volume(&polygon, TAU).abs();
+    let oriented = oriented_solid_volume(&topo, solid, 0.001).unwrap();
+    assert!(
+        (oriented - volume).abs() < 1e-3 * volume,
+        "oriented {oriented} against {volume}"
+    );
+    let report = validate_solid(&topo, solid).unwrap();
+    assert!(report.is_valid(), "{:?}", report.issues);
+    for ((r, z), inside) in probes {
+        let point = Point3::new(0.0, -r, z);
+        let got = classify_point(&topo, solid, point, 0.01, 1e-7).unwrap();
+        let expected = if inside {
+            PointClassification::Inside
+        } else {
+            PointClassification::Outside
+        };
+        assert_eq!(got, expected, "{point:?}");
+    }
+}
+
+/// The bulb's arc as a spline stored from its far end: the edge runs
+/// against its curve's parameters, and the wire takes it reversed.
+#[test]
+fn a_turn_of_the_bulb_with_its_spline_run_against_its_edge_sweeps_one_face_per_edge() {
+    let z0 = 30.0 - 30.0 * (PI / 6.0).cos();
+    let z1 = 60.0 - z0;
+    let points = [
+        Point3::new(0.0, 8.0, z0),
+        Point3::new(0.0, 8.0, z1),
+        Point3::new(0.0, 5.0, z1),
+        Point3::new(0.0, 5.0, 90.0),
+        Point3::new(0.0, 0.0, 90.0),
+        Point3::new(0.0, 0.0, z0),
+    ];
+    for (angle, faces) in [(TAU, 5), (0.7 * PI, 7)] {
+        let mut topo = Topology::new();
+        let vertices: Vec<_> = points
+            .iter()
+            .map(|&p| topo.add_vertex(Vertex::new(p, 1e-7)))
+            .collect();
+        let arc = topo.add_edge(Edge::new(
+            vertices[1],
+            vertices[0],
+            EdgeCurve::NurbsCurve(ellipse_arc()),
+        ));
+        let mut edges = vec![OrientedEdge::new(arc, false)];
+        for i in 1..points.len() {
+            let next = (i + 1) % points.len();
+            let line = topo.add_edge(Edge::new(vertices[i], vertices[next], EdgeCurve::Line));
+            edges.push(OrientedEdge::new(line, true));
+        }
+        let wire = topo.add_wire(Wire::new(edges, true).unwrap());
+        let face = make_planar_face_from_wire(&mut topo, wire).unwrap();
+        let solid = revolve(&mut topo, face, Point3::new(0.0, 0.0, 0.0), Z, angle).unwrap();
+        check(&topo, solid, angle, faces, 1, &Mat4::identity());
+    }
+}
+
 /// The bulb's ellipse arc as a native ellipse edge, stored either way: its
 /// span comes from the order of its ends, so an edge stored from the top
 /// of the arc and run backward in the wire is a case of its own.
