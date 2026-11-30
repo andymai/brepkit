@@ -171,39 +171,69 @@ pub(crate) fn curve_revolution_surface(
     axis: Vec3,
     seg_angle: f64,
 ) -> Result<NurbsSurface, brepkit_math::MathError> {
+    curve_revolution_spans(profile, origin, axis, seg_angle, 1)
+}
+
+/// The surface `profile` sweeps through `spans` turns of `seg_angle` each,
+/// one rational arc span per turn: across `v` in `[0, 1]`, span `k` holds
+/// `[k / spans, (k + 1) / spans]`, so the first span is the band
+/// [`curve_revolution_surface`] builds, its normals the same way round.
+pub(crate) fn curve_revolution_spans(
+    profile: &NurbsCurve,
+    origin: Point3,
+    axis: Vec3,
+    seg_angle: f64,
+    spans: usize,
+) -> Result<NurbsSurface, brepkit_math::MathError> {
     let half = seg_angle / 2.0;
     let w_mid = half.cos();
     let rows = profile
         .control_points()
         .iter()
         .map(|&p| {
-            vec![
-                p,
-                arc_mid_control_point(p, origin, axis, half, w_mid),
-                rotate_point(p, origin, axis, seg_angle),
-            ]
+            let mut row = vec![p];
+            for k in 0..spans {
+                #[allow(clippy::cast_precision_loss)]
+                let start = rotate_point(p, origin, axis, seg_angle * k as f64);
+                row.push(arc_mid_control_point(start, origin, axis, half, w_mid));
+                row.push(rotate_point(start, origin, axis, seg_angle));
+            }
+            row
         })
         .collect();
     let weights = profile
         .weights()
         .iter()
-        .map(|&w| vec![w, w * w_mid, w])
+        .map(|&w| {
+            let mut row = vec![w];
+            for _ in 0..spans {
+                row.extend([w * w_mid, w]);
+            }
+            row
+        })
         .collect();
+    let mut knots_v = vec![0.0; 3];
+    for k in 1..spans {
+        #[allow(clippy::cast_precision_loss)]
+        let t = k as f64 / spans as f64;
+        knots_v.extend([t, t]);
+    }
+    knots_v.extend([1.0; 3]);
     NurbsSurface::new(
         profile.degree(),
         2,
         profile.knots().to_vec(),
-        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        knots_v,
         rows,
         weights,
     )
 }
 
-/// `curve` between parameters `t0 < t1`.
+/// `curve` between parameters `t0 < t1`, its knots clamped at both ends.
 fn nurbs_span(curve: &NurbsCurve, t0: f64, t1: f64) -> Result<NurbsCurve, brepkit_math::MathError> {
     let (d0, d1) = curve.domain();
     let eps = 1e-12 * (d1 - d0);
-    let mut span = curve.clone();
+    let mut span = clamped(curve)?;
     if t0 > d0 + eps {
         span = brepkit_math::nurbs::knot_ops::curve_split(&span, t0)?.1;
     }
@@ -211,6 +241,77 @@ fn nurbs_span(curve: &NurbsCurve, t0: f64, t1: f64) -> Result<NurbsCurve, brepki
         span = brepkit_math::nurbs::knot_ops::curve_split(&span, t1)?.0;
     }
     Ok(span)
+}
+
+/// `curve` with its knots clamped at the ends of its domain: the same curve
+/// over its domain, which starts and ends at its first and last control
+/// points. An unclamped spline's knots run on past its domain, and a
+/// surface swept from it would too: the ray cast reads such a surface by a
+/// coarse grid of samples.
+///
+/// An end whose knot repeats `p` times or more is clamped without a cut: the
+/// knots and control points past the last `p` of that run do not shape the
+/// curve over its domain. Any other end is cut there.
+fn clamped(curve: &NurbsCurve) -> Result<NurbsCurve, brepkit_math::MathError> {
+    // Knots count as one only where `curve_split` counts them so: a wider
+    // band would merge a narrow span next to an end into it.
+    const SAME_KNOT: f64 = 1e-15;
+    let p = curve.degree();
+    let (d0, d1) = curve.domain();
+    let mut curve = curve.clone();
+
+    let at_start = |k: &f64| (k - d0).abs() < SAME_KNOT;
+    curve = match curve.knots().iter().rposition(at_start) {
+        Some(last) if curve.knots().iter().filter(|k| at_start(k)).count() >= p => {
+            let mut knots = vec![d0; p + 1];
+            knots.extend_from_slice(&curve.knots()[last + 1..]);
+            NurbsCurve::new(
+                p,
+                knots,
+                curve.control_points()[last - p..].to_vec(),
+                curve.weights()[last - p..].to_vec(),
+            )?
+        }
+        _ => brepkit_math::nurbs::knot_ops::curve_split(&curve, d0)?.1,
+    };
+
+    let at_end = |k: &f64| (k - d1).abs() < SAME_KNOT;
+    curve = match curve.knots().iter().position(at_end) {
+        Some(first) if curve.knots().iter().filter(|k| at_end(k)).count() >= p => {
+            let mut knots = curve.knots()[..first].to_vec();
+            knots.extend(std::iter::repeat_n(d1, p + 1));
+            NurbsCurve::new(
+                p,
+                knots,
+                curve.control_points()[..first].to_vec(),
+                curve.weights()[..first].to_vec(),
+            )?
+        }
+        _ => brepkit_math::nurbs::knot_ops::curve_split(&curve, d1)?.0,
+    };
+    Ok(curve)
+}
+
+/// Points along `curve` in its own order, eight to each knot span, its two
+/// ends left out. A few samples across the whole curve can give a profile
+/// the wrong winding where narrow spans hold most of its shape.
+fn span_samples(curve: &NurbsCurve) -> Vec<Point3> {
+    const PER_SPAN: u32 = 8;
+    let (d0, d1) = curve.domain();
+    let mut samples = Vec::new();
+    for w in curve.knots().windows(2) {
+        let (a, b) = (w[0].max(d0), w[1].min(d1));
+        if b <= a {
+            continue;
+        }
+        samples.extend(
+            (0..PER_SPAN)
+                .map(|j| (b - a).madd(f64::from(j) / f64::from(PER_SPAN), a))
+                .filter(|&t| t > d0)
+                .map(|t| curve.evaluate(t)),
+        );
+    }
+    samples
 }
 
 /// `curve` traced the other way.
@@ -779,6 +880,10 @@ pub(crate) enum RevEdge {
     },
     /// Degenerate edge on the axis (both endpoints at r≈0) → no face.
     OnAxis,
+    /// An ellipse or spline arc clearing the axis → one rational B-spline wall
+    /// carrying the curve round a full turn (see [`full_turn_wall`]).
+    /// [`classify_profile_edge`] never returns it.
+    Spline,
 }
 
 /// One profile edge of the analytic full-revolution fast path, in wire
@@ -792,9 +897,12 @@ struct ProfileEdge {
     edge: brepkit_topology::edge::EdgeId,
     forward: bool,
     class: RevEdge,
-    /// Traversal-ordered interior samples (quarter/mid/three-quarter) for arc
-    /// edges, used for the winding shoelace and torus-wall orientation.
+    /// Traversal-ordered interior samples, for the winding shoelace and a
+    /// torus wall's orientation: quarter, mid and three-quarter for a torus
+    /// arc, [`span_samples`] for a spline wall's edge.
     interior: Vec<Point3>,
+    /// A [`RevEdge::Spline`] edge's wall, as [`full_turn_wall`] builds it.
+    spline_wall: Option<(FaceSurface, bool, bool)>,
 }
 
 /// Classify one profile edge for the analytic full-revolution path, or `None`
@@ -1030,14 +1138,33 @@ fn try_analytic_full_revolution(
         let curve = edge.curve().clone();
         let ns = topo.vertex(edge.start())?.point();
         let ne = topo.vertex(edge.end())?.point();
-        let Some(class) = classify_profile_edge(&curve, sp, ep, axis_origin, axis, lin) else {
-            return Ok(None);
+        let class = match classify_profile_edge(&curve, sp, ep, axis_origin, axis, lin) {
+            Some(class) => class,
+            // An ellipse or spline arc clear of the axis sweeps one wall of
+            // its own; the lines and arcs beside it keep their exact faces. A
+            // circle arc stored as a spline keeps the segmented path, which
+            // sweeps its sphere exactly.
+            None if matches!(curve, EdgeCurve::Ellipse(_) | EdgeCurve::NurbsCurve(_))
+                && edge.start() != edge.end()
+                && profile_arc_center_radius(&curve, sp, ep, axis_origin, axis).is_none()
+                && radial_axial(sp, axis_origin, axis).0 > lin
+                && radial_axial(ep, axis_origin, axis).0 > lin
+                && edge_clears_axis(topo, oe.edge(), normal, axis_origin, axis)? =>
+            {
+                RevEdge::Spline
+            }
+            None => return Ok(None),
         };
         // Interior samples for arcs, taken in the curve's NATURAL start→end
         // direction (the stored arc span) and then reversed to traversal order
         // — sampling with traversal endpoints directly would pick the CCW
         // complement of a reversed arc.
-        let interior = if matches!(class, RevEdge::Torus { .. }) {
+        let interior = if matches!(class, RevEdge::Spline) {
+            let Some(along) = edge_span_nurbs(&curve, oe.is_forward(), (sp, ep))? else {
+                return Ok(None);
+            };
+            span_samples(&along)
+        } else if matches!(class, RevEdge::Torus { .. }) {
             let (t0, t1) = curve.domain_with_endpoints(ns, ne);
             let mut pts: Vec<Point3> = [0.25, 0.5, 0.75]
                 .iter()
@@ -1058,6 +1185,7 @@ fn try_analytic_full_revolution(
             forward: oe.is_forward(),
             class,
             interior,
+            spline_wall: None,
         });
     }
 
@@ -1113,6 +1241,15 @@ fn try_analytic_full_revolution(
         return Ok(None); // degenerate (zero-area) profile — defer
     }
     let ccw = area2 > 0.0;
+    let s = if ccw { 1.0 } else { -1.0 };
+    for pe in &mut profile {
+        if matches!(pe.class, RevEdge::Spline) {
+            let Some(wall) = full_turn_wall(topo, pe, axis_origin, axis, e_r, s)? else {
+                return Ok(None);
+            };
+            pe.spline_wall = Some(wall);
+        }
+    }
 
     Some(build_analytic_revolution(
         topo,
@@ -1208,7 +1345,10 @@ fn build_analytic_revolution(
                     },
                 )));
             }
-            RevEdge::Cylinder { .. } | RevEdge::Cone { .. } | RevEdge::Torus { .. } => {
+            RevEdge::Cylinder { .. }
+            | RevEdge::Cone { .. }
+            | RevEdge::Torus { .. }
+            | RevEdge::Spline => {
                 // A periodic wall seamed by the ORIGINAL profile edge. The
                 // orientation probe is a point ON the wall surface mid-edge plus
                 // the material-outward direction there (for an arc, the local
@@ -1228,8 +1368,13 @@ fn build_analytic_revolution(
                     (m, out2)
                 };
                 let outward = e_r * outm.0 + axis * outm.1;
-                let (surface, reversed) =
-                    revolution_wall_surface(&pe.class, axis_origin, axis, probe, outward)?;
+                let (surface, reversed, rim_fwd) = if let Some(wall) = &pe.spline_wall {
+                    wall.clone()
+                } else {
+                    let (surface, reversed) =
+                        revolution_wall_surface(&pe.class, axis_origin, axis, probe, outward)?;
+                    (surface, reversed, reversed != ccw)
+                };
                 // Rim senses account for the face reversal below: a reversed
                 // face flips every edge's EFFECTIVE traversal (is_forward XOR
                 // is_reversed), so a reversed wall built with the unreversed
@@ -1241,7 +1386,6 @@ fn build_analytic_revolution(
                 // flip: reversal flips both of its uses together, keeping them
                 // opposed. A profile wound clockwise in the chart meets each
                 // edge's rims the other way round, so they flip once more.
-                let rim_fwd = reversed != ccw;
                 let wall_wire = match (rim_circle[idx], rim_circle[next]) {
                     (Some(bot_e), Some(top_e)) => Wire::new(
                         vec![
@@ -1298,6 +1442,108 @@ fn build_analytic_revolution(
     Ok(topo.add_solid(Solid::new(shell_id, vec![])))
 }
 
+/// The wall a full turn of an ellipse or spline profile edge sweeps: the
+/// rational B-spline surface carrying each of the edge's control points round
+/// the nine-point circle about the axis, round the turn in `u` and along the
+/// edge's curve in `v`, so it holds the edge at `u = 0` and every turn of it.
+/// Returns the surface, whether the face is reversed on it to face
+/// `s`-wound material out (see [`build_analytic_revolution`]), and the sense
+/// its rims take in its wire, as `revolution_wall_surface`'s walls have them:
+/// forward when the surface's normal runs with the turn's direction crossed
+/// with the edge's traversal. `None` when the edge's tangent vanishes at the
+/// middle of each of its knot spans, where these senses are read.
+fn full_turn_wall(
+    topo: &Topology,
+    pe: &ProfileEdge,
+    axis_origin: Point3,
+    axis: Vec3,
+    e_r: Vec3,
+    s: f64,
+) -> Result<Option<(FaceSurface, bool, bool)>, crate::OperationsError> {
+    use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_4, SQRT_2};
+    const CIRCLE_KNOTS: [f64; 12] = [
+        0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0,
+    ];
+    let edge = topo.edge(pe.edge)?;
+    let (a, b) = (
+        topo.vertex(edge.start())?.point(),
+        topo.vertex(edge.end())?.point(),
+    );
+    let Some(curve) = edge_span_nurbs(edge.curve(), true, (a, b))? else {
+        return Err(crate::OperationsError::InvalidInput {
+            reason: "a full-turn spline wall needs a curved profile edge".into(),
+        });
+    };
+    let around = |p: Point3| -> Vec<Point3> {
+        (0..9)
+            .map(|k| {
+                let on_circle = rotate_point(p, axis_origin, axis, f64::from(k) * FRAC_PI_4);
+                if k % 2 == 0 {
+                    on_circle
+                } else {
+                    let foot = axis_origin + axis * (on_circle - axis_origin).dot(axis);
+                    foot + (on_circle - foot) * SQRT_2
+                }
+            })
+            .collect()
+    };
+    let rows: Vec<Vec<Point3>> = curve.control_points().iter().map(|&p| around(p)).collect();
+    let surface = NurbsSurface::new(
+        2,
+        curve.degree(),
+        CIRCLE_KNOTS.to_vec(),
+        curve.knots().to_vec(),
+        (0..9)
+            .map(|i| rows.iter().map(|row| row[i]).collect())
+            .collect(),
+        (0..9)
+            .map(|i| {
+                let r = if i % 2 == 0 { 1.0 } else { FRAC_1_SQRT_2 };
+                curve.weights().iter().map(|&w| w * r).collect()
+            })
+            .collect(),
+    )?;
+    // Read the senses where the wall holds the edge, at the middle of a knot
+    // span: the wall's normal and the edge's tangent there come from the same
+    // piece of the curve. At a knot, the normal reads the span after it,
+    // which can run against the span before it, and a secant across a
+    // narrow span can run against the span itself.
+    let size = curve
+        .control_points()
+        .iter()
+        .fold(0.0_f64, |m, p| m.max((*p - a).length()));
+    // Only spans of the curve's domain: an unclamped spline's knots run on
+    // past it, where the span's polynomial is read off the curve.
+    let (d0, d1) = curve.domain();
+    let mut spans: Vec<(f64, f64)> = curve
+        .knots()
+        .windows(2)
+        .filter(|w| w[1] > w[0] && w[0] >= d0 && w[1] <= d1)
+        .map(|w| (w[0], w[1]))
+        .collect();
+    spans.sort_by(|x, y| (y.1 - y.0).total_cmp(&(x.1 - x.0)));
+    let Some((v, along)) = spans.iter().find_map(|&(lo, hi)| {
+        let v = f64::midpoint(lo, hi);
+        let tangent = curve.derivatives(v, 1)[1];
+        (tangent.length() * (hi - lo) > 1e-9 * size).then_some((v, tangent))
+    }) else {
+        return Ok(None);
+    };
+    let probe = curve.evaluate(v);
+    let natural = surface.normal(0.0, v)?;
+    let along = if pe.forward { along } else { -along };
+    let radial = {
+        let off = probe - axis_origin;
+        off - axis * off.dot(axis)
+    };
+    let turning = axis.cross(radial);
+    let (tx, ty) = (along.dot(e_r), along.dot(axis));
+    let outward = e_r * (s * ty) + axis * (-(s * tx));
+    let reversed = natural.dot(outward) < 0.0;
+    let rim_fwd = natural.dot(turning.cross(along)) > 0.0;
+    Ok(Some((FaceSurface::Nurbs(surface), reversed, rim_fwd)))
+}
+
 /// Build the analytic wall surface (cylinder/cone/torus) for one classified
 /// profile edge, plus the `reversed` flag that aligns its natural normal with
 /// `outward` (the material-outward direction) at `probe`, a point ON the wall.
@@ -1346,9 +1592,11 @@ pub(crate) fn revolution_wall_surface(
             let nat = sfc.normal(u, v);
             Ok((FaceSurface::Torus(sfc), nat.dot(outward) < 0.0))
         }
-        RevEdge::Plane | RevEdge::OnAxis => Err(crate::OperationsError::InvalidInput {
-            reason: "revolution_wall_surface called on a non-wall edge".into(),
-        }),
+        RevEdge::Plane | RevEdge::OnAxis | RevEdge::Spline => {
+            Err(crate::OperationsError::InvalidInput {
+                reason: "revolution_wall_surface called on a non-wall edge".into(),
+            })
+        }
     }
 }
 
@@ -2119,6 +2367,7 @@ pub fn revolve(
         .collect::<Result<_, _>>()?;
 
     let mut all_faces = Vec::new();
+    let mut caps = Vec::new();
 
     // Start cap (bottom): reversed copy of input face for partial revolution.
     if !is_full {
@@ -2155,6 +2404,7 @@ pub fn revolve(
             },
         ));
         all_faces.push(fid);
+        caps.push(fid);
     }
 
     // The side faces, a wire at a time. Each reads which way it faces off its
@@ -2182,6 +2432,73 @@ pub fn revolve(
                     .edge(wire_data.input_oriented[i].edge())?
                     .curve()
                     .clone();
+                // A spline or ellipse edge sweeps one wall however many quarter
+                // turns a part turn takes, one rational span a quarter, as its
+                // line and circle neighbours' bands merge into one face below.
+                // The wall is built whole with the first quarter; an edge
+                // with an end on the axis, or not shown to clear it between
+                // its ends, keeps its wedges.
+                let whole_wall = !is_full
+                    && num_segs > 1
+                    && !matches!(profile_curve, EdgeCurve::Line)
+                    && profile_arc_center_radius(
+                        &profile_curve,
+                        p0_start,
+                        p1_start,
+                        axis_origin,
+                        axis,
+                    )
+                    .is_none()
+                    && wire_data
+                        .arc_edges
+                        .iter()
+                        .take(num_segs)
+                        .all(|arcs| arcs[i].is_some() && arcs[next_i].is_some())
+                    && edge_clears_axis(
+                        topo,
+                        wire_data.input_oriented[i].edge(),
+                        input_normal,
+                        axis_origin,
+                        axis,
+                    )?;
+                if whole_wall {
+                    if seg > 0 {
+                        continue;
+                    }
+                    let profile = profile_band_curve(
+                        &profile_curve,
+                        fwd_seg,
+                        (p0_start, p1_start),
+                        axis_origin,
+                        axis,
+                        0.0,
+                    )?
+                    .ok_or_else(|| crate::OperationsError::InvalidInput {
+                        reason: "a spline wall needs a curved profile edge".into(),
+                    })?;
+                    let surface = FaceSurface::Nurbs(curve_revolution_spans(
+                        &profile,
+                        axis_origin,
+                        axis,
+                        seg_angle,
+                        num_segs,
+                    )?);
+                    let last = num_segs;
+                    let mut loop_edges =
+                        vec![OrientedEdge::new(wire_data.ring_edges[0][i], fwd_seg)];
+                    for arcs in wire_data.arc_edges.iter().take(num_segs) {
+                        loop_edges.extend(arcs[next_i].map(|e| OrientedEdge::new(e, true)));
+                    }
+                    loop_edges.push(OrientedEdge::new(wire_data.ring_edges[last][i], !fwd_seg));
+                    for arcs in wire_data.arc_edges.iter().take(num_segs).rev() {
+                        loop_edges.extend(arcs[i].map(|e| OrientedEdge::new(e, false)));
+                    }
+                    let wire =
+                        Wire::new(loop_edges, true).map_err(crate::OperationsError::Topology)?;
+                    let wire_id = topo.add_wire(wire);
+                    all_faces.push(topo.add_face(Face::new(wire_id, vec![], surface)));
+                    continue;
+                }
                 #[allow(clippy::cast_precision_loss)]
                 let seg_start = seg_angle * seg as f64;
                 let (surface, reversed) = revolution_band_surface(
@@ -2277,6 +2594,7 @@ pub fn revolve(
             },
         ));
         all_faces.push(fid);
+        caps.push(fid);
     }
 
     let shell = Shell::new(all_faces).map_err(crate::OperationsError::Topology)?;
@@ -2289,19 +2607,46 @@ pub fn revolve(
     // meshes open. So do the bands beside a cap all but square to the axis:
     // `unify_faces` reads planes within a fraction of a degree as one, and
     // would join the cap to the flat bands it stands off.
+    // A line square to the axis from a vertex on it sweeps a disc about its
+    // centre, which meshes whole however far round it goes: only a band that
+    // leans to its point on the axis keeps its quarters.
     let mut touches_axis = false;
     for wire_data in std::iter::once(&outer).chain(&inner_data) {
-        for vertex in &wire_data.ring_verts[0] {
-            let p = topo.vertex(*vertex)?.point();
-            touches_axis |= radial_axial(p, axis_origin, axis).0 <= tol.linear;
+        let n = wire_data.n;
+        let ring: Vec<Point3> = wire_data.ring_verts[0]
+            .iter()
+            .map(|&v| topo.vertex(v).map(brepkit_topology::vertex::Vertex::point))
+            .collect::<Result<_, _>>()?;
+        for (i, &p) in ring.iter().enumerate() {
+            if radial_axial(p, axis_origin, axis).0 > tol.linear {
+                continue;
+            }
+            for (e, q) in [
+                ((i + n - 1) % n, ring[(i + n - 1) % n]),
+                (i, ring[(i + 1) % n]),
+            ] {
+                if wire_data.along_axis[e] {
+                    continue;
+                }
+                let square = matches!(
+                    topo.edge(wire_data.input_oriented[e].edge())?.curve(),
+                    EdgeCurve::Line
+                ) && (radial_axial(q, axis_origin, axis).1
+                    - radial_axial(p, axis_origin, axis).1)
+                    .abs()
+                    <= tol.linear;
+                touches_axis |= !square;
+            }
         }
         for oe in &wire_data.input_oriented {
             touches_axis |= curved_edge_reaches_axis(topo, oe.edge(), axis_origin, axis)?;
         }
     }
     let cap_across_axis = (input_normal.dot(axis).abs() - 1.0).abs() < CAP_ACROSS_AXIS;
+    // The caps stay faces of their own: a half turn sets them in one plane,
+    // either side of the axis.
     if !is_full && num_segs > 1 && !touches_axis && !cap_across_axis {
-        crate::heal::unify_faces(topo, solid)?;
+        crate::heal::unify_faces_keeping(topo, solid, &caps)?;
     }
 
     Ok(solid)
@@ -2826,6 +3171,38 @@ fn curved_edge_reaches_axis(
     }))
 }
 
+/// Whether a curved profile edge keeps clear of the axis along its whole
+/// span, as the hull of each Bezier piece of its curve shows (see
+/// [`spline_dips_below`]): samples miss a narrow span that dips to the axis
+/// between them. A point lies at least as far from the axis as from the
+/// plane through the axis square to `plane_normal × axis`, which is affine
+/// in the point, and as far for a profile in a plane that holds the axis.
+/// `false` where the hull cannot show it: a plane square to the axis, or a
+/// curve with weights of both signs, or one whose hull does not settle.
+fn edge_clears_axis(
+    topo: &Topology,
+    edge_id: brepkit_topology::edge::EdgeId,
+    plane_normal: Vec3,
+    axis_origin: Point3,
+    axis: Vec3,
+) -> Result<bool, crate::OperationsError> {
+    let edge = topo.edge(edge_id)?;
+    let ends = (
+        topo.vertex(edge.start())?.point(),
+        topo.vertex(edge.end())?.point(),
+    );
+    let Ok(Some(curve)) = edge_span_nurbs(edge.curve(), true, ends) else {
+        return Ok(false);
+    };
+    let Ok(across) = plane_normal.cross(axis).normalize() else {
+        return Ok(false);
+    };
+    let off = |p: Point3| (p - axis_origin).dot(across);
+    let side = if off(ends.0) < 0.0 { -1.0 } else { 1.0 };
+    let clear = spline_dips_below(&curve, &|p| side * off(p), Tolerance::new().linear);
+    Ok(matches!(clear, Ok(false)))
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -2840,6 +3217,19 @@ mod tests {
     use crate::test_helpers::{assert_euler_genus0, euler_characteristic};
 
     use super::*;
+
+    /// A clamped spline whose first and last spans are 1e-13 wide: those
+    /// spans hold two of its legs, and clamping keeps each knot and point.
+    #[test]
+    fn clamping_keeps_spans_next_to_the_ends() {
+        let knots = vec![0.0, 0.0, 1e-13, 1.0 - 1e-13, 1.0, 1.0];
+        let points =
+            [(5.0, 0.0), (10.0, 1.0), (10.0, 2.0), (5.0, 3.0)].map(|(r, z)| Point3::new(r, 0.0, z));
+        let curve = NurbsCurve::new(1, knots.clone(), points.to_vec(), vec![1.0; 4]).unwrap();
+        let got = clamped(&curve).unwrap();
+        assert_eq!(got.knots(), knots);
+        assert_eq!(got.control_points().len(), 4);
+    }
 
     /// Count mesh edges used by exactly one triangle (open boundary edges); 0 ⇒
     /// watertight.
@@ -3856,12 +4246,12 @@ mod tests {
         let solid_data = topo.solid(solid).unwrap();
         let shell = topo.shell(solid_data.outer_shell()).unwrap();
 
-        // 180° = 2 segments × 3 swept profile edges + 2 planar end caps = 8
-        // faces. The unit square revolved about the Y axis has an
-        // axis-parallel edge (x=1 wall → Cylinder), two perpendicular edges
-        // (Plane wedges closing at the axis), and an on-axis edge (x=0) that
-        // sweeps nothing.
-        assert_eq!(shell.faces().len(), 8);
+        // 180° = 3 swept profile edges + 2 planar end caps = 5 faces. The
+        // unit square revolved about the Y axis has an axis-parallel edge
+        // (x=1 wall → one Cylinder face), two perpendicular edges (half discs
+        // about the axis, each one Plane face across both quarters), and an
+        // on-axis edge (x=0) that sweeps nothing.
+        assert_eq!(shell.faces().len(), 5);
 
         let mut plane_count = 0;
         let mut cyl_count = 0;
@@ -3874,16 +4264,17 @@ mod tests {
                 _ => {}
             }
         }
-        // 4 perpendicular-edge wedges + 2 end caps.
-        assert_eq!(plane_count, 6, "perpendicular wedges + end caps are planar");
-        assert_eq!(
-            cyl_count, 2,
-            "the axis-parallel wall's 2 bands are cylinders"
-        );
+        // 2 half discs + 2 end caps.
+        assert_eq!(plane_count, 4, "half discs + end caps are planar");
+        assert_eq!(cyl_count, 1, "the axis-parallel wall is one cylinder");
         assert_eq!(nurbs_count, 0, "the on-axis edge sweeps no band");
 
         // Half revolution of a rectangle → genus-0 solid (χ=2).
         assert_euler_genus0(&topo, solid);
+        let report = crate::validate::validate_solid(&topo, solid).unwrap();
+        assert!(report.is_valid(), "{:?}", report.issues);
+        let volume = crate::measure::solid_volume(&topo, solid, 0.001).unwrap();
+        assert!((volume - PI / 2.0).abs() < 1e-9, "{volume}");
     }
 
     #[test]
