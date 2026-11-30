@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796073652731,
+  "lastUpdate": 1796075055475,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -81323,6 +81323,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 17983809,
             "range": "± 743982",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8d984a59d1eb9ffb362cbde01521d63d55bb0015",
+          "message": "fix(operations): answer a contained boolean by its containment when every exact path fails (#2954)\n\n## What\n\n#2899 takes the containment shortcut only where each outer face near the\ninner solid is proved to keep it on the material side. A part held\ninside a holder can fail that proof where its walls wrap round a hole in\nthe holder. The test part is an oblong link round the holder's oblong\nslot. There the proof fails on the slot's bores and on one flat wall. So\nthe full boolean runs, and the intersect and fuse fall back to a mesh.\n\n## Fix\n\nThe shortcut that runs first does not change. Only after every exact\npath fails, `boolean_inner` checks containment again. It keeps the outer\nfaces' proof and adds two proofs for faces round a hole:\n\n- **A bore:** a lower bound, face by face, on the inner solid's distance\nfrom the bore's axis must be at least the radius.\n- **A flat wall:** the wall's part inside the inner solid's bounds must\nlie on one convex flat face of the inner solid.\n\nEach piece of the inner solid must also hold a point that the ray cast\nreads inside both solids. If a proof fails, the code behaves as on\n`main`.\n\nWhere one solid is proved inside the other, the intersect is the inner\nsolid and the fuse is the outer solid. The cut of the inner by the outer\nis empty. A cut that leaves a cavity stays with the paths that build it.\n\nAn earlier version of this PR skipped the outer faces' proof at this\nstep. It could return a wrong solid: a ring that pokes 0.01 past a rod\nread as inside the rod.\n\n## Tests\n\n- `crates/io/tests/held_inside_a_holder.rs` reads the link and the\nholder from STEP. In three poses, the intersect, fuse and cut are exact\nand valid, and sample points read on the correct side.\n- Unit tests refuse the ring that pokes past the rod, and a plate with\ntoo small a hole. They accept a plate round a round or square hole\nthrough a block.\n- A unit test checks that the flat-wall proof still works for a wall far\nfrom the origin.\n- The operations library tests pass (1337 passed, 8 ignored), and the\nalgo crate's 881 tests pass.\n- The `pose_sweep` and `truth_audit` output does not change.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-11-30T13:40:13-08:00",
+          "tree_id": "0496940fd6fc5840ed850073f1dd5119e32abf1e",
+          "url": "https://github.com/andymai/brepkit/commit/8d984a59d1eb9ffb362cbde01521d63d55bb0015"
+        },
+        "date": 1796075045953,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 926086,
+            "range": "± 20603",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1001123,
+            "range": "± 12722",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 10566,
+            "range": "± 24",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 573862,
+            "range": "± 10638",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 20820373,
+            "range": "± 81909",
             "unit": "ns/iter"
           }
         ]
