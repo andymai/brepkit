@@ -74,10 +74,17 @@ pub fn chamfer(
             Ok(result) => Ok(result),
             // A cylinder's rim in arcs, convex beside a block standing on
             // its top and concave under the block's overhang, is cut as its
-            // convex arcs' bevel rings.
+            // convex arcs' bevel rings; separate straight edges between
+            // planes, each ending on a plane square to it, as their bevels'
+            // prisms.
             Err(error) => {
                 let picks: Vec<_> = edges.iter().map(|&e| (e, None)).collect();
-                crate::chamfer_arcs::chamfer_rim_arcs(topo, solid, &picks, distance, distance)?
+                if let Some(result) =
+                    crate::chamfer_arcs::chamfer_rim_arcs(topo, solid, &picks, distance, distance)?
+                {
+                    return Ok(result);
+                }
+                crate::chamfer_prism::chamfer_by_prisms(topo, solid, &picks, distance, distance)?
                     .ok_or(error)
             }
         };
@@ -238,18 +245,25 @@ pub fn chamfer_two_on(
     match blended {
         Ok(result) => Ok(result),
         Err(error) => {
+            // Separate straight edges between planes, each ending on a
+            // plane square to it, are cut as their bevels' prisms.
+            let picks: Vec<_> = edges.iter().map(|&(e, f)| (e, Some(f))).collect();
             let faces = brepkit_topology::explorer::solid_faces(topo, solid)?;
             if has_curved_edge(topo, &faces)? {
-                return Err(error);
+                return crate::chamfer_prism::chamfer_by_prisms(topo, solid, &picks, d1, d2)?
+                    .ok_or(error);
             }
             let reference = edges.iter().map(|&(e, f)| (e.index(), f)).collect();
-            chamfer_planar(
+            match chamfer_planar(
                 topo,
                 solid,
                 &ids,
                 ChamferDistances::Referenced { d1, d2, reference },
-            )
-            .map_err(|_| error)
+            ) {
+                Ok(result) => Ok(result),
+                Err(_) => crate::chamfer_prism::chamfer_by_prisms(topo, solid, &picks, d1, d2)?
+                    .ok_or(error),
+            }
         }
     }
 }
