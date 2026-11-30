@@ -248,35 +248,68 @@ fn nurbs_span(curve: &NurbsCurve, t0: f64, t1: f64) -> Result<NurbsCurve, brepki
 /// points. An unclamped spline's knots run on past its domain, and a
 /// surface swept from it would too: the ray cast reads such a surface by a
 /// coarse grid of samples.
+///
+/// An end whose knot repeats `p` times or more is clamped without a cut: the
+/// knots and control points past the last `p` of that run do not shape the
+/// curve over its domain. Any other end is cut there.
 fn clamped(curve: &NurbsCurve) -> Result<NurbsCurve, brepkit_math::MathError> {
-    let (p, knots) = (curve.degree(), curve.knots());
-    let n = knots.len();
+    let p = curve.degree();
     let (d0, d1) = curve.domain();
-    let at = |run: &[f64], end: f64| run.iter().all(|k| k.to_bits() == end.to_bits());
-    let (start_clamped, end_clamped) = (at(&knots[..=p], d0), at(&knots[n - p - 1..], d1));
-    if start_clamped && end_clamped {
-        return Ok(curve.clone());
-    }
-    if p == 1 {
-        // Over its domain a degree-1 spline reads no knot outside it.
-        let mut knots = knots.to_vec();
-        knots[0] = d0;
-        knots[n - 1] = d1;
-        return NurbsCurve::new(
-            1,
-            knots,
-            curve.control_points().to_vec(),
-            curve.weights().to_vec(),
+    let eps = 1e-12 * (d1 - d0);
+    let mut curve = curve.clone();
+
+    let at_start = |k: &f64| (k - d0).abs() <= eps;
+    curve = match curve.knots().iter().rposition(at_start) {
+        Some(last) if curve.knots().iter().filter(|k| at_start(k)).count() >= p => {
+            let mut knots = vec![d0; p + 1];
+            knots.extend_from_slice(&curve.knots()[last + 1..]);
+            NurbsCurve::new(
+                p,
+                knots,
+                curve.control_points()[last - p..].to_vec(),
+                curve.weights()[last - p..].to_vec(),
+            )?
+        }
+        _ => brepkit_math::nurbs::knot_ops::curve_split(&curve, d0)?.1,
+    };
+
+    let at_end = |k: &f64| (k - d1).abs() <= eps;
+    curve = match curve.knots().iter().position(at_end) {
+        Some(first) if curve.knots().iter().filter(|k| at_end(k)).count() >= p => {
+            let mut knots = curve.knots()[..first].to_vec();
+            knots.extend(std::iter::repeat_n(d1, p + 1));
+            NurbsCurve::new(
+                p,
+                knots,
+                curve.control_points()[..first].to_vec(),
+                curve.weights()[..first].to_vec(),
+            )?
+        }
+        _ => brepkit_math::nurbs::knot_ops::curve_split(&curve, d1)?.0,
+    };
+    Ok(curve)
+}
+
+/// Points along `curve` in its own order, eight to each knot span, its two
+/// ends left out. A few samples across the whole curve can give a profile
+/// the wrong winding where narrow spans hold most of its shape.
+fn span_samples(curve: &NurbsCurve) -> Vec<Point3> {
+    const PER_SPAN: u32 = 8;
+    let (d0, d1) = curve.domain();
+    let mut samples = Vec::new();
+    for w in curve.knots().windows(2) {
+        let (a, b) = (w[0].max(d0), w[1].min(d1));
+        if b <= a {
+            continue;
+        }
+        samples.extend(
+            (0..PER_SPAN)
+                .map(|j| (b - a).madd(f64::from(j) / f64::from(PER_SPAN), a))
+                .filter(|&t| t > d0)
+                .map(|t| curve.evaluate(t)),
         );
     }
-    let mut clamped = curve.clone();
-    if !start_clamped {
-        clamped = brepkit_math::nurbs::knot_ops::curve_split(&clamped, d0)?.1;
-    }
-    if !end_clamped {
-        clamped = brepkit_math::nurbs::knot_ops::curve_split(&clamped, d1)?.0;
-    }
-    Ok(clamped)
+    samples
 }
 
 /// `curve` traced the other way.
@@ -862,8 +895,9 @@ struct ProfileEdge {
     edge: brepkit_topology::edge::EdgeId,
     forward: bool,
     class: RevEdge,
-    /// Traversal-ordered interior samples (quarter/mid/three-quarter) for arc
-    /// edges, used for the winding shoelace and torus-wall orientation.
+    /// Traversal-ordered interior samples, for the winding shoelace and a
+    /// torus wall's orientation: quarter, mid and three-quarter for a torus
+    /// arc, [`span_samples`] for a spline wall's edge.
     interior: Vec<Point3>,
     /// A [`RevEdge::Spline`] edge's wall, as [`full_turn_wall`] builds it.
     spline_wall: Option<(FaceSurface, bool, bool)>,
@@ -1123,7 +1157,12 @@ fn try_analytic_full_revolution(
         // direction (the stored arc span) and then reversed to traversal order
         // — sampling with traversal endpoints directly would pick the CCW
         // complement of a reversed arc.
-        let interior = if matches!(class, RevEdge::Torus { .. } | RevEdge::Spline) {
+        let interior = if matches!(class, RevEdge::Spline) {
+            let Some(along) = edge_span_nurbs(&curve, oe.is_forward(), (sp, ep))? else {
+                return Ok(None);
+            };
+            span_samples(&along)
+        } else if matches!(class, RevEdge::Torus { .. }) {
             let (t0, t1) = curve.domain_with_endpoints(ns, ne);
             let mut pts: Vec<Point3> = [0.25, 0.5, 0.75]
                 .iter()
