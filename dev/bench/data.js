@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796017728290,
+  "lastUpdate": 1796019244297,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -80513,6 +80513,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 29411112,
             "range": "± 198103",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "edf1a9d50c147c6b777443b1d1430265c7b4ec9f",
+          "message": "fix(algo): cut a plane through rounds meeting in mitres (#2846)\n\n## What\n\nA plane cut through rounds that meet in mitres is now exact. It used to\nfall back to a mesh.\n\n## Why\n\nTake a disc flattened on two sides and round its top rim. The rounds of\nthe arcs are pieces of a torus, and the rounds of the flats are\ncylinders. Where they meet, the fillet leaves a mitre. This crease is a\nB-spline edge between the torus piece and the cylinder. Now split the\npart with a plane a little below the top, through the rounds. On each\ntorus piece the plane's section is a circle, and the circle leaves the\npiece where it crosses the mitres.\n\nThree things went wrong there:\n\n1. `circle_face_hits` found where the circle crosses a face's edges only\nfor edges lying in the circle's plane. A mitre passes through the plane\nat one point, so the circle was never split there. It ran on round the\nwhole torus, past the piece's ends.\n2. `emit_split_circle_arcs` keeps the arcs that lie on both faces. A\ntorus face that `TorusRegion` cannot read (a piece ending on mitres, not\non meridians) was checked against its box alone. That box holds the arc\nrunning on along the next pieces of the same torus, so the arc was kept\ntwice, once on each piece.\n3. `boundary_edges_to_pcurve_with_images` splits a face's B-spline\nboundary edges at the points where sections end, on cylinders and\nB-spline faces. A torus's mitre was left whole, so the section's ends\nmet no vertex of the face's boundary.\n\nEvery round face then came out unsplit or doubled, and the boolean fell\nback to the mesh (over a thousand faces).\n\n## How\n\n- `circle_face_hits`: for an edge not in the circle's plane, the signed\ndistance to the plane is sampled along the edge. Each sign change is\nbisected. A crossing within 100 times the linear tolerance of the circle\nis snapped onto it and taken as a hit. Crossings at the edge's ends are\nleft to the vertex checks. An edge that lies flat in the plane gets this\nsearch only when it stands steeply across it. An edge that runs along\nthe circle gets none.\n- Limit: a shallow spline crossing within about 1e-5 of the plane can\nstay unfound. `main` does not find these either.\n- `emit_split_circle_arcs`: a torus face with no `TorusRegion` can get a\n`FaceLoops2d` of its wires. The face must have no holes, and its outer\nwire must run counterclockwise, turn round neither angle and span less\nthan a full turn. An arc's point must then lie in the box, and inside\nthe polygon or near its boundary. The margin is 1.25 times the largest\ngap between the polygon and a finer sample of the wire. All other torus\nfaces keep the box only, as on `main`.\n- `boundary_edges_to_pcurve_with_images`: torus faces join cylinders and\nB-spline faces in splitting their open B-spline boundary edges where\nsections end.\n\n## Tests\n\n`split_through_mitred_rounds.rs` builds a disc of radius 60 and height\n40. It flattens the disc on two sides with box cuts and rounds the top\nrim at r = 10 with `fillet_v2`. Then it splits the part with a plane 4\nbelow the top. There are three variants: opposite flats 58 from the\naxis, opposite flats 50 from it, and two adjacent flats. Each split is\nchecked for:\n- both halves valid, with a watertight mesh;\n- at most 12 faces in each half;\n- the same number of torus faces in each half, and at least two\ncylinders;\n- the halves' volumes adding up to the whole within 1e-6.\n\nThe test fails without the change: the split falls back to the mesh.\nTaking out any one of the three changes alone makes it fail too. Algo,\noperations, blend, io and topology tests pass; clippy and fmt are clean.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-11-29T22:09:39-08:00",
+          "tree_id": "dda4066991fca1c56c45d77aa0a2f061654f8978",
+          "url": "https://github.com/andymai/brepkit/commit/edf1a9d50c147c6b777443b1d1430265c7b4ec9f"
+        },
+        "date": 1796019234944,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1258032,
+            "range": "± 9884",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1332034,
+            "range": "± 13137",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 15029,
+            "range": "± 121",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 767979,
+            "range": "± 3696",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 28748602,
+            "range": "± 425152",
             "unit": "ns/iter"
           }
         ]
