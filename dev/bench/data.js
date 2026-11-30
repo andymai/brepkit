@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796049825824,
+  "lastUpdate": 1796055802159,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -80945,6 +80945,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 22570206,
             "range": "± 23582",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "dd23b0181efa26547fdb53aae9e6c8ca73bd859d",
+          "message": "fix(operations,check): revolve a dome or an egg as one wall, full or part turn (#2942)\n\nThis builds on #2940, which sweeps an edge clear of the axis as one\nwall.\n\n## Summary\n\nAn ellipse or spline profile edge can end on the axis. A dome's meridian\nhas one end there, and an egg's has both. Such an edge was swept a\nquarter turn at a time. A full turn left every face of the solid four\ntimes.\n\nIt now sweeps one wall, as an edge clear of the axis does after #2940:\n\n- **Full turn.** The wall closes to a point at each end that is on the\naxis. Its wire is the rim and the seam for a dome, and the seam alone,\nrun both ways, for an egg.\n- **Part turn.** The wall is built whole, and its quarters close at the\naxis. The line bands beside it merge as they do for a profile clear of\nthe axis.\n- **An edge not shown clear of the axis between its ends** keeps its\nwedges. The control points' hull must show it. From an end on the axis,\nthe edge must leave the axis at about 6 degrees or more.\n- **A circle arc stored as a spline** keeps the path that sweeps an\nexact sphere.\n\nTwo readers misread such a wall:\n\n- **Point classification.** The ray cast drew the wall's wire in `(u,\nv)`, where the pole projects to any `u`. A dome's wall read as a sliver,\nso the dome's points all classified inside out, although its volume and\nvalidity were right. A B-spline face now counts as the whole surface\nonly when its surface closes round just one of `u` and `v`. Its wire\nmust be the seam, run once each way, plus closed rims. Each rim must be\nexactly an end curve of the surface, as read from the control points.\n\n  The face's holes still count. All other faces keep the old path.\n- **Meshing.** The egg is closed round `u` with a pole at each end of\n`v`. It went to the adaptive mesher, which left T-junctions near the\npoles: 816 open mesh edges. It now takes a structured grid when every\nknot lies on a grid line, with at most 4096 divisions. The counts are\npowers of two: at least 2 from pole to pole and 4 round the turn. Each\npole row is one vertex, and the triangles that would collapse into it\nare left out. In other cases, the face takes the adaptive mesher, as on\n`main`.\n\nLimit: the grid checks its divisions round the turn at eight positions\nalong the profile. A spike built to hide between them can leave chords\nabout 1.7 times past the deflection.\n\n## Tests\n\nIn `crates/operations/tests/revolve_spline_edge_faces.rs`:\n\n| Test | Profile | Faces |\n|---|---|---|\n| `a_full_turn_of_a_half_ellipse_on_its_axis_sweeps_one_face` | egg,\nfull turn | 1 |\n|\n`a_full_turn_of_a_quarter_ellipse_to_its_axis_sweeps_a_dome_and_a_disc`\n| dome, full turn | 2 |\n|\n`a_part_turn_of_a_quarter_ellipse_to_its_axis_sweeps_one_wall_and_one_floor`\n| dome, part turns | 4 |\n| `a_part_turn_of_a_half_ellipse_on_its_axis_sweeps_one_lune` | egg,\npart turns | 3 |\n\nMore tests cover a quarter circle stored as a spline, other poses, and a\nspline that meets the axis again between samples. Two more check that\nthe mesh keeps a narrow spike and a middle row. One sweeps the egg\nstored against its spline. A unit test in the check crate covers a rim\nthat dips below the surface's end.\n\nThe part turns run at 90°, 126°, 180°, 270° and 342°.\n\nEach test checks that the solid is valid and watertight, and that its\nvolume matches the closed form to 1e-5. It also checks the oriented\nvolume, and that points inside and outside classify correctly.\n\nAll four fail on #2940's branch:\n- the full turns give four times the faces;\n- the part turns give one wall and one floor per quarter.\n\nOn this branch merged with #2944 and `main` at `edf1a9d50`, the check\n(203), operations (2839) and io (651) tests passed.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-11-30T08:18:35-08:00",
+          "tree_id": "3d3706f99578fc5fa639405237334e26b18f1498",
+          "url": "https://github.com/andymai/brepkit/commit/dd23b0181efa26547fdb53aae9e6c8ca73bd859d"
+        },
+        "date": 1796055785875,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1262225,
+            "range": "± 4003",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1326679,
+            "range": "± 10853",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 14640,
+            "range": "± 257",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 778400,
+            "range": "± 2844",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 28724334,
+            "range": "± 71006",
             "unit": "ns/iter"
           }
         ]
