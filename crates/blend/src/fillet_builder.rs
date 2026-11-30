@@ -4390,7 +4390,8 @@ fn build_in_place(
         solid,
         edge_sets,
     }
-    .build_in_place()?;
+    .build_in_place()
+    .map_err(|error| crate::kinked_rim::error_by_pick(error, &pieces))?;
     Ok(crate::kinked_rim::report_by_pick(result, &pieces))
 }
 

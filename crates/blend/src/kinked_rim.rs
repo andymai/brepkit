@@ -521,20 +521,45 @@ pub(crate) fn split_kinked_rims(
 /// Each pick a pre-pass cut, and the pieces picked in its place.
 pub type Pieces = Vec<(EdgeId, Vec<EdgeId>)>;
 
+/// The pick that `edge` is a piece of in `pieces`, or `edge` where it is no
+/// piece.
+fn pick_of(edge: EdgeId, pieces: &[(EdgeId, Vec<EdgeId>)]) -> EdgeId {
+    pieces
+        .iter()
+        .find(|(_, parts)| parts.contains(&edge))
+        .map_or(edge, |(pick, _)| *pick)
+}
+
+/// `error` with the edge it names told as the pick that edge is a piece of
+/// in `pieces`: the pieces are gone once the input is put back.
+#[must_use]
+pub fn error_by_pick(error: BlendError, pieces: &[(EdgeId, Vec<EdgeId>)]) -> BlendError {
+    match error {
+        BlendError::StartSolutionFailure { edge, t } => BlendError::StartSolutionFailure {
+            edge: pick_of(edge, pieces),
+            t,
+        },
+        BlendError::WalkingFailure { edge, t, residual } => BlendError::WalkingFailure {
+            edge: pick_of(edge, pieces),
+            t,
+            residual,
+        },
+        BlendError::RadiusTooLarge { edge, max_radius } => BlendError::RadiusTooLarge {
+            edge: pick_of(edge, pieces),
+            max_radius,
+        },
+        other => other,
+    }
+}
+
 /// `result`, built from the pieces of the picks in `pieces`, told in the
 /// picks: a pick is rounded when each of its pieces is, and fails with the
-/// first of its pieces that fails.
+/// first of its pieces that fails, its error told in the picks too.
 #[must_use]
 pub fn report_by_pick(result: BlendResult, pieces: &[(EdgeId, Vec<EdgeId>)]) -> BlendResult {
     if pieces.is_empty() {
         return result;
     }
-    let pick_of = |edge: EdgeId| {
-        pieces
-            .iter()
-            .find(|(_, parts)| parts.contains(&edge))
-            .map_or(edge, |(pick, _)| *pick)
-    };
     let BlendResult {
         solid,
         succeeded,
@@ -543,14 +568,14 @@ pub fn report_by_pick(result: BlendResult, pieces: &[(EdgeId, Vec<EdgeId>)]) -> 
     } = result;
     let mut failed_picks: Vec<(EdgeId, BlendError)> = Vec::with_capacity(failed.len());
     for (edge, error) in failed {
-        let pick = pick_of(edge);
+        let pick = pick_of(edge, pieces);
         if !failed_picks.iter().any(|(e, _)| *e == pick) {
-            failed_picks.push((pick, error));
+            failed_picks.push((pick, error_by_pick(error, pieces)));
         }
     }
     let mut succeeded_picks = Vec::with_capacity(succeeded.len());
     for &edge in &succeeded {
-        let pick = pick_of(edge);
+        let pick = pick_of(edge, pieces);
         if succeeded_picks.contains(&pick) || failed_picks.iter().any(|(e, _)| *e == pick) {
             continue;
         }
@@ -697,7 +722,7 @@ fn wire_passes(topo: &Topology, face: FaceId, vertex: VertexId) -> Result<usize,
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
     use std::f64::consts::FRAC_1_SQRT_2;
 
@@ -1057,5 +1082,54 @@ mod tests {
         assert_eq!(pieces.len(), 1);
         assert_eq!(face_count(&topo, solid), 4);
         assert_edges_hold(&topo, solid);
+    }
+
+    /// A result built from a pick's pieces names the pick, in its lists and
+    /// in the errors they hold, and so does an error out of the build; an
+    /// edge that is no piece keeps its name.
+    #[test]
+    fn a_result_and_its_errors_name_the_pick_not_its_pieces() {
+        let mut topo = Topology::new();
+        let (solid, _, _) = upright_slab(&mut topo);
+        let v = topo.add_vertex(Vertex::new(Point3::new(0.0, 0.0, 0.0), 1e-7));
+        let w = topo.add_vertex(Vertex::new(Point3::new(1.0, 0.0, 0.0), 1e-7));
+        let [pick, first, second, other] =
+            [(); 4].map(|()| topo.add_edge(Edge::new(v, w, EdgeCurve::Line)));
+        let pieces = vec![(pick, vec![first, second])];
+        let result = BlendResult {
+            solid,
+            succeeded: vec![other, second],
+            failed: vec![(
+                first,
+                BlendError::StartSolutionFailure {
+                    edge: first,
+                    t: 0.25,
+                },
+            )],
+            is_partial: true,
+        };
+        let told = report_by_pick(result, &pieces);
+        assert_eq!(told.succeeded, vec![other]);
+        let [(edge, error)] = &told.failed[..] else {
+            panic!("{:?}", told.failed);
+        };
+        assert_eq!(*edge, pick);
+        assert!(
+            matches!(error, BlendError::StartSolutionFailure { edge, .. } if *edge == pick),
+            "{error:?}"
+        );
+        let built = |edge| BlendError::WalkingFailure {
+            edge,
+            t: 0.5,
+            residual: 1.0,
+        };
+        assert!(matches!(
+            error_by_pick(built(second), &pieces),
+            BlendError::WalkingFailure { edge, .. } if edge == pick
+        ));
+        assert!(matches!(
+            error_by_pick(built(other), &pieces),
+            BlendError::WalkingFailure { edge, .. } if edge == other
+        ));
     }
 }
