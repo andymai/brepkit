@@ -1,0 +1,21 @@
+crates/operations/src/chamfer_arcs.rs
+  s_0eaada1aff8e6a::t_1d8c42bbf169b2 380,787-817
+crates/operations/tests/chamfer_rim_arcs_under_a_block.rs
+  s_0eaada1aff8e6a::t_909698bfe0a682 311-315
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c174770c2e977bab18ef494683a49f4b6488a6cd",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
