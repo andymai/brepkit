@@ -135,6 +135,20 @@ fn add(acc: &mut [f64; 8], g: &[f64; 8], w: f64) {
 /// a fraction of a second.
 const SAMPLE_BUDGET: i64 = 1_000_000;
 
+/// How many times the samples of a face's first pass (each panel read once
+/// and halved once, as [`adaptive`] reads it before it halves again) its
+/// budget holds, where that is more than [`SAMPLE_BUDGET`]: a face of many
+/// knot spans takes many samples at the least (a bicubic patch of 70 by 70
+/// control points takes a million on its first pass). Sixteen passes let
+/// each panel halve twice each way.
+const BUDGET_PASSES: usize = 16;
+
+/// The samples a face may take whose first pass takes `first_pass`.
+fn sample_budget(first_pass: usize) -> i64 {
+    let scaled = i64::try_from(first_pass.saturating_mul(BUDGET_PASSES)).unwrap_or(i64::MAX);
+    SAMPLE_BUDGET.max(scaled)
+}
+
 /// One sample taken from `budget`, or `None` once it is spent.
 fn spend(budget: &AtomicI64) -> Option<()> {
     (budget.fetch_sub(1, std::sync::atomic::Ordering::Relaxed) > 0).then_some(())
@@ -149,9 +163,17 @@ fn spend(budget: &AtomicI64) -> Option<()> {
 /// rule. Rounding in `f`'s samples shrinks only with the interval's width:
 /// where a surface is evaluated in a knot span far narrower than its
 /// domain, its partials lose digits, and the gap settles at that noise
-/// above 1e-12 however deep the halving goes. A halving that shrinks the
-/// gap less than eightfold, the gap already within 1e-9 of the size, is
-/// taken as at that floor, and its halves are kept.
+/// above 1e-12 however deep the halving goes.
+///
+/// A halving that shrinks the gap less than eightfold, the gap within 1e-9
+/// of the size, may have come to that noise, or may not yet read `f` closely
+/// (a wiggle the rule does not follow shrinks no faster). The noise is read
+/// off `f` itself ([`sample_noise`]): a reading of the interval sums
+/// samples with weights that add to its width, so noise of `e` in each
+/// sample moves each reading by at most `(b - a) e`, and the gap by twice
+/// that. The halves are kept when each term's gap is at most twice the
+/// interval's width times the noise read for that term; otherwise the
+/// halving goes on, so a smooth integrand still settles to 1e-12.
 fn adaptive(
     f: &mut dyn FnMut(f64) -> Option<[f64; 8]>,
     a: f64,
@@ -191,8 +213,18 @@ fn adaptive_below(
         .iter()
         .zip(&halves)
         .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()));
-    if gap <= (1e-12 * size).max(floor) || (gap <= 1e-9 * size && gap > parent_gap / 8.0) {
+    if gap <= (1e-12 * size).max(floor) {
         return Some(halves);
+    }
+    if gap <= 1e-9 * size && gap > parent_gap / 8.0 {
+        let noise = sample_noise(f, m)?;
+        let settled = whole.iter().zip(&halves).zip(&noise).all(|((x, y), e)| {
+            let term = (x - y).abs();
+            term <= (1e-12 * size).max(floor) || term <= 2.0 * (b - a) * e
+        });
+        if settled {
+            return Some(halves);
+        }
     }
     if depth == 0 {
         return None;
@@ -204,6 +236,21 @@ fn adaptive_below(
         1.0,
     );
     Some(sum)
+}
+
+/// The rounding noise in each term of `f`'s samples about `x`, read from
+/// its second difference over the floating-point numbers either side of
+/// `x`. There `f` itself changes by its curvature times the square of a
+/// unit in the last place, which is far below any rounding of its value,
+/// so the difference is the samples' noise alone: up to four times the
+/// noise of one sample. `None` where `f` is.
+fn sample_noise(f: &mut dyn FnMut(f64) -> Option<[f64; 8]>, x: f64) -> Option<[f64; 8]> {
+    let (below, at, above) = (f(x.next_down())?, f(x)?, f(x.next_up())?);
+    let mut noise = [0.0; 8];
+    for (k, e) in noise.iter_mut().enumerate() {
+        *e = (2.0f64.madd(-at[k], below[k]) + above[k]).abs();
+    }
+    Some(noise)
 }
 
 /// `c₀ + Σₖ (cₖ cos ks + sₖ sin ks)` for `k` up to 3, as
@@ -1545,7 +1592,10 @@ fn surface_over_domain(
         gauss_legendre_points(order(even_along_u)),
         gauss_legendre_points(order(even_along_v)),
     );
-    let budget = AtomicI64::new(SAMPLE_BUDGET);
+    // Each panel is read whole and in halves on the first pass.
+    let first_pass =
+        (u_cuts.len() - 1) * 3 * gauss_u.len() * (v_cuts.len() - 1) * 3 * gauss_v.len();
+    let budget = AtomicI64::new(sample_budget(first_pass));
     let mut across = |v: f64| -> Option<[f64; 8]> {
         let mut acc = [0.0; 8];
         for w in u_cuts.windows(2) {
@@ -1654,6 +1704,7 @@ pub(super) fn nurbs_face_by_boundary(
     // boundary, unless its integral halves past the first step: its points'
     // basis functions in `u` are worked out once, and taken where a point is
     // the very same number.
+    // Set from the face's first pass once its boundary is cut in pieces.
     let budget = AtomicI64::new(SAMPLE_BUDGET);
     let span_points: Vec<std::sync::OnceLock<(Vec<u64>, Vec<UBasis>)>> =
         u_knots.iter().map(|_| std::sync::OnceLock::new()).collect();
@@ -1943,6 +1994,20 @@ pub(super) fn nurbs_face_by_boundary(
             }
         }
     }
+    // On the first pass each piece is read whole and in halves, each of its
+    // points by the integrals across every span of `u` (twice across a seam
+    // round `u`), each read whole and in halves.
+    let turns = if matches!(closure, Closure::AlongU) {
+        2
+    } else {
+        1
+    };
+    let first_pass =
+        pieces.len() * 3 * gauss.len() * turns * (u_knots.len() + 1) * 3 * gauss_u.len();
+    budget.store(
+        sample_budget(first_pass),
+        std::sync::atomic::Ordering::Relaxed,
+    );
     // One piece failing fails the face: pieces not yet begun are passed over.
     let failed = std::sync::atomic::AtomicBool::new(false);
     let integrate = |piece: &Piece<'_, '_>| -> Option<[f64; 8]> {
@@ -2632,8 +2697,8 @@ mod tests {
             // Deterministic noise in [-1, 1) from the sample's bits.
             let h = x.to_bits().wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 11;
             #[allow(clippy::cast_precision_loss)]
-            let noise = (h as f64 / (1_u64 << 53) as f64).mul_add(2.0, -1.0);
-            let y = (1.0 + x * x) * 1e-11_f64.mul_add(noise, 1.0);
+            let noise = (h as f64 / (1_u64 << 53) as f64).madd(2.0, -1.0);
+            let y = (1.0 + x * x) * 1e-11_f64.madd(noise, 1.0);
             Some([y, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
         };
         let got = adaptive(&mut f, 0.0, 1.0, gauss_legendre_points(7), 16, 0.0).expect("settles");
@@ -2696,5 +2761,96 @@ mod tests {
         moved[6] += 1e-7;
         let other = NurbsCurve::new(5, moved, back, vec![1.0; n]).unwrap();
         assert!(!is_side(&s, &other, 1, reach));
+    }
+
+    /// A smooth integrand, a small wiggle on a large mean, whose gap a
+    /// halving shrinks slowly while the rule does not yet follow the wiggle.
+    /// That gap is not its samples' noise: the integral goes on to the
+    /// precision of its terms.
+    #[test]
+    fn a_smooth_wiggle_is_not_taken_for_noise() {
+        let mut f = |x: f64| {
+            let y = 1e-8_f64.madd((180.0 * x).sin(), 1.0);
+            Some([y, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+        };
+        let got = adaptive(&mut f, 0.0, 1.0, gauss_legendre_points(7), 16, 0.0).expect("settles");
+        let exact = 1e-8 * (1.0 - 180.0_f64.cos()) / 180.0 + 1.0;
+        assert!(
+            (got[0] - exact).abs() <= 1e-14,
+            "{:e} off",
+            (got[0] - exact).abs()
+        );
+    }
+
+    /// A bicubic patch of 70 by 70 control points, the plane z = 1 over the
+    /// unit square, bounded by its four sides. Its first pass alone takes
+    /// over a million samples, and it is read over its domain all the same.
+    #[test]
+    fn a_patch_of_many_knot_spans_is_read_over_its_domain() {
+        use brepkit_topology::edge::Edge;
+        use brepkit_topology::vertex::Vertex;
+        use brepkit_topology::wire::{OrientedEdge, Wire};
+        const N: usize = 70;
+        let mut knots = vec![0.0; 4];
+        #[allow(clippy::cast_precision_loss)]
+        knots.extend((1..N - 3).map(|k| k as f64 / (N - 3) as f64));
+        knots.extend([1.0; 4]);
+        // At its knots' Greville points the patch is `x = u`, `y = v`.
+        let at: Vec<f64> = (0..N)
+            .map(|i| (knots[i + 1] + knots[i + 2] + knots[i + 3]) / 3.0)
+            .collect();
+        let rows: Vec<Vec<Point3>> = at
+            .iter()
+            .map(|&x| at.iter().map(|&y| Point3::new(x, y, 1.0)).collect())
+            .collect();
+        let side = |points: Vec<Point3>| {
+            EdgeCurve::NurbsCurve(NurbsCurve::new(3, knots.clone(), points, vec![1.0; N]).unwrap())
+        };
+        let low_v = side(rows.iter().map(|r| r[0]).collect());
+        let high_u = side(rows[N - 1].clone());
+        let high_v = side(rows.iter().map(|r| r[N - 1]).collect());
+        let low_u = side(rows[0].clone());
+        let surface = NurbsSurface::new(
+            3,
+            3,
+            knots.clone(),
+            knots.clone(),
+            rows,
+            vec![vec![1.0; N]; N],
+        )
+        .unwrap();
+        let mut topo = Topology::new();
+        let corners: Vec<_> = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+            .iter()
+            .map(|&(x, y)| topo.add_vertex(Vertex::new(Point3::new(x, y, 1.0), 1e-7)))
+            .collect();
+        let edges: Vec<OrientedEdge> = [
+            (corners[0], corners[1], low_v, true),
+            (corners[1], corners[2], high_u, true),
+            (corners[3], corners[2], high_v, false),
+            (corners[0], corners[3], low_u, false),
+        ]
+        .into_iter()
+        .map(|(a, b, curve, forward)| {
+            OrientedEdge::new(topo.add_edge(Edge::new(a, b, curve)), forward)
+        })
+        .collect();
+        let wire = topo.add_wire(Wire::new(edges, true).unwrap());
+        let face = topo.add_face(Face::new(wire, vec![], FaceSurface::Nurbs(surface)));
+        let read = nurbs_face_over_domain(
+            &topo,
+            topo.face(face).unwrap(),
+            1.0,
+            Vec3::new(0.0, 0.0, 0.0),
+        )
+        .unwrap()
+        .expect("the patch reads over its domain");
+        assert!((read.area - 1.0).abs() <= 1e-12, "area {}", read.area);
+        // (1/3) ∫ P·N dA: the height over the unit square.
+        assert!(
+            (read.volume - 1.0 / 3.0).abs() <= 1e-12,
+            "volume {}",
+            read.volume
+        );
     }
 }
