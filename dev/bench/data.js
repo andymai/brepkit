@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796068311463,
+  "lastUpdate": 1796068551258,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -81161,6 +81161,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 22689615,
             "range": "± 1436830",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c9f0473d4356269559dd3455442fe1b13e2aade9",
+          "message": "fix(io): run a B-spline edge's curve onto vertices its writer left off it (#2956)\n\n## What\n\nA STEP writer can leave a B-spline edge's vertex off the curve, within\nits own tolerance, next to a point inside the curve. In one file, a\nvertex sat 5e-3 off a degree-8 spline about 100 long. An edge reads its\nspan from vertices within a weld band of its curve. So such an edge\nspanned its whole curve, with its start 11 units from its vertex, and\nthe part failed validation.\n\n## Fix\n\nIn `build_edge_curve`, this repair applies to a B-spline edge whose\nvertex lies off an interior point of its curve. The gap must exceed the\nweld band and stay within a thousandth of the distance between the\nedge's vertices. The code cuts the curve at the vertex's nearest point\nand moves the cut end's control point onto the vertex. Then the edge,\nand each piece that a boolean splits from it, reads its span from that\nvertex. An end beside the curve's own end stays with the existing\nend-gap handling.\n\n- The code converts the gap from the shape's own unit to millimetres, so\na file in metres gets the same repair. A mapped copy's extra scale is\nnot part of this check.\n- After import, the vertex keeps the linear tolerance plus its gap in\nmillimetres, for every placement and scale. Other vertices get the\nlinear tolerance, as on `main`.\n\n## Tests\n\n- `a_spline_edge_whose_vertex_lies_off_its_curve_reads_cut_at_it` reads\nthe same triangle in millimetres and in metres. It checks that the edge\nspans from vertex to vertex, and that the vertex keeps the gap as its\ntolerance. It fails without the change.\n- `step_spline_vertex_off_curve.rs` maps the triangle 10 times larger,\n10 times smaller and mirrored. Untouched vertices keep exactly 1e-7.\n- It also puts a second vertex at the repaired vertex's point. Only the\nrepaired vertex takes the gap.\n- `step_curve_end_gaps` now allows a raised tolerance on a vertex with\nno curve-end gap only where it covers the vertex's distance from its\nfaces.\n- The io crate's 658 tests pass (8 ignored), and the algo crate's 881\ntests pass.\n\nThe author reported that 50 of 89 parts in a real set that failed\nvalidation became valid with an earlier version of this PR.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-11-30T11:49:17-08:00",
+          "tree_id": "152569baca20c290fda564f53b1aba1074850e1b",
+          "url": "https://github.com/andymai/brepkit/commit/c9f0473d4356269559dd3455442fe1b13e2aade9"
+        },
+        "date": 1796068538530,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1000821,
+            "range": "± 25651",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1060682,
+            "range": "± 7109",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 12095,
+            "range": "± 139",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 614027,
+            "range": "± 5674",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 22690374,
+            "range": "± 257628",
             "unit": "ns/iter"
           }
         ]
