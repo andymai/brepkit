@@ -212,7 +212,10 @@ impl<'a> StepBuilder<'a> {
                     } else {
                         solid
                     };
-                    let mut placed_gaps = gaps.clone();
+                    // Found before the placement: a mirror runs wires the
+                    // other way, which changes the vertices' places. Their
+                    // ids it keeps.
+                    let mut placed_gaps = self.gaps_on(instance, &gaps)?;
                     if !super::assembly::is_identity(placement) {
                         check_placed_vertices(self.topo, instance, placement)?;
                         brepkit_operations::transform::transform_solid(
@@ -231,9 +234,26 @@ impl<'a> StepBuilder<'a> {
         Ok(solid_ids.into_iter().map(|(solid, _)| solid).collect())
     }
 
+    /// The vertices of `instance`, a copy of a solid not yet placed, at the
+    /// places `gaps` names, each with its foot.
+    fn gaps_on(
+        &self,
+        instance: SolidId,
+        gaps: &[(usize, Point3)],
+    ) -> Result<Vec<(brepkit_topology::vertex::VertexId, Point3)>, IoError> {
+        if gaps.is_empty() {
+            return Ok(Vec::new());
+        }
+        let vertices = brepkit_topology::explorer::solid_vertices(self.topo, instance)?;
+        Ok(gaps
+            .iter()
+            .filter_map(|&(k, foot)| vertices.get(k).map(|&v| (v, foot)))
+            .collect())
+    }
+
     /// The vertices of `solid` that a B-spline edge's curve was run onto,
-    /// each as its place in `solid_vertices`, which a copy or a placement
-    /// keeps, and its foot on the curve the file gives.
+    /// each as its place in `solid_vertices`, which a copy keeps, and its
+    /// foot on the curve the file gives.
     fn gaps_in(&self, solid: SolidId) -> Result<Vec<(usize, Point3)>, IoError> {
         if self.run_onto.is_empty() {
             return Ok(Vec::new());

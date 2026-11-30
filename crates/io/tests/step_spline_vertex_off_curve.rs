@@ -2,9 +2,9 @@
 //! 4e-3 from it, as a writer leaves a vertex within its own tolerance. The
 //! reader cuts the curve at the vertex's foot and runs it onto the vertex,
 //! which takes the gap as its tolerance in the millimetres the shape is
-//! placed in. A mapped item can scale a shape: placed ten times larger and
-//! ten times smaller, the vertex covers its gap scaled with it, and every
-//! other vertex keeps the linear tolerance.
+//! placed in. A mapped item can scale a shape or mirror it: placed ten
+//! times larger, ten times smaller and mirrored, the vertex covers its gap
+//! scaled with it, and every other vertex keeps the linear tolerance.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 #[path = "support/step_text.rs"]
@@ -96,9 +96,15 @@ fn a_mapped_spline_vertex_covers_its_gap_scaled_with_its_shape() {
     let rep = s.representation("MANIFOLD_SURFACE_SHAPE_REPRESENTATION", &[origin, model]);
     let map = s.add(format!("REPRESENTATION_MAP(#{origin},#{rep})"));
     let mut items = Vec::new();
-    for (scale, at) in [(10.0, [100.0, 0.0, 0.0]), (0.1, [-100.0, 0.0, 0.0])] {
+    for (scale, across, at) in [
+        (10.0, 1.0, [100.0, 0.0, 0.0]),
+        (0.1, 1.0, [-100.0, 0.0, 0.0]),
+        (1.0, -1.0, [0.0, 100.0, 0.0]),
+    ] {
+        // `across` of -1 turns the x axis over: a mirrored placement, which
+        // runs the face's wire the other way.
         let (x, y, o, z) = (
-            s.direction([1.0, 0.0, 0.0]),
+            s.direction([across, 0.0, 0.0]),
             s.direction([0.0, 1.0, 0.0]),
             s.point(at),
             s.direction([0.0, 0.0, 1.0]),
@@ -111,7 +117,7 @@ fn a_mapped_spline_vertex_covers_its_gap_scaled_with_its_shape() {
     s.representation("SHAPE_REPRESENTATION", &items);
     let mut topo = Topology::new();
     let solids = read_step(&s.finish(), &mut topo).unwrap();
-    assert_eq!(solids.len(), 2);
+    assert_eq!(solids.len(), 3);
     let gap = gap();
     assert!(gap > 3e-3 && gap < 5e-3, "gap {gap:e}");
     let mut scales = Vec::new();
@@ -145,7 +151,10 @@ fn a_mapped_spline_vertex_covers_its_gap_scaled_with_its_shape() {
     }
     scales.sort_by(f64::total_cmp);
     assert!(
-        (scales[0] - 0.1).abs() < 1e-9 && (scales[1] - 10.0).abs() < 1e-9,
+        scales
+            .iter()
+            .zip([0.1, 1.0, 10.0])
+            .all(|(got, want)| (got - want).abs() < 1e-9),
         "{scales:?}"
     );
 }
