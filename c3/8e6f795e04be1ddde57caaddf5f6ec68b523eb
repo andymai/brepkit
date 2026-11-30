@@ -1,0 +1,29 @@
+CLAUDE.md
+  s_0eaada1aff8e6a::t_2f95ee42f7578c 187
+crates/blend/src/fillet_builder.rs
+  s_0eaada1aff8e6a::t_4e9a4bf72f9d4f 4387,4398
+crates/blend/src/kinked_rim.rs
+  s_0eaada1aff8e6a::t_4f3ea72b37f470 33,44-47,220-243,245,250,255,264-265,272,274,283-362,461-465,476,481-485,490,493,499-501,508-519,521,525-585,589-590,596,636-640,642-886
+crates/io/tests/fillet_kinked_spline_plate.rs
+  s_0eaada1aff8e6a::t_9ff3552a8c6ab3 11,18,58-68,72,78-79
+crates/operations/tests/fillet_kinked_closed_rim.rs
+  s_0eaada1aff8e6a::t_cd8b720c347a59 20,23,29,31,232-355
+crates/wasm/src/helpers.rs
+  s_0eaada1aff8e6a::t_dfa9c8c7e7d51a 2305-2431
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c38e6f795e04be1ddde57caaddf5f6ec68b523eb",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
