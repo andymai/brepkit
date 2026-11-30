@@ -1,0 +1,25 @@
+crates/operations/src/boolean/mod.rs
+  s_0eaada1aff8e6a::t_60db7ba660c993 1048-1068
+crates/operations/src/heal.rs
+  s_0eaada1aff8e6a::t_abc66f032f92aa 2279-2792
+crates/operations/src/heal/tests.rs
+  s_0eaada1aff8e6a::t_566a41fab2dd29 1727-2009
+crates/operations/tests/closed_bspline_wall_cut.rs
+  s_0eaada1aff8e6a::t_25d54fe0d624d0 1-504
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8dfec998001c64f048da98fc629fcf349425867f",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
