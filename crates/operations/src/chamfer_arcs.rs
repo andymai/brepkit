@@ -560,7 +560,7 @@ fn pick(
 /// edge, when no arc is convex, when a ring's bevel would meet an edge of
 /// its cap or wall other than its arcs and the plane walls rising from the
 /// cap, or when a ring cannot be built, a cut fails, leaves an invalid solid,
-/// or takes off other than the rings' own volume.
+/// or a ring's cut takes off other than the ring's own volume.
 ///
 /// # Errors
 ///
@@ -628,7 +628,7 @@ pub fn chamfer_rim_arcs(
 }
 
 /// Cuts each cap's ring from `solid`; `None` when a cut fails, leaves an
-/// invalid solid, or takes off other than the rings' own volume.
+/// invalid solid, or a ring's cut takes off other than its ring's volume.
 fn cut_rings(
     topo: &mut Topology,
     solid: SolidId,
@@ -639,11 +639,9 @@ fn cut_rings(
         mesh_fallback: false,
         ..crate::boolean::BooleanOptions::default()
     };
-    let before = measured_volume(topo, solid)?;
-    let mut removed = Measured {
-        volume: 0.0,
-        spread: 0.0,
-    };
+    // Each ring's cut is read on its own: a large ring would hide a small
+    // one's shortfall in their sum.
+    let mut volume = measured_volume(topo, solid)?;
     let mut result = solid;
     for cap in caps {
         let ring = &rings[cap];
@@ -669,8 +667,6 @@ fn cut_rings(
             }
         };
         let ring_volume = measured_volume(topo, cutter)?;
-        removed.volume += ring_volume.volume;
-        removed.spread += ring_volume.spread;
         match crate::boolean::boolean_with_options(
             topo,
             crate::boolean::BooleanOp::Cut,
@@ -684,20 +680,21 @@ fn cut_rings(
                 return Ok(None);
             }
         }
+        let after = measured_volume(topo, result)?;
+        if !takes_off(volume, after, ring_volume) {
+            log::debug!(
+                "chamfer of rim arcs: a cut took off {} (to within {}), its ring holds {} (to within {})",
+                volume.volume - after.volume,
+                volume.spread + after.spread,
+                ring_volume.volume,
+                ring_volume.spread
+            );
+            return Ok(None);
+        }
+        volume = after;
     }
     if !crate::validate::validate_solid(topo, result)?.is_valid() {
         log::debug!("chamfer of rim arcs: the result is not valid");
-        return Ok(None);
-    }
-    let after = measured_volume(topo, result)?;
-    if !takes_off(before, after, removed) {
-        log::debug!(
-            "chamfer of rim arcs: took off {} (to within {}), the rings hold {} (to within {})",
-            before.volume - after.volume,
-            before.spread + after.spread,
-            removed.volume,
-            removed.spread
-        );
         return Ok(None);
     }
     Ok(Some(result))
@@ -723,13 +720,12 @@ fn measured_volume(topo: &Topology, solid: SolidId) -> Result<Measured, crate::O
     })
 }
 
-/// Whether a cut from `before` to `after` takes off the rings' volume
-/// `removed`, to a ten-thousandth of it. False when the volumes are not
-/// known that closely.
+/// Whether a cut from `before` to `after` takes off a ring's volume
+/// `removed`, to a ten-thousandth of it: the measured shortfall and the
+/// three volumes' spreads together stay within that.
 fn takes_off(before: Measured, after: Measured, removed: Measured) -> bool {
-    let tol = 1e-4 * removed.volume;
-    before.spread + after.spread + removed.spread <= tol
-        && ((before.volume - after.volume) - removed.volume).abs() <= tol
+    let off = ((before.volume - after.volume) - removed.volume).abs();
+    off + before.spread + after.spread + removed.spread <= 1e-4 * removed.volume
 }
 
 #[cfg(test)]
@@ -763,6 +759,19 @@ mod tests {
         assert!(!takes_off(exact(before), exact(before), rings));
         assert!(!takes_off(exact(before), exact(before - 9.9), rings));
         assert!(takes_off(exact(before), exact(before - 10.0), rings));
+    }
+
+    /// A ring holding 100, to a ten-thousandth: 0.01. A cut measured to take
+    /// off 99.991 with the volumes known to 0.009 may take off 99.982.
+    #[test]
+    fn a_cut_measured_near_the_ring_within_its_spread_alone_declines() {
+        use super::{Measured, takes_off};
+        let known = |volume, spread| Measured { volume, spread };
+        assert!(!takes_off(
+            known(1000.0, 0.004),
+            known(1000.0 - 99.991, 0.004),
+            known(100.0, 0.001)
+        ));
     }
 
     #[test]
