@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796006442393,
+  "lastUpdate": 1796011179356,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -80297,6 +80297,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 28686233,
             "range": "± 510973",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ae5ad1317636eb67c0dca7321aec8e7c1fbc4e3d",
+          "message": "fix(algo): keep a holed plane face's section whose line crosses its outline beyond one end (#2946)\n\n## What\n\n`clip_line_to_face_boundary` clips a straight face-face section to a\nplane face using the crossings of the section's line with the face's\nouter wire. It reads them along the whole line, so a curved edge's chord\nor the far side of a notch can cross the line well past the section's\nends.\n\nOn a face with holes and two or more such crossings, it took the\noutermost pair and clamped them to the section. When every crossing lies\nbeyond the same end, the clamped window is empty and the section is\ndropped. That happens when the section lies wholly inside the outer\nwire, e.g. a block's inner end across a ring plate, just outside the\nbore.\n\nThe block's footprint on the plate's underside then lost one side. The\nother three sides dangled and were pruned, the face split into nothing,\nand the fuse fell back to a mesh boolean.\n\n## Fix\n\nA holed plane face's section whose crossings all lie beyond one end now\ntakes the path already used for a holed face's section with fewer than\ntwo outer crossings. That path reads its windows against the outer wire\nand the holes together, so the section is kept where it lies in the\nring.\n\nTwo kinds of section stay on the old path: a coplanar partner's chord,\nand a section along a straight edge of the face it comes from (a gear's\ncap flush on a plate, and its walls' feet). Those lie where the\npartner's outline does and the coplanar phase traces them; keeping them\nhere too doubled that outline. An earlier draft of this change missed\nthat, and it sent 288 fuses on flush gears and pulleys to a mesh\nfallback.\n\n## Test\n\n`crates/operations/tests/block_end_across_a_ring.rs` builds everything\nfrom primitives:\n- a disc with two flats, each notched in to the ring, and a bore;\n- a block standing in it, at four turns and two disc seam turns.\n\nThe block's inner end crosses the ring 0.39 outside the bore. The fuse\nis exact (no mesh fallback), valid, and at its closed-form volume to\n1e-6. On `main` without the change it falls back on the first pose.\n\n`cargo test --no-fail-fast` for math, topology, algo, operations, blend,\nio and check: 5679 passed, 2 failed. The two failures,\n`a_box_sunk_into_a_drilled_plate_fuses_exactly` and\n`a_box_cutting_a_hole_along_a_chord_fuses_exactly` (both in io), fail\nthe same way on `main` without this change. Clippy and fmt are clean.\n\nOn a set of real-world boolean cases, this fixes four fuses that fell\nback to a mesh. They now match a reference kernel's face counts and\nvolumes. The 288 cases the earlier draft broke are exact again, and the\n215 cases of the same model family are otherwise unchanged.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes holed plane faces dropping a straight section whose line crosses\nthe outer wire only beyond one of its ends. Previously the crossings\nwere clamped to an empty window, the section was dropped, the face split\ninto nothing, and the fuse fell back to a mesh boolean. Such sections\nnow use the same path as holed-face sections with fewer than two outer\ncrossings, reading their windows against the outer wire and the holes\ntogether.\n\n**Notes**\n- Sections along a coplanar partner's chord or a straight edge of the\nsource face keep the old path; the coplanar phase traces those, so\nkeeping them again doubled the outline.\n- Adds `block_end_across_a_ring.rs`, a block standing in a notched ring\nplate at eight poses. The fuse is exact, valid, and at closed-form\nvolume to 1e-6; on `main` the first pose falls back to a mesh.\n\n<sup>Written for commit 29d0eaf3d6741359e5e97a4e6c1318a60d227d11.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/2946?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-11-30T03:53:15Z",
+          "tree_id": "4f17be8ccbccda8c44e18790dd66320e736767e9",
+          "url": "https://github.com/andymai/brepkit/commit/ae5ad1317636eb67c0dca7321aec8e7c1fbc4e3d"
+        },
+        "date": 1796011169491,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1225555,
+            "range": "± 10721",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1336936,
+            "range": "± 186018",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 14299,
+            "range": "± 126",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 771869,
+            "range": "± 4451",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 27970614,
+            "range": "± 454665",
             "unit": "ns/iter"
           }
         ]
