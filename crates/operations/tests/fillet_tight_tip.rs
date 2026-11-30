@@ -420,3 +420,23 @@ fn a_round_past_the_tightest_bend_is_the_same_far_from_the_origin_and_mirrored()
         );
     }
 }
+
+/// An ellipse's outline in `z = 0`, semi-axes `a` along x and `b` along y,
+/// starting at the end of its minor axis.
+fn ellipse_outline(a: f64, b: f64) -> NurbsCurve {
+    let ellipse =
+        Ellipse3D::new(Point3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0), a, b).unwrap();
+    ellipse_to_nurbs(&ellipse, PI / 2.0, 2.5 * PI).unwrap()
+}
+
+/// An 8 by 2 slab rounded at 1.8, 3.6 times its outline's tightest bend of
+/// 0.5: each face round each tip faces out, as built and mirrored.
+#[test]
+fn a_round_far_past_the_tightest_bend_faces_out_round_its_tips() {
+    let spline = ellipse_outline(8.0, 2.0);
+    for zs in [&[HEIGHT][..], &[0.0, HEIGHT]] {
+        for pose in [Pose::AsBuilt, Pose::Mirrored] {
+            round_in(&spline, zs, 1.8, pose, 3 + 6 * zs.len(), "8 by 2");
+        }
+    }
+}
