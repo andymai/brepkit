@@ -213,27 +213,42 @@ fn split_surface(
 /// An edge cut in two, and its two pieces.
 type Cut = (EdgeId, [EdgeId; 2]);
 
-/// The vertex of `face`'s outer wire at `point`, splitting the line or
-/// B-spline edge of the wire it lies on there when it is no vertex yet (the
-/// edge cut is returned too).
-fn vertex_on_wire(
-    topo: &mut Topology,
-    scope: &SplitScope,
-    face: FaceId,
-    point: Point3,
-) -> Result<Option<(VertexId, Option<Cut>)>, BlendError> {
+/// Where a point lies on a face's outer wire.
+enum Foot {
+    /// At a vertex of the wire.
+    Vertex(VertexId),
+    /// Inside a line edge of the wire.
+    Line(EdgeId),
+    /// Inside a B-spline edge of the wire, at a parameter of its curve, and
+    /// the curve's point there.
+    Spline(EdgeId, f64, Point3),
+}
+
+impl Foot {
+    /// The edge the point lies inside, if it is at no vertex.
+    const fn edge(&self) -> Option<EdgeId> {
+        match self {
+            Self::Vertex(_) => None,
+            Self::Line(edge) | Self::Spline(edge, _, _) => Some(*edge),
+        }
+    }
+}
+
+/// Where `point` lies on `face`'s outer wire: at a vertex, or inside a line
+/// or B-spline edge. `None` when it is on neither.
+fn foot_on_wire(topo: &Topology, face: FaceId, point: Point3) -> Result<Option<Foot>, BlendError> {
     let edges = topo.wire(topo.face(face)?.outer_wire())?.edges().to_vec();
     let tol = on_wire_tolerance(topo, &edges, point)?;
     for oe in &edges {
         let edge = topo.edge(oe.edge())?;
         for vertex in [edge.start(), edge.end()] {
             if (topo.vertex(vertex)?.point() - point).length() <= tol {
-                return Ok(Some((vertex, None)));
+                return Ok(Some(Foot::Vertex(vertex)));
             }
         }
     }
     for oe in &edges {
-        let edge = topo.edge(oe.edge())?.clone();
+        let edge = topo.edge(oe.edge())?;
         let (a, b) = (
             topo.vertex(edge.start())?.point(),
             topo.vertex(edge.end())?.point(),
@@ -242,44 +257,61 @@ fn vertex_on_wire(
             EdgeCurve::Line => {
                 let chord = b - a;
                 let t = (point - a).dot(chord) / chord.dot(chord);
-                if t <= 0.0 || t >= 1.0 || (a + chord * t - point).length() > tol {
-                    continue;
+                if t > 0.0 && t < 1.0 && (a + chord * t - point).length() <= tol {
+                    return Ok(Some(Foot::Line(oe.edge())));
                 }
-                let vertex = topo.add_vertex(Vertex::new(point, ON));
-                let (one, two) = trimmer::split_edge_at(
-                    topo,
-                    scope,
-                    &OrientedEdge::new(oe.edge(), true),
-                    vertex,
-                )?;
-                return Ok(Some((vertex, Some((oe.edge(), [one.edge(), two.edge()])))));
             }
             EdgeCurve::NurbsCurve(nurbs) => {
                 let hit = project_point_to_curve(nurbs, point, ON)?;
                 let (d0, d1) = nurbs.domain();
                 let margin = 1e-9 * (d1 - d0);
-                if hit.distance > tol
-                    || hit.parameter <= d0 + margin
-                    || hit.parameter >= d1 - margin
+                if hit.distance <= tol && hit.parameter > d0 + margin && hit.parameter < d1 - margin
                 {
-                    continue;
+                    return Ok(Some(Foot::Spline(oe.edge(), hit.parameter, hit.point)));
                 }
-                let (left, right) = curve_split(nurbs, hit.parameter)?;
-                let vertex = topo.add_vertex(Vertex::new(hit.point, ON));
-                let (one, two) = trimmer::split_edge_at_with_curves(
-                    topo,
-                    scope,
-                    &OrientedEdge::new(oe.edge(), true),
-                    vertex,
-                    left,
-                    right,
-                )?;
-                return Ok(Some((vertex, Some((oe.edge(), [one.edge(), two.edge()])))));
             }
             EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_) => {}
         }
     }
     Ok(None)
+}
+
+/// The vertex at `foot`, `point` on a wire, splitting the edge it lies
+/// inside (the edge cut is returned too).
+fn vertex_at_foot(
+    topo: &mut Topology,
+    scope: &SplitScope,
+    foot: Foot,
+    point: Point3,
+) -> Result<(VertexId, Option<Cut>), BlendError> {
+    let (edge, vertex, (one, two)) = match foot {
+        Foot::Vertex(vertex) => return Ok((vertex, None)),
+        Foot::Line(edge) => {
+            let vertex = topo.add_vertex(Vertex::new(point, ON));
+            let pieces =
+                trimmer::split_edge_at(topo, scope, &OrientedEdge::new(edge, true), vertex)?;
+            (edge, vertex, pieces)
+        }
+        Foot::Spline(edge, parameter, at) => {
+            let EdgeCurve::NurbsCurve(nurbs) = topo.edge(edge)?.curve().clone() else {
+                return Err(BlendError::PlanningFailure {
+                    reason: format!("edge {edge:?} is no longer a B-spline"),
+                });
+            };
+            let (left, right) = curve_split(&nurbs, parameter)?;
+            let vertex = topo.add_vertex(Vertex::new(at, ON));
+            let pieces = trimmer::split_edge_at_with_curves(
+                topo,
+                scope,
+                &OrientedEdge::new(edge, true),
+                vertex,
+                left,
+                right,
+            )?;
+            (edge, vertex, pieces)
+        }
+    };
+    Ok((vertex, Some((edge, [one.edge(), two.edge()]))))
 }
 
 /// How far `point` may lie from a vertex or an edge of a wire and still be
@@ -573,35 +605,207 @@ fn split_kinked_rim(
     let Ok((before, after)) = split_surface(&surface, rim_along_u, at) else {
         return Ok(Vec::new());
     };
-    let (left, right) = curve_split(&nurbs, middle)?;
-    let vertex = topo.add_vertex(Vertex::new(point, ON));
-    let (first, second) = trimmer::split_edge_at_with_curves(
-        topo,
-        scope,
-        &OrientedEdge::new(edge, true),
-        vertex,
-        left,
-        right,
-    )?;
-    let Some((far_vertex, far_cut)) = vertex_on_wire(topo, scope, wall, far)? else {
-        return Err(BlendError::PlanningFailure {
-            reason: format!("the ruling across the wall of kinked rim {edge:?} ends off its wire"),
-        });
+    // The ruling must end at a vertex the wall's wire passes once, as the
+    // cut below needs, or inside an edge the cut can split there.
+    let Some(foot) = foot_on_wire(topo, wall, far)? else {
+        log::debug!("the ruling across the wall of kinked rim {edge:?} ends off its wire");
+        return Ok(Vec::new());
     };
-    if !cut_face(
-        topo,
-        solid,
-        wall,
-        vertex,
-        far_vertex,
-        (&surface, rim_along_u, at),
-        (before, after),
-    )? {
-        return Err(BlendError::PlanningFailure {
-            reason: format!("the wall of kinked rim {edge:?} cannot be cut along its ruling"),
-        });
+    match foot {
+        Foot::Vertex(vertex) if wire_passes(topo, wall, vertex)? != 1 => return Ok(Vec::new()),
+        _ if foot.edge() == Some(edge) => return Ok(Vec::new()),
+        _ => {}
     }
-    Ok(std::iter::once((edge, [first.edge(), second.edge()]))
-        .chain(far_cut)
-        .collect())
+    let made = topo.transaction(|topo| -> Result<Vec<Cut>, BlendError> {
+        let (left, right) = curve_split(&nurbs, middle)?;
+        let vertex = topo.add_vertex(Vertex::new(point, ON));
+        let (first, second) = trimmer::split_edge_at_with_curves(
+            topo,
+            scope,
+            &OrientedEdge::new(edge, true),
+            vertex,
+            left,
+            right,
+        )?;
+        let (far_vertex, far_cut) = vertex_at_foot(topo, scope, foot, far)?;
+        if !cut_face(
+            topo,
+            solid,
+            wall,
+            vertex,
+            far_vertex,
+            (&surface, rim_along_u, at),
+            (before, after),
+        )? {
+            return Err(BlendError::PlanningFailure {
+                reason: format!("the wall of kinked rim {edge:?} cannot be cut along its ruling"),
+            });
+        }
+        Ok(std::iter::once((edge, [first.edge(), second.edge()]))
+            .chain(far_cut)
+            .collect())
+    });
+    match made {
+        Err(BlendError::PlanningFailure { reason }) => {
+            log::debug!("{reason}: the rim is left whole");
+            Ok(Vec::new())
+        }
+        made => made,
+    }
+}
+
+/// How many times `face`'s outer wire passes `vertex`.
+fn wire_passes(topo: &Topology, face: FaceId, vertex: VertexId) -> Result<usize, BlendError> {
+    let mut passes = 0;
+    for oe in topo.wire(topo.face(face)?.outer_wire())?.edges() {
+        let edge = topo.edge(oe.edge())?;
+        let end = if oe.is_forward() {
+            edge.end()
+        } else {
+            edge.start()
+        };
+        passes += usize::from(end == vertex);
+    }
+    Ok(passes)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use std::f64::consts::FRAC_1_SQRT_2;
+
+    use brepkit_math::curves::Circle3D;
+    use brepkit_math::vec::Vec3;
+    use brepkit_topology::solid::Solid;
+
+    use super::*;
+
+    const HEIGHT: f64 = 4.0;
+
+    /// The B-spline of the ellipse at height `z` with semi-axes `a` along x
+    /// and `b` along y, its end control point moved `push` along x.
+    fn ellipse(a: f64, b: f64, push: f64, z: f64) -> NurbsCurve {
+        let corners = [
+            (1.0, 0.0),
+            (1.0, 1.0),
+            (0.0, 1.0),
+            (-1.0, 1.0),
+            (-1.0, 0.0),
+            (-1.0, -1.0),
+            (0.0, -1.0),
+            (1.0, -1.0),
+            (1.0, 0.0),
+        ];
+        let mut points: Vec<Point3> = corners
+            .iter()
+            .map(|&(x, y)| Point3::new(a * x, b * y, z))
+            .collect();
+        for index in [0, 8] {
+            points[index] = Point3::new(a + push, 0.0, z);
+        }
+        let weights = (0..9)
+            .map(|k| if k % 2 == 0 { 1.0 } else { FRAC_1_SQRT_2 })
+            .collect();
+        let knots = vec![
+            0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0,
+        ];
+        NurbsCurve::new(2, knots, points, weights).unwrap()
+    }
+
+    /// The slab between the closed curve `floor` at z = 0 and `lid` at
+    /// `HEIGHT`, its wall ruled between them; `lid_edge` is the lid's rim.
+    /// The slab, and its floor's and its lid's rims.
+    fn slab(
+        topo: &mut Topology,
+        floor: &NurbsCurve,
+        lid: &NurbsCurve,
+        lid_edge: EdgeCurve,
+    ) -> (SolidId, EdgeId, EdgeId) {
+        let wall_surface = NurbsSurface::new(
+            2,
+            1,
+            floor.knots().to_vec(),
+            vec![0.0, 0.0, 1.0, 1.0],
+            floor
+                .control_points()
+                .iter()
+                .zip(lid.control_points())
+                .map(|(&p, &q)| vec![p, q])
+                .collect(),
+            floor.weights().iter().map(|&w| vec![w, w]).collect(),
+        )
+        .unwrap();
+        let vb = topo.add_vertex(Vertex::new(floor.control_points()[0], 1e-7));
+        let vt = topo.add_vertex(Vertex::new(lid.control_points()[0], 1e-7));
+        let bottom = topo.add_edge(Edge::new(vb, vb, EdgeCurve::NurbsCurve(floor.clone())));
+        let top = topo.add_edge(Edge::new(vt, vt, lid_edge));
+        let seam = topo.add_edge(Edge::new(vb, vt, EdgeCurve::Line));
+        let mut wire = |edges: &[(EdgeId, bool)]| {
+            let edges = edges
+                .iter()
+                .map(|&(e, forward)| OrientedEdge::new(e, forward))
+                .collect();
+            topo.add_wire(Wire::new(edges, true).unwrap())
+        };
+        let wall_wire = wire(&[(bottom, true), (seam, true), (top, false), (seam, false)]);
+        let floor_wire = wire(&[(bottom, false)]);
+        let lid_wire = wire(&[(top, true)]);
+        let wall = topo.add_face(Face::new(
+            wall_wire,
+            Vec::new(),
+            FaceSurface::Nurbs(wall_surface),
+        ));
+        let floor_face = topo.add_face(Face::new(
+            floor_wire,
+            Vec::new(),
+            FaceSurface::Plane {
+                normal: Vec3::new(0.0, 0.0, -1.0),
+                d: 0.0,
+            },
+        ));
+        let lid_face = topo.add_face(Face::new(
+            lid_wire,
+            Vec::new(),
+            FaceSurface::Plane {
+                normal: Vec3::new(0.0, 0.0, 1.0),
+                d: HEIGHT,
+            },
+        ));
+        let shell = topo.add_shell(Shell::new(vec![wall, floor_face, lid_face]).unwrap());
+        (topo.add_solid(Solid::new(shell, Vec::new())), bottom, top)
+    }
+
+    fn face_count(topo: &Topology, solid: SolidId) -> usize {
+        let shell = topo.solid(solid).unwrap().outer_shell();
+        topo.shell(shell).unwrap().faces().len()
+    }
+
+    /// The ruling from the middle of the floor's rim ends on the lid's circle,
+    /// an edge the wall cannot be cut at: the rim is left whole and nothing
+    /// is changed.
+    #[test]
+    fn a_ruling_that_ends_on_a_circle_leaves_the_rim_whole() {
+        let mut topo = Topology::new();
+        let circle = Circle3D::new_with_ref(
+            Point3::new(0.0, 0.0, HEIGHT),
+            Vec3::new(0.0, 0.0, 1.0),
+            5.0,
+            Vec3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap();
+        let (solid, bottom, _) = slab(
+            &mut topo,
+            &ellipse(8.0, 5.0, 0.4, 0.0),
+            &ellipse(5.0, 5.0, 0.0, HEIGHT),
+            EdgeCurve::Circle(circle),
+        );
+        let (edges, faces) = (topo.num_edges(), face_count(&topo, solid));
+        let scope = SplitScope::of_solid(&topo, solid).unwrap();
+        let mut sets = vec![(vec![bottom], RadiusLaw::Constant(0.5))];
+        let pieces = split_kinked_rims(&mut topo, &scope, solid, &mut sets).unwrap();
+        assert!(pieces.is_empty());
+        assert_eq!(sets[0].0, vec![bottom]);
+        assert_eq!((topo.num_edges(), face_count(&topo, solid)), (edges, faces));
+    }
 }
