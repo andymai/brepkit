@@ -1,0 +1,14 @@
+crates/operations/src/fillet_short_wall.rs
+  h_b755e1950659f4 425-427,430,644-660
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "159a5c82ce02cd4210c0ef7bb0293c44592aa595",
+  "prompts": {},
+  "humans": {
+    "h_b755e1950659f4": {
+      "author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
