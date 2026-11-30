@@ -829,6 +829,8 @@ struct ProfileEdge {
     /// Traversal-ordered interior samples (quarter/mid/three-quarter) for arc
     /// edges, used for the winding shoelace and torus-wall orientation.
     interior: Vec<Point3>,
+    /// A [`RevEdge::Spline`] edge's wall, as [`full_turn_wall`] builds it.
+    spline_wall: Option<(FaceSurface, bool, bool)>,
 }
 
 /// Classify one profile edge for the analytic full-revolution path, or `None`
@@ -1067,12 +1069,15 @@ fn try_analytic_full_revolution(
         let class = match classify_profile_edge(&curve, sp, ep, axis_origin, axis, lin) {
             Some(class) => class,
             // An ellipse or spline arc clear of the axis sweeps one wall of
-            // its own; the lines and arcs beside it keep their exact faces.
+            // its own; the lines and arcs beside it keep their exact faces. A
+            // circle arc stored as a spline keeps the segmented path, which
+            // sweeps its sphere exactly.
             None if matches!(curve, EdgeCurve::Ellipse(_) | EdgeCurve::NurbsCurve(_))
                 && edge.start() != edge.end()
+                && profile_arc_center_radius(&curve, sp, ep, axis_origin, axis).is_none()
                 && radial_axial(sp, axis_origin, axis).0 > lin
                 && radial_axial(ep, axis_origin, axis).0 > lin
-                && !curved_edge_reaches_axis(topo, oe.edge(), axis_origin, axis)? =>
+                && edge_clears_axis(topo, oe.edge(), normal, axis_origin, axis)? =>
             {
                 RevEdge::Spline
             }
@@ -1103,6 +1108,7 @@ fn try_analytic_full_revolution(
             forward: oe.is_forward(),
             class,
             interior,
+            spline_wall: None,
         });
     }
 
@@ -1158,6 +1164,15 @@ fn try_analytic_full_revolution(
         return Ok(None); // degenerate (zero-area) profile — defer
     }
     let ccw = area2 > 0.0;
+    let s = if ccw { 1.0 } else { -1.0 };
+    for pe in &mut profile {
+        if matches!(pe.class, RevEdge::Spline) {
+            let Some(wall) = full_turn_wall(topo, pe, axis_origin, axis, e_r, s)? else {
+                return Ok(None);
+            };
+            pe.spline_wall = Some(wall);
+        }
+    }
 
     Some(build_analytic_revolution(
         topo,
@@ -1276,8 +1291,8 @@ fn build_analytic_revolution(
                     (m, out2)
                 };
                 let outward = e_r * outm.0 + axis * outm.1;
-                let (surface, reversed, rim_fwd) = if matches!(pe.class, RevEdge::Spline) {
-                    full_turn_wall(topo, pe, axis_origin, axis, e_r, s)?
+                let (surface, reversed, rim_fwd) = if let Some(wall) = &pe.spline_wall {
+                    wall.clone()
                 } else {
                     let (surface, reversed) =
                         revolution_wall_surface(&pe.class, axis_origin, axis, probe, outward)?;
@@ -1357,8 +1372,9 @@ fn build_analytic_revolution(
 /// Returns the surface, whether the face is reversed on it to face
 /// `s`-wound material out (see [`build_analytic_revolution`]), and the sense
 /// its rims take in its wire, as `revolution_wall_surface`'s walls have them:
-/// forward when the surface's normal runs against the turn's direction
-/// crossed with the edge's traversal.
+/// forward when the surface's normal runs with the turn's direction crossed
+/// with the edge's traversal. `None` when the edge's tangent vanishes at the
+/// middle of each of its knot spans, where these senses are read.
 fn full_turn_wall(
     topo: &Topology,
     pe: &ProfileEdge,
@@ -1366,7 +1382,7 @@ fn full_turn_wall(
     axis: Vec3,
     e_r: Vec3,
     s: f64,
-) -> Result<(FaceSurface, bool, bool), crate::OperationsError> {
+) -> Result<Option<(FaceSurface, bool, bool)>, crate::OperationsError> {
     use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_4, SQRT_2};
     const CIRCLE_KNOTS: [f64; 12] = [
         0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0,
@@ -1410,13 +1426,31 @@ fn full_turn_wall(
             })
             .collect(),
     )?;
-    // Read the senses where the wall holds the edge, half way along it.
-    let (v0, v1) = curve.domain();
-    let v = f64::midpoint(v0, v1);
+    // Read the senses where the wall holds the edge, at the middle of a knot
+    // span: the wall's normal and the edge's tangent there come from the same
+    // piece of the curve. At a knot, the normal reads the span after it,
+    // which can run against the span before it, and a secant across a
+    // narrow span can run against the span itself.
+    let size = curve
+        .control_points()
+        .iter()
+        .fold(0.0_f64, |m, p| m.max((*p - a).length()));
+    let mut spans: Vec<(f64, f64)> = curve
+        .knots()
+        .windows(2)
+        .filter(|w| w[1] > w[0])
+        .map(|w| (w[0], w[1]))
+        .collect();
+    spans.sort_by(|x, y| (y.1 - y.0).total_cmp(&(x.1 - x.0)));
+    let Some((v, along)) = spans.iter().find_map(|&(lo, hi)| {
+        let v = f64::midpoint(lo, hi);
+        let tangent = curve.derivatives(v, 1)[1];
+        (tangent.length() * (hi - lo) > 1e-9 * size).then_some((v, tangent))
+    }) else {
+        return Ok(None);
+    };
     let probe = curve.evaluate(v);
     let natural = surface.normal(0.0, v)?;
-    let h = 1e-4 * (v1 - v0);
-    let along = curve.evaluate(v + h) - curve.evaluate(v - h);
     let along = if pe.forward { along } else { -along };
     let radial = {
         let off = probe - axis_origin;
@@ -1427,7 +1461,7 @@ fn full_turn_wall(
     let outward = e_r * (s * ty) + axis * (-(s * tx));
     let reversed = natural.dot(outward) < 0.0;
     let rim_fwd = natural.dot(turning.cross(along)) > 0.0;
-    Ok((FaceSurface::Nurbs(surface), reversed, rim_fwd))
+    Ok(Some((FaceSurface::Nurbs(surface), reversed, rim_fwd)))
 }
 
 /// Build the analytic wall surface (cylinder/cone/torus) for one classified
@@ -2322,7 +2356,8 @@ pub fn revolve(
                 // turns a part turn takes, one rational span a quarter, as its
                 // line and circle neighbours' bands merge into one face below.
                 // The wall is built whole with the first quarter; an edge
-                // with an end on the axis keeps its wedges.
+                // with an end on the axis, or not shown to clear it between
+                // its ends, keeps its wedges.
                 let whole_wall = !is_full
                     && num_segs > 1
                     && !matches!(profile_curve, EdgeCurve::Line)
@@ -2338,7 +2373,14 @@ pub fn revolve(
                         .arc_edges
                         .iter()
                         .take(num_segs)
-                        .all(|arcs| arcs[i].is_some() && arcs[next_i].is_some());
+                        .all(|arcs| arcs[i].is_some() && arcs[next_i].is_some())
+                    && edge_clears_axis(
+                        topo,
+                        wire_data.input_oriented[i].edge(),
+                        input_normal,
+                        axis_origin,
+                        axis,
+                    )?;
                 if whole_wall {
                     if seg > 0 {
                         continue;
@@ -3047,6 +3089,38 @@ fn curved_edge_reaches_axis(
         let (p, q) = (at(k), at(k + 1));
         radial_axial(p, axis_origin, axis).0 <= (q - p).length() + Tolerance::new().linear
     }))
+}
+
+/// Whether a curved profile edge keeps clear of the axis along its whole
+/// span, as the hull of each Bezier piece of its curve shows (see
+/// [`spline_dips_below`]): samples miss a narrow span that dips to the axis
+/// between them. A point lies at least as far from the axis as from the
+/// plane through the axis square to `plane_normal × axis`, which is affine
+/// in the point, and as far for a profile in a plane that holds the axis.
+/// `false` where the hull cannot show it: a plane square to the axis, or a
+/// curve with weights of both signs, or one whose hull does not settle.
+fn edge_clears_axis(
+    topo: &Topology,
+    edge_id: brepkit_topology::edge::EdgeId,
+    plane_normal: Vec3,
+    axis_origin: Point3,
+    axis: Vec3,
+) -> Result<bool, crate::OperationsError> {
+    let edge = topo.edge(edge_id)?;
+    let ends = (
+        topo.vertex(edge.start())?.point(),
+        topo.vertex(edge.end())?.point(),
+    );
+    let Ok(Some(curve)) = edge_span_nurbs(edge.curve(), true, ends) else {
+        return Ok(false);
+    };
+    let Ok(across) = plane_normal.cross(axis).normalize() else {
+        return Ok(false);
+    };
+    let off = |p: Point3| (p - axis_origin).dot(across);
+    let side = if off(ends.0) < 0.0 { -1.0 } else { 1.0 };
+    let clear = spline_dips_below(&curve, &|p| side * off(p), Tolerance::new().linear);
+    Ok(matches!(clear, Ok(false)))
 }
 
 #[cfg(test)]

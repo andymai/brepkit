@@ -7,6 +7,7 @@
 
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI, TAU};
 
+use brepkit_math::mat::Mat4;
 use brepkit_math::nurbs::curve::NurbsCurve;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_operations::classify::{PointClassification, classify_point};
@@ -67,21 +68,44 @@ fn ellipse_arc() -> NurbsCurve {
     .unwrap()
 }
 
-fn bulb_profile(topo: &mut Topology) -> FaceId {
+/// `curve` carried by `pose`.
+fn posed_curve(pose: &Mat4, curve: &NurbsCurve) -> NurbsCurve {
+    NurbsCurve::new(
+        curve.degree(),
+        curve.knots().to_vec(),
+        curve
+            .control_points()
+            .iter()
+            .map(|&p| pose.mul_point(p))
+            .collect(),
+        curve.weights().to_vec(),
+    )
+    .unwrap()
+}
+
+/// The axis `pose` carries the z axis through the origin to, run the way a
+/// turn about it carries the posed profile where the pose carries the turn
+/// about z: a mirror turns the other way.
+fn posed_axis(pose: &Mat4) -> (Point3, Vec3) {
+    let origin = pose.mul_point(Point3::new(0.0, 0.0, 0.0));
+    let axis = pose.mul_point(Point3::new(0.0, 0.0, 1.0)) - origin;
+    let sign = if pose.determinant() < 0.0 { -1.0 } else { 1.0 };
+    (origin, axis * sign)
+}
+
+fn bulb_profile(topo: &mut Topology, pose: &Mat4) -> FaceId {
     let z0 = 30.0 - 30.0 * (PI / 6.0).cos();
     let z1 = 60.0 - z0;
-    profile(
-        topo,
-        &[
-            Point3::new(0.0, 8.0, z0),
-            Point3::new(0.0, 8.0, z1),
-            Point3::new(0.0, 5.0, z1),
-            Point3::new(0.0, 5.0, 90.0),
-            Point3::new(0.0, 0.0, 90.0),
-            Point3::new(0.0, 0.0, z0),
-        ],
-        &[(0, ellipse_arc())],
-    )
+    let points = [
+        Point3::new(0.0, 8.0, z0),
+        Point3::new(0.0, 8.0, z1),
+        Point3::new(0.0, 5.0, z1),
+        Point3::new(0.0, 5.0, 90.0),
+        Point3::new(0.0, 0.0, 90.0),
+        Point3::new(0.0, 0.0, z0),
+    ]
+    .map(|p| pose.mul_point(p));
+    profile(topo, &points, &[(0, posed_curve(pose, &ellipse_arc()))])
 }
 
 /// The bulb's volume turned by `angle`: the ellipse's region past y = 8, the
@@ -113,8 +137,9 @@ fn check(
     angle: f64,
     faces: usize,
     walls: usize,
+    pose: &Mat4,
 ) {
-    let label = format!("{angle}");
+    let label = format!("{angle} {pose:?}");
     let report = validate_solid(topo, solid).unwrap();
     assert!(report.is_valid(), "{label}: {:?}", report.issues);
     assert!(
@@ -147,7 +172,7 @@ fn check(
     ] {
         // Half way round the turn, clear of a part turn's caps.
         let (sin, cos) = (0.5 * angle).sin_cos();
-        let point = Point3::new(-point.y() * sin, point.y() * cos, point.z());
+        let point = pose.mul_point(Point3::new(-point.y() * sin, point.y() * cos, point.z()));
         let got = classify_point(topo, solid, point, 0.01, 1e-7).unwrap();
         let expected = if inside {
             PointClassification::Inside
@@ -161,11 +186,11 @@ fn check(
 #[test]
 fn a_full_turn_of_an_ellipse_arc_among_lines_sweeps_one_face_per_edge() {
     let mut topo = Topology::new();
-    let face = bulb_profile(&mut topo);
+    let face = bulb_profile(&mut topo, &Mat4::identity());
     let solid = revolve(&mut topo, face, Point3::new(0.0, 0.0, 0.0), Z, TAU).unwrap();
     // The ellipse's wall, the step's annulus, the stem's cylinder and the
     // two discs.
-    check(&topo, solid, TAU, 5, 1);
+    check(&topo, solid, TAU, 5, 1, &Mat4::identity());
 }
 
 #[test]
@@ -174,10 +199,267 @@ fn a_part_turn_of_an_ellipse_arc_among_lines_sweeps_one_face_per_edge() {
     // are the planes and the cylinder, beside the two caps.
     for angle in [FRAC_PI_2, 0.7 * PI, PI, 1.5 * PI, 1.9 * PI] {
         let mut topo = Topology::new();
-        let face = bulb_profile(&mut topo);
+        let face = bulb_profile(&mut topo, &Mat4::identity());
         let solid = revolve(&mut topo, face, Point3::new(0.0, 0.0, 0.0), Z, angle).unwrap();
-        check(&topo, solid, angle, 7, 1);
+        check(&topo, solid, angle, 7, 1, &Mat4::identity());
     }
+}
+
+/// The bulb turned off the z axis, mirrored, and both, turned whole and
+/// part way: a mirror winds the profile the other way round its chart.
+#[test]
+fn a_turn_of_the_bulb_in_other_poses_sweeps_one_face_per_edge() {
+    let turned = Mat4::translation(4.0, -3.0, 7.0) * Mat4::rotation_x(0.9) * Mat4::rotation_y(0.35);
+    for pose in [
+        turned,
+        Mat4::scale(1.0, 1.0, -1.0),
+        turned * Mat4::scale(-1.0, 1.0, 1.0),
+    ] {
+        let (origin, axis) = posed_axis(&pose);
+        for (angle, faces) in [(TAU, 5), (0.7 * PI, 7), (1.5 * PI, 7)] {
+            let mut topo = Topology::new();
+            let face = bulb_profile(&mut topo, &pose);
+            let solid = revolve(&mut topo, face, origin, axis, angle).unwrap();
+            check(&topo, solid, angle, faces, 1, &pose);
+        }
+    }
+}
+
+/// The volume a turn of `angle` sweeps from a polygon `(r, z)` off the
+/// axis, by Pappus: the polygon's first moment about the axis.
+fn polygon_turn_volume(points: &[(f64, f64)], angle: f64) -> f64 {
+    let n = points.len();
+    let moment: f64 = (0..n)
+        .map(|i| {
+            let ((x0, y0), (x1, y1)) = (points[i], points[(i + 1) % n]);
+            (x0 * y1 - x1 * y0) * (x0 + x1) / 6.0
+        })
+        .sum();
+    angle * moment
+}
+
+/// A profile in the yz plane, `(r, z)` at `(0, r, z)`, its first edges
+/// one degree-1 spline through `spline` and the rest lines.
+fn polyline_spline_profile(
+    topo: &mut Topology,
+    spline: &[(f64, f64)],
+    knots: Vec<f64>,
+    rest: &[(f64, f64)],
+) -> FaceId {
+    let at = |&(r, z): &(f64, f64)| Point3::new(0.0, r, z);
+    let curve = NurbsCurve::new(
+        1,
+        knots,
+        spline.iter().map(at).collect(),
+        vec![1.0; spline.len()],
+    )
+    .unwrap();
+    let points: Vec<Point3> = [&spline[..1], &spline[spline.len() - 1..], rest]
+        .concat()
+        .iter()
+        .map(at)
+        .collect();
+    profile(topo, &points, &[(0, curve)])
+}
+
+/// A turn's checks for a polygon profile whose spline sweeps one wall
+/// beside two lines: valid, watertight, one face per edge and the caps, its
+/// volume both ways, and points of the chart inside and out half way round.
+fn check_polygon(
+    topo: &Topology,
+    solid: brepkit_topology::solid::SolidId,
+    angle: f64,
+    polygon: &[(f64, f64)],
+    probes: &[((f64, f64), bool)],
+) {
+    let label = format!("{angle}");
+    let report = validate_solid(topo, solid).unwrap();
+    assert!(report.is_valid(), "{label}: {:?}", report.issues);
+    assert!(
+        is_watertight(&tessellate_solid(topo, solid, 0.01).unwrap()),
+        "{label}"
+    );
+    let all = solid_faces(topo, solid).unwrap();
+    let caps = if angle < TAU { 2 } else { 0 };
+    assert_eq!(all.len(), 3 + caps, "{label}");
+    let walls = all
+        .iter()
+        .filter(|&&f| matches!(topo.face(f).unwrap().surface(), FaceSurface::Nurbs(_)))
+        .count();
+    assert_eq!(walls, 1, "{label}: the spline's wall");
+    let volume = polygon_turn_volume(polygon, angle);
+    let measured = solid_volume(topo, solid, 0.001).unwrap();
+    assert!(
+        (measured - volume).abs() < 1e-5 * volume,
+        "{label}: {measured} against {volume}"
+    );
+    let oriented = oriented_solid_volume(topo, solid, 0.001).unwrap();
+    assert!(
+        (oriented - volume).abs() < 1e-3 * volume,
+        "{label}: oriented {oriented} against {volume}"
+    );
+    let (sin, cos) = (0.5 * angle).sin_cos();
+    for &((r, z), inside) in probes {
+        let point = Point3::new(-r * sin, r * cos, z);
+        let got = classify_point(topo, solid, point, 0.01, 1e-7).unwrap();
+        let expected = if inside {
+            PointClassification::Inside
+        } else {
+            PointClassification::Outside
+        };
+        assert_eq!(got, expected, "{label}: {point:?}");
+    }
+}
+
+/// A degree-1 spline with a knot at the middle of its domain, where it
+/// turns back on itself more than a right angle. The wall's normal there is
+/// read on the span after the knot, and the wall must face out as that
+/// span's tangent has it.
+#[test]
+fn a_spline_turning_at_its_middle_knot_sweeps_a_wall_facing_out() {
+    let spline = [(5.0, 0.0), (9.0, 1.0), (8.5, 1.2)];
+    let rest = [(5.0, 3.0)];
+    let polygon = [spline[0], spline[1], spline[2], rest[0]];
+    let probes = [
+        ((6.0, 1.0), true),
+        ((8.6, 1.05), true),
+        ((7.0, 2.5), false),
+        ((4.0, 1.0), false),
+        ((9.5, 1.0), false),
+    ];
+    for angle in [TAU, 0.7 * PI] {
+        let mut topo = Topology::new();
+        let face =
+            polyline_spline_profile(&mut topo, &spline, vec![0.0, 0.0, 0.5, 1.0, 1.0], &rest);
+        let solid = revolve(&mut topo, face, Point3::new(0.0, 0.0, 0.0), Z, angle).unwrap();
+        check_polygon(&topo, solid, angle, &polygon, &probes);
+    }
+}
+
+/// A degree-1 spline whose span about the middle of its domain is narrower
+/// than any secant across it, where it steps back against its run.
+#[test]
+fn a_spline_stepping_back_in_a_narrow_middle_span_sweeps_a_wall_facing_out() {
+    let spline = [(5.0, 0.0), (9.0, 1.0), (8.9999, 1.0), (8.5, 1.2)];
+    let rest = [(5.0, 3.0)];
+    let polygon = [spline[0], spline[1], spline[2], spline[3], rest[0]];
+    let probes = [((6.0, 1.0), true), ((7.0, 2.5), false), ((4.0, 1.0), false)];
+    for angle in [TAU, 0.7 * PI] {
+        let mut topo = Topology::new();
+        let face = polyline_spline_profile(
+            &mut topo,
+            &spline,
+            vec![0.0, 0.0, 0.5 - 1e-5, 0.5 + 1e-5, 1.0, 1.0],
+            &rest,
+        );
+        let solid = revolve(&mut topo, face, Point3::new(0.0, 0.0, 0.0), Z, angle).unwrap();
+        check_polygon(&topo, solid, angle, &polygon, &probes);
+    }
+}
+
+/// A degree-1 spline whose ends clear the axis but which reaches it in a
+/// span too narrow for samples a 256th of its domain apart to see. Its
+/// sweep keeps the quarter turns' faces, as an edge reaching the axis does.
+#[test]
+fn a_spline_reaching_the_axis_between_samples_keeps_its_quarters() {
+    let spline = [
+        (10.0, 0.0),
+        (10.0, 1.0),
+        (0.0, 1.5),
+        (10.0, 2.0),
+        (10.0, 3.0),
+    ];
+    let rest = [(15.0, 3.0), (15.0, 0.0)];
+    for (angle, quarters) in [(TAU, 4), (0.7 * PI, 2)] {
+        let mut topo = Topology::new();
+        let face = polyline_spline_profile(
+            &mut topo,
+            &spline,
+            vec![0.0, 0.0, 0.5001, 0.5002, 0.5003, 1.0, 1.0],
+            &rest,
+        );
+        let solid = revolve(&mut topo, face, Point3::new(0.0, 0.0, 0.0), Z, angle).unwrap();
+        let walls = solid_faces(&topo, solid)
+            .unwrap()
+            .iter()
+            .filter(|&&f| matches!(topo.face(f).unwrap().surface(), FaceSurface::Nurbs(_)))
+            .count();
+        assert_eq!(walls, quarters, "{angle}: a wall a quarter turn");
+    }
+}
+
+/// An arc of a circle about a point on the axis, from -60 to +60 degrees,
+/// closed by the line between its ends: a ball's zone round a bore. Stored
+/// as a rational B-spline, it sweeps the sphere as the same arc stored as a
+/// circle does, not a B-spline wall.
+#[test]
+fn a_full_turn_of_a_circle_arc_stored_as_a_spline_keeps_its_sphere() {
+    let radius = 10.0;
+    let (r, z) = (0.5 * radius, 0.5 * 3.0_f64.sqrt() * radius);
+    let (a, b) = (Point3::new(0.0, r, -z), Point3::new(0.0, r, z));
+    let kinds = |stored_as_spline: bool| {
+        let mut topo = Topology::new();
+        let va = topo.add_vertex(Vertex::new(a, 1e-7));
+        let vb = topo.add_vertex(Vertex::new(b, 1e-7));
+        let curve = if stored_as_spline {
+            EdgeCurve::NurbsCurve(
+                NurbsCurve::new(
+                    2,
+                    vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                    vec![a, Point3::new(0.0, 2.0 * radius, 0.0), b],
+                    vec![1.0, 0.5, 1.0],
+                )
+                .unwrap(),
+            )
+        } else {
+            EdgeCurve::Circle(
+                brepkit_math::curves::Circle3D::new_with_ref(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vec3::new(1.0, 0.0, 0.0),
+                    radius,
+                    Vec3::new(0.0, 1.0, 0.0),
+                )
+                .unwrap(),
+            )
+        };
+        let arc = topo.add_edge(Edge::new(va, vb, curve));
+        let bore = topo.add_edge(Edge::new(vb, va, EdgeCurve::Line));
+        let wire = topo.add_wire(
+            Wire::new(
+                vec![OrientedEdge::new(arc, true), OrientedEdge::new(bore, true)],
+                true,
+            )
+            .unwrap(),
+        );
+        let face = make_planar_face_from_wire(&mut topo, wire).unwrap();
+        let solid = revolve(&mut topo, face, Point3::new(0.0, 0.0, 0.0), Z, TAU).unwrap();
+        let report = validate_solid(&topo, solid).unwrap();
+        assert!(report.is_valid(), "{:?}", report.issues);
+        // A ball's zone of height h about its bore holds pi h^3 / 6.
+        let volume = PI * (2.0 * z).powi(3) / 6.0;
+        let measured = solid_volume(&topo, solid, 0.001).unwrap();
+        assert!(
+            (measured - volume).abs() < 1e-5 * volume,
+            "{measured} against {volume}"
+        );
+        let mut kinds: Vec<&str> = solid_faces(&topo, solid)
+            .unwrap()
+            .iter()
+            .map(|&f| match topo.face(f).unwrap().surface() {
+                FaceSurface::Sphere(_) => "sphere",
+                FaceSurface::Cylinder(_) => "cylinder",
+                FaceSurface::Nurbs(_) => "nurbs",
+                FaceSurface::Plane { .. } => "plane",
+                FaceSurface::Cone(_) => "cone",
+                FaceSurface::Torus(_) => "torus",
+            })
+            .collect();
+        kinds.sort_unstable();
+        kinds
+    };
+    let spline = kinds(true);
+    assert!(!spline.contains(&"nurbs"), "{spline:?}");
+    assert_eq!(spline, kinds(false));
 }
 
 /// A half ellipse in the xz plane closed along the z axis, the arc as the
