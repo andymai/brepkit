@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796027408040,
+  "lastUpdate": 1796027884506,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -80729,6 +80729,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 27372381,
             "range": "± 242728",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7cf55a00f941e353e089199fa2cebfe5f45b2473",
+          "message": "feat(operations): chamfer a rim's convex arcs beside a block by cutting their bevel rings (#2788)\n\n## What\n\n`chamfer` now chamfers the convex arcs of a cylinder's rim where a block\nstands on the cylinder's top. In the test part, the block is narrower\nthan the rod one way and a little wider the other. Each convex arc gets\nits bevel, cut off square at the block's walls. You can pick the\ncylinder's seam too, and the call skips it.\n\nA pick that holds a concave arc, under the block's overhang, returns the\nblend engine's error, as on `main`. `chamfer` returns only a solid, so a\nsuccess that left such an arc sharp would look like a complete result.\n\n## Why\n\nThis rim changes from convex to concave at the block's walls. On the\ntest part, the blend engine rejects a pick of only the convex arcs: \"a\ncurved chamfer ending off a plane square to its edge\".\n\n## How\n\nA new fallback, `chamfer_arcs::chamfer_rim_arcs`, runs when the blend\nengine's chamfer fails. It needs each of these conditions. If one is not\ntrue, `chamfer` returns the blend engine's error.\n\n- Each pick is a convex rim arc between a cylinder and a plane square to\nits axis, or the cylinder's seam.\n- No other edge of the cap lies within the chamfer's distance of the\nrim, except along plane walls that rise from the cap.\n- No other edge of the wall lies under the picked arcs within the\nchamfer's depth.\n- Each cut works with `mesh_fallback: false`, and the result is valid.\n- Each cut removes the volume of its own ring, to 1e-4 of that volume.\n\nEach cutter is the bevel's right triangle, revolved about the axis and\nkept to the cap's prism. The prism stops at the cap, so its sides do not\nleave slivers of the walls. `solid_volume` limits the deflection by the\nspread of the solid's vertices. So the volume check starts from that\nspread when it is smaller than the bounding box.\n\n## Tests\n\n`chamfer_rim_arcs_under_a_block.rs` builds a rod with a block that\noverhangs it by 0.2. It chamfers the convex arcs at 0.7, with and\nwithout the seam:\n\n- The result is valid and watertight, with one cone on each crescent.\n- The removed volume matches the crescents' bevel, `∫ (r - (R - d)) r 4\nacos(a / r) dr`, to 1e-6.\n- With the new path turned off, both tests fail.\n\nThe other tests cover these cases:\n\n- A whole-rim pick returns the blend engine's error, at overhangs of 0.2\nand 1.5.\n- The result stays correct, or the call fails, near a short wall, a thin\ntube, a blind hole and a second boss.\n- The same holds for an arc outside the pick, and for a ring that the\ncode cannot build.\n\nOn this branch, the 9 tests in that file and the 29 chamfer unit tests\npass.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-11-30T00:33:54-08:00",
+          "tree_id": "ad993abb33bcf010818689da85691e520abe3653",
+          "url": "https://github.com/andymai/brepkit/commit/7cf55a00f941e353e089199fa2cebfe5f45b2473"
+        },
+        "date": 1796027871472,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1001120,
+            "range": "± 3048",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1067938,
+            "range": "± 25590",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 12669,
+            "range": "± 46",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 620627,
+            "range": "± 2915",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 23033677,
+            "range": "± 461418",
             "unit": "ns/iter"
           }
         ]
