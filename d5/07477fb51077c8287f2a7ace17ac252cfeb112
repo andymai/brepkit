@@ -1,0 +1,21 @@
+crates/operations/tests/chamfer_rim_between_notches.rs
+  s_0eaada1aff8e6a::t_a6f1a22ce1ff11 208-230
+crates/operations/src/chamfer_prism.rs
+  s_0eaada1aff8e6a::t_fefb612421842a 118-120
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d507477fb51077c8287f2a7ace17ac252cfeb112",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
