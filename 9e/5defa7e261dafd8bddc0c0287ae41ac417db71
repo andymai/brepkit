@@ -1,0 +1,23 @@
+crates/io/src/step/mod.rs
+  s_0eaada1aff8e6a::t_e720c4ea749e14 16,39-43,46,56-59
+crates/io/tests/step_spline_vertex_off_curve.rs
+  s_0eaada1aff8e6a::t_9916cec8d86c44 5-7,99-105,107,120,154-157
+crates/io/src/step/reader.rs
+  s_0eaada1aff8e6a::t_e720c4ea749e14 215-218,237-253,255-256
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9e5defa7e261dafd8bddc0c0287ae41ac417db71",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
