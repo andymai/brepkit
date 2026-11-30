@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796075055475,
+  "lastUpdate": 1796080579298,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -81377,6 +81377,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 20820373,
             "range": "± 81909",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "265643962+brepkit[bot]@users.noreply.github.com",
+            "name": "brepkit[bot]",
+            "username": "brepkit[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f6f35b48aa09e52ba791ad681a3bbccd8922a470",
+          "message": "chore(main): release 4.12.3 (#2962)\n\n:robot: I have created a release *beep* *boop*\n---\n\n\n##\n[4.12.3](https://github.com/andymai/brepkit/compare/v4.12.2...v4.12.3)\n(2026-11-30)\n\n\n### Bug Fixes\n\n* **algo:** drop arcs of a closed rim already among a face's sections\n([#2953](https://github.com/andymai/brepkit/issues/2953))\n([aff28f9](https://github.com/andymai/brepkit/commit/aff28f9cdf0c4dc317c5678c82fe04a5d187b905))\n* **blend:** a walked end on a curved cap allows the cap's stand-off too\n([#2961](https://github.com/andymai/brepkit/issues/2961))\n([25786a2](https://github.com/andymai/brepkit/commit/25786a2191a385061a755cd78585ee143ffa2eed))\n* **io:** run a B-spline edge's curve onto vertices its writer left off\nit ([#2956](https://github.com/andymai/brepkit/issues/2956))\n([c9f0473](https://github.com/andymai/brepkit/commit/c9f0473d4356269559dd3455442fe1b13e2aade9))\n* **operations:** answer a contained boolean by its containment when\nevery exact path fails\n([#2954](https://github.com/andymai/brepkit/issues/2954))\n([8d984a5](https://github.com/andymai/brepkit/commit/8d984a59d1eb9ffb362cbde01521d63d55bb0015))\n\n---\nThis PR was generated with [Release\nPlease](https://github.com/googleapis/release-please). See\n[documentation](https://github.com/googleapis/release-please#release-please).\n\nCo-authored-by: brepkit[bot] <265643962+brepkit[bot]@users.noreply.github.com>",
+          "timestamp": "2026-11-30T23:11:41Z",
+          "tree_id": "cdd2eaab9cfe0a5bac99011e88010288575bbf4e",
+          "url": "https://github.com/andymai/brepkit/commit/f6f35b48aa09e52ba791ad681a3bbccd8922a470"
+        },
+        "date": 1796080563502,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1320196,
+            "range": "± 117786",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1333295,
+            "range": "± 3314",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 14318,
+            "range": "± 63",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 769423,
+            "range": "± 4994",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 28654303,
+            "range": "± 205696",
             "unit": "ns/iter"
           }
         ]
