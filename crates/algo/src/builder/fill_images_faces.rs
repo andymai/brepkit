@@ -3019,8 +3019,19 @@ fn build_section_edges(
                                 _ => false,
                             }
                         });
-                        let Some(clipped_list) = clip_line_to_face_boundary(
-                            topo, face_id, raw_start, raw_end, tol, face_loops, None, coplanar,
+                        let along_partner_edge = opposing_face.is_some_and(|of| {
+                            runs_along_a_straight_edge_of(topo, of, raw_start, raw_end, tol)
+                        });
+                        let Some(clipped_list) = clip_section_to_face_boundary(
+                            topo,
+                            face_id,
+                            raw_start,
+                            raw_end,
+                            tol,
+                            face_loops,
+                            None,
+                            coplanar,
+                            along_partner_edge,
                         ) else {
                             continue;
                         };
@@ -5266,7 +5277,7 @@ type LoopPlace = (usize, i64);
 /// lies on the edge only where its middle is on the curve too, unless
 /// `chords_are_edges`: a coplanar partner's section stands for a curved
 /// edge of this face by its chord.
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+#[allow(clippy::too_many_arguments)]
 fn clip_line_to_face_boundary(
     topo: &Topology,
     face_id: FaceId,
@@ -5276,6 +5287,60 @@ fn clip_line_to_face_boundary(
     face_loops: &FaceLoopsCache,
     keep_run_along: Option<&dyn Fn(EdgeId) -> bool>,
     chords_are_edges: bool,
+) -> Option<Vec<(Point3, Point3)>> {
+    clip_section_to_face_boundary(
+        topo,
+        face_id,
+        line_start,
+        line_end,
+        tol,
+        face_loops,
+        keep_run_along,
+        chords_are_edges,
+        false,
+    )
+}
+
+/// Whether the segment `a`-`b` lies along one of `face_id`'s straight edges.
+fn runs_along_a_straight_edge_of(
+    topo: &Topology,
+    face_id: FaceId,
+    a: Point3,
+    b: Point3,
+    tol: f64,
+) -> bool {
+    let Ok(face) = topo.face(face_id) else {
+        return false;
+    };
+    std::iter::once(face.outer_wire())
+        .chain(face.inner_wires().iter().copied())
+        .filter_map(|w| topo.wire(w).ok())
+        .flat_map(|w| w.edges().to_vec())
+        .filter_map(|oe| topo.edge(oe.edge()).ok())
+        .filter(|e| matches!(e.curve(), EdgeCurve::Line))
+        .any(|e| {
+            let (Ok(s), Ok(t)) = (topo.vertex(e.start()), topo.vertex(e.end())) else {
+                return false;
+            };
+            let (s, t) = (s.point(), t.point());
+            point_to_segment_dist_3d(a, s, t) <= tol && point_to_segment_dist_3d(b, s, t) <= tol
+        })
+}
+
+/// [`clip_line_to_face_boundary`], told whether the section runs along a
+/// straight edge of the face it is a section with: such a section is that
+/// face's own outline lying on this one, which the coplanar phase traces.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn clip_section_to_face_boundary(
+    topo: &Topology,
+    face_id: FaceId,
+    line_start: Point3,
+    line_end: Point3,
+    tol: f64,
+    face_loops: &FaceLoopsCache,
+    keep_run_along: Option<&dyn Fn(EdgeId) -> bool>,
+    chords_are_edges: bool,
+    along_partner_edge: bool,
 ) -> Option<Vec<(Point3, Point3)>> {
     let face = topo.face(face_id).ok()?;
     let wire = topo.wire(face.outer_wire()).ok()?;
@@ -5493,7 +5558,30 @@ fn clip_line_to_face_boundary(
     // on the axis) crosses the outer wire once, and the outermost pair has
     // nothing to bound. Those sections are classified below against the
     // outer wire and the holes together.
-    let holed_plane_partial = crossings.len() < 2
+    //
+    // So is a section whose line meets the outer wire only beyond one of its
+    // ends: it lies wholly inside the outer wire, or wholly outside it (a
+    // block's end across a ring, a chord beside the ring's hole). The
+    // outermost pair clamps such crossings to an empty window and drops it.
+    let beyond_one_end = |t: f64| t >= 1.0 - 1e-9;
+    let before_one_end = |t: f64| t <= 1e-9;
+    //
+    // Not a coplanar partner's outline, though, nor a section along a
+    // straight edge of the face it comes from: those lie inside the face
+    // where the partner's outline does (a gear's cap flush on a plate, and
+    // its walls' feet), and the coplanar phase traces them.
+    let crossed_beyond_one_end = !chords_are_edges
+        && !along_partner_edge
+        && !crossings.is_empty()
+        && (crossings
+            .iter()
+            .chain(&crossings_ext)
+            .all(|&t| beyond_one_end(t))
+            || crossings
+                .iter()
+                .chain(&crossings_ext)
+                .all(|&t| before_one_end(t)));
+    let holed_plane_partial = (crossings.len() < 2 || crossed_beyond_one_end)
         && !face.inner_wires().is_empty()
         && matches!(face.surface(), FaceSurface::Plane { .. });
     // A ruling of a cylinder or cone that starts inside the face, where
