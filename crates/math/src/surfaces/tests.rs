@@ -915,3 +915,23 @@ fn a_flat_cone_projects_a_point_of_its_other_nappe_to_a_negative_v() {
     let back = cone.evaluate(u + std::f64::consts::PI, v);
     assert!((back - p).length() < 1e-9, "u {u}, v {v}: {back:?}");
 }
+
+/// At or under a sine of 1e-15 the two nappes lie within rounding of each
+/// other, so a point a hair past the apex plane still projects to a positive
+/// `v`, which `evaluate` gives back without a half turn, in any pose.
+#[test]
+fn a_cone_flat_to_rounding_projects_a_point_past_its_apex_to_a_positive_v() {
+    let slant = Vec3::new(0.3, -0.5, 0.8).normalize().unwrap();
+    for axis in [Vec3::new(0.0, 0.0, 1.0), Vec3::new(0.0, 0.0, -1.0), slant] {
+        let apex = Point3::new(1.0, -2.0, 3.0);
+        let cone = ConicalSurface::new(apex, axis, 1e-16).unwrap();
+        let across = cone.x_axis() * 0.6 + cone.y_axis() * 0.8;
+        for r in [2.0, 15.0] {
+            let p = apex + across * r - axis * 1e-7;
+            let (u, v) = cone.project_point(p);
+            assert!((v - r).abs() < 1e-9, "{axis:?} r {r}: v {v}");
+            let back = cone.evaluate(u, v);
+            assert!((back - p).length() < 1e-6, "{axis:?} r {r}: {back:?}");
+        }
+    }
+}

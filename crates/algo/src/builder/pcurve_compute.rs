@@ -690,14 +690,14 @@ fn wall_ellipse_pcurve(
         return None;
     }
     // A nearly flat cone's projection reads `v` from the radius too. The far
-    // nappe is taken only where the whole arc lies past the apex plane, so
+    // nappe is taken only where the projection reads the whole arc on it, so
     // heights that are rounding alone read one way.
     let foot = match surface {
         FaceSurface::Cone(c) if c.half_angle().sin() <= ConicalSurface::FOOT_SINE => {
             let past = (0..=PCURVE_SAMPLES).all(|k| {
                 #[allow(clippy::cast_precision_loss)]
                 let t = span.madd(k as f64 / PCURVE_SAMPLES as f64, ta);
-                c.axis().dot(ellipse.evaluate(t) - c.apex()) < 0.0
+                c.nappe_of(c.axis().dot(ellipse.evaluate(t) - c.apex())) < 0.0
             });
             Some((c, if past { -1.0 } else { 1.0 }))
         }
@@ -3543,68 +3543,76 @@ mod flat_cone_tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use brepkit_math::curves::Ellipse3D;
+    use brepkit_math::mat::Mat4;
     use brepkit_math::surfaces::ConicalSurface;
     use brepkit_math::vec::Vec3;
     use std::f64::consts::PI;
 
-    /// An ellipse in a plane through a cone 1e-8 from flat, its radius from
-    /// the axis running from 7 to 13, with the apex 1e-7 above the plane or
-    /// in it. Neither is proved within the linear tolerance. The pcurve still
-    /// follows the ellipse as the cone's projection reads it, `v` running
-    /// with the radius.
+    /// An ellipse in a plane through a cone `angle` from flat, its radius
+    /// from the axis running from 7 to 13, with the apex `above` the plane.
+    /// The pcurve's points, given back on the cone by the half turn that a
+    /// negative `v` takes ([`ConicalSurface::project_point`]), lie on the
+    /// ellipse, upright, turned and mirrored; and `v` is negative only on
+    /// the far nappe of a cone whose nappes lie apart.
     #[test]
-    fn a_wall_ellipse_on_a_flat_cone_reads_v_as_the_projection_does() {
-        let z = Vec3::new(0.0, 0.0, 1.0);
-        let ellipse = Ellipse3D::with_axes(
-            Point3::new(3.0, 0.0, 5.0),
-            z,
-            10.0,
-            8.0,
-            Vec3::new(1.0, 0.0, 0.0),
-            Vec3::new(0.0, 1.0, 0.0),
-        )
-        .unwrap();
-        let start = ellipse.evaluate(0.0);
-        for above in [1e-7, 0.0] {
-            let cone = ConicalSurface::new(Point3::new(0.0, 0.0, 5.0 + above), z, 1e-8).unwrap();
-            let pcurve = compute_pcurve_on_surface(
-                &EdgeCurve::Ellipse(ellipse.clone()),
-                start,
-                start,
-                &FaceSurface::Cone(cone.clone()),
-                &[],
-                None,
-            );
-            let Curve2D::Nurbs(pcurve) = pcurve else {
-                unreachable!("an ellipse on a wall takes a B-spline pcurve");
-            };
-            let (a, b) = (pcurve.knots()[0], pcurve.knots()[pcurve.knots().len() - 1]);
-            // How far a pcurve point lies, in lengths on the cone, from the
-            // projected ellipse at `t`.
-            let gap = |uv: Point2, t: f64| {
-                let (u, v) = cone.project_point(ellipse.evaluate(t));
-                let du = (uv.x() - u + PI).rem_euclid(TAU) - PI;
-                (du * v.abs()).hypot(uv.y() - v)
-            };
-            for i in 0..=200 {
-                let uv = pcurve.evaluate((b - a).madd(f64::from(i) / 200.0, a));
-                let step = TAU / 720.0;
-                let near = (0..720)
-                    .map(|k| f64::from(k) * step)
-                    .min_by(|&s, &t| gap(uv, s).total_cmp(&gap(uv, t)))
-                    .unwrap();
-                // The nearest sample refined by thirds.
-                let (mut low, mut high) = (near - step, near + step);
-                for _ in 0..80 {
-                    let third = (high - low) / 3.0;
-                    if gap(uv, low + third) < gap(uv, high - third) {
-                        high -= third;
-                    } else {
-                        low += third;
-                    }
+    fn a_wall_ellipse_on_a_flat_cone_gives_back_its_ellipse() {
+        let turned = Mat4::translation(3.0, -2.0, 5.0)
+            * Mat4::rotation_x(0.4)
+            * Mat4::rotation_y(1.1)
+            * Mat4::rotation_z(0.3);
+        let mirror = Mat4::scale(1.0, -1.0, 1.0);
+        let origin = Point3::new(0.0, 0.0, 0.0);
+        for (angle, above, far) in [
+            (1e-8, 1e-7, true),
+            (1e-8, 0.0, false),
+            (1e-8, -1e-7, false),
+            (1e-16, 1e-7, false),
+        ] {
+            for pose in [Mat4::identity(), turned, mirror * turned] {
+                let at = |p: Point3| pose.mul_point(p);
+                let dir = |v: Vec3| pose.mul_point(origin + v) - pose.mul_point(origin);
+                let (u_axis, v_axis) =
+                    (dir(Vec3::new(1.0, 0.0, 0.0)), dir(Vec3::new(0.0, 1.0, 0.0)));
+                let ellipse = Ellipse3D::with_axes(
+                    at(Point3::new(3.0, 0.0, 5.0)),
+                    u_axis.cross(v_axis),
+                    10.0,
+                    8.0,
+                    u_axis,
+                    v_axis,
+                )
+                .unwrap();
+                let apex = at(Point3::new(0.0, 0.0, 5.0 + above));
+                let cone = ConicalSurface::new(apex, dir(Vec3::new(0.0, 0.0, 1.0)), angle).unwrap();
+                let start = ellipse.evaluate(0.0);
+                let pcurve = compute_pcurve_on_surface(
+                    &EdgeCurve::Ellipse(ellipse.clone()),
+                    start,
+                    start,
+                    &FaceSurface::Cone(cone.clone()),
+                    &[],
+                    None,
+                );
+                let Curve2D::Nurbs(pcurve) = pcurve else {
+                    unreachable!("an ellipse on a wall takes a B-spline pcurve");
+                };
+                let (a, b) = (pcurve.knots()[0], pcurve.knots()[pcurve.knots().len() - 1]);
+                for i in 0..=400 {
+                    let uv = pcurve.evaluate((b - a).madd(f64::from(i) / 400.0, a));
+                    assert_eq!(
+                        uv.y() < 0.0,
+                        far,
+                        "{angle:e}, {above:e}, at {i}: v {}",
+                        uv.y()
+                    );
+                    let turn = if uv.y() < 0.0 { PI } else { 0.0 };
+                    let back = cone.evaluate(uv.x() + turn, uv.y());
+                    let off = (ellipse.evaluate(ellipse.project(back)) - back).length();
+                    assert!(
+                        off < 2e-5,
+                        "{angle:e}, apex {above:e} above, at {i}: {off} off"
+                    );
                 }
-                let off = gap(uv, 0.5 * (low + high));
-                assert!(off < 2e-5, "apex {above:e} above, at {i}: {off} off");
             }
         }
     }

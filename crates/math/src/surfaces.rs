@@ -386,6 +386,20 @@ impl ConicalSurface {
         height.madd(sin_a, side * radius * cos_a)
     }
 
+    /// The nappe that [`Self::project_point`] reads a point `height` along
+    /// the axis from the apex on, as [`Self::foot_v`]'s `side`: -1.0 past
+    /// the apex, else 1.0. At or under a sine of 1e-15 the two nappes lie
+    /// within rounding of each other, and every point reads on the one where
+    /// `v` grows.
+    #[must_use]
+    pub fn nappe_of(&self, height: f64) -> f64 {
+        if height < 0.0 && self.half_angle.sin() > 1e-15 {
+            -1.0
+        } else {
+            1.0
+        }
+    }
+
     /// Project a 3D point onto the cone surface, returning `(u, v)` parameters.
     ///
     /// `u` is the angular parameter `[0, 2π)`, `v` is the distance from the
@@ -416,13 +430,13 @@ impl ConicalSurface {
         // the foot on the nearer generator line
         // through the point's angle instead: a point on the cone gives its
         // own `v` (`h = v sin a`, `r = v cos a`) either way. Past the apex
-        // `v` is negative, `u` still the point's own angle.
+        // `v` is negative, `u` still the point's own angle, except where the
+        // nappes meet within rounding ([`Self::nappe_of`]).
         let sin_a = self.half_angle.sin();
         let v = if sin_a.abs() > Self::FOOT_SINE {
             h / sin_a
         } else {
-            let side = if h * sin_a < 0.0 { -1.0 } else { 1.0 };
-            self.foot_v(h, radial.length(), side)
+            self.foot_v(h, radial.length(), self.nappe_of(h))
         };
 
         (u, v)
