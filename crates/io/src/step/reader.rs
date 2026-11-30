@@ -135,6 +135,10 @@ struct StepBuilder<'a> {
     legacy_cones: bool,
     /// Millimetres per unit of the shape being built.
     unit: f64,
+    /// Each vertex a B-spline edge's curve was cut and run onto, with its
+    /// point and the foot of the widest such gap on the curve the file
+    /// gives, in the file's unit.
+    run_onto: HashMap<brepkit_topology::vertex::VertexId, (Point3, Point3)>,
 }
 
 /// A hole of a face read as lunes: its loop and the arc round the closed
@@ -156,6 +160,7 @@ impl<'a> StepBuilder<'a> {
             legacy_bounds,
             legacy_cones: false,
             unit: 1.0,
+            run_onto: HashMap::new(),
         }
     }
 
@@ -198,6 +203,7 @@ impl<'a> StepBuilder<'a> {
                 (built.len().saturating_sub(1)).saturating_mul(instances.len()),
             )?;
             for solid in built {
+                let gaps = self.gaps_in(solid)?;
                 // Copies come off the solid before it moves to its own
                 // placement, the last one.
                 for (k, placement) in instances.iter().enumerate() {
@@ -206,19 +212,38 @@ impl<'a> StepBuilder<'a> {
                     } else {
                         solid
                     };
+                    let mut placed_gaps = gaps.clone();
                     if !super::assembly::is_identity(placement) {
                         check_placed_vertices(self.topo, instance, placement)?;
                         brepkit_operations::transform::transform_solid(
                             self.topo, instance, placement,
                         )?;
                         check_placed_geometry(self.topo, instance)?;
+                        for (point, foot) in &mut placed_gaps {
+                            *point = placement.mul_point(*point);
+                            *foot = placement.mul_point(*foot);
+                        }
                     }
-                    solid_ids.push((instance, self.unit));
+                    solid_ids.push((instance, placed_gaps));
                 }
             }
         }
         super::settle_tolerances(self.topo, &solid_ids)?;
         Ok(solid_ids.into_iter().map(|(solid, _)| solid).collect())
+    }
+
+    /// The vertices of `solid` that a B-spline edge's curve was run onto,
+    /// each as its point and its foot on the curve the file gives.
+    fn gaps_in(&self, solid: SolidId) -> Result<Vec<(Point3, Point3)>, IoError> {
+        if self.run_onto.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(
+            brepkit_topology::explorer::solid_vertices(self.topo, solid)?
+                .into_iter()
+                .filter_map(|v| self.run_onto.get(&v).copied())
+                .collect(),
+        )
     }
 
     /// The shells of a surface model, each as a solid of that one shell:
@@ -1387,10 +1412,11 @@ impl<'a> StepBuilder<'a> {
     /// An edge reads its span from vertices within a weld band of its curve;
     /// a vertex farther off left the edge spanning its whole curve, its
     /// start 11 units from its vertex. Each vertex off the curve takes the
-    /// gap on top of the tolerance it is built with, which
-    /// `settle_tolerances` keeps. A curve that both vertices lie on, a gap over a
-    /// thousandth of the distance between the vertices, and vertices that
-    /// do not run along the curve from start to end are left as they are.
+    /// gap as its tolerance: the vertex and its foot on the curve are kept,
+    /// placed with the solid, for `settle_tolerances`. A curve that both
+    /// vertices lie on, a gap over a thousandth of the distance between the
+    /// vertices, and vertices that do not run along the curve from start to
+    /// end are left as they are.
     /// The weld band is in millimetres, the edge in the file's unit.
     fn trimmed_to_vertices_off_it(
         &mut self,
@@ -1481,11 +1507,21 @@ impl<'a> StepBuilder<'a> {
         ) else {
             return Ok(curve);
         };
-        for (v, gap, cut) in [(start, gap0, cut0), (end, gap1, cut1)] {
+        for (v, point, (gap, foot), cut) in [
+            (start, p0, (gap0, h0.point), cut0),
+            (end, p1, (gap1, h1.point), cut1),
+        ] {
             if cut && gap > band {
                 let vertex = self.topo.vertex_mut(v)?;
                 let tolerance = vertex.tolerance().max(1e-7 + gap * (1.0 + 1e-6));
                 vertex.set_tolerance(tolerance);
+                let wider = self
+                    .run_onto
+                    .get(&v)
+                    .is_none_or(|&(p, f)| (p - f).length() < gap);
+                if wider {
+                    self.run_onto.insert(v, (point, foot));
+                }
             }
         }
         Ok(snapped)
