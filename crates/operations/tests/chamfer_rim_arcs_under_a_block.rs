@@ -1,11 +1,10 @@
 //! A rod's top rim chamfered where a block stands on the rod's top, narrower
 //! than the rod one way and overhanging it a little the other. The rim is in
 //! arcs: convex ones on the two crescents of the rod's top beside the block,
-//! concave ones where the rod meets the block's overhanging underside. Each
-//! crescent's bevel is cut off square at the block's walls rising from it;
-//! the concave arcs, whose underside is narrower than the chamfer all along
-//! them so that no chamfer fits on it, are left as they are, and so is the
-//! rod's seam when it is picked too.
+//! concave ones where the rod meets the block's overhanging underside. The
+//! convex arcs are chamfered, each crescent's bevel cut off square at the
+//! block's walls rising from it, and the rod's seam picked with them is
+//! skipped. A pick that holds a concave arc is refused.
 //!
 //! A bevel that would reach anything other than the picked arcs and the walls
 //! rising at their ends (another arc of the rim, the rim of a second boss, a
@@ -99,6 +98,16 @@ mod tests {
         edge.curve().evaluate_with_endpoints(0.5 * (t0 + t1), a, b)
     }
 
+    /// The edges of `edges` whose midpoint lies beyond the block's walls at
+    /// `x = +-half`: of a rim, its convex arcs (and its seam, at `+x`).
+    fn beside_the_block(topo: &Topology, edges: &[EdgeId], half: f64) -> Vec<EdgeId> {
+        edges
+            .iter()
+            .copied()
+            .filter(|&e| midpoint(topo, e).x().abs() > half)
+            .collect()
+    }
+
     fn classify(topo: &Topology, solid: SolidId, p: Point3) -> PointClassification {
         classify_point(topo, solid, p, &ClassifyOptions::default()).unwrap()
     }
@@ -120,8 +129,8 @@ mod tests {
     fn chamfered(seam: bool) {
         let mut topo = Topology::new();
         let part = rod_under_a_block(&mut topo, R + 0.2);
-        let edges = rim(&topo, part, seam);
-        assert!(edges.len() >= 4, "the rim in arcs: {}", edges.len());
+        let edges = beside_the_block(&topo, &rim(&topo, part, seam), HALF);
+        assert!(edges.len() >= 2, "the convex arcs: {}", edges.len());
         let before = solid_volume(&topo, part, 0.01).unwrap();
         let result = chamfer(&mut topo, part, &edges, D).unwrap();
         let report = validate_solid(&topo, result).unwrap();
@@ -143,35 +152,39 @@ mod tests {
     }
 
     #[test]
-    fn a_rim_under_an_overhanging_block_is_chamfered_on_its_crescents() {
+    fn the_convex_arcs_beside_an_overhanging_block_are_chamfered() {
         chamfered(false);
     }
 
     #[test]
-    fn the_rods_seam_picked_with_the_rim_is_left() {
+    fn the_rods_seam_picked_with_the_convex_arcs_is_skipped() {
         chamfered(true);
     }
 
+    /// The whole rim holds the arcs under the overhang, which this chamfer
+    /// cannot cut, whether the overhang is narrower than the chamfer or wider.
+    /// The call returns the blend engine's error, and no solid with those arcs
+    /// sharp.
     #[test]
-    fn a_concave_arc_the_chamfer_fits_beside_is_not_left() {
-        // The block overhangs the rod by more than the chamfer: a chamfer fits
-        // under it, so leaving its arcs would be a chamfer silently not made.
-        let mut topo = Topology::new();
-        let part = rod_under_a_block(&mut topo, R + 1.5);
-        let edges = rim(&topo, part, false);
-        let before = solid_volume(&topo, part, 0.01).unwrap();
-        if let Ok(result) = chamfer(&mut topo, part, &edges, D) {
-            let removed = before - solid_volume(&topo, result, 0.01).unwrap();
-            assert!(
-                (removed - crescents_bevel()).abs() > 1e-3,
-                "the concave arcs were left: took off {removed}"
-            );
+    fn a_pick_with_an_arc_under_the_overhang_is_refused() {
+        for (half_y, seam) in [(R + 0.2, false), (R + 0.2, true), (R + 1.5, false)] {
+            let mut topo = Topology::new();
+            let part = rod_under_a_block(&mut topo, half_y);
+            let edges = rim(&topo, part, seam);
+            assert!(edges.len() >= 4, "the rim in arcs: {}", edges.len());
+            let blended = chamfer_v2(&mut topo, part, &edges, D, D)
+                .and_then(all_blended)
+                .map_err(|e| e.to_string());
+            let message = chamfer(&mut topo, part, &edges, D)
+                .map_err(|e| e.to_string())
+                .expect_err("a pick with an arc under the overhang");
+            assert_eq!(Err(message), blended.map(|_| ()), "{half_y} {seam}");
         }
     }
 
     /// Two blocks overhang the rod at +y and -y, so the rod's top is one face
-    /// with a convex arc at +x and another at -x. With the arc at +x and the
-    /// concave arcs under the blocks picked, the arc at -x keeps its edge.
+    /// with a convex arc at +x and another at -x. With the arc at +x alone
+    /// picked, the arc at -x keeps its edge.
     #[test]
     fn an_arc_left_out_of_the_pick_keeps_its_edge() {
         let mut topo = Topology::new();
@@ -182,9 +195,9 @@ mod tests {
         let part = boolean(&mut topo, BooleanOp::Fuse, part, south).unwrap();
         let edges: Vec<EdgeId> = arcs_at(&topo, part, R, H)
             .into_iter()
-            .filter(|&e| midpoint(&topo, e).x() > -1.0)
+            .filter(|&e| midpoint(&topo, e).x() > 1.0)
             .collect();
-        assert!(edges.len() >= 3, "the +x arc and the concave arcs");
+        assert!(!edges.is_empty(), "the +x arc");
         if let Ok(result) = chamfer(&mut topo, part, &edges, D) {
             for (x, want) in [
                 (2.3, PointClassification::Outside),
@@ -235,8 +248,8 @@ mod tests {
         let block = placed_box(&mut topo, [-HALF, -R - 0.2, 5.5], [HALF, R + 0.2, 10.5]);
         let part = boolean(&mut topo, BooleanOp::Fuse, plate, boss).unwrap();
         let part = boolean(&mut topo, BooleanOp::Fuse, part, block).unwrap();
-        let edges = arcs_at(&topo, part, R, 5.5);
-        assert!(edges.len() >= 4, "the boss's rim in arcs");
+        let edges = beside_the_block(&topo, &arcs_at(&topo, part, R, 5.5), HALF);
+        assert!(edges.len() >= 2, "the boss's convex arcs");
         if let Ok(result) = chamfer(&mut topo, part, &edges, D) {
             let in_plate = Point3::new(2.45, 0.0, 4.95);
             assert_eq!(
@@ -258,8 +271,8 @@ mod tests {
         let tube = boolean(&mut topo, BooleanOp::Cut, rod, bore).unwrap();
         let block = placed_box(&mut topo, [-HALF, -R - 0.2, H], [HALF, R + 0.2, H + 5.0]);
         let part = boolean(&mut topo, BooleanOp::Fuse, tube, block).unwrap();
-        let edges = arcs_at(&topo, part, R, H);
-        assert!(edges.len() >= 4, "the tube's outer rim in arcs");
+        let edges = beside_the_block(&topo, &arcs_at(&topo, part, R, H), HALF);
+        assert!(edges.len() >= 2, "the tube's convex arcs");
         if let Ok(result) = chamfer(&mut topo, part, &edges, D) {
             let in_wall = Point3::new(2.2, 0.0, H - 0.2);
             assert_eq!(
@@ -271,7 +284,7 @@ mod tests {
     }
 
     /// A blind hole drilled up the rod's axis, its floor's rim picked with
-    /// the top rim: the floor runs in from its rim to the axis, so a chamfer
+    /// the top rim's convex arcs: the floor runs in from its rim to the axis, so a chamfer
     /// fits on it, and the call does not return with the rim left as it was.
     #[test]
     fn a_blind_holes_floor_rim_is_not_left() {
@@ -280,7 +293,7 @@ mod tests {
         let drill = make_cylinder(&mut topo, 0.8, 3.0).unwrap();
         transform_solid(&mut topo, drill, &Mat4::translation(0.0, 0.0, -1.0)).unwrap();
         let part = boolean(&mut topo, BooleanOp::Cut, part, drill).unwrap();
-        let mut edges = rim(&topo, part, false);
+        let mut edges = beside_the_block(&topo, &rim(&topo, part, false), HALF);
         let floor = arcs_at(&topo, part, 0.8, 2.0);
         assert!(!floor.is_empty(), "the floor's rim");
         edges.extend(floor);
@@ -303,8 +316,8 @@ mod tests {
         let rod = make_cylinder(&mut topo, 1.0, H).unwrap();
         let block = placed_box(&mut topo, [-0.5, -1.2, H], [0.5, 1.2, H + 5.0]);
         let part = boolean(&mut topo, BooleanOp::Fuse, rod, block).unwrap();
-        let edges = arcs_at(&topo, part, 1.0, H);
-        assert!(edges.len() >= 4, "the rim in arcs");
+        let edges = beside_the_block(&topo, &arcs_at(&topo, part, 1.0, H), 0.5);
+        assert!(edges.len() >= 2, "the rim's convex arcs");
         let blended = chamfer_v2(&mut topo, part, &edges, D, D)
             .and_then(all_blended)
             .map_err(|e| e.to_string());

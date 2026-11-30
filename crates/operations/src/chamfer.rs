@@ -72,9 +72,8 @@ pub fn chamfer(
             .and_then(crate::blend_ops::all_blended);
         return match blended {
             Ok(result) => Ok(result),
-            // A cylinder's rim in arcs, convex beside a block standing on
-            // its top and concave under the block's overhang, is cut as its
-            // convex arcs' bevel rings.
+            // The convex arcs of a cylinder's rim, ending on the walls of
+            // a block standing on its top, are cut as their bevel rings.
             Err(error) => {
                 let picks: Vec<_> = edges.iter().map(|&e| (e, None)).collect();
                 crate::chamfer_arcs::chamfer_rim_arcs(topo, solid, &picks, distance, distance)?
