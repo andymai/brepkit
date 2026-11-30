@@ -4385,14 +4385,18 @@ fn contact_forward_for_spine(
 fn build_in_place(
     topo: &mut Topology,
     solid: SolidId,
-    edge_sets: Vec<(Vec<EdgeId>, RadiusLaw)>,
+    mut edge_sets: Vec<(Vec<EdgeId>, RadiusLaw)>,
 ) -> Result<BlendResult, BlendError> {
-    FilletBuilder {
+    let scope = trimmer::SplitScope::of_solid(topo, solid)?;
+    let pieces = crate::kinked_rim::split_kinked_rims(topo, &scope, solid, &mut edge_sets)?;
+    let result = FilletBuilder {
         topo,
         solid,
         edge_sets,
     }
     .build_in_place()
+    .map_err(|error| crate::kinked_rim::error_by_pick(error, &pieces))?;
+    Ok(crate::kinked_rim::report_by_pick(result, &pieces))
 }
 
 /// The fillet of `shared` built in place on `solid` after `join` edits its
