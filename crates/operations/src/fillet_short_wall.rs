@@ -422,9 +422,12 @@ pub fn fillet_over_short_walls(
         );
         return Ok(None);
     }
+    let mut succeeded = edges.to_vec();
+    succeeded.sort_unstable_by_key(|edge| edge.index());
+    succeeded.dedup_by_key(|edge| edge.index());
     Ok(Some(BlendResult {
         solid: result,
-        succeeded: edges.to_vec(),
+        succeeded,
         failed: Vec::new(),
         is_partial: false,
     }))
@@ -636,6 +639,23 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The plate's rim picked with one edge twice: each edge is rounded once,
+    /// and the result names each once, in order, as the blend engine's does.
+    #[test]
+    fn a_rim_picked_with_an_edge_twice_names_each_edge_once() {
+        let mut topo = Topology::new();
+        let plate = make_box(&mut topo, 120.0, 80.0, 6.0).unwrap();
+        let mut rim = rim_facing(&topo, plate, Vec3::new(0.0, 0.0, 1.0));
+        assert_eq!(rim.len(), 4);
+        rim.push(rim[1]);
+        let got = fillet_over_short_walls(&mut topo, plate, &rim, 8.0)
+            .unwrap()
+            .unwrap();
+        let mut want = rim[..4].to_vec();
+        want.sort_unstable_by_key(|edge| edge.index());
+        assert_eq!(got.succeeded, want);
     }
 
     /// The disc 0.5 thick rounded at 60, turned: the cut back to the floor
