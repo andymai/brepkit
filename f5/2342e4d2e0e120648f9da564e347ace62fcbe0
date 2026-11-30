@@ -1,0 +1,25 @@
+crates/io/tests/data/rib_on_spline_part_part.step
+  s_0eaada1aff8e6a::t_14198872267df9 1-2419
+crates/io/tests/data/rib_on_spline_part_rib.step
+  s_0eaada1aff8e6a::t_4c976a93b20c49 1-93
+crates/io/tests/plane_face_samples.rs
+  s_0eaada1aff8e6a::t_9cbf5d520bb5a1 159-174
+crates/topology/src/edge.rs
+  s_0eaada1aff8e6a::t_502e50ab00deaa 199-200,293-320,502-541
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f52342e4d2e0e120648f9da564e347ace62fcbe0",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
