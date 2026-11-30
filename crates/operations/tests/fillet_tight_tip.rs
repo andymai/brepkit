@@ -15,18 +15,20 @@
 
 use std::f64::consts::PI;
 
+use brepkit_check::classify::{ClassifyOptions, PointClassification, classify_point};
 use brepkit_geometry::convert::ellipse_to_nurbs;
 use brepkit_math::curves::Ellipse3D;
 use brepkit_math::nurbs::curve::NurbsCurve;
+use brepkit_math::nurbs::knot_ops::curve_split;
 use brepkit_math::nurbs::surface::NurbsSurface;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_operations::blend_ops::fillet_v2;
 use brepkit_operations::measure::solid_volume;
-use brepkit_operations::tessellate::{is_watertight, tessellate_solid};
+use brepkit_operations::tessellate::{is_watertight, tessellate, tessellate_solid};
 use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{Edge, EdgeCurve, EdgeId};
-use brepkit_topology::explorer::{solid_edges, solid_faces};
+use brepkit_topology::explorer::{solid_edges, solid_entity_counts, solid_faces};
 use brepkit_topology::face::{Face, FaceSurface};
 use brepkit_topology::shell::Shell;
 use brepkit_topology::solid::{Solid, SolidId};
@@ -211,5 +213,97 @@ fn a_rim_rounded_past_its_tightest_bend_is_reported_as_the_rim_picked() {
         assert!(result.failed.is_empty(), "rims {zs:?}: {:?}", result.failed);
         assert_eq!(result.succeeded, edges, "rims {zs:?}");
         assert!(!result.is_partial, "rims {zs:?}");
+    }
+}
+
+/// A closed cubic B-spline in `z = 0`, smooth all round, on an egg 13 long
+/// along x and 10 across, which it starts at the top of: it bends to about
+/// 2.6 at its end out along x and to about 3.8 at the other.
+fn smooth_egg() -> NurbsCurve {
+    let n = 24_u32;
+    let q: Vec<Point3> = (0..n)
+        .map(|k| {
+            let t = 2.0f64.mul_add(PI * f64::from(k) / f64::from(n), PI / 2.0);
+            Point3::new(
+                1.5f64.mul_add(t.cos() * t.cos(), 6.5 * t.cos()),
+                5.0 * t.sin(),
+                0.0,
+            )
+        })
+        .collect();
+    let mut points = q.clone();
+    points.extend_from_slice(&q[..3]);
+    let knots: Vec<f64> = (0..n + 7).map(f64::from).collect();
+    let periodic = NurbsCurve::new(3, knots, points, vec![1.0; q.len() + 3]).unwrap();
+    let (_, tail) = curve_split(&periodic, 3.0).unwrap();
+    curve_split(&tail, f64::from(n + 3)).unwrap().0
+}
+
+/// For each face of `solid`, the middle of its largest mesh triangle, `step`
+/// off it either way: outside the solid on the face's outward side, inside
+/// on the other.
+fn assert_faces_face_out(topo: &Topology, solid: SolidId, step: f64, what: &str) {
+    let options = ClassifyOptions::default();
+    for face in solid_faces(topo, solid).unwrap() {
+        let mesh = tessellate(topo, face, 1e-3).unwrap();
+        let (middle, normal) = mesh
+            .indices
+            .chunks(3)
+            .map(|t| {
+                let [a, b, c] = [0, 1, 2].map(|k| mesh.positions[t[k] as usize]);
+                (a + ((b - a) + (c - a)) * (1.0 / 3.0), (b - a).cross(c - a))
+            })
+            .max_by(|x, y| x.1.length().total_cmp(&y.1.length()))
+            .unwrap();
+        let out = normal.normalize().unwrap();
+        for (point, expected) in [
+            (middle + out * step, PointClassification::Outside),
+            (middle - out * step, PointClassification::Inside),
+        ] {
+            assert_eq!(
+                classify_point(topo, solid, point, &options).unwrap(),
+                expected,
+                "{what}: face {face:?} at {point:?}"
+            );
+        }
+    }
+}
+
+/// One end of the egg bends tighter than the round and the other does not,
+/// so each rim has one tip, and the round's two ends meet at one corner on
+/// the cap. The round comes out with the cap's loop along the round's
+/// contact running the same way as the round's, and the shell does not
+/// close: the fillet is refused, and the slab is left as it was.
+#[test]
+fn a_round_past_one_tight_end_is_refused_not_left_open() {
+    let egg = smooth_egg();
+    for zs in [&[HEIGHT][..], &[0.0, HEIGHT]] {
+        let mut topo = Topology::new();
+        let solid = slab(&mut topo, &egg);
+        let counts = solid_entity_counts(&topo, solid).unwrap();
+        let edges: Vec<EdgeId> = zs.iter().map(|&z| rim_at(&topo, solid, z)).collect();
+        match fillet_v2(&mut topo, solid, &edges, 3.5) {
+            Err(_) => {}
+            Ok(result) if result.failed.is_empty() => {
+                let report = validate_solid(&topo, result.solid).unwrap();
+                assert!(report.is_valid(), "rims {zs:?}: {:?}", report.issues);
+                assert_faces_face_out(&topo, result.solid, 0.035, "egg");
+            }
+            Ok(result) => {
+                assert!(
+                    result.succeeded.is_empty(),
+                    "rims {zs:?}: {:?}",
+                    result.succeeded
+                );
+                let failed: Vec<EdgeId> = result.failed.iter().map(|(e, _)| *e).collect();
+                assert_eq!(failed, edges, "rims {zs:?}");
+                assert_eq!(result.solid, solid, "rims {zs:?}");
+            }
+        }
+        assert_eq!(
+            solid_entity_counts(&topo, solid).unwrap(),
+            counts,
+            "rims {zs:?}"
+        );
     }
 }

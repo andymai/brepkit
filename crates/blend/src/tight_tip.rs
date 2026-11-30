@@ -378,28 +378,19 @@ pub(crate) fn split_tight_rims(
     Ok((tips_left, around))
 }
 
-/// `result` with each pick of `around` failed for `reason`, its tips left
-/// sharp. Where no pick is rounded, the solid is `solid` as it was.
-pub fn left_sharp(
-    mut result: BlendResult,
-    around: &[(EdgeId, Vec<EdgeId>)],
-    solid: SolidId,
-    reason: &str,
-) -> BlendResult {
-    for (pick, _) in around {
-        result.succeeded.retain(|edge| edge != pick);
-        if !result.failed.iter().any(|(edge, _)| edge == pick) {
-            result.failed.push((
-                *pick,
-                BlendError::PlanningFailure {
-                    reason: reason.to_owned(),
-                },
-            ));
-        }
+/// `result` refused for `reason`, where a tip is left sharp: each pick it
+/// rounded fails too, and the solid is `solid` as it was. A rim's round with
+/// a tip left sharp is not the round picked, and its cap need not close.
+pub fn refuse(mut result: BlendResult, solid: SolidId, reason: &str) -> BlendResult {
+    for pick in std::mem::take(&mut result.succeeded) {
+        result.failed.push((
+            pick,
+            BlendError::PlanningFailure {
+                reason: reason.to_owned(),
+            },
+        ));
     }
-    if result.succeeded.is_empty() {
-        result.solid = solid;
-    }
+    result.solid = solid;
     result.is_partial = true;
     result
 }
@@ -600,13 +591,15 @@ fn joins(topo: &Topology, edge: EdgeId, x: VertexId, y: VertexId) -> Result<bool
     Ok((s == x && e == y) || (s == y && e == x))
 }
 
-/// The run of `face`'s outer wire from the edge joining `x0`, `x1` to the
-/// edge joining `y0`, `y1`, the shorter way, as a range of positions.
+/// The run of `face`'s outer wire from the edge joining `first` to the edge
+/// joining `last`, the way that passes the edge joining `through`, as a
+/// start position and a length.
 fn run_between(
     topo: &Topology,
     wire: &[OrientedEdge],
     first: (VertexId, VertexId),
     last: (VertexId, VertexId),
+    through: (VertexId, VertexId),
 ) -> Result<(usize, usize), BlendError> {
     let n = wire.len();
     let mut i = None;
@@ -622,14 +615,42 @@ fn run_between(
     let (Some(i), Some(j)) = (i, j) else {
         return Err(tip_failure("a face round a tip lacks its edges"));
     };
-    // The run forward from i to j, or from j to i: the shorter.
-    let forward = (j + n - i) % n;
-    let backward = (i + n - j) % n;
-    Ok(if forward <= backward {
-        (i, forward + 1)
-    } else {
-        (j, backward + 1)
-    })
+    let passes = |start: usize, len: usize| -> Result<bool, BlendError> {
+        for k in 0..len {
+            if joins(topo, wire[(start + k) % n].edge(), through.0, through.1)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    };
+    // The run forward from i to j, or the run forward from j to i.
+    let forward = (i, (j + n - i) % n + 1);
+    let backward = (j, (i + n - j) % n + 1);
+    match (
+        passes(forward.0, forward.1)?,
+        passes(backward.0, backward.1)?,
+    ) {
+        (true, false) => Ok(forward),
+        (false, true) => Ok(backward),
+        _ => Err(tip_failure("a face round a tip has no one run past it")),
+    }
+}
+
+/// Whether each edge of `solid`'s outer shell bounds two of its faces, once
+/// each way round their outward sides. A reversed face runs its wires round
+/// its surface's normal, so against its outward side.
+fn edges_paired(topo: &Topology, solid: SolidId) -> Result<bool, BlendError> {
+    let mut uses: HashMap<EdgeId, [usize; 2]> = HashMap::new();
+    for &face_id in topo.shell(topo.solid(solid)?.outer_shell())?.faces() {
+        let face = topo.face(face_id)?;
+        for wire in std::iter::once(face.outer_wire()).chain(face.inner_wires().iter().copied()) {
+            for oe in topo.wire(wire)?.edges() {
+                let along = oe.is_forward() != face.is_reversed();
+                uses.entry(oe.edge()).or_default()[usize::from(along)] += 1;
+            }
+        }
+    }
+    Ok(uses.values().all(|&count| count == [1, 1]))
 }
 
 /// `wire` with the `len` edges from position `start` (cyclic) replaced by
@@ -665,12 +686,31 @@ fn along(
 /// Rounds the tips left sharp: the round carries on round each, as one face
 /// from each foot to where the outline bends tightest, and the two cut each
 /// other off along the crease where the round folds back over itself.
-#[allow(clippy::redundant_pub_crate, clippy::too_many_lines)]
+///
+/// # Errors
+///
+/// Returns [`BlendError::PlanningFailure`], with `solid` as it was, where a
+/// tip cannot be rounded or the rounded shell does not close.
+#[allow(clippy::redundant_pub_crate)]
 pub(crate) fn round_tips(
     topo: &mut Topology,
     solid: SolidId,
     tips: &[Tip],
 ) -> Result<(), BlendError> {
+    topo.transaction(|topo| {
+        round_each_tip(topo, solid, tips)?;
+        if edges_paired(topo, solid)? {
+            Ok(())
+        } else {
+            Err(tip_failure(
+                "the shell does not close round the rounded tips",
+            ))
+        }
+    })
+}
+
+#[allow(clippy::too_many_lines)]
+fn round_each_tip(topo: &mut Topology, solid: SolidId, tips: &[Tip]) -> Result<(), BlendError> {
     for tip in tips {
         let o = &tip.outline;
         let r = o.radius;
@@ -869,7 +909,7 @@ pub(crate) fn round_tips(
         // The wall runs on along the round's contact, and the cap passes the
         // tip by its corner alone.
         let wall_wire = topo.wire(topo.face(wall)?.outer_wire())?.edges().to_vec();
-        let (start, len) = run_between(topo, &wall_wire, (v_a, v_at), (v_bt, v_b))?;
+        let (start, len) = run_between(topo, &wall_wire, (v_a, v_at), (v_bt, v_b), (v_at, v_bt))?;
         let entry = ends(topo, wall_wire[start].edge())?;
         let from_a = entry.contains(&v_a) && !entry.contains(&v_b);
         let with = if from_a {
@@ -882,7 +922,7 @@ pub(crate) fn round_tips(
         topo.face_mut(wall)?.set_outer_wire(new_wall);
 
         let cap_wire = topo.wire(topo.face(cap)?.outer_wire())?.edges().to_vec();
-        let (start, len) = run_between(topo, &cap_wire, (v_p, v_at), (v_bt, v_p))?;
+        let (start, len) = run_between(topo, &cap_wire, (v_p, v_at), (v_bt, v_p), (v_at, v_bt))?;
         let new_cap = replace_run(&cap_wire, start, len, &[]);
         let new_cap = topo.add_wire(Wire::new(new_cap, true)?);
         topo.face_mut(cap)?.set_outer_wire(new_cap);
@@ -895,4 +935,152 @@ pub(crate) fn round_tips(
         *topo.shell_mut(shell_id)? = Shell::new(kept)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use brepkit_topology::wire::WireId;
+
+    use super::*;
+
+    fn vertex(topo: &mut Topology, x: f64, y: f64, z: f64) -> VertexId {
+        topo.add_vertex(Vertex::new(Point3::new(x, y, z), 1e-7))
+    }
+
+    fn line(topo: &mut Topology, from: VertexId, to: VertexId) -> EdgeId {
+        topo.add_edge(Edge::new(from, to, EdgeCurve::Line))
+    }
+
+    /// A cap's wire round a tip's corner `p`: the round's contact from `p`
+    /// round to `p`, the edge from `p` to the tip's first foot, the tip from
+    /// it to the second foot, and the edge back to `p`. Read either way
+    /// round, the run from the first edge to the last that passes the tip
+    /// takes the tip and not the contact; the two runs have one length.
+    #[test]
+    fn the_run_past_a_tip_takes_the_tip_whichever_way_the_wire_runs() {
+        let mut topo = Topology::new();
+        let p = vertex(&mut topo, 0.0, 0.0, 0.0);
+        let at = vertex(&mut topo, 1.0, 1.0, 0.0);
+        let bt = vertex(&mut topo, 1.0, -1.0, 0.0);
+        let contact = line(&mut topo, p, p);
+        let to_tip = line(&mut topo, p, at);
+        let tip = line(&mut topo, at, bt);
+        let back = line(&mut topo, bt, p);
+        let forward: Vec<OrientedEdge> = [contact, to_tip, tip, back]
+            .iter()
+            .map(|&e| OrientedEdge::new(e, true))
+            .collect();
+        let backward: Vec<OrientedEdge> = forward
+            .iter()
+            .rev()
+            .map(|oe| OrientedEdge::new(oe.edge(), !oe.is_forward()))
+            .collect();
+        for wire in [forward, backward] {
+            let (start, len) = run_between(&topo, &wire, (p, at), (bt, p), (at, bt)).unwrap();
+            let run: Vec<EdgeId> = (0..len)
+                .map(|k| wire[(start + k) % wire.len()].edge())
+                .collect();
+            assert_eq!(run.len(), 3, "{run:?}");
+            assert!(run.contains(&tip) && !run.contains(&contact), "{run:?}");
+        }
+    }
+
+    /// A tetrahedron's faces, each wire round its outward side, and the
+    /// solid they bound with `slanted` in place of the face across the
+    /// origin.
+    fn tetrahedron(topo: &mut Topology, slanted: impl Fn(WireId) -> Face) -> SolidId {
+        let v = [
+            vertex(topo, 0.0, 0.0, 0.0),
+            vertex(topo, 1.0, 0.0, 0.0),
+            vertex(topo, 0.0, 1.0, 0.0),
+            vertex(topo, 0.0, 0.0, 1.0),
+        ];
+        let mut edges = HashMap::new();
+        for (i, j) in [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)] {
+            edges.insert((i, j), line(topo, v[i], v[j]));
+        }
+        let mut wire = |path: [usize; 3]| {
+            let oriented = (0..3)
+                .map(|k| {
+                    let (i, j) = (path[k], path[(k + 1) % 3]);
+                    edges.get(&(i, j)).map_or_else(
+                        || OrientedEdge::new(edges[&(j, i)], false),
+                        |&e| OrientedEdge::new(e, true),
+                    )
+                })
+                .collect();
+            topo.add_wire(Wire::new(oriented, true).unwrap())
+        };
+        let plane = |x: f64, y: f64, z: f64, d: f64| FaceSurface::Plane {
+            normal: Vec3::new(x, y, z),
+            d,
+        };
+        let walls = [
+            ([0, 2, 1], plane(0.0, 0.0, -1.0, 0.0)),
+            ([0, 1, 3], plane(0.0, -1.0, 0.0, 0.0)),
+            ([0, 3, 2], plane(-1.0, 0.0, 0.0, 0.0)),
+        ];
+        let wires: Vec<WireId> = walls.iter().map(|(path, _)| wire(*path)).collect();
+        let across = wire([1, 2, 3]);
+        let mut faces: Vec<FaceId> = wires
+            .into_iter()
+            .zip(walls)
+            .map(|(w, (_, surface))| topo.add_face(Face::new(w, Vec::new(), surface)))
+            .collect();
+        faces.push(topo.add_face(slanted(across)));
+        let shell = topo.add_shell(Shell::new(faces).unwrap());
+        topo.add_solid(brepkit_topology::solid::Solid::new(shell, Vec::new()))
+    }
+
+    /// Each edge of a closed shell bounds two faces, once each way round
+    /// their outward sides; a reversed face runs its wire round its
+    /// surface's normal, so against its outward side.
+    #[test]
+    fn edges_are_paired_read_round_each_face_s_outward_side() {
+        let third = 1.0 / 3.0_f64.sqrt();
+        let out = FaceSurface::Plane {
+            normal: Vec3::new(third, third, third),
+            d: third,
+        };
+        let inward = FaceSurface::Plane {
+            normal: Vec3::new(-third, -third, -third),
+            d: -third,
+        };
+        let mut topo = Topology::new();
+        let solid = tetrahedron(&mut topo, |w| Face::new(w, Vec::new(), out.clone()));
+        assert!(edges_paired(&topo, solid).unwrap());
+        // The same face on the inward plane, reversed, its wire round that
+        // plane's normal.
+        let mut topo = Topology::new();
+        let solid = tetrahedron(&mut topo, |w| Face::new(w, Vec::new(), out.clone()));
+        let face = *topo
+            .shell(topo.solid(solid).unwrap().outer_shell())
+            .unwrap()
+            .faces()
+            .last()
+            .unwrap();
+        let wire = topo.face(face).unwrap().outer_wire();
+        let flipped: Vec<OrientedEdge> = topo
+            .wire(wire)
+            .unwrap()
+            .edges()
+            .iter()
+            .rev()
+            .map(|oe| OrientedEdge::new(oe.edge(), !oe.is_forward()))
+            .collect();
+        let flipped = topo.add_wire(Wire::new(flipped, true).unwrap());
+        *topo.face_mut(face).unwrap() = Face::new_reversed(flipped, Vec::new(), inward.clone());
+        assert!(edges_paired(&topo, solid).unwrap());
+        // Reversed, its wire still round the outward side: each of its edges
+        // then runs the same way as on the face beside it.
+        *topo.face_mut(face).unwrap() = Face::new_reversed(wire, Vec::new(), inward);
+        assert!(!edges_paired(&topo, solid).unwrap());
+        // A face gone leaves its edges bounding one face each.
+        let shell = topo.solid(solid).unwrap().outer_shell();
+        let kept = topo.shell(shell).unwrap().faces()[..3].to_vec();
+        *topo.shell_mut(shell).unwrap() = Shell::new(kept).unwrap();
+        assert!(!edges_paired(&topo, solid).unwrap());
+    }
 }

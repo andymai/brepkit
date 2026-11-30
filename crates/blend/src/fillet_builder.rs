@@ -4392,18 +4392,24 @@ fn build_in_place(
         edge_sets,
     }
     .build_in_place()?;
-    let rounded = result.failed.is_empty();
-    if !tips.is_empty() && rounded {
-        crate::tight_tip::round_tips(topo, result.solid, &tips)?;
+    let mut left_sharp = None;
+    if !tips.is_empty() {
+        if result.failed.is_empty() {
+            match crate::tight_tip::round_tips(topo, result.solid, &tips) {
+                Ok(()) => {}
+                Err(BlendError::PlanningFailure { reason }) => left_sharp = Some(reason),
+                Err(error) => return Err(error),
+            }
+        } else {
+            left_sharp = Some(
+                "rounding a tight tip: the rest of the round failed, so its tips are left sharp"
+                    .to_owned(),
+            );
+        }
     }
     let mut result = crate::kinked_rim::report_by_pick(result, &around);
-    if !tips.is_empty() && !rounded {
-        result = crate::tight_tip::left_sharp(
-            result,
-            &around,
-            solid,
-            "rounding a tight tip: the rest of the round failed, so its tips are left sharp",
-        );
+    if let Some(reason) = left_sharp {
+        result = crate::tight_tip::refuse(result, solid, &reason);
     }
     Ok(crate::kinked_rim::report_by_pick(result, &pieces))
 }
