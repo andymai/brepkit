@@ -1,0 +1,21 @@
+crates/blend/src/kinked_rim.rs
+  s_0eaada1aff8e6a::t_c826c374d32c76 44-47,226,285-311
+crates/operations/tests/fillet_kinked_closed_rim.rs
+  s_0eaada1aff8e6a::t_afd0b44f42384f 20,23,29,31,246-355
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1bf931cfdf2add118dfa4da05e5b7458763b446f",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
