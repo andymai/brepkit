@@ -1,0 +1,21 @@
+crates/operations/src/fillet_short_wall.rs
+  s_0eaada1aff8e6a::t_1da19755400974 18-26,36,42,126-313,316-318,321,331-346,387,398-423,432-660
+crates/operations/tests/fillet_over_a_short_wall.rs
+  s_0eaada1aff8e6a::t_c591c89ec99197 21,184-187,191-193,195,213-218,223-224,241
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b706e97a42b4771017b81ec49ac3c0f31cd25bc9",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
