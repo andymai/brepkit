@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796068551258,
+  "lastUpdate": 1796070942156,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -81215,6 +81215,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 22690374,
             "range": "± 257628",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "aff28f9cdf0c4dc317c5678c82fe04a5d187b905",
+          "message": "fix(algo): drop arcs of a closed rim already among a face's sections (#2953)\n\n## What\n\n#2913 cuts a coplanar cap along its partner's rims, and it can cut a\nclosed rim into arcs. Take a pin's cap that lies flush on a flat face of\nthe part it cuts. The pin's wall already meets that face along the same\nrim, as one closed curve. So the face got the rim twice, once whole and\nonce as arcs. It then split into three pieces with the disc twice, and\nthe cut fell back to a mesh.\n\n## Fix\n\n`fill_images_faces` now drops an open circle or ellipse arc only where a\nbound proves its whole conic on a closed conic among the face's\nsections. The two must lie within the caller's linear tolerance. The\nproof is a bound on the conics as stored, which holds for axes of any\nlength, or the splitter's `conic_spans_one_curve`. A section counts as\nclosed only where `domain_with_endpoints` reads a whole turn. In all\nother cases the arc stays.\n\n## Tests\n\n- `crates/io/tests/flush_pin_cut.rs` cuts a part by a tool whose pins\nstand flush in its sockets, both read from STEP. The cut is exact and\nvalid. It fails without the drop.\n- `only_arcs_proved_on_a_closed_rim_are_dropped` keeps a slightly wider\nhalf turn, a quarter turn beside a very short arc, and a tilted half\nturn. It drops arcs of an ellipse rim with an axis rounded off unit\nlength.\n- The algo crate's 882 tests pass. The `pose_sweep` and `truth_audit`\noutput does not change.\n\nThe author reported that 9 such cuts in real parts became exact with an\nearlier version of this PR.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-11-30T12:31:01-08:00",
+          "tree_id": "ccb4b39983f6e82eff7d90d7eed024f91642e928",
+          "url": "https://github.com/andymai/brepkit/commit/aff28f9cdf0c4dc317c5678c82fe04a5d187b905"
+        },
+        "date": 1796070930913,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1258063,
+            "range": "± 20657",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1332595,
+            "range": "± 29897",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 14894,
+            "range": "± 60",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 767794,
+            "range": "± 3892",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 28492690,
+            "range": "± 190180",
             "unit": "ns/iter"
           }
         ]
