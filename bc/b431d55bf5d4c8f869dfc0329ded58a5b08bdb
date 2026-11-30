@@ -1,0 +1,37 @@
+CLAUDE.md
+  s_0eaada1aff8e6a::t_29a0d7e88fb47d 310
+crates/algo/src/builder/face_splitter/conversion.rs
+  s_0eaada1aff8e6a::t_46ed837327deae 152-154,238-240
+crates/algo/src/pave_filler/phase_ff.rs
+  s_0eaada1aff8e6a::t_73654fdd506884 7305-7470,9735-9790,10445-10452,10480-10481,13137-13269,15206-15360
+crates/operations/src/blend_ops.rs
+  s_0eaada1aff8e6a::t_bab578b4e7341d 203-217
+crates/operations/src/fillet_short_wall.rs
+  s_0eaada1aff8e6a::t_87f0f707e61b86 1-680
+crates/operations/src/lib.rs
+  s_0eaada1aff8e6a::t_b38b28cba2c3fa 156
+crates/operations/tests/fillet_over_a_short_wall.rs
+  s_0eaada1aff8e6a::t_dd431c4fe91cf8 1-249
+crates/operations/tests/horn_torus.rs
+  s_0eaada1aff8e6a::t_d16445f80107e5 184
+crates/operations/tests/split_through_mitred_rounds.rs
+  s_0eaada1aff8e6a::t_105b4206d4d9e3 1-212
+crates/operations/tests/torus_drilled_across_a_slab.rs
+  s_0eaada1aff8e6a::t_30d9f2b480e9c9 1-113
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "bcb431d55bf5d4c8f869dfc0329ded58a5b08bdb",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
