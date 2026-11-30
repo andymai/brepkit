@@ -332,6 +332,7 @@ Quick reference — find the right file for any task:
 | Evolution tracking | `evolution.rs` |
 | Compound operations | `compound_ops.rs` |
 | Blend v2 wrappers (fillet/chamfer) | `blend_ops.rs` |
+| Round a prism cap's whole rim when the walls are shorter than the radius (the ball rolls over the floor's rim) | `fillet_short_wall.rs` |
 | Offset v2 (delegates to brepkit-offset) | `offset_v2.rs` |
 | Shared winding utilities | `winding.rs` |
 | Edge projection with hidden-line removal | `projection.rs` |
