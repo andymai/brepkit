@@ -1,0 +1,19 @@
+crates/blend/src/tight_tip.rs
+  s_0eaada1aff8e6a::t_4b67877f0311ba 714-717
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7b19e5a365fc872e6a0f4a586c7eca19b54ce2d6",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
