@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796022641524,
+  "lastUpdate": 1796027408040,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -80675,6 +80675,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 22556943,
             "range": "± 36318",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a3c9f3675daba8de3178a8ba65f4ef22fe3beb02",
+          "message": "fix(blend): round a closed rim whose curve meets itself at an angle (#2876)\n\n## What\n\n`fillet` can now round a closed B-spline rim whose curve meets itself at\nan angle. Such an outline is one curve with different tangents at its\nstart and end. Such a round failed before, or the result stayed open.\n\n## Why\n\nThe rim's two ends are one vertex, where the outline turns a corner. A\nround walked once round the rim starts on a section square to the start\ntangent. It ends on a section square to the end tangent. These are two\ndifferent arcs, so the band closes on neither one. On a plate 36 thick\nwith a 2.6 degree corner, rounded at r = 6, the cap contact overshot its\nstart by 0.27.\n\nThe wall beside such a rim is one B-spline face closed round the\noutline, with its seam below the corner. The corner solver needs two\nfaces there.\n\n## How\n\n`kinked_rim::split_kinked_rims` runs before planning. It acts on each\npicked closed B-spline rim whose end tangents differ by more than 1e-3\nrad, under a constant radius:\n\n- It cuts the rim at the middle of its parameter.\n- It cuts the wall along the ruling from there. The wall must be a\nB-spline face with no holes, ruled straight across the rim. The ruling's\nfar end must lie inside the span that an edge uses. The pieces of that\nedge keep its own span and direction.\n- It also splits the wall's surface there, so each piece has a surface\nthat ends at the corner.\n\nThe two halves replace the pick. At the corner they meet like two edges\nof an extrusion's corner. A convex corner is mitred, and a reflex corner\ngets a horn torus. Halfway round they meet at a tangent joint across the\nruling. A ruling from one rim can cut another picked rim, and the pick\nlist follows that cut.\n\nThe result names the rim you picked, also in an error's edge field. The\nrim counts as rounded only when both halves are.\n\nThe rim stays whole in these cases:\n\n- It has no such wall, or the ruling's far end is not on the wall's wire\nwhere a cut is possible.\n- Its radius law is not constant, because each half would start the law\nagain.\n- The ruling ends inside an edge that has such a law.\n\nThe cut removes the wall's pcurves, because they refer to the whole\nsurface. The cuts run in a transaction. The tolerance for the ruling's\nfar end comes from the size of the wall's wire, plus a small rounding\nallowance far from the origin.\n\n## Tests\n\n- `crates/operations/tests/fillet_kinked_closed_rim.rs` builds a slab\nwith an ellipse outline as a B-spline, with its end control point moved\nout or in. It rounds one rim or both at r 0.5 and 1.\n- It checks validity, a closed mesh, the face count and the removed\nvolume. The reference volume is the smooth round (Pappus), within `r^3`\ntimes the corner angle for each rim.\n- More tests in that file cover the reported pick, a position 6e6 along\nx and a mirrored copy.\n- Unit tests in `kinked_rim.rs` cover a ruling that ends on a circular\nedge, a linear radius law and the errors' edge names. They also cover an\nedge that runs against its curve, one that uses only part of it, and a\nwall that holds pcurves.\n- `crates/io/tests/fillet_kinked_spline_plate.rs` reads the 36 thick\nplate from STEP and rounds both rims at r = 6. It reads the outline\nlength from the rim, because the wall's mesh area was very slow in a\ndebug build.\n- A wasm test rounds a rim made in two halves through the public\nbinding.\n\nOn the test wall whose ruling ends on a circular edge, the walking\nengine still returns a trimming failure for the whole rim. It also did\nso before this change.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-11-30T00:24:47-08:00",
+          "tree_id": "1d26f80cdf73a8e8f3e101c408c0c20ea5ae672c",
+          "url": "https://github.com/andymai/brepkit/commit/a3c9f3675daba8de3178a8ba65f4ef22fe3beb02"
+        },
+        "date": 1796027392569,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1265398,
+            "range": "± 8217",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1346105,
+            "range": "± 14572",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 14204,
+            "range": "± 233",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 821441,
+            "range": "± 8645",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 27372381,
+            "range": "± 242728",
             "unit": "ns/iter"
           }
         ]
