@@ -1,0 +1,24 @@
+crates/io/tests/step_spline_vertex_off_curve.rs
+  s_0eaada1aff8e6a::t_be4fcfb2b312b1 1-129
+  s_0eaada1aff8e6a::t_851376af737239 130-136
+crates/io/src/step/mod.rs
+  s_0eaada1aff8e6a::t_82c7a36e06445f 12,35-45,47-50,52,54-68
+crates/io/src/step/reader.rs
+  s_0eaada1aff8e6a::t_f2189a50f40254 138-141,163,206,215,222-225,227,235-248,1415-1419,1510-1513,1518-1524
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0b1fb0a41246206c453e2ad8ee2910c836a7e1fe",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
