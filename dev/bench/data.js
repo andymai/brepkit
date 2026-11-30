@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796021632188,
+  "lastUpdate": 1796022641524,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -80621,6 +80621,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 21150607,
             "range": "± 248576",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ed733926fe01ba416afa3029b9d853a54e5ad622",
+          "message": "feat(operations): chamfer separate straight edges by cutting their prisms (#2784)\n\n## Summary\n\nA pocket's rim edge, chamfered between two notches cut off the rim, ends\non the notches' walls. Each notch is exactly as deep as the chamfer is\nwide. The bevel's end triangles reach past the walls, and the blend\nengine's trimmer cannot close them. The flat-bevel engine refuses the\ncurved body, because the plate is drilled. The chamfer failed.\n\n`chamfer_prism::chamfer_by_prisms` is a fallback for separate straight\nedges. Each edge must be a convex line between two planes. At each end,\nit must stop on a square plane that holds its end vertex. No two picked\nedges may share a vertex. On each of the two faces, no other edge may\nenter the strip that the bevel takes off. Without this check, a 0.5\nchamfer on a rib 0.499 wide passes the volume check.\n\nSuch an edge's chamfer is exactly the triangular prism its bevel sweeps,\nso the prisms are cut away. The apex is set 1e-3 of the distance outside\nthe corner so that no film is left along the edge. The code keeps the\nresult only if every cut is exact, with no mesh fallback. The solid must\nbe valid, and each cut must remove its own prism's volume within 1e-4.\n`chamfer` and `chamfer_two_on` try it after the engines they already use\nfail.\n\n## Tests\n\n- `crates/operations/tests/chamfer_rim_between_notches.rs`: a 100 × 60 ×\n20 plate with a pocket, two notches 5 deep off the pocket's rim and a\nbore. The rim edge between the notches is chamfered at 5 (removing\n0.5·25·40) and at 5 and 3 (removing 0.5·15·40). Both fail on main.\n- The same file makes sure that a chamfer wider than a rib fails. One\ncase is a rib 10000 long and 0.4995 wide, where the strip's tolerance\nmust not grow with the edge's length.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-11-29T23:06:40-08:00",
+          "tree_id": "8d1dc3015f45e1899a341300802ced798b6e183e",
+          "url": "https://github.com/andymai/brepkit/commit/ed733926fe01ba416afa3029b9d853a54e5ad622"
+        },
+        "date": 1796022625834,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 999972,
+            "range": "± 2826",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1060086,
+            "range": "± 51858",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 12253,
+            "range": "± 73",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 609650,
+            "range": "± 2345",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 22556943,
+            "range": "± 36318",
             "unit": "ns/iter"
           }
         ]
