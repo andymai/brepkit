@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795996775317,
+  "lastUpdate": 1796006138904,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -80189,6 +80189,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 22600590,
             "range": "± 52705",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2287fce034fe270490e9925e3c1a999c6b95c6fe",
+          "message": "fix(topology): read a B-spline edge's ends within a file's tolerance at their projections (#2905)\n\n## Summary\n\nA B-spline edge read from STEP is often a piece of a longer curve, and\nits vertices can stand off that curve by up to the edge's tolerance.\n`EdgeCurve::domain_with_endpoints` took a piece only when both ends\nprojected within the weld band, 1e-5. With an end past it, the edge was\nread as the whole curve, from end to end. The faces that edge bounds\nthen took in area past their vertices, and the solid's exact volume went\nwith them.\n\nIn the part that showed it, a degree-7 section curve with 98 control\npoints bounds a plane face and a small B-spline face. One vertex stands\n1.2e-5 off the curve (3.8e-5 on the mirrored edge), and the curve runs\non 3.6 mm past the other. The plane face read 4.2 mm² too large, each\nB-spline face 0.7 too large (16%), and `solid_volume` came out 106 mm³\nlight on 5340.5, 2%. A reference kernel measures the same file at\n5340.51; with this change brepkit measures 5340.46.\n\nOn an open curve that runs on past the edge's vertices by more than a\nhundredth of the edge, both ends within a file's edge tolerance (a new\n`FILE_EPS`, 1e-4) now read at their projections. The tighter checks\nstill run first, and off-curve ends past 1e-4 still fall back to the\nwhole curve.\n\nA curve that ends just past its vertices still reads whole. In\n`wing_rib_ends.step` (#2861's test part) a curve runs 1.6e-4 past a\nvertex 4.5e-5 off it, on an edge 0.059 long. Read at the projections,\nthe part gets that vertex's tolerance from the 4.5e-5. Scaled by 25.4,\nthe vertex stands 1.2e-3 off, past `FILE_EPS`, so the edge reads whole\nand its gap is 4.1e-3, past the tolerance. Read whole in every scale,\nthe gap and the tolerance scale together.\n\n## Tests\n\n-\n`edge::tests::nurbs_domain_ends_a_file_s_tolerance_off_the_curve_are_trimmed`:\none end of a sub-span on the curve and the other 4e-5 off it, in both\ndirections. It fails on main: the full domain is returned.\n- `nurbs_domain_off_curve_endpoints_fall_back_to_full_domain` still\npasses: ends 0.5 off read whole.\n- `step_curve_end_gaps.rs` still passes in all four poses; without the\nrun-on condition its scaled pose fails.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes B-spline edge trimming so a file vertex standing slightly off its\ncurve still bounds the edge as the piece between the vertices, instead\nof the whole curve.\n\nPreviously, an end past the 1e-5 weld band made the edge read as the\nfull curve, so bounded faces gained area past their vertices.\n\n- Adds `FILE_EPS` (1e-4) as the limit for off-curve endpoints; ends past\nit still fall back to the full domain.\n- Only trims when the curve runs on past the vertices by more than 1% of\nthe edge, measured from the vertices' projections so a vertex's offset\noff the curve doesn't count as run-on.\n- Adds a regression test with an end 4e-5 off the curve and a scale test\n(1x and 25.4x) confirming curves ending just past their vertices read\nwhole in every scale; existing fallback and STEP gap tests still pass.\n\n<sup>Written for commit 3f96cd905b75db4fb551237e129d0256321b5d7b.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/2905?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-11-29T18:31:23-08:00",
+          "tree_id": "d3d5735db1bcdada78e24d71dd3a2456486de7d4",
+          "url": "https://github.com/andymai/brepkit/commit/2287fce034fe270490e9925e3c1a999c6b95c6fe"
+        },
+        "date": 1796006123383,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 999610,
+            "range": "± 3772",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1052393,
+            "range": "± 3516",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 12394,
+            "range": "± 341",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 619333,
+            "range": "± 1955",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 22678947,
+            "range": "± 68553",
             "unit": "ns/iter"
           }
         ]
