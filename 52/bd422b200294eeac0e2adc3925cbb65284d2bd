@@ -1,0 +1,21 @@
+crates/check/src/classify/boundary.rs
+  s_0eaada1aff8e6a::t_bc655200c88b0b 1444-1447,1449,1498,1501-1507,1527-1529,1926-2020
+crates/operations/tests/revolve_spline_edge_faces.rs
+  s_0eaada1aff8e6a::t_793965ac78f286 537-544,565,587-593,611-658,750-860
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "52bd422b200294eeac0e2adc3925cbb65284d2bd",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
