@@ -72,8 +72,17 @@ pub fn chamfer(
             .and_then(crate::blend_ops::all_blended);
         return match blended {
             Ok(result) => Ok(result),
+            // The convex arcs of a cylinder's rim, ending on the walls of
+            // a block standing on its top, are cut as their bevel rings;
+            // separate straight edges between planes, each ending on a plane
+            // square to it, as their bevels' prisms.
             Err(error) => {
                 let picks: Vec<_> = edges.iter().map(|&e| (e, None)).collect();
+                if let Some(result) =
+                    crate::chamfer_arcs::chamfer_rim_arcs(topo, solid, &picks, distance, distance)?
+                {
+                    return Ok(result);
+                }
                 crate::chamfer_prism::chamfer_by_prisms(topo, solid, &picks, distance, distance)?
                     .ok_or(error)
             }
