@@ -1383,6 +1383,348 @@ fn a_closed_edge_s_limit_is_the_same_in_every_pose() {
     }
 }
 
+/// A box `across` wide whose edge `length` long is a B-spline standing `side`
+/// off its two vertices: a file's short edge, off its curve by its tolerance.
+fn box_with_short_edge_beside_its_curve(
+    topo: &mut Topology,
+    pose: &brepkit_math::mat::Mat4,
+    length: f64,
+    across: f64,
+    side: Vec3,
+) -> (SolidId, [VertexId; 2]) {
+    let solid = crate::primitives::make_box(topo, length, across, across).unwrap();
+    crate::transform::transform_solid(topo, solid, pose).unwrap();
+    let (a, b) = (
+        pose.mul_point(Point3::new(0.0, 0.0, 0.0)),
+        pose.mul_point(Point3::new(length, 0.0, 0.0)),
+    );
+    let edge = brepkit_topology::explorer::solid_edges(topo, solid)
+        .unwrap()
+        .into_iter()
+        .find(|&e| {
+            let edge = topo.edge(e).unwrap();
+            let p = topo.vertex(edge.start()).unwrap().point();
+            let q = topo.vertex(edge.end()).unwrap().point();
+            ((p - a).length() < 1e-12 && (q - b).length() < 1e-12)
+                || ((p - b).length() < 1e-12 && (q - a).length() < 1e-12)
+        })
+        .unwrap();
+    let data = topo.edge(edge).unwrap();
+    let (start, end) = (data.start(), data.end());
+    let (p, q) = (
+        topo.vertex(start).unwrap().point(),
+        topo.vertex(end).unwrap().point(),
+    );
+    let side = linear_image(pose, side);
+    let curve = brepkit_math::nurbs::NurbsCurve::new(
+        3,
+        vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        (0..4)
+            .map(|k| p + (q - p) * (f64::from(k) / 3.0) + side)
+            .collect(),
+        vec![1.0; 4],
+    )
+    .unwrap();
+    topo.edge_mut(edge)
+        .unwrap()
+        .set_curve(EdgeCurve::NurbsCurve(curve));
+    (solid, [start, end])
+}
+
+#[test]
+fn a_short_edge_s_vertices_beside_its_curve_take_the_gap_as_their_tolerance() {
+    // 3.96e-3 off an edge 0.03 long, and 4e-3 off one 0.01 long.
+    for (length, side) in [
+        (0.03, Vec3::new(0.0, 7e-4, -3.9e-3)),
+        (0.01, Vec3::new(0.0, 0.0, -4e-3)),
+    ] {
+        for (pose, at) in poses() {
+            let mut topo = Topology::new();
+            let (solid, ends) =
+                box_with_short_edge_beside_its_curve(&mut topo, &at, length, 200.0, side);
+            assert_eq!(curve_misses(&topo, solid), 2, "{pose} {length}");
+            let faces = brepkit_topology::explorer::solid_faces(&topo, solid).unwrap();
+            assert_eq!(
+                cover_curve_end_gaps(&mut topo, &faces).unwrap(),
+                2,
+                "{pose} {length}"
+            );
+            for v in ends {
+                let tolerance = topo.vertex(v).unwrap().tolerance();
+                assert!(
+                    (tolerance - (side.length() + 1e-7)).abs() < 1e-9,
+                    "{pose} {length}: {tolerance}"
+                );
+            }
+            assert_eq!(curve_misses(&topo, solid), 0, "{pose} {length}");
+        }
+    }
+}
+
+/// 0.025 off an edge 0.03 long is small against the part, but past half the
+/// edge: the two ends' tolerances would overlap, and one point could stand at
+/// either end.
+#[test]
+fn a_short_edge_s_vertices_past_half_its_length_off_keep_their_tolerance() {
+    for (pose, at) in poses() {
+        let mut topo = Topology::new();
+        let side = Vec3::new(0.0, 0.0, -0.025);
+        let (solid, ends) = box_with_short_edge_beside_its_curve(&mut topo, &at, 0.03, 200.0, side);
+        let faces = brepkit_topology::explorer::solid_faces(&topo, solid).unwrap();
+        assert_eq!(
+            cover_curve_end_gaps(&mut topo, &faces).unwrap(),
+            0,
+            "{pose}"
+        );
+        for v in ends {
+            let tolerance = topo.vertex(v).unwrap().tolerance();
+            assert!((tolerance - 1e-7).abs() < 1e-20, "{pose}: {tolerance}");
+        }
+        assert_eq!(curve_misses(&topo, solid), 2, "{pose}");
+    }
+}
+
+/// The part's extent is the same however the part is turned: the gap, 3.96e-3,
+/// is past 1e-4 of a box 25 across and under 1e-4 of one 30 across, upright
+/// and turned an eighth of a turn.
+#[test]
+fn a_short_edge_s_limit_against_the_part_is_the_same_in_every_pose() {
+    let turned = brepkit_math::mat::Mat4::rotation_x(std::f64::consts::FRAC_PI_4);
+    for (across, takes) in [(25.0, 0), (30.0, 2)] {
+        for (pose, at) in [
+            ("upright", brepkit_math::mat::Mat4::identity()),
+            ("turned an eighth about x", turned),
+        ] {
+            let mut topo = Topology::new();
+            let side = Vec3::new(0.0, 7e-4, -3.9e-3);
+            let (solid, _) =
+                box_with_short_edge_beside_its_curve(&mut topo, &at, 0.03, across, side);
+            let faces = brepkit_topology::explorer::solid_faces(&topo, solid).unwrap();
+            assert_eq!(
+                cover_curve_end_gaps(&mut topo, &faces).unwrap(),
+                takes,
+                "{pose}, {across} across"
+            );
+        }
+    }
+}
+
+/// Cuts the straight edge `edge` of `solid` into `pieces` equal edges in
+/// every wire that runs it: the same shape on more vertices.
+fn cut_straight_edge(topo: &mut Topology, solid: SolidId, edge: EdgeId, pieces: u32) {
+    use brepkit_topology::wire::{OrientedEdge, Wire};
+    let (start, end) = {
+        let data = topo.edge(edge).unwrap();
+        (data.start(), data.end())
+    };
+    let (p, q) = (
+        topo.vertex(start).unwrap().point(),
+        topo.vertex(end).unwrap().point(),
+    );
+    let mut stops = vec![start];
+    for k in 1..pieces {
+        let at = p + (q - p) * (f64::from(k) / f64::from(pieces));
+        stops.push(topo.add_vertex(brepkit_topology::vertex::Vertex::new(at, 1e-7)));
+    }
+    stops.push(end);
+    let chain: Vec<EdgeId> = stops
+        .windows(2)
+        .map(|w| {
+            topo.add_edge(brepkit_topology::edge::Edge::new(
+                w[0],
+                w[1],
+                EdgeCurve::Line,
+            ))
+        })
+        .collect();
+    for face in brepkit_topology::explorer::solid_faces(topo, solid).unwrap() {
+        let wire = topo.face(face).unwrap().outer_wire();
+        let closed = topo.wire(wire).unwrap().is_closed();
+        let mut edges = Vec::new();
+        for &oriented in topo.wire(wire).unwrap().edges() {
+            if oriented.edge() != edge {
+                edges.push(oriented);
+            } else if oriented.is_forward() {
+                edges.extend(chain.iter().map(|&e| OrientedEdge::new(e, true)));
+            } else {
+                edges.extend(chain.iter().rev().map(|&e| OrientedEdge::new(e, false)));
+            }
+        }
+        *topo.wire_mut(wire).unwrap() = Wire::new(edges, closed).unwrap();
+    }
+}
+
+/// The part's extent is its shape's, however many vertices bound it: with one
+/// long edge in 505 or 506 pieces (512 and 513 vertices in all), the 3.96e-3
+/// gap stays past 1e-4 of a box 25 across and under 1e-4 of one 30 across, as
+/// on the uncut box.
+#[test]
+fn a_short_edge_s_limit_against_the_part_ignores_how_its_edges_are_cut() {
+    for (pieces, corners) in [(1, 8), (505, 512), (506, 513)] {
+        for (across, takes) in [(25.0, 0), (30.0, 2)] {
+            let mut topo = Topology::new();
+            let (solid, _) = box_with_short_edge_beside_its_curve(
+                &mut topo,
+                &brepkit_math::mat::Mat4::identity(),
+                0.03,
+                across,
+                Vec3::new(0.0, 7e-4, -3.9e-3),
+            );
+            let long = brepkit_topology::explorer::solid_edges(&topo, solid)
+                .unwrap()
+                .into_iter()
+                .find(|&e| {
+                    let edge = topo.edge(e).unwrap();
+                    let p = topo.vertex(edge.start()).unwrap().point();
+                    let q = topo.vertex(edge.end()).unwrap().point();
+                    ((q - p).length() - across).abs() < 1e-9
+                })
+                .unwrap();
+            cut_straight_edge(&mut topo, solid, long, pieces);
+            let count = brepkit_topology::explorer::solid_vertices(&topo, solid)
+                .unwrap()
+                .len();
+            assert_eq!(count, corners);
+            let faces = brepkit_topology::explorer::solid_faces(&topo, solid).unwrap();
+            assert_eq!(
+                cover_curve_end_gaps(&mut topo, &faces).unwrap(),
+                takes,
+                "{corners} vertices, {across} across"
+            );
+        }
+    }
+}
+
+/// An edge 0.001 long with its curve to one side by just under half that: the
+/// tolerance a vertex takes is the gap and the linear tolerance, and it stays
+/// under half the edge, so the two ends' spheres never meet. 5e-8 under half,
+/// the gap fits and that tolerance does not.
+#[test]
+fn a_short_edge_s_tolerances_stay_under_half_its_length() {
+    let length = 1e-3;
+    for (under_half, takes) in [(5e-8, 0), (2e-7, 2)] {
+        for (pose, at) in poses() {
+            let mut topo = Topology::new();
+            let side = Vec3::new(0.0, 0.0, -(0.5 * length - under_half));
+            let (solid, ends) =
+                box_with_short_edge_beside_its_curve(&mut topo, &at, length, 200.0, side);
+            let faces = brepkit_topology::explorer::solid_faces(&topo, solid).unwrap();
+            assert_eq!(
+                cover_curve_end_gaps(&mut topo, &faces).unwrap(),
+                takes,
+                "{pose}, {under_half} under half"
+            );
+            for v in ends {
+                let tolerance = topo.vertex(v).unwrap().tolerance();
+                assert!(2.0 * tolerance < length, "{pose}: {tolerance}");
+            }
+        }
+    }
+}
+
+/// The bound lies between half the widest pair and the pair itself, on a
+/// grid, an odd ring and a sphere, and reads the same in every pose.
+#[test]
+fn the_extent_bound_lies_within_half_of_the_widest_pair_in_every_pose() {
+    let ring = ring_of(701, 10.0);
+    let sphere: Vec<Point3> = (0..600)
+        .map(|k| {
+            let z = 1.0 - (f64::from(k) + 0.5) / 300.0;
+            let a = f64::from(k) * 2.399_963_229_728_653;
+            let r = (1.0 - z * z).sqrt();
+            Point3::new(7.0 * r * a.cos(), 7.0 * r * a.sin(), 7.0 * z)
+        })
+        .collect();
+    let grid: Vec<Point3> = (0..600)
+        .map(|k| {
+            Point3::new(
+                f64::from(k % 5),
+                f64::from(k / 5 % 8) * 3.0,
+                f64::from(k / 40),
+            )
+        })
+        .collect();
+    for points in [ring, sphere, grid] {
+        let widest = points
+            .iter()
+            .flat_map(|&p| points.iter().map(move |&q| (q - p).length()))
+            .fold(0.0, f64::max);
+        let mut upright = None;
+        for (pose, at) in poses() {
+            let moved: Vec<Point3> = points.iter().map(|&p| at.mul_point(p)).collect();
+            let got = extent_lower_bound(&moved, &mut |a, b| (b - a).length());
+            assert!(
+                got >= 0.5 * widest && got <= widest * (1.0 + 1e-12),
+                "{pose}: {got} against {widest}"
+            );
+            let first = *upright.get_or_insert(got);
+            assert!(
+                (got - first).abs() < 1e-9 * widest,
+                "{pose}: {got} against {first}"
+            );
+        }
+    }
+    assert!(extent_lower_bound(&[], &mut |a, b| (b - a).length()).abs() < f64::EPSILON);
+}
+
+/// Three points as far as each other from the first, each with its own
+/// farthest distance: a turn's rounding does not change which one the bound
+/// is read from.
+#[test]
+fn the_extent_bound_is_the_same_where_points_tie_for_farthest() {
+    use brepkit_math::mat::Mat4;
+    let round = |degrees: f64| {
+        let a = degrees.to_radians();
+        Point3::new(a.cos(), a.sin(), 0.0)
+    };
+    let points = [
+        Point3::new(0.0, 0.0, 0.0),
+        round(0.0),
+        round(90.0),
+        round(200.0),
+    ];
+    let mut upright = None;
+    for k in 0..200 {
+        let k = f64::from(k);
+        let at = Mat4::translation(0.3 * k, -2.0, 5.0)
+            * Mat4::rotation_x(0.37 * k)
+            * Mat4::rotation_y(0.11 * k)
+            * Mat4::rotation_z(0.53 * k);
+        let moved = points.map(|p| at.mul_point(p));
+        let got = extent_lower_bound(&moved, &mut |a, b| (b - a).length());
+        let first = *upright.get_or_insert(got);
+        assert!(
+            (got - first).abs() < 1e-9,
+            "turn {k}: {got} against {first}"
+        );
+    }
+}
+
+/// `count` points even round a circle of radius `radius` in z = 0.
+fn ring_of(count: u32, radius: f64) -> Vec<Point3> {
+    (0..count)
+        .map(|k| {
+            let a = std::f64::consts::TAU * f64::from(k) / f64::from(count);
+            Point3::new(radius * a.cos(), radius * a.sin(), 0.0)
+        })
+        .collect()
+}
+
+/// A STEP import reads the extent of every solid's vertices: an odd ring of
+/// 50,001 takes two readings a point, not a pair for every other point.
+#[test]
+fn the_extent_bound_reads_two_distances_a_point() {
+    let points = ring_of(50_001, 10.0);
+    let allowed = 2 * points.len();
+    let mut readings = 0;
+    let got = extent_lower_bound(&points, &mut |a, b| {
+        readings += 1;
+        assert!(readings <= allowed, "more than {allowed} readings");
+        (b - a).length()
+    });
+    assert!((got - 20.0).abs() < 1e-6, "{got}");
+}
+
 /// The faces of a tube as `with_tubes_split` takes one, `at` along x: a wall
 /// closed along u round an oval, `belly` times as wide half way up, between
 /// two caps. The seam's curve is `seam` of the line where the surface closes,
