@@ -11,10 +11,12 @@
 //! along the path of its centroid, `c` in from the wall: the outline less
 //! `c` times its turning. That holds past the folds too, to within
 //! `1e-4 r^3` a rim.
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::f64::consts::PI;
 
+use brepkit_blend::fillet_builder::FilletBuilder;
+use brepkit_blend::radius_law::RadiusLaw;
 use brepkit_check::classify::{ClassifyOptions, PointClassification, classify_point};
 use brepkit_geometry::convert::ellipse_to_nurbs;
 use brepkit_math::curves::Ellipse3D;
@@ -306,4 +308,29 @@ fn a_round_past_one_tight_end_is_refused_not_left_open() {
             "rims {zs:?}"
         );
     }
+}
+
+/// A rim picked in two sets of one call, at two radii, is refused as any
+/// edge picked twice is: the pre-pass leaves it whole, so the builder sees
+/// the one rim twice.
+#[test]
+fn a_tight_rim_picked_in_two_sets_is_refused() {
+    let spline = outline(PI / 2.0);
+    let mut topo = Topology::new();
+    let solid = slab(&mut topo, &spline);
+    let rim = rim_at(&topo, solid, HEIGHT);
+    let mut builder = FilletBuilder::new(&mut topo, solid);
+    builder.add_edges_with_law(&[rim], RadiusLaw::Constant(3.5));
+    builder.add_edges_with_law(&[rim], RadiusLaw::Constant(3.25));
+    let result = builder.build().unwrap();
+    assert!(result.succeeded.is_empty(), "{:?}", result.succeeded);
+    assert_eq!(result.solid, solid);
+    let [(edge, error)] = &result.failed[..] else {
+        panic!("{:?}", result.failed);
+    };
+    assert_eq!(*edge, rim);
+    assert!(
+        error.to_string().contains("requested more than once"),
+        "{error}"
+    );
 }

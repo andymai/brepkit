@@ -322,12 +322,23 @@ pub(crate) fn split_tight_rims(
 ) -> Result<(Vec<Tip>, Pieces), BlendError> {
     let mut tips_left = Vec::new();
     let mut around: Pieces = Vec::new();
+    // A rim picked in two sets is left whole, for the builder to refuse.
+    let mut seen = HashSet::new();
+    let repeated: HashSet<EdgeId> = edge_sets
+        .iter()
+        .flat_map(|(edges, _)| edges.iter().copied())
+        .filter(|&edge| !seen.insert(edge))
+        .collect();
     for (edges, law) in edge_sets.iter_mut() {
         let RadiusLaw::Constant(radius) = *law else {
             continue;
         };
         let mut picked = Vec::with_capacity(edges.len() + 2);
         for &edge in edges.iter() {
+            if repeated.contains(&edge) {
+                picked.push(edge);
+                continue;
+            }
             let Some((cuts, found, outline)) = split_tight_rim(topo, scope, solid, edge, radius)?
             else {
                 picked.push(edge);
