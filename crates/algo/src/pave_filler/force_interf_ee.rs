@@ -559,6 +559,34 @@ pub fn spans_lie_on_one_curve(
     if room.is_nan() || room <= 0.0 {
         return Ok(false);
     }
+    // A line and a circular arc through the same two points: the arc runs
+    // within its sagitta, r (1 - cos(sweep / 2)), of its chord while it
+    // sweeps under half a turn, and the line is that chord where its ends lie
+    // on the arc's (a sliver where a flat nearly meets a wall, a thousandth
+    // long, its sagitta far inside the tolerance).
+    let line_on_arc = |line: &BlockRead, arc: &BlockRead| -> bool {
+        let (Some(line), Some(arc)) = (line, arc) else {
+            return false;
+        };
+        let (EdgeCurve::Line, EdgeCurve::Circle(c)) = (&line.0, &arc.0) else {
+            return false;
+        };
+        let sweep = (arc.1.1 - arc.1.0).abs();
+        if sweep.is_nan() || sweep >= std::f64::consts::PI {
+            return false;
+        }
+        let ends = ((line.2 - arc.2).length().max((line.3 - arc.3).length()))
+            .min((line.2 - arc.3).length().max((line.3 - arc.2).length()));
+        let reach = [arc.2, arc.3]
+            .iter()
+            .map(|p| p.x().abs().max(p.y().abs()).max(p.z().abs()))
+            .fold(c.radius(), f64::max);
+        c.radius() * (1.0 - (0.5 * sweep).cos()) + ends + 64.0 * f64::EPSILON * reach <= room
+    };
+    let (some_i, some_j) = (Some(i.clone()), Some(j.clone()));
+    if line_on_arc(&some_i, &some_j) || line_on_arc(&some_j, &some_i) {
+        return Ok(true);
+    }
     if let Some(one) =
         crate::builder::face_splitter::conic_spans_one_curve((&i.0, i.1), (&j.0, j.1), room)
     {
@@ -746,6 +774,36 @@ mod tests {
                 EdgeCurve::NurbsCurve(cubic(other)),
             );
             assert_eq!(common_blocks(&topo, &mut arena), common, "{other:?}");
+        }
+    }
+
+    /// A circle's arc a thousandth long and the straight edge between its
+    /// ends (a flat a hair inside a rod's wall): within 1e-8 of each other,
+    /// they share their block. A line across half the circle does not.
+    #[test]
+    fn a_short_arc_and_its_chord_share_a_block() {
+        let r = 25.0;
+        let circle =
+            Circle3D::new(Point3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0), r).unwrap();
+        for (half, common) in [(0.0013 / (2.0 * r), 1), (1.2, 0)] {
+            let a = 0.5 * std::f64::consts::PI - half;
+            let b = 0.5 * std::f64::consts::PI + half;
+            let (p, q) = (circle.evaluate(a), circle.evaluate(b));
+            let mut topo = Topology::new();
+            let mut arena = GfaArena::new();
+            whole_edge(
+                &mut topo,
+                &mut arena,
+                p,
+                q,
+                EdgeCurve::Circle(circle.clone()),
+            );
+            whole_edge(&mut topo, &mut arena, p, q, EdgeCurve::Line);
+            assert_eq!(
+                common_blocks(&topo, &mut arena),
+                common,
+                "half sweep {half}"
+            );
         }
     }
 
