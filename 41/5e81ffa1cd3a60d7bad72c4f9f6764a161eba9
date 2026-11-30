@@ -1,0 +1,29 @@
+crates/operations/tests/fillet_tight_tip.rs
+  s_0eaada1aff8e6a::t_c4e5e2d3fec6d2 433,440,445-472
+crates/blend/src/tight_tip.rs
+  s_f40107bea43106::t_78d522d5daf234 45-48,711-737,987-996
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "415e81ffa1cd3a60d7bad72c4f9f6764a161eba9",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_f40107bea43106": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-ad623b38b1ddb5222",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
