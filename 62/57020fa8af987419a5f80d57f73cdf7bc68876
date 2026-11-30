@@ -1,0 +1,21 @@
+crates/operations/src/revolve.rs
+  s_0eaada1aff8e6a::t_04d5798bdf8fb5 832-833,1072-1074,1077,1080,1111,1167-1175,1294-1295,1375-1377,1385,1429-1451,1464,2359-2360,2376-2383,3094-3125
+crates/operations/tests/revolve_spline_edge_faces.rs
+  s_0eaada1aff8e6a::t_90e278188c3a6c 10,71-96,99-108,140,142,175,189,193,202-333,335,339-464
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6257020fa8af987419a5f80d57f73cdf7bc68876",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
