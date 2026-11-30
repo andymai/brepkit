@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796015165783,
+  "lastUpdate": 1796016237610,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -80405,6 +80405,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 20613871,
             "range": "± 69107",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5985105b4477328d76e9b08685bfc6f73fee2c04",
+          "message": "test(io): round a plate's rim along its B-spline wall read from STEP (#2718)\n\n## Summary\n\nThis PR adds a regression test for a round on a B-spline wall. It rounds\na plate's two rim edges along the wall at r = 7. The plate comes from a\nSTEP file that brepkit's writer made.\n\nThe test makes sure that no edge fails, and that the result is valid,\nhas 5 faces and a closed mesh. It also compares the volume with a value\nthat the author took from another kernel, to 1e-4.\n\n`main` already rounds this plate: at `e6b9d5925`, with only the test and\nits STEP file added, the test passes. So the PR changes no library code.\nAn earlier version added a fallback pcurve for a walked contact that\nstands too far off the wall. A probe showed that the fallback never ran\nfor this plate. Its line pcurve also did not use the contact's end\nparameters, so this branch removes it.\n\n## Tests\n\n- `crates/io/tests/fillet_walked_round_off_a_spline_wall.rs` passes on\nthis branch and on its merge with `main`.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-11-29T21:19:51-08:00",
+          "tree_id": "cb952ca1d5e1596d50e6e22c2243b43f56bd0b49",
+          "url": "https://github.com/andymai/brepkit/commit/5985105b4477328d76e9b08685bfc6f73fee2c04"
+        },
+        "date": 1796016222088,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 999505,
+            "range": "± 695",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1063014,
+            "range": "± 22238",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 12162,
+            "range": "± 315",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 610225,
+            "range": "± 19319",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 22900046,
+            "range": "± 140161",
             "unit": "ns/iter"
           }
         ]
