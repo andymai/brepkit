@@ -28,6 +28,7 @@ use brepkit_math::vec::{Point3, Vec3};
 use brepkit_operations::blend_ops::fillet_v2;
 use brepkit_operations::measure::solid_volume;
 use brepkit_operations::mirror::mirror;
+use brepkit_operations::primitives::make_box;
 use brepkit_operations::tessellate::{is_watertight, tessellate, tessellate_solid};
 use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
@@ -439,4 +440,62 @@ fn a_round_far_past_the_tightest_bend_faces_out_round_its_tips() {
             round_in(&spline, zs, 1.8, pose, 3 + 6 * zs.len(), "8 by 2");
         }
     }
+}
+
+/// The slab on `spline` less a box cavity at `corner` of `size`.
+fn slab_with_cavity(
+    topo: &mut Topology,
+    spline: &NurbsCurve,
+    corner: (f64, f64, f64),
+    size: (f64, f64, f64),
+) -> SolidId {
+    let built = slab(topo, spline);
+    let cube = make_box(topo, size.0, size.1, size.2).unwrap();
+    transform_solid(topo, cube, &Mat4::translation(corner.0, corner.1, corner.2)).unwrap();
+    // The box's faces, each facing the other way, bound the cavity.
+    let box_faces = topo
+        .shell(topo.solid(cube).unwrap().outer_shell())
+        .unwrap()
+        .faces()
+        .to_vec();
+    let cavity_faces = box_faces
+        .into_iter()
+        .map(|f| {
+            let face = topo.face(f).unwrap().clone();
+            let (wire, surface) = (face.outer_wire(), face.surface().clone());
+            topo.add_face(if face.is_reversed() {
+                Face::new(wire, vec![], surface)
+            } else {
+                Face::new_reversed(wire, vec![], surface)
+            })
+        })
+        .collect();
+    let cavity = topo.add_shell(Shell::new(cavity_faces).unwrap());
+    let outer = topo.solid(built).unwrap().outer_shell();
+    let solid = topo.add_solid(Solid::new(outer, vec![cavity]));
+    let report = validate_solid(topo, solid).unwrap();
+    assert!(report.is_valid(), "{:?}", report.issues);
+    solid
+}
+
+/// An 8 by 2 slab less a box cavity just in from its tip at +x, near the
+/// lid: in the material that the tip's round takes off, and past the boxes
+/// round the stripes in which the builder looks for a cavity. The builder
+/// left the cavity outside the rounded solid. The pick fails, and the slab
+/// is left as it was.
+#[test]
+fn a_round_past_the_tightest_bend_is_refused_on_a_solid_with_a_cavity() {
+    let spline = ellipse_outline(8.0, 2.0);
+    let mut topo = Topology::new();
+    let solid = slab_with_cavity(&mut topo, &spline, (7.35, -0.05, 7.5), (0.3, 0.1, 0.3));
+    let counts = solid_entity_counts(&topo, solid).unwrap();
+    let rim = rim_at(&topo, solid, HEIGHT);
+    let mut builder = FilletBuilder::new(&mut topo, solid);
+    builder.add_edges_with_law(&[rim], RadiusLaw::Constant(1.8));
+    let result = builder.build().unwrap();
+    assert!(result.succeeded.is_empty(), "{:?}", result.succeeded);
+    let failed: Vec<EdgeId> = result.failed.iter().map(|(e, _)| *e).collect();
+    assert_eq!(failed, vec![rim], "{:?}", result.failed);
+    assert_eq!(result.solid, solid);
+    assert_eq!(solid_entity_counts(&topo, solid).unwrap(), counts);
 }

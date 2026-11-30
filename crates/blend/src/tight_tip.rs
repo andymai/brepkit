@@ -344,7 +344,8 @@ fn split_tight_rim(
 }
 
 /// Rounds each picked closed rim that bends tighter than its radius from
-/// one foot of its inset's crossing to the other, the tip left sharp.
+/// one foot of its inset's crossing to the other, the tip left sharp. On a
+/// solid with a cavity each rim is left whole.
 /// Returns the tips left sharp, and each pick it cut with the pieces picked
 /// in its place.
 #[allow(clippy::redundant_pub_crate)]
@@ -354,6 +355,11 @@ pub(crate) fn split_tight_rims(
     solid: SolidId,
     edge_sets: &mut [(Vec<EdgeId>, RadiusLaw)],
 ) -> Result<(Vec<Tip>, Pieces), BlendError> {
+    // A tip's round takes off material past the stripes, where the builder
+    // does not look for a cavity in the way.
+    if !topo.solid(solid)?.inner_shells().is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
     let mut tips_left = Vec::new();
     let mut around: Pieces = Vec::new();
     // A rim picked in two sets is left whole, for the builder to refuse.
