@@ -5,8 +5,10 @@
 //! by brepkit's STEP writer, curves end up to 1.06e-3 off their vertices.
 //! Each such vertex takes the gap as its tolerance, in the millimetres the
 //! part is placed in, so the part reads as a valid solid, and the vertices
-//! with no gap keep the linear tolerance. A scale of the part scales the
-//! tolerances with it.
+//! with no gap keep the linear tolerance. A vertex that a B-spline edge's
+//! curve runs past is cut onto, so its curve ends there; it takes its gap
+//! from the curve, which covers its distance from its faces. A scale of the
+//! part scales the tolerances with it.
 
 #[cfg(test)]
 mod tests {
@@ -23,7 +25,8 @@ mod tests {
     use brepkit_operations::validate::validate_solid;
     use brepkit_topology::Topology;
     use brepkit_topology::edge::EdgeCurve;
-    use brepkit_topology::explorer::{solid_edges, solid_vertices};
+    use brepkit_topology::explorer::{face_vertices, solid_edges, solid_faces, solid_vertices};
+    use brepkit_topology::face::FaceSurface;
     use brepkit_topology::solid::SolidId;
     use brepkit_topology::vertex::VertexId;
 
@@ -50,7 +53,9 @@ mod tests {
 
     /// That `solid` is valid, that its largest gap is `worst`, and that
     /// each vertex with a gap has a tolerance of the gap and at most
-    /// `slack` more, and each other vertex `base`.
+    /// `slack` more, each other vertex `base` or, where a curve is cut onto
+    /// it, a tolerance of its distance from its faces and at most a
+    /// millionth of it and `slack` more.
     fn assert_gaps_covered(
         topo: &Topology,
         solid: SolidId,
@@ -62,6 +67,7 @@ mod tests {
         let report = validate_solid(topo, solid).unwrap();
         assert!(report.is_valid(), "{what}: {:?}", report.issues);
         let gaps = gaps(topo, solid);
+        let off = off_faces(topo, solid);
         let largest = gaps.values().copied().fold(0.0, f64::max);
         assert!(
             (largest - worst).abs() < 1e-3 * worst,
@@ -70,10 +76,18 @@ mod tests {
         for v in solid_vertices(topo, solid).unwrap() {
             let tolerance = topo.vertex(v).unwrap().tolerance();
             let gap = gaps.get(&v).copied().unwrap_or(0.0);
+            let away = off.get(&v).copied().unwrap_or(0.0);
             if gap > base {
                 assert!(
                     tolerance >= gap && tolerance <= gap + slack,
                     "{what}: gap {gap:e}, tolerance {tolerance:e}"
+                );
+            } else if (tolerance - base).abs() > 1e-12 * base {
+                assert!(
+                    away > base
+                        && tolerance >= away
+                        && tolerance <= away.mul_add(1e-6, away + slack),
+                    "{what}: {away:e} off a face, tolerance {tolerance:e}"
                 );
             } else {
                 assert!(
@@ -119,6 +133,35 @@ mod tests {
             }
         }
         gaps
+    }
+
+    /// For each vertex of `solid`, the largest distance from it to the
+    /// surface of one of its faces, at the point a projection finds.
+    fn off_faces(topo: &Topology, solid: SolidId) -> HashMap<VertexId, f64> {
+        let mut off = HashMap::new();
+        for f in solid_faces(topo, solid).unwrap() {
+            let surface = topo.face(f).unwrap().surface();
+            for v in face_vertices(topo, f).unwrap() {
+                let p = topo.vertex(v).unwrap().point();
+                let d = match surface {
+                    FaceSurface::Nurbs(n) => {
+                        brepkit_math::nurbs::projection::project_point_to_surface(n, p, 1e-12)
+                            .unwrap()
+                            .distance
+                    }
+                    FaceSurface::Plane { normal, d } => {
+                        ((normal.dot(p - Point3::new(0.0, 0.0, 0.0)) - d) / normal.length()).abs()
+                    }
+                    s => {
+                        let (u, w) = s.project_point(p).unwrap();
+                        (s.evaluate(u, w).unwrap() - p).length()
+                    }
+                };
+                let entry = off.entry(v).or_insert(0.0_f64);
+                *entry = entry.max(d);
+            }
+        }
+        off
     }
 
     #[test]
