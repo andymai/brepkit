@@ -765,6 +765,7 @@ impl<'a> FilletBuilder<'a> {
         // Whole, it would take each face's wire on along it to the corner and
         // back.
         let mut spokes: Vec<(brepkit_math::vec::Point3, brepkit_math::vec::Point3)> = Vec::new();
+        let mut curved_spokes: Vec<corner::CurvedSpoke> = Vec::new();
         if let Some(fillet_plan) = plan.as_ref() {
             for junction in &fillet_plan.junctions {
                 if junction.incident_contours.len() != 2 {
@@ -787,11 +788,13 @@ impl<'a> FilletBuilder<'a> {
                 .iter()
                 .map(|result| &result.stripe)
                 .collect();
-            for spoke in corner::tangent_junction_spokes(topo, fillet_plan, &stripes)? {
+            let (straight, curved) = corner::tangent_junction_spokes(topo, fillet_plan, &stripes)?;
+            for spoke in straight {
                 if !spokes.contains(&spoke) {
                     spokes.push(spoke);
                 }
             }
+            curved_spokes.extend(curved);
         }
         // A one-edge fillet splits every edge so its end caps take the notch,
         // unless an end's cap cannot: that end keeps its runout closure,
@@ -803,6 +806,7 @@ impl<'a> FilletBuilder<'a> {
                 unsplit: &unsplit_vertices,
                 notchable: &notchable_vertices,
                 spokes: &spokes,
+                curved_spokes: &curved_spokes,
             }
         };
         let mut restriction_faces: Vec<FaceId> = restrictions_by_face.keys().copied().collect();
@@ -4506,19 +4510,34 @@ fn kept_wall_boundary_height(
                 }
                 continue;
             }
+            let p0 = topo.vertex(ends[0])?.point();
+            let p1 = topo.vertex(ends[1])?.point();
+            // A conic arc's height is h + a cos t + b sin t: its lowest is
+            // an end, or the conic's lowest point where the arc reaches it
+            // (an arc of a cross bore's ellipse need not).
+            let arc_lowest = |center: Point3, a: f64, b: f64| {
+                let (t0, t1) = edge.curve().domain_with_endpoints(p0, p1);
+                let t_low = b.atan2(a) + std::f64::consts::PI;
+                let k = ((t0 - t_low) / std::f64::consts::TAU).ceil();
+                let ends_low = height(p0).min(height(p1));
+                if t_low + k * std::f64::consts::TAU <= t1 {
+                    ends_low.min(height(center) - a.hypot(b))
+                } else {
+                    ends_low
+                }
+            };
             let edge_lowest = match edge.curve() {
-                EdgeCurve::Line => {
-                    height(topo.vertex(ends[0])?.point()).min(height(topo.vertex(ends[1])?.point()))
-                }
-                EdgeCurve::Circle(c) => {
-                    let across = (1.0 - c.normal().dot(toward).powi(2)).max(0.0).sqrt();
-                    height(c.center()) - c.radius() * across
-                }
-                EdgeCurve::Ellipse(el) => {
-                    let u = el.semi_major() * el.u_axis().dot(toward);
-                    let v = el.semi_minor() * el.v_axis().dot(toward);
-                    height(el.center()) - u.hypot(v)
-                }
+                EdgeCurve::Line => height(p0).min(height(p1)),
+                EdgeCurve::Circle(c) => arc_lowest(
+                    c.center(),
+                    c.radius() * c.u_axis().dot(toward),
+                    c.radius() * c.v_axis().dot(toward),
+                ),
+                EdgeCurve::Ellipse(el) => arc_lowest(
+                    el.center(),
+                    el.semi_major() * el.u_axis().dot(toward),
+                    el.semi_minor() * el.v_axis().dot(toward),
+                ),
                 EdgeCurve::NurbsCurve(n) => {
                     if n.weights().iter().all(|&w| w.is_finite() && w > 0.0) {
                         n.control_points()
@@ -10105,7 +10124,7 @@ fn cut_contact_crossing<F: crate::blend_func::BlendFunction>(
 /// Join bands built piece by piece along a round end to end, each piece's
 /// last section the next one's first: a band only C0 at the joins, each
 /// piece taking a share of the parameter range as long as its `lengths`.
-fn join_bands(
+pub(crate) fn join_bands(
     pieces: &[brepkit_math::nurbs::surface::NurbsSurface],
     lengths: &[f64],
 ) -> Result<brepkit_math::nurbs::surface::NurbsSurface, BlendError> {
