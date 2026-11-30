@@ -20,6 +20,7 @@ use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
 use brepkit_topology::edge::EdgeCurve;
 use brepkit_topology::face::{Face, FaceSurface};
+use std::sync::atomic::AtomicI64;
 
 use super::face_integrator::FaceContribution;
 use crate::CheckError;
@@ -124,9 +125,56 @@ fn add(acc: &mut [f64; 8], g: &[f64; 8], w: f64) {
     }
 }
 
+/// Samples of the integrand one face's volume may take before it is left to
+/// another way of measuring it (each path then returns `None`, as it does
+/// where an integral runs to its depth). Most faces take a few tens of
+/// thousands, a rational patch weighted both ways a few hundred thousand.
+/// Where a face's integrals settle only at their samples' noise, each one
+/// still settles, but a boundary integral can ask for them without end: on
+/// one imported B-spline wall it ran for minutes, where the other way takes
+/// a fraction of a second.
+const SAMPLE_BUDGET: i64 = 1_000_000;
+
+/// How many times the samples of a face's first pass (each panel read once
+/// and halved once, as [`adaptive`] reads it before it halves again) its
+/// budget holds, where that is more than [`SAMPLE_BUDGET`]: a face of many
+/// knot spans takes many samples at the least (a bicubic patch of 70 by 70
+/// control points takes a million on its first pass). Sixteen passes let
+/// each panel halve twice each way.
+const BUDGET_PASSES: usize = 16;
+
+/// The samples a face may take whose first pass takes `first_pass`.
+fn sample_budget(first_pass: usize) -> i64 {
+    let scaled = i64::try_from(first_pass.saturating_mul(BUDGET_PASSES)).unwrap_or(i64::MAX);
+    SAMPLE_BUDGET.max(scaled)
+}
+
+/// One sample taken from `budget`, or `None` once it is spent.
+fn spend(budget: &AtomicI64) -> Option<()> {
+    (budget.fetch_sub(1, std::sync::atomic::Ordering::Relaxed) > 0).then_some(())
+}
+
 /// `∫ f` over `[a, b]` by `rule`, each interval halved until its two halves
 /// agree with it to 1e-12 of their size or to `floor`, or `None` past
 /// `depth` halvings or where `f` is.
+///
+/// Within a panel `f` is smooth, so each halving shrinks the gap between an
+/// interval's reading and its halves' by about `2^(2n+1)` for an `n`-point
+/// rule. Rounding in `f`'s samples shrinks only with the interval's width:
+/// where a surface is evaluated in a knot span far narrower than its
+/// domain, its partials lose digits, and the gap settles at that noise
+/// above 1e-12 however deep the halving goes.
+///
+/// A halving that shrinks the gap less than eightfold, the gap within 1e-9
+/// of the size, may have come to that noise, or may not yet read `f` closely
+/// (a wiggle the rule does not follow shrinks no faster). The noise is read
+/// off `f` itself ([`sample_noise`]): a reading of the interval sums
+/// samples with weights that add to its width, so noise of `e` in each
+/// sample moves each reading by at most `|b - a| e`, and the gap by twice
+/// that. The halves are kept when each term's gap is at most twice the
+/// interval's width (a piece of a boundary may run from `a` back to a
+/// smaller `b`) times the noise read for that term; otherwise the
+/// halving goes on, so a smooth integrand still settles to 1e-12.
 fn adaptive(
     f: &mut dyn FnMut(f64) -> Option<[f64; 8]>,
     a: f64,
@@ -134,6 +182,19 @@ fn adaptive(
     rule: &[brepkit_math::quadrature::GaussPoint],
     depth: u32,
     floor: f64,
+) -> Option<[f64; 8]> {
+    adaptive_below(f, a, b, rule, depth, floor, f64::INFINITY)
+}
+
+/// [`adaptive`] on half of an interval whose own gap was `parent_gap`.
+fn adaptive_below(
+    f: &mut dyn FnMut(f64) -> Option<[f64; 8]>,
+    a: f64,
+    b: f64,
+    rule: &[brepkit_math::quadrature::GaussPoint],
+    depth: u32,
+    floor: f64,
+    parent_gap: f64,
 ) -> Option<[f64; 8]> {
     let mut over = |a: f64, b: f64| -> Option<[f64; 8]> {
         let (half, mid) = (0.5 * (b - a), 0.5 * (a + b));
@@ -156,12 +217,41 @@ fn adaptive(
     if gap <= (1e-12 * size).max(floor) {
         return Some(halves);
     }
+    if gap <= 1e-9 * size && gap > parent_gap / 8.0 {
+        let noise = sample_noise(f, m)?;
+        let settled = whole.iter().zip(&halves).zip(&noise).all(|((x, y), e)| {
+            let term = (x - y).abs();
+            term <= (1e-12 * size).max(floor) || term <= 2.0 * (b - a).abs() * e
+        });
+        if settled {
+            return Some(halves);
+        }
+    }
     if depth == 0 {
         return None;
     }
-    let mut sum = adaptive(f, a, m, rule, depth - 1, floor)?;
-    add(&mut sum, &adaptive(f, m, b, rule, depth - 1, floor)?, 1.0);
+    let mut sum = adaptive_below(f, a, m, rule, depth - 1, floor, gap)?;
+    add(
+        &mut sum,
+        &adaptive_below(f, m, b, rule, depth - 1, floor, gap)?,
+        1.0,
+    );
     Some(sum)
+}
+
+/// The rounding noise in each term of `f`'s samples about `x`, read from
+/// its second difference over the floating-point numbers either side of
+/// `x`. There `f` itself changes by its curvature times the square of a
+/// unit in the last place, which is far below any rounding of its value,
+/// so the difference is the samples' noise alone: up to four times the
+/// noise of one sample. `None` where `f` is.
+fn sample_noise(f: &mut dyn FnMut(f64) -> Option<[f64; 8]>, x: f64) -> Option<[f64; 8]> {
+    let (below, at, above) = (f(x.next_down())?, f(x)?, f(x.next_up())?);
+    let mut noise = [0.0; 8];
+    for (k, e) in noise.iter_mut().enumerate() {
+        *e = (2.0f64.madd(-at[k], below[k]) + above[k]).abs();
+    }
+    Some(noise)
 }
 
 /// `c₀ + Σₖ (cₖ cos ks + sₖ sin ks)` for `k` up to 3, as
@@ -1288,34 +1378,35 @@ fn is_side(s: &NurbsSurface, c: &NurbsCurve, k: usize, reach: f64) -> bool {
     );
     let (mine, theirs) = (unit(c.knots()), unit(knots));
     let close = |p: &Point3, q: &Point3| (*p - *q).length() <= reach;
+    let spans = |ks: &[f64]| -> Vec<f64> { ks.windows(2).map(|w| w[1] - w[0]).collect() };
     // Knots match to rounding only: knots a hair apart can bound a
-    // different curve on the same control points.
+    // different curve on the same control points. Each span is read
+    // against the side's: a file's digits, or mirroring a reversed curve,
+    // round on the (unit) domain's scale, so a span may be off by a few
+    // ulps of the domain. That alone could hide a knot moved inside a
+    // narrow span, so the difference must also be a hair of the span
+    // itself (1e-9 of it moves the curve far less than the control
+    // points' `reach`).
+    let spans_match = |a: &[f64], b: &[f64]| {
+        a.iter().zip(b).all(|(&a, &b)| {
+            let (d, span) = ((a - b).abs(), a.abs().max(b.abs()));
+            d <= 4.0 * f64::EPSILON * span || (d <= 4.0 * f64::EPSILON && d <= 1e-9 * span)
+        })
+    };
+    let theirs = spans(&theirs);
     let forward = weighs_forward
         && c.control_points()
             .iter()
             .zip(&row)
             .all(|(p, q)| close(p, q))
-        && mine
-            .iter()
-            .zip(&theirs)
-            .all(|(a, b)| a.to_bits() == b.to_bits());
+        && spans_match(&spans(&mine), &theirs);
     let backward = weighs_backward
         && c.control_points()
             .iter()
             .rev()
             .zip(&row)
             .all(|(p, q)| close(p, q))
-        && {
-            // Read reversed, each span against the side's at its own
-            // scale: mirroring rounds on the domain's scale, which can
-            // hide a knot moved inside a narrow span.
-            let back: Vec<f64> = mine.windows(2).rev().map(|w| w[1] - w[0]).collect();
-            theirs
-                .windows(2)
-                .map(|w| w[1] - w[0])
-                .zip(&back)
-                .all(|(a, &b)| (a - b).abs() <= 4.0 * f64::EPSILON * a.abs().max(b.abs()))
-        };
+        && spans_match(&spans(&mine).into_iter().rev().collect::<Vec<_>>(), &theirs);
     forward || backward
 }
 
@@ -1335,16 +1426,51 @@ fn is_side(s: &NurbsSurface, c: &NurbsCurve, k: usize, reach: f64) -> bool {
 /// [`MAX_WEIGHT_RATIO`] times another, so its sides are the outer rows of
 /// its control points, which bound them, and its integrands are smooth in
 /// each panel. `None` for any other face.
+///
+/// A band closed along `u` instead (a wall turned a whole turn about an
+/// axis, the turn along `u`) is read as its transpose, `u` and `v` swapped,
+/// whose normal is the other way: its integrals are the same under the
+/// other sign.
 pub(super) fn nurbs_face_over_domain(
     topo: &Topology,
     face: &Face,
     sign: f64,
     about: Vec3,
 ) -> Result<Option<FaceContribution>, CheckError> {
-    const DEPTH: u32 = 24;
     let FaceSurface::Nurbs(s) = face.surface() else {
         return Ok(None);
     };
+    if closed_along_u_and_poleless(s) {
+        fn transpose<T: Copy>(grid: &[Vec<T>]) -> Vec<Vec<T>> {
+            (0..grid.first().map_or(0, Vec::len))
+                .map(|j| grid.iter().map(|row| row[j]).collect())
+                .collect()
+        }
+        let Ok(t) = NurbsSurface::new(
+            s.degree_v(),
+            s.degree_u(),
+            s.knots_v().to_vec(),
+            s.knots_u().to_vec(),
+            transpose(s.control_points()),
+            transpose(s.weights()),
+        ) else {
+            return Ok(None);
+        };
+        return surface_over_domain(topo, face, &t, -sign, about);
+    }
+    surface_over_domain(topo, face, s, sign, about)
+}
+
+/// [`nurbs_face_over_domain`] on the face's surface or its transpose.
+#[allow(clippy::too_many_lines)]
+fn surface_over_domain(
+    topo: &Topology,
+    face: &Face,
+    s: &NurbsSurface,
+    sign: f64,
+    about: Vec3,
+) -> Result<Option<FaceContribution>, CheckError> {
+    const DEPTH: u32 = 24;
     let clamped = |knots: &[f64], degree: usize| {
         knots.len() > 2 * degree + 1
             && knots[..=degree]
@@ -1526,11 +1652,16 @@ pub(super) fn nurbs_face_over_domain(
         gauss_legendre_points(order(even_along_u)),
         gauss_legendre_points(order(even_along_v)),
     );
+    // Each panel is read whole and in halves on the first pass.
+    let first_pass =
+        (u_cuts.len() - 1) * 3 * gauss_u.len() * (v_cuts.len() - 1) * 3 * gauss_v.len();
+    let budget = AtomicI64::new(sample_budget(first_pass));
     let mut across = |v: f64| -> Option<[f64; 8]> {
         let mut acc = [0.0; 8];
         for w in u_cuts.windows(2) {
             // A sample that is no number would pass `adaptive`'s maxima.
             let mut g = |u: f64| {
+                spend(&budget)?;
                 let sample = nurbs_integrand(s, u, v, about);
                 sample.iter().all(|x| x.is_finite()).then_some(sample)
             };
@@ -1633,6 +1764,8 @@ pub(super) fn nurbs_face_by_boundary(
     // boundary, unless its integral halves past the first step: its points'
     // basis functions in `u` are worked out once, and taken where a point is
     // the very same number.
+    // Set from the face's first pass once its boundary is cut in pieces.
+    let budget = AtomicI64::new(SAMPLE_BUDGET);
     let span_points: Vec<std::sync::OnceLock<(Vec<u64>, Vec<UBasis>)>> =
         u_knots.iter().map(|_| std::sync::OnceLock::new()).collect();
     let points_of = |i: usize, from: f64, to: f64| {
@@ -1669,6 +1802,7 @@ pub(super) fn nurbs_face_by_boundary(
             if to > from {
                 let points = points_of(i, from, to);
                 let mut g = |s_u: f64| {
+                    spend(&budget)?;
                     let known = points.and_then(|(bits, bases)| {
                         let at = bits.iter().position(|&b| b == s_u.to_bits())?;
                         Some(&bases[at])
@@ -1920,6 +2054,20 @@ pub(super) fn nurbs_face_by_boundary(
             }
         }
     }
+    // On the first pass each piece is read whole and in halves, each of its
+    // points by the integrals across every span of `u` (twice across a seam
+    // round `u`), each read whole and in halves.
+    let turns = if matches!(closure, Closure::AlongU) {
+        2
+    } else {
+        1
+    };
+    let first_pass =
+        pieces.len() * 3 * gauss.len() * turns * (u_knots.len() + 1) * 3 * gauss_u.len();
+    budget.store(
+        sample_budget(first_pass),
+        std::sync::atomic::Ordering::Relaxed,
+    );
     // One piece failing fails the face: pieces not yet begun are passed over.
     let failed = std::sync::atomic::AtomicBool::new(false);
     let integrate = |piece: &Piece<'_, '_>| -> Option<[f64; 8]> {
@@ -2151,6 +2299,19 @@ fn closed_along_v_and_poleless(s: &brepkit_math::nurbs::surface::NurbsSurface) -
         |a: &[Point3], b: &[Point3]| a.iter().zip(b).all(|(p, q)| (*p - *q).length() <= near);
     !same(&sides[0], &sides[1])
         && same(&sides[2], &sides[3])
+        && sides.iter().all(|p| length(p) > near)
+}
+
+/// Whether a NURBS surface closes on itself along `u` alone, its first and
+/// last rows across `v` one curve (a wall turned a whole turn, the turn
+/// along `u`), and shrinks to a point along no side.
+fn closed_along_u_and_poleless(s: &brepkit_math::nurbs::surface::NurbsSurface) -> bool {
+    let (sides, near) = side_samples(s);
+    let length = |pts: &[Point3]| pts.windows(2).map(|w| (w[1] - w[0]).length()).sum::<f64>();
+    let same =
+        |a: &[Point3], b: &[Point3]| a.iter().zip(b).all(|(p, q)| (*p - *q).length() <= near);
+    same(&sides[0], &sides[1])
+        && !same(&sides[2], &sides[3])
         && sides.iter().all(|p| length(p) > near)
 }
 
@@ -2475,5 +2636,292 @@ mod tests {
         }
         assert_eq!(cases, 8000);
         assert!(worst < 2e-14, "worst relative gap {worst:e}");
+    }
+
+    /// A cylinder wall of radius 5 and height 10 about z, a rational B-spline
+    /// turned a whole turn in quarters, the turn along `u` (as a revolve's
+    /// full turn builds it) or along `v`, its face bounded by both rims and
+    /// its seam each way.
+    fn whole_turn_wall(turn_along_u: bool) -> (Topology, brepkit_topology::face::FaceId) {
+        use brepkit_topology::edge::Edge;
+        use brepkit_topology::vertex::Vertex;
+        use brepkit_topology::wire::{OrientedEdge, Wire};
+        let h = std::f64::consts::FRAC_1_SQRT_2;
+        let ring = [
+            (1.0, 0.0, 1.0),
+            (1.0, 1.0, h),
+            (0.0, 1.0, 1.0),
+            (-1.0, 1.0, h),
+            (-1.0, 0.0, 1.0),
+            (-1.0, -1.0, h),
+            (0.0, -1.0, 1.0),
+            (1.0, -1.0, h),
+            (1.0, 0.0, 1.0),
+        ];
+        let turn_knots = vec![
+            0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0,
+        ];
+        let rim = |z: f64| -> (Vec<Point3>, Vec<f64>) {
+            ring.iter()
+                .map(|&(x, y, w)| (Point3::new(5.0 * x, 5.0 * y, z), w))
+                .unzip()
+        };
+        let (bottom, w) = (rim(0.0).0, rim(0.0).1);
+        let top = rim(10.0).0;
+        // Rows along `u`: the turn's nine points at each height, or the two
+        // heights at each of the turn's points.
+        let surface = if turn_along_u {
+            NurbsSurface::new(
+                2,
+                1,
+                turn_knots.clone(),
+                vec![0.0, 0.0, 1.0, 1.0],
+                bottom.iter().zip(&top).map(|(&b, &t)| vec![b, t]).collect(),
+                w.iter().map(|&w| vec![w, w]).collect(),
+            )
+        } else {
+            NurbsSurface::new(
+                1,
+                2,
+                vec![0.0, 0.0, 1.0, 1.0],
+                turn_knots.clone(),
+                vec![bottom.clone(), top.clone()],
+                vec![w.clone(), w.clone()],
+            )
+        }
+        .unwrap();
+        let mut topo = Topology::new();
+        let a = topo.add_vertex(Vertex::new(bottom[0], 1e-7));
+        let b = topo.add_vertex(Vertex::new(top[0], 1e-7));
+        let rim_edge = |topo: &mut Topology, v, pts: Vec<Point3>| {
+            let c = NurbsCurve::new(2, turn_knots.clone(), pts, w.clone()).unwrap();
+            topo.add_edge(Edge::new(v, v, EdgeCurve::NurbsCurve(c)))
+        };
+        let low = rim_edge(&mut topo, a, bottom);
+        let high = rim_edge(&mut topo, b, top);
+        let seam = topo.add_edge(Edge::new(a, b, EdgeCurve::Line));
+        let wire = Wire::new(
+            vec![
+                OrientedEdge::new(low, true),
+                OrientedEdge::new(seam, true),
+                OrientedEdge::new(high, false),
+                OrientedEdge::new(seam, false),
+            ],
+            true,
+        )
+        .unwrap();
+        let wire = topo.add_wire(wire);
+        let face = topo.add_face(Face::new(wire, vec![], FaceSurface::Nurbs(surface)));
+        (topo, face)
+    }
+
+    /// A wall turned a whole turn along `u` is read over its domain, through
+    /// its transpose, as one turned along `v` is: the same area, volume and
+    /// moments, the cylinder's own (the boundary path projects every point
+    /// of its boundary, several times slower).
+    #[test]
+    fn a_wall_closed_along_u_is_read_over_its_domain() {
+        let zero = Vec3::new(0.0, 0.0, 0.0);
+        // Turned along `v`, the wall's partials (up, then round) face it in.
+        let read = |along_u: bool| {
+            let (topo, face) = whole_turn_wall(along_u);
+            let sign = if along_u { 1.0 } else { -1.0 };
+            nurbs_face_over_domain(&topo, topo.face(face).unwrap(), sign, zero)
+                .unwrap()
+                .expect("the whole wall reads over its domain")
+        };
+        let (u, v) = (read(true), read(false));
+        let area = TAU * 5.0 * 10.0;
+        // (1/3) ∫ P·N dA: the radius over the whole wall.
+        let volume = 5.0 * area / 3.0;
+        for c in [&u, &v] {
+            assert!((c.area - area).abs() <= 1e-12 * area, "area {}", c.area);
+            assert!(
+                (c.volume - volume).abs() <= 1e-12 * volume,
+                "volume {}",
+                c.volume
+            );
+        }
+        for (a, b) in [
+            (u.volume_moment_x, v.volume_moment_x),
+            (u.volume_moment_y, v.volume_moment_y),
+            (u.volume_moment_z, v.volume_moment_z),
+            (u.centroid_z, v.centroid_z),
+        ] {
+            assert!((a - b).abs() <= 1e-9 * a.abs().max(1.0), "{a} against {b}");
+        }
+    }
+
+    /// A sample noisy at 1e-11 of its value (as a surface's partials are in
+    /// a knot span far narrower than its domain) settles once its halving
+    /// stops shrinking the gap, rather than halving to the depth limit,
+    /// read either way along its interval (as a boundary's pieces run).
+    #[test]
+    fn a_noisy_integrand_settles_at_its_noise() {
+        for (a, b, integral) in [(0.0, 1.0, 4.0 / 3.0), (1.0, 0.0, -4.0 / 3.0)] {
+            let mut calls = 0_usize;
+            let mut f = |x: f64| {
+                calls += 1;
+                // Deterministic noise in [-1, 1) from the sample's bits.
+                let h = x.to_bits().wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 11;
+                #[allow(clippy::cast_precision_loss)]
+                let noise = (h as f64 / (1_u64 << 53) as f64).madd(2.0, -1.0);
+                let y = (1.0 + x * x) * 1e-11_f64.madd(noise, 1.0);
+                Some([y, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+            };
+            let got = adaptive(&mut f, a, b, gauss_legendre_points(7), 16, 0.0).expect("settles");
+            assert!((got[0] - integral).abs() <= 1e-9, "{a} to {b}: {}", got[0]);
+            assert!(calls < 1000, "{a} to {b}: {calls} samples");
+        }
+    }
+
+    /// A surface degree 1 by 5, its `v` knots spaced unevenly with a narrow
+    /// span at each end, far from the origin.
+    fn uneven_wall() -> NurbsSurface {
+        let mut knots = vec![0.0; 6];
+        knots.extend((0..42).map(|i| 0.004_479_693_2 + f64::from(i) * 0.017_465_268_540_34));
+        knots.extend([0.720_737_912_445_508; 6]);
+        let n = knots.len() - 6;
+        let row = |z: f64| -> Vec<Point3> {
+            (0..n)
+                .map(|j| {
+                    #[allow(clippy::cast_precision_loss)]
+                    let t = j as f64 / (n - 1) as f64;
+                    Point3::new(-39.0 - 2.5 * t, 60.0 - (3.0 * t).sin(), z)
+                })
+                .collect()
+        };
+        NurbsSurface::new(
+            1,
+            5,
+            vec![0.0, 0.0, 1.0, 1.0],
+            knots,
+            vec![row(12.0), row(2.0)],
+            vec![vec![1.0; n]; 2],
+        )
+        .unwrap()
+    }
+
+    /// A side's curve read back with its knots off by rounding (a file's
+    /// digits, or mirrored to run the other way) is still the side; a knot
+    /// moved past rounding inside a narrow span is not.
+    #[test]
+    fn a_side_matches_through_its_knots_rounding() {
+        let s = uneven_wall();
+        let (row, _) = side_row(&s, 1);
+        let knots = s.knots_v().to_vec();
+        let hi = knots[knots.len() - 1];
+        let reach = 1e-9;
+        // Mirrored, as the curve run the other way.
+        let mirrored: Vec<f64> = knots.iter().rev().map(|&k| hi - k).collect();
+        let back: Vec<Point3> = row.iter().rev().copied().collect();
+        let n = row.len();
+        let reversed = NurbsCurve::new(5, mirrored.clone(), back.clone(), vec![1.0; n]).unwrap();
+        assert!(is_side(&s, &reversed, 1, reach));
+        // Each inner knot a unit in the last place of the domain off.
+        let mut nudged = knots.clone();
+        for k in &mut nudged[6..knots.len() - 6] {
+            *k += f64::EPSILON * hi;
+        }
+        let forward = NurbsCurve::new(5, nudged, row, vec![1.0; n]).unwrap();
+        assert!(is_side(&s, &forward, 1, reach));
+        // A knot moved 1e-7 inside the narrow end span is another curve.
+        let mut moved = mirrored;
+        moved[6] += 1e-7;
+        let other = NurbsCurve::new(5, moved, back, vec![1.0; n]).unwrap();
+        assert!(!is_side(&s, &other, 1, reach));
+    }
+
+    /// A smooth integrand, a small wiggle on a large mean, whose gap a
+    /// halving shrinks slowly while the rule does not yet follow the wiggle.
+    /// That gap is not its samples' noise: the integral goes on to the
+    /// precision of its terms.
+    #[test]
+    fn a_smooth_wiggle_is_not_taken_for_noise() {
+        let mut f = |x: f64| {
+            let y = 1e-8_f64.madd((180.0 * x).sin(), 1.0);
+            Some([y, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+        };
+        let exact = 1e-8 * (1.0 - 180.0_f64.cos()) / 180.0 + 1.0;
+        for (a, b, integral) in [(0.0, 1.0, exact), (1.0, 0.0, -exact)] {
+            let got = adaptive(&mut f, a, b, gauss_legendre_points(7), 16, 0.0).expect("settles");
+            assert!(
+                (got[0] - integral).abs() <= 1e-14,
+                "{a} to {b}: {:e} off",
+                (got[0] - integral).abs()
+            );
+        }
+    }
+
+    /// A bicubic patch of 70 by 70 control points, the plane z = 1 over the
+    /// unit square, bounded by its four sides. Its first pass alone takes
+    /// over a million samples, and it is read over its domain all the same.
+    #[test]
+    fn a_patch_of_many_knot_spans_is_read_over_its_domain() {
+        use brepkit_topology::edge::Edge;
+        use brepkit_topology::vertex::Vertex;
+        use brepkit_topology::wire::{OrientedEdge, Wire};
+        const N: usize = 70;
+        let mut knots = vec![0.0; 4];
+        #[allow(clippy::cast_precision_loss)]
+        knots.extend((1..N - 3).map(|k| k as f64 / (N - 3) as f64));
+        knots.extend([1.0; 4]);
+        // At its knots' Greville points the patch is `x = u`, `y = v`.
+        let at: Vec<f64> = (0..N)
+            .map(|i| (knots[i + 1] + knots[i + 2] + knots[i + 3]) / 3.0)
+            .collect();
+        let rows: Vec<Vec<Point3>> = at
+            .iter()
+            .map(|&x| at.iter().map(|&y| Point3::new(x, y, 1.0)).collect())
+            .collect();
+        let side = |points: Vec<Point3>| {
+            EdgeCurve::NurbsCurve(NurbsCurve::new(3, knots.clone(), points, vec![1.0; N]).unwrap())
+        };
+        let low_v = side(rows.iter().map(|r| r[0]).collect());
+        let high_u = side(rows[N - 1].clone());
+        let high_v = side(rows.iter().map(|r| r[N - 1]).collect());
+        let low_u = side(rows[0].clone());
+        let surface = NurbsSurface::new(
+            3,
+            3,
+            knots.clone(),
+            knots.clone(),
+            rows,
+            vec![vec![1.0; N]; N],
+        )
+        .unwrap();
+        let mut topo = Topology::new();
+        let corners: Vec<_> = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+            .iter()
+            .map(|&(x, y)| topo.add_vertex(Vertex::new(Point3::new(x, y, 1.0), 1e-7)))
+            .collect();
+        let edges: Vec<OrientedEdge> = [
+            (corners[0], corners[1], low_v, true),
+            (corners[1], corners[2], high_u, true),
+            (corners[3], corners[2], high_v, false),
+            (corners[0], corners[3], low_u, false),
+        ]
+        .into_iter()
+        .map(|(a, b, curve, forward)| {
+            OrientedEdge::new(topo.add_edge(Edge::new(a, b, curve)), forward)
+        })
+        .collect();
+        let wire = topo.add_wire(Wire::new(edges, true).unwrap());
+        let face = topo.add_face(Face::new(wire, vec![], FaceSurface::Nurbs(surface)));
+        let read = nurbs_face_over_domain(
+            &topo,
+            topo.face(face).unwrap(),
+            1.0,
+            Vec3::new(0.0, 0.0, 0.0),
+        )
+        .unwrap()
+        .expect("the patch reads over its domain");
+        assert!((read.area - 1.0).abs() <= 1e-12, "area {}", read.area);
+        // (1/3) ∫ P·N dA: the height over the unit square.
+        assert!(
+            (read.volume - 1.0 / 3.0).abs() <= 1e-12,
+            "volume {}",
+            read.volume
+        );
     }
 }

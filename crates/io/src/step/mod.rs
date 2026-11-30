@@ -9,9 +9,11 @@ pub use reader::read_step;
 pub use writer::write_step;
 
 use brepkit_math::tolerance::Tolerance;
+use brepkit_math::vec::Point3;
 use brepkit_topology::Topology;
 use brepkit_topology::explorer::{solid_faces, solid_vertices};
 use brepkit_topology::solid::SolidId;
+use brepkit_topology::vertex::VertexId;
 
 use crate::IoError;
 
@@ -32,14 +34,30 @@ const ISO_CONE_ANGLES: &str = "cone semi-angles per ISO 10303-42";
 /// the solids are placed in, raised where one of its edges' curves ends off
 /// it. The reader builds each vertex with the linear tolerance in the
 /// file's unit, and a placement scales the tolerance with the unit.
-fn settle_tolerances(topo: &mut Topology, solids: &[SolidId]) -> Result<(), IoError> {
+///
+/// Each solid comes with the vertices a B-spline edge's curve was run onto
+/// (see `trimmed_to_vertices_off_it`), each with its foot on the curve the
+/// file gives, placed as the solid is. That vertex takes the linear
+/// tolerance plus its distance to the foot: a gap read from the placed
+/// points, which no placement's scale can misread, on that vertex and no
+/// other at its point.
+fn settle_tolerances(
+    topo: &mut Topology,
+    solids: &[(SolidId, Vec<(VertexId, Point3)>)],
+) -> Result<(), IoError> {
     let linear = Tolerance::new().linear;
-    for &solid in solids {
-        for vertex in solid_vertices(topo, solid)? {
+    for (solid, gaps) in solids {
+        let vertices = solid_vertices(topo, *solid)?;
+        for &vertex in &vertices {
             topo.vertex_mut(vertex)?.set_tolerance(linear);
         }
-        let faces = solid_faces(topo, solid)?;
+        let faces = solid_faces(topo, *solid)?;
         brepkit_operations::heal::cover_curve_end_gaps(topo, &faces)?;
+        for &(v, foot) in gaps {
+            let vertex = topo.vertex_mut(v)?;
+            let covered = linear + (vertex.point() - foot).length() * (1.0 + 1e-6);
+            vertex.set_tolerance(vertex.tolerance().max(covered));
+        }
     }
     Ok(())
 }

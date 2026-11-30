@@ -2392,6 +2392,133 @@ mod fillet_tests {
             "unexpected error: {error}"
         );
     }
+
+    /// A slab 4 thick whose outline is an 8 by 5 ellipse's B-spline with its
+    /// end control point pushed out by 0.4, so the outline meets itself at a
+    /// tip, and its wall one B-spline face ruled up from it with a seam at
+    /// the tip. Its lid's rim, and the solid.
+    fn slab_with_a_tip(topo: &mut Topology) -> (SolidId, EdgeId) {
+        use brepkit_math::curves::Ellipse3D;
+        use brepkit_math::nurbs::curve::NurbsCurve;
+        use brepkit_math::nurbs::surface::NurbsSurface;
+        use brepkit_math::vec::{Point3, Vec3};
+        use brepkit_topology::edge::{Edge, EdgeCurve};
+        use brepkit_topology::face::{Face, FaceSurface};
+        use brepkit_topology::shell::Shell;
+        use brepkit_topology::solid::Solid;
+        use brepkit_topology::vertex::Vertex;
+        use brepkit_topology::wire::{OrientedEdge, Wire};
+
+        let ellipse = Ellipse3D::new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+            8.0,
+            5.0,
+        )
+        .unwrap();
+        let spline =
+            brepkit_geometry::convert::ellipse_to_nurbs(&ellipse, 0.0, std::f64::consts::TAU)
+                .unwrap();
+        let mut points = spline.control_points().to_vec();
+        let last = points.len() - 1;
+        let out = (points[0] - Point3::new(0.0, 0.0, 0.0))
+            .normalize()
+            .unwrap()
+            * 0.4;
+        for index in [0, last] {
+            points[index] = points[index] + out;
+        }
+        let up = Vec3::new(0.0, 0.0, 4.0);
+        let curve = |points: Vec<Point3>| {
+            NurbsCurve::new(
+                spline.degree(),
+                spline.knots().to_vec(),
+                points,
+                spline.weights().to_vec(),
+            )
+            .unwrap()
+        };
+        let lifted = curve(points.iter().map(|&p| p + up).collect());
+        let outline = curve(points.clone());
+        let wall_surface = NurbsSurface::new(
+            spline.degree(),
+            1,
+            spline.knots().to_vec(),
+            vec![0.0, 0.0, 1.0, 1.0],
+            points.iter().map(|&p| vec![p, p + up]).collect(),
+            spline.weights().iter().map(|&w| vec![w, w]).collect(),
+        )
+        .unwrap();
+        let vb = topo.add_vertex(Vertex::new(points[0], 1e-7));
+        let vt = topo.add_vertex(Vertex::new(points[0] + up, 1e-7));
+        let bottom = topo.add_edge(Edge::new(vb, vb, EdgeCurve::NurbsCurve(outline)));
+        let top = topo.add_edge(Edge::new(vt, vt, EdgeCurve::NurbsCurve(lifted)));
+        let seam = topo.add_edge(Edge::new(vb, vt, EdgeCurve::Line));
+        let mut wire = |edges: &[(EdgeId, bool)]| {
+            let edges = edges
+                .iter()
+                .map(|&(e, forward)| OrientedEdge::new(e, forward))
+                .collect();
+            topo.add_wire(Wire::new(edges, true).unwrap())
+        };
+        let wall_wire = wire(&[(bottom, true), (seam, true), (top, false), (seam, false)]);
+        let floor_wire = wire(&[(bottom, false)]);
+        let lid_wire = wire(&[(top, true)]);
+        let wall = topo.add_face(Face::new(
+            wall_wire,
+            vec![],
+            FaceSurface::Nurbs(wall_surface),
+        ));
+        let floor = topo.add_face(Face::new(
+            floor_wire,
+            vec![],
+            FaceSurface::Plane {
+                normal: Vec3::new(0.0, 0.0, -1.0),
+                d: 0.0,
+            },
+        ));
+        let lid = topo.add_face(Face::new(
+            lid_wire,
+            vec![],
+            FaceSurface::Plane {
+                normal: Vec3::new(0.0, 0.0, 1.0),
+                d: 4.0,
+            },
+        ));
+        let shell = topo.add_shell(Shell::new(vec![wall, floor, lid]).unwrap());
+        (topo.add_solid(Solid::new(shell, vec![])), top)
+    }
+
+    /// The walking engine rounds a rim whose outline meets itself at a tip as
+    /// two halves; the default fillet keeps that round, as a round of the
+    /// one rim picked.
+    #[test]
+    fn try_fillet_keeps_the_round_of_a_rim_made_in_two_halves() {
+        let mut topo = Topology::new();
+        let (slab, rim) = slab_with_a_tip(&mut topo);
+        let before = brepkit_operations::measure::solid_volume(&topo, slab, 1e-3).unwrap();
+        let result = try_fillet(&mut topo, slab, &[rim], 0.5).expect("rim fillet");
+        let faces = brepkit_topology::explorer::solid_faces(&topo, result).unwrap();
+        assert_eq!(
+            faces.len(),
+            6,
+            "the floor, the lid, the wall in two, and the round in two"
+        );
+        assert_eq!(
+            faces
+                .iter()
+                .filter(|&&f| matches!(
+                    topo.face(f).unwrap().surface(),
+                    brepkit_topology::face::FaceSurface::Nurbs(_)
+                ))
+                .count(),
+            4
+        );
+        let lost = before - brepkit_operations::measure::solid_volume(&topo, result, 1e-3).unwrap();
+        // The round's section, r^2 (1 - pi / 4), along the outline, about 41
+        // long, takes off about 2.2; a flat bevel would take off 5.
+        assert!((1.9..2.5).contains(&lost), "{lost}");
+    }
 }
 
 #[cfg(test)]

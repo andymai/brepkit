@@ -133,6 +133,12 @@ struct StepBuilder<'a> {
     /// An earlier brepkit export: its cones sit at their apex with the angle
     /// from the plane across the axis.
     legacy_cones: bool,
+    /// Millimetres per unit of the shape being built.
+    unit: f64,
+    /// Each vertex a B-spline edge's curve was cut and run onto, with its
+    /// point and the foot of the widest such gap on the curve the file
+    /// gives, in the file's unit.
+    run_onto: HashMap<brepkit_topology::vertex::VertexId, (Point3, Point3)>,
 }
 
 /// A hole of a face read as lunes: its loop and the arc round the closed
@@ -153,6 +159,8 @@ impl<'a> StepBuilder<'a> {
             vertex_loops: HashMap::new(),
             legacy_bounds,
             legacy_cones: false,
+            unit: 1.0,
+            run_onto: HashMap::new(),
         }
     }
 
@@ -171,6 +179,7 @@ impl<'a> StepBuilder<'a> {
         let mut placed_size = super::assembly::MAX_PLACED_SIZE;
         for shape_id in shape_ids {
             let instances = placements.instances(shape_id, &mut placed)?;
+            self.unit = placements.unit_of(shape_id);
             let built = match self.get_entity(shape_id)?.entity_type.as_str() {
                 "MANIFOLD_SOLID_BREP" | "BREP_WITH_VOIDS" => vec![self.build_solid(shape_id)?],
                 // A sheet the reader cannot build costs the file's solids
@@ -194,6 +203,7 @@ impl<'a> StepBuilder<'a> {
                 (built.len().saturating_sub(1)).saturating_mul(instances.len()),
             )?;
             for solid in built {
+                let gaps = self.gaps_in(solid)?;
                 // Copies come off the solid before it moves to its own
                 // placement, the last one.
                 for (k, placement) in instances.iter().enumerate() {
@@ -202,19 +212,59 @@ impl<'a> StepBuilder<'a> {
                     } else {
                         solid
                     };
+                    // Found before the placement: a mirror runs wires the
+                    // other way, which changes the vertices' places. Their
+                    // ids it keeps.
+                    let mut placed_gaps = self.gaps_on(instance, &gaps)?;
                     if !super::assembly::is_identity(placement) {
                         check_placed_vertices(self.topo, instance, placement)?;
                         brepkit_operations::transform::transform_solid(
                             self.topo, instance, placement,
                         )?;
                         check_placed_geometry(self.topo, instance)?;
+                        for (_, foot) in &mut placed_gaps {
+                            *foot = placement.mul_point(*foot);
+                        }
                     }
-                    solid_ids.push(instance);
+                    solid_ids.push((instance, placed_gaps));
                 }
             }
         }
         super::settle_tolerances(self.topo, &solid_ids)?;
-        Ok(solid_ids)
+        Ok(solid_ids.into_iter().map(|(solid, _)| solid).collect())
+    }
+
+    /// The vertices of `instance`, a copy of a solid not yet placed, at the
+    /// places `gaps` names, each with its foot.
+    fn gaps_on(
+        &self,
+        instance: SolidId,
+        gaps: &[(usize, Point3)],
+    ) -> Result<Vec<(brepkit_topology::vertex::VertexId, Point3)>, IoError> {
+        if gaps.is_empty() {
+            return Ok(Vec::new());
+        }
+        let vertices = brepkit_topology::explorer::solid_vertices(self.topo, instance)?;
+        Ok(gaps
+            .iter()
+            .filter_map(|&(k, foot)| vertices.get(k).map(|&v| (v, foot)))
+            .collect())
+    }
+
+    /// The vertices of `solid` that a B-spline edge's curve was run onto,
+    /// each as its place in `solid_vertices`, which a copy keeps, and its
+    /// foot on the curve the file gives.
+    fn gaps_in(&self, solid: SolidId) -> Result<Vec<(usize, Point3)>, IoError> {
+        if self.run_onto.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(
+            brepkit_topology::explorer::solid_vertices(self.topo, solid)?
+                .into_iter()
+                .enumerate()
+                .filter_map(|(k, v)| self.run_onto.get(&v).map(|&(_, foot)| (k, foot)))
+                .collect(),
+        )
     }
 
     /// The shells of a surface model, each as a solid of that one shell:
@@ -816,12 +866,37 @@ impl<'a> StepBuilder<'a> {
         // write every loop as a plain FACE_BOUND, the hole first. A planar
         // face's outer loop encloses the others, so it is the one of largest
         // area, read exactly: a sampled outline can rank a thin washer's hole
-        // above its rim. Other faces fall back to the first bound.
+        // above its rim. On a curved face the outline is the one loop that
+        // runs a seam both ways (a hole never crosses its surface's seam): a
+        // tapered peg's cone with a cross hole, the hole written first, read
+        // the hole as its outline. Other faces fall back to the first bound.
         let outer = outer_wire.or_else(|| {
             if inner_wires.is_empty() {
                 return None;
             }
             let mut first = 0;
+            if !matches!(&surface, Extrusion::Surface(FaceSurface::Plane { .. }))
+                && inner_wires.len() > 1
+            {
+                let seamed: Vec<usize> = inner_wires
+                    .iter()
+                    .enumerate()
+                    .filter(|&(_, &wire)| {
+                        self.topo.wire(wire).is_ok_and(|w| {
+                            let edges = w.edges();
+                            edges.iter().enumerate().any(|(i, a)| {
+                                edges[i + 1..].iter().any(|b| {
+                                    a.edge() == b.edge() && a.is_forward() != b.is_forward()
+                                })
+                            })
+                        })
+                    })
+                    .map(|(i, _)| i)
+                    .collect();
+                if let [only] = seamed[..] {
+                    first = only;
+                }
+            }
             if let Extrusion::Surface(FaceSurface::Plane { normal, .. }) = &surface
                 && inner_wires.len() > 1
                 && let Ok(frame) = Frame3::from_normal(Point3::new(0.0, 0.0, 0.0), *normal)
@@ -1323,22 +1398,236 @@ impl<'a> StepBuilder<'a> {
         let start_vp = self.build_vertex_point(refs[0])?;
         let end_vp = self.build_vertex_point(refs[1])?;
 
-        let mut curve = self.build_curve_geometry(refs[2])?;
-        // `same_sense = .F.` runs the edge from its start vertex to its end
-        // against the curve's own direction; every consumer reads an edge's
-        // curve as running start to end.
-        let tail = attrs.trim_end_matches(')').trim();
-        if tail.ends_with(".F.") || tail.ends_with(".FALSE.") {
-            curve = curve.reversed().map_err(|e| IoError::ParseError {
-                reason: format!("EDGE_CURVE #{ec_ref}: {e}"),
-            })?;
-        }
+        let curve = if let Some(arc) = self.open_conic_arc(refs[2], start_vp, end_vp)? {
+            arc
+        } else {
+            let mut curve = self.build_curve_geometry(refs[2])?;
+            // `same_sense = .F.` runs the edge from its start vertex to its
+            // end against the curve's own direction; every consumer reads an
+            // edge's curve as running start to end.
+            let tail = attrs.trim_end_matches(')').trim();
+            if tail.ends_with(".F.") || tail.ends_with(".FALSE.") {
+                curve = curve.reversed().map_err(|e| IoError::ParseError {
+                    reason: format!("EDGE_CURVE #{ec_ref}: {e}"),
+                })?;
+            }
+            curve
+        };
+        let curve = match curve {
+            EdgeCurve::NurbsCurve(n) => {
+                EdgeCurve::NurbsCurve(self.trimmed_to_vertices_off_it(n, start_vp, end_vp)?)
+            }
+            other => other,
+        };
 
         let edge_id = self.topo.add_edge(Edge::new(start_vp, end_vp, curve));
         brepkit_operations::heal::anchor_circle(self.topo, edge_id)?;
 
         self.edge_cache.insert(ec_ref, edge_id);
         Ok(edge_id)
+    }
+
+    /// A B-spline edge's curve cut to the part between its vertices, where a
+    /// vertex lies off the curve, as writers leave them within their own
+    /// tolerance of it (5e-3 off a degree-8 spline 100 long, in one file).
+    /// An edge reads its span from vertices within a weld band of its curve;
+    /// a vertex farther off left the edge spanning its whole curve, its
+    /// start 11 units from its vertex. Each vertex off the curve takes the
+    /// gap as its tolerance: the vertex and its foot on the curve are kept,
+    /// the foot placed with the solid, for `settle_tolerances`. A curve that both
+    /// vertices lie on, a gap over a thousandth of the distance between the
+    /// vertices, and vertices that do not run along the curve from start to
+    /// end are left as they are.
+    /// The weld band is in millimetres, the edge in the file's unit.
+    fn trimmed_to_vertices_off_it(
+        &mut self,
+        curve: brepkit_math::nurbs::NurbsCurve,
+        start: brepkit_topology::vertex::VertexId,
+        end: brepkit_topology::vertex::VertexId,
+    ) -> Result<brepkit_math::nurbs::NurbsCurve, IoError> {
+        use brepkit_math::nurbs::knot_ops::curve_split;
+        use brepkit_math::nurbs::projection::project_point_to_curve;
+        use brepkit_math::traits::ParametricCurve;
+        const WELD_BAND: f64 = 1e-5;
+        let unit = if self.unit.is_finite() && self.unit > 0.0 {
+            self.unit
+        } else {
+            1.0
+        };
+        let band = WELD_BAND / unit;
+        let (p0, p1) = (
+            self.topo.vertex(start)?.point(),
+            self.topo.vertex(end)?.point(),
+        );
+        let span = (p1 - p0).length();
+        if start == end || span <= f64::EPSILON {
+            return Ok(curve);
+        }
+        let (Ok(h0), Ok(h1)) = (
+            project_point_to_curve(&curve, p0, 1e-12),
+            project_point_to_curve(&curve, p1, 1e-12),
+        ) else {
+            return Ok(curve);
+        };
+        let (gap0, gap1) = (h0.distance, h1.distance);
+        if gap0.max(gap1) <= band || gap0.max(gap1) > 1e-3 * span {
+            return Ok(curve);
+        }
+        let (d0, d1) = ParametricCurve::domain(&curve);
+        let (u0, u1) = (h0.parameter, h1.parameter);
+        let slack = 1e-9 * (d1 - d0);
+        if u1 - u0 <= slack {
+            return Ok(curve);
+        }
+        // An end beside the curve's own end is left as it is, its gap read
+        // into its vertex's tolerance by the heal (`step_curve_end_gaps`); only
+        // an end the vertex leaves inside the curve is cut and run onto it.
+        let (cut0, cut1) = (u0 > d0 + slack, u1 < d1 - slack);
+        if !cut0 && !cut1 {
+            return Ok(curve);
+        }
+        let mut cut = curve.clone();
+        if cut0 {
+            match curve_split(&cut, u0) {
+                Ok((_, after)) => cut = after,
+                Err(_) => return Ok(curve),
+            }
+        }
+        if cut1 {
+            match curve_split(&cut, u1) {
+                Ok((before, _)) => cut = before,
+                Err(_) => return Ok(curve),
+            }
+        }
+        // The cut ends at the vertices' feet, a gap off them; its end control
+        // points moved onto the vertices, the curve passes through them, so a
+        // piece a boolean splits off it (which keeps the whole curve) reads
+        // its span from them. The curve moves by the gap near its ends, which
+        // each vertex takes as its tolerance.
+        let mut points = cut.control_points().to_vec();
+        let (Some(&first), Some(&last)) = (points.first(), points.last()) else {
+            return Ok(curve);
+        };
+        let (e0, e1) = ParametricCurve::domain(&cut);
+        let (c0, c1) = (cut.evaluate(e0), cut.evaluate(e1));
+        if (c0 - first).length() > 1e-9 || (c1 - last).length() > 1e-9 {
+            return Ok(curve);
+        }
+        let n = points.len();
+        if cut0 {
+            points[0] = p0;
+        }
+        if cut1 {
+            points[n - 1] = p1;
+        }
+        let Ok(snapped) = brepkit_math::nurbs::NurbsCurve::new(
+            cut.degree(),
+            cut.knots().to_vec(),
+            points,
+            cut.weights().to_vec(),
+        ) else {
+            return Ok(curve);
+        };
+        for (v, point, (gap, foot), cut) in [
+            (start, p0, (gap0, h0.point), cut0),
+            (end, p1, (gap1, h1.point), cut1),
+        ] {
+            if cut && gap > band {
+                let vertex = self.topo.vertex_mut(v)?;
+                let tolerance = vertex.tolerance().max(1e-7 + gap * (1.0 + 1e-6));
+                vertex.set_tolerance(tolerance);
+                let wider = self
+                    .run_onto
+                    .get(&v)
+                    .is_none_or(|&(p, f)| (p - f).length() < gap);
+                if wider {
+                    self.run_onto.insert(v, (point, foot));
+                }
+            }
+        }
+        Ok(snapped)
+    }
+
+    /// The arc of an edge whose curve is a hyperbola or a parabola, from
+    /// its start vertex to its end, as the exact rational quadratic
+    /// B-spline; `None` for any other curve.
+    ///
+    /// These curves run without end, so an edge holds only the arc between
+    /// its vertices, read off the curve where each vertex lies (a
+    /// hyperbola's `sinh t`, a parabola's `t`, along the placement's second
+    /// axis). Running from start to end, the arc needs no `same_sense`. The
+    /// placement's reference direction is squared to its axis and made unit,
+    /// as for an ellipse, and an edge whose vertex lies off its curve (on a
+    /// hyperbola's other branch) is refused.
+    fn open_conic_arc(
+        &self,
+        curve_ref: u64,
+        start: brepkit_topology::vertex::VertexId,
+        end: brepkit_topology::vertex::VertexId,
+    ) -> Result<Option<EdgeCurve>, IoError> {
+        let plain = self.plain_curve_ref(curve_ref)?;
+        let entity = self.get_entity(plain)?;
+        let kind = entity.entity_type.clone();
+        if kind != "HYPERBOLA" && kind != "PARABOLA" {
+            return Ok(None);
+        }
+        let attrs = entity.attrs.clone();
+        let bad = |what: &str| IoError::ParseError {
+            reason: format!("{kind} #{plain}: {what}"),
+        };
+        let axis_ref = parse_refs(&attrs)
+            .first()
+            .copied()
+            .ok_or_else(|| bad("missing axis reference"))?;
+        let floats = parse_floats(&attrs);
+        let (centre, normal, ref_dir) = self.build_axis2_placement(axis_ref)?;
+        let frame = Frame3::from_normal_and_ref(centre, normal, ref_dir)
+            .map_err(|e| bad(&e.to_string()))?;
+        let (x, y) = (frame.x, frame.y);
+        let p0 = self.topo.vertex(start)?.point();
+        let p1 = self.topo.vertex(end)?.point();
+        let along = |p: Point3| (p - centre).dot(y);
+        let band = 1e-6 * (p0 - centre).length().max((p1 - centre).length()).max(1.0);
+        let on_curve = |at: &dyn Fn(f64) -> Point3, t0: f64, t1: f64| {
+            if (at(t0) - p0).length() > band || (at(t1) - p1).length() > band {
+                Err(bad("a vertex of its edge lies off the curve"))
+            } else {
+                Ok(())
+            }
+        };
+        let curve = if kind == "HYPERBOLA" {
+            let (a, b) = match floats.as_slice() {
+                [a, b, ..] if *a > 0.0 && *b > 0.0 && a.is_finite() && b.is_finite() => (*a, *b),
+                _ => return Err(bad("needs two positive semi-axes")),
+            };
+            let at = |t: f64| centre + x * (a * t.cosh()) + y * (b * t.sinh());
+            let (t0, t1) = ((along(p0) / b).asinh(), (along(p1) / b).asinh());
+            on_curve(&at, t0, t1)?;
+            hyperbola_arc_nurbs(centre, x * a, y * b, t0, t1, &at)
+        } else {
+            let f = match floats.as_slice() {
+                [f, ..] if *f > 0.0 && f.is_finite() => *f,
+                _ => return Err(bad("needs a positive focal distance")),
+            };
+            let at = |t: f64| centre + x * (f * t * t) + y * (2.0 * f * t);
+            let (t0, t1) = (along(p0) / (2.0 * f), along(p1) / (2.0 * f));
+            on_curve(&at, t0, t1)?;
+            let mid = at(0.5 * (t0 + t1));
+            let (q0, q2) = (at(t0), at(t1));
+            let q1 = Point3::new(
+                2.0 * mid.x() - 0.5 * (q0.x() + q2.x()),
+                2.0 * mid.y() - 0.5 * (q0.y() + q2.y()),
+                2.0 * mid.z() - 0.5 * (q0.z() + q2.z()),
+            );
+            brepkit_math::nurbs::NurbsCurve::new(
+                2,
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                vec![q0, q1, q2],
+                vec![1.0; 3],
+            )
+        }
+        .map_err(|e| bad(&e.to_string()))?;
+        evaluable_curve(EdgeCurve::NurbsCurve(curve), plain).map(Some)
     }
 
     /// The curve `#curve_ref` names. The file can hold any numbers, so a
@@ -2275,6 +2564,44 @@ fn conic_arc_nurbs(
     control_points.push(at(t1));
     weights.push(1.0);
     knots.extend([t1; 3]);
+    brepkit_math::nurbs::NurbsCurve::new(2, knots, control_points, weights)
+}
+
+/// The hyperbola `centre + ax cosh t + by sinh t` from `t0` to `t1` (either
+/// way) as a rational quadratic B-spline, in pieces of at most one unit of
+/// `t`: a piece of half-sweep `h` about `m` has its middle point at
+/// `centre + (ax cosh m + by sinh m) / cosh h`, of weight `cosh h`.
+fn hyperbola_arc_nurbs(
+    centre: Point3,
+    ax: Vec3,
+    by: Vec3,
+    t0: f64,
+    t1: f64,
+    at: &dyn Fn(f64) -> Point3,
+) -> Result<brepkit_math::nurbs::NurbsCurve, brepkit_math::MathError> {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let pieces = ((t1 - t0).abs().ceil() as u32).clamp(1, 64);
+    let sweep = (t1 - t0) / f64::from(pieces);
+    let half = sweep / 2.0;
+    let w = half.cosh();
+    let mut control_points = Vec::new();
+    let mut weights = Vec::new();
+    let mut knots = vec![0.0; 3];
+    for k in 0..pieces {
+        let a = t0 + sweep * f64::from(k);
+        let m = a + half;
+        control_points.push(at(a));
+        weights.push(1.0);
+        control_points.push(centre + (ax * m.cosh() + by * m.sinh()) * (1.0 / w));
+        weights.push(w);
+        if k > 0 {
+            let s = (sweep * f64::from(k)).abs();
+            knots.extend([s, s]);
+        }
+    }
+    control_points.push(at(t1));
+    weights.push(1.0);
+    knots.extend([(t1 - t0).abs(); 3]);
     brepkit_math::nurbs::NurbsCurve::new(2, knots, control_points, weights)
 }
 
@@ -3678,6 +4005,181 @@ mod tests {
         let expected = 2.0f64.madd(-std::f64::consts::PI, 200.0);
         assert!(
             (volume - expected).abs() < 1e-3 * expected,
+            "{volume} vs {expected}"
+        );
+    }
+
+    /// A triangle whose third side is a B-spline that runs on 2 past its
+    /// start vertex and passes 4e-3 from it (a writer's tolerance), written
+    /// in millimetres or, with `metres`, in metres.
+    fn off_curve_triangle(metres: bool) -> String {
+        let scale = if metres { 1e-3 } else { 1.0 };
+        let at = |x: f64, y: f64| format!("({:?},{:?},0.)", x * scale, y * scale);
+        let unit = if metres {
+            concat!(
+                "#30=( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT($,.METRE.) );\n",
+                "#31=( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#30)) ",
+                "REPRESENTATION_CONTEXT('','') );\n",
+            )
+        } else {
+            ""
+        };
+        format!(
+            "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('t'),'2;1');\nFILE_NAME('t','',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n\
+#1=CARTESIAN_POINT('',{});\n\
+#2=CARTESIAN_POINT('',{});\n\
+#3=CARTESIAN_POINT('',{});\n\
+#4=VERTEX_POINT('',#1);\n#5=VERTEX_POINT('',#2);\n#6=VERTEX_POINT('',#3);\n\
+#7=DIRECTION('',(1.,0.,0.));\n#8=VECTOR('',#7,1.);\n#9=LINE('',#1,#8);\n\
+#10=EDGE_CURVE('',#4,#5,#9,.T.);\n\
+#11=DIRECTION('',(-0.9781488097,0.9998792254,0.));\n#12=VECTOR('',#11,1.);\n#13=LINE('',#2,#12);\n\
+#14=EDGE_CURVE('',#5,#6,#13,.T.);\n\
+#15=CARTESIAN_POINT('',{});\n#16=CARTESIAN_POINT('',{});\n\
+#17=B_SPLINE_CURVE_WITH_KNOTS('',2,(#15,#16,#1),.UNSPECIFIED.,.F.,.F.,(3,3),(0.,1.),.UNSPECIFIED.);\n\
+#18=EDGE_CURVE('',#6,#4,#17,.T.);\n\
+#19=ORIENTED_EDGE('',*,*,#10,.T.);\n#20=ORIENTED_EDGE('',*,*,#14,.T.);\n#21=ORIENTED_EDGE('',*,*,#18,.T.);\n\
+#22=EDGE_LOOP('',(#19,#20,#21));\n#23=FACE_OUTER_BOUND('',#22,.T.);\n\
+#24=DIRECTION('',(0.,0.,1.));\n#25=AXIS2_PLACEMENT_3D('',#1,#24,#7);\n#26=PLANE('',#25);\n\
+#27=ADVANCED_FACE('',(#23),#26,.T.);\n#28=OPEN_SHELL('',(#27));\n\
+#29=SHELL_BASED_SURFACE_MODEL('',(#28));\n{unit}ENDSEC;\nEND-ISO-10303-21;\n",
+            at(0.0, 0.0),
+            at(10.0, 0.0),
+            at(-0.743_857_472_898_142_1, 9.998_792_253_793_04),
+            at(0.0, 12.0),
+            at(-3.0, 5.0),
+        )
+    }
+
+    /// The triangle's spline edge, read from `step`: the edge and its gap
+    /// in millimetres, the distance from its start vertex to the spline the
+    /// file gives.
+    fn spline_side(topo: &mut Topology, step: &str) -> (brepkit_topology::edge::EdgeId, f64) {
+        let solids = read_step(step, topo).unwrap();
+        assert_eq!(solids.len(), 1);
+        let spline = brepkit_topology::explorer::solid_edges(topo, solids[0])
+            .unwrap()
+            .into_iter()
+            .find(|&e| matches!(topo.edge(e).unwrap().curve(), EdgeCurve::NurbsCurve(_)))
+            .unwrap();
+        let written = brepkit_math::nurbs::NurbsCurve::new(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![
+                Point3::new(0.0, 12.0, 0.0),
+                Point3::new(-3.0, 5.0, 0.0),
+                Point3::new(0.0, 0.0, 0.0),
+            ],
+            vec![1.0; 3],
+        )
+        .unwrap();
+        let start = topo
+            .vertex(topo.edge(spline).unwrap().start())
+            .unwrap()
+            .point();
+        let gap = brepkit_math::nurbs::projection::project_point_to_curve(&written, start, 1e-12)
+            .unwrap()
+            .distance;
+        (spline, gap)
+    }
+
+    /// The triangle, in millimetres and in metres: the spline edge reads its
+    /// curve cut at its start vertex and run onto it, so both vertices lie
+    /// on it and it spans vertex to vertex; it spanned the whole curve, its
+    /// start 2 units off. In metres the gap is 4e-6 of the file's unit, under
+    /// the weld band in millimetres, which it is past once scaled. The start
+    /// vertex keeps the gap as its tolerance, in millimetres.
+    #[test]
+    fn a_spline_edge_whose_vertex_lies_off_its_curve_reads_cut_at_it() {
+        for metres in [false, true] {
+            let mut topo = Topology::new();
+            let (spline, gap) = spline_side(&mut topo, &off_curve_triangle(metres));
+            assert!(gap > 3e-3 && gap < 5e-3, "metres {metres}: gap {gap:e}");
+            let edge = topo.edge(spline).unwrap();
+            let start = topo.vertex(edge.start()).unwrap();
+            for v in [edge.start(), edge.end()] {
+                let issues =
+                    brepkit_check::validate::check_vertex_on_curve(&topo, v, spline, 1e-5).unwrap();
+                assert!(issues.is_empty(), "metres {metres}: {issues:?}");
+            }
+            let origin = Point3::new(0.0, 0.0, 0.0);
+            let (t0, t1) = edge.curve().domain_with_endpoints(start.point(), origin);
+            let first = edge
+                .curve()
+                .evaluate_with_endpoints(t0, start.point(), origin);
+            let last = edge
+                .curve()
+                .evaluate_with_endpoints(t1, start.point(), origin);
+            assert!(
+                (first - start.point()).length() < 1e-9,
+                "metres {metres}: {first:?}"
+            );
+            assert!((last - origin).length() < 1e-9, "metres {metres}: {last:?}");
+            let tolerance = start.tolerance();
+            assert!(
+                tolerance >= gap && tolerance <= gap * (1.0 + 1e-5) + 2e-7,
+                "metres {metres}: tolerance {tolerance:e}, gap {gap:e}"
+            );
+        }
+    }
+
+    /// A rod drilled across, written with every loop a plain FACE_BOUND and
+    /// each face's holes first: the rod's wall takes the loop that runs its
+    /// seam both ways as its outline. Read with a hole as the outline, the
+    /// wall bounded the holes' outside and its area read negative.
+    #[test]
+    fn a_drilled_rods_wall_written_hole_first_reads_its_seamed_loop_as_outer() {
+        use brepkit_math::mat::Mat4;
+        use brepkit_operations::boolean::{BooleanOp, boolean};
+
+        let mut topo = Topology::new();
+        let rod = brepkit_operations::primitives::make_cylinder(&mut topo, 3.0, 10.0).unwrap();
+        let pin = brepkit_operations::primitives::make_cylinder(&mut topo, 1.0, 10.0).unwrap();
+        brepkit_operations::transform::transform_solid(
+            &mut topo,
+            pin,
+            &(Mat4::translation(-5.0, 0.0, 5.0) * Mat4::rotation_y(std::f64::consts::FRAC_PI_2)),
+        )
+        .unwrap();
+        let drilled = boolean(&mut topo, BooleanOp::Cut, rod, pin).unwrap();
+        let written = writer::write_step(&topo, &[drilled]).unwrap();
+
+        let mut swapped = 0;
+        let step: String = written
+            .replace("FACE_OUTER_BOUND", "FACE_BOUND")
+            .lines()
+            .map(|line| {
+                let Some((head, rest)) = line.split_once("ADVANCED_FACE('', (") else {
+                    return line.to_string();
+                };
+                let (bounds, tail) = rest.split_once(')').unwrap();
+                let mut bounds: Vec<&str> = bounds.split(", ").collect();
+                if bounds.len() > 1 {
+                    bounds.reverse();
+                    swapped += 1;
+                }
+                format!("{head}ADVANCED_FACE('', ({}){tail}", bounds.join(", "))
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(swapped, 1, "the rod's wall carries the holes");
+
+        let mut plain = Topology::new();
+        let as_written = read_step(&written, &mut plain).unwrap();
+        let expected =
+            brepkit_operations::measure::solid_volume(&plain, as_written[0], 0.001).unwrap();
+
+        let mut read = Topology::new();
+        let solids = read_step(&step, &mut read).unwrap();
+        assert_eq!(solids.len(), 1);
+        let report = brepkit_operations::validate::validate_solid(&read, solids[0]).unwrap();
+        assert!(report.is_valid(), "{report:?}");
+        for face in brepkit_topology::explorer::solid_faces(&read, solids[0]).unwrap() {
+            let area = brepkit_operations::measure::face_area(&read, face, 0.001).unwrap();
+            assert!(area > 0.0, "a face of negative area: its loops are swapped");
+        }
+        let volume = brepkit_operations::measure::solid_volume(&read, solids[0], 0.001).unwrap();
+        assert!(
+            (volume - expected).abs() < 1e-6 * expected,
             "{volume} vs {expected}"
         );
     }

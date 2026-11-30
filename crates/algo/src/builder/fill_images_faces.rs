@@ -383,6 +383,7 @@ pub fn fill_images_faces<S: BuildHasher, S2: BuildHasher>(
         let sections =
             drop_boundary_duplicates_beside_real_sections(topo, face_id, sections, tol.linear);
         let sections = drop_sections_covered_by_others(topo, face_id, sections);
+        let sections = drop_arcs_on_closed_sections(sections, tol.linear);
         log::debug!(
             "fill_images_faces: face {:?} has_sections={} sections={}",
             face_id,
@@ -3018,8 +3019,19 @@ fn build_section_edges(
                                 _ => false,
                             }
                         });
-                        let Some(clipped_list) = clip_line_to_face_boundary(
-                            topo, face_id, raw_start, raw_end, tol, face_loops, None, coplanar,
+                        let along_partner_edge = opposing_face.is_some_and(|of| {
+                            runs_along_a_straight_edge_of(topo, of, raw_start, raw_end, tol)
+                        });
+                        let Some(clipped_list) = clip_section_to_face_boundary(
+                            topo,
+                            face_id,
+                            raw_start,
+                            raw_end,
+                            tol,
+                            face_loops,
+                            None,
+                            coplanar,
+                            along_partner_edge,
                         ) else {
                             continue;
                         };
@@ -4246,6 +4258,89 @@ fn drop_sections_covered_by_others(
     sections
 }
 
+/// `sections` less each open circle or ellipse arc whose whole conic is
+/// proved one curve, within `tol`, with a closed circle or ellipse among
+/// them. A coplanar cap's rim lying flush on a plane arrives whole from the
+/// wall it bounds and again, cut into arcs, from the coplanar phase; traced
+/// twice, the disc it bounds came out twice and the cut kept the part whole
+/// (a zome's pin sockets).
+///
+/// A section is closed only where its ends read it as a whole turn, as the
+/// splitter reads it (`domain_with_endpoints`): a short arc whose ends lie
+/// close holds no other arc of its curve.
+fn drop_arcs_on_closed_sections(mut sections: Vec<SectionEdge>, tol: f64) -> Vec<SectionEdge> {
+    use std::f64::consts::TAU;
+    let conic = |c: &EdgeCurve| matches!(c, EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_));
+    let whole = |s: &SectionEdge| {
+        let (t0, t1) = s.curve_3d.domain_with_endpoints(s.start, s.end);
+        (t1 - t0).abs() >= TAU - 1e-12
+    };
+    let closed: Vec<EdgeCurve> = sections
+        .iter()
+        .filter(|s| conic(&s.curve_3d) && whole(s))
+        .map(|s| s.curve_3d.clone())
+        .collect();
+    if closed.is_empty() {
+        return sections;
+    }
+    sections.retain(|s| {
+        if !conic(&s.curve_3d) || whole(s) {
+            return true;
+        }
+        !closed.iter().any(|c| {
+            whole_conics_apart(&s.curve_3d, c) <= tol
+                || super::face_splitter::conic_spans_one_curve(
+                    (&s.curve_3d, (0.0, TAU)),
+                    (c, (0.0, TAU)),
+                    tol,
+                ) == Some(true)
+        })
+    });
+    sections
+}
+
+/// A bound on how far apart two whole circles or ellipses lie, each read
+/// as `c + a cos t U + b sin t V` with its axes as stored, of any length.
+/// With the second's axes taken with signs `su`, `sv`, its point at the
+/// parameter `t2` with `cos t2 = su cos t`, `sin t2 = sv sin t` stands from
+/// the first's at `t` by the centres' gap plus `cos t A + sin t B`, at most
+/// `hypot(|A|, |B|)`, `A` and `B` the gaps between the axes so signed and
+/// scaled. NaN for any other curve. The splitter's bounds read a conic in
+/// a unit frame, which an ellipse whose axes a file rounded off unit lacks.
+fn whole_conics_apart(a: &EdgeCurve, b: &EdgeCurve) -> f64 {
+    use brepkit_math::vec::Vec3;
+    let form = |e: &EdgeCurve| -> Option<(Point3, f64, f64, Vec3, Vec3)> {
+        match e {
+            EdgeCurve::Circle(c) => {
+                Some((c.center(), c.radius(), c.radius(), c.u_axis(), c.v_axis()))
+            }
+            EdgeCurve::Ellipse(el) => Some((
+                el.center(),
+                el.semi_major(),
+                el.semi_minor(),
+                el.u_axis(),
+                el.v_axis(),
+            )),
+            EdgeCurve::Line | EdgeCurve::NurbsCurve(_) => None,
+        }
+    };
+    let (Some((ca, aa, ba, ua, va)), Some((cb, ab, bb, ub, vb))) = (form(a), form(b)) else {
+        return f64::NAN;
+    };
+    let size = |p: Point3| p.x().abs().max(p.y().abs()).max(p.z().abs());
+    let reach = |s: f64, u: Vec3, t: f64, v: Vec3| s.madd(u.length(), t * v.length());
+    let rounding =
+        16.0 * f64::EPSILON * (size(ca) + size(cb) + reach(aa, ua, ba, va) + reach(ab, ub, bb, vb));
+    let centres = (ca - cb).length();
+    let mut best = f64::INFINITY;
+    for (su, sv) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+        let major = ub * (su * ab) - ua * aa;
+        let minor = vb * (sv * bb) - va * ba;
+        best = best.min(centres + major.length().hypot(minor.length()));
+    }
+    best + rounding
+}
+
 fn drop_boundary_duplicates_beside_real_sections(
     topo: &Topology,
     face_id: FaceId,
@@ -5224,7 +5319,7 @@ type LoopPlace = (usize, i64);
 /// lies on the edge only where its middle is on the curve too, unless
 /// `chords_are_edges`: a coplanar partner's section stands for a curved
 /// edge of this face by its chord.
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+#[allow(clippy::too_many_arguments)]
 fn clip_line_to_face_boundary(
     topo: &Topology,
     face_id: FaceId,
@@ -5234,6 +5329,60 @@ fn clip_line_to_face_boundary(
     face_loops: &FaceLoopsCache,
     keep_run_along: Option<&dyn Fn(EdgeId) -> bool>,
     chords_are_edges: bool,
+) -> Option<Vec<(Point3, Point3)>> {
+    clip_section_to_face_boundary(
+        topo,
+        face_id,
+        line_start,
+        line_end,
+        tol,
+        face_loops,
+        keep_run_along,
+        chords_are_edges,
+        false,
+    )
+}
+
+/// Whether the segment `a`-`b` lies along one of `face_id`'s straight edges.
+fn runs_along_a_straight_edge_of(
+    topo: &Topology,
+    face_id: FaceId,
+    a: Point3,
+    b: Point3,
+    tol: f64,
+) -> bool {
+    let Ok(face) = topo.face(face_id) else {
+        return false;
+    };
+    std::iter::once(face.outer_wire())
+        .chain(face.inner_wires().iter().copied())
+        .filter_map(|w| topo.wire(w).ok())
+        .flat_map(|w| w.edges().to_vec())
+        .filter_map(|oe| topo.edge(oe.edge()).ok())
+        .filter(|e| matches!(e.curve(), EdgeCurve::Line))
+        .any(|e| {
+            let (Ok(s), Ok(t)) = (topo.vertex(e.start()), topo.vertex(e.end())) else {
+                return false;
+            };
+            let (s, t) = (s.point(), t.point());
+            point_to_segment_dist_3d(a, s, t) <= tol && point_to_segment_dist_3d(b, s, t) <= tol
+        })
+}
+
+/// [`clip_line_to_face_boundary`], told whether the section runs along a
+/// straight edge of the face it is a section with: such a section is that
+/// face's own outline lying on this one, which the coplanar phase traces.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn clip_section_to_face_boundary(
+    topo: &Topology,
+    face_id: FaceId,
+    line_start: Point3,
+    line_end: Point3,
+    tol: f64,
+    face_loops: &FaceLoopsCache,
+    keep_run_along: Option<&dyn Fn(EdgeId) -> bool>,
+    chords_are_edges: bool,
+    along_partner_edge: bool,
 ) -> Option<Vec<(Point3, Point3)>> {
     let face = topo.face(face_id).ok()?;
     let wire = topo.wire(face.outer_wire()).ok()?;
@@ -5451,7 +5600,30 @@ fn clip_line_to_face_boundary(
     // on the axis) crosses the outer wire once, and the outermost pair has
     // nothing to bound. Those sections are classified below against the
     // outer wire and the holes together.
-    let holed_plane_partial = crossings.len() < 2
+    //
+    // So is a section whose line meets the outer wire only beyond one of its
+    // ends: it lies wholly inside the outer wire, or wholly outside it (a
+    // block's end across a ring, a chord beside the ring's hole). The
+    // outermost pair clamps such crossings to an empty window and drops it.
+    let beyond_one_end = |t: f64| t >= 1.0 - 1e-9;
+    let before_one_end = |t: f64| t <= 1e-9;
+    //
+    // Not a coplanar partner's outline, though, nor a section along a
+    // straight edge of the face it comes from: those lie inside the face
+    // where the partner's outline does (a gear's cap flush on a plate, and
+    // its walls' feet), and the coplanar phase traces them.
+    let crossed_beyond_one_end = !chords_are_edges
+        && !along_partner_edge
+        && !crossings.is_empty()
+        && (crossings
+            .iter()
+            .chain(&crossings_ext)
+            .all(|&t| beyond_one_end(t))
+            || crossings
+                .iter()
+                .chain(&crossings_ext)
+                .all(|&t| before_one_end(t)));
+    let holed_plane_partial = (crossings.len() < 2 || crossed_beyond_one_end)
         && !face.inner_wires().is_empty()
         && matches!(face.surface(), FaceSurface::Plane { .. });
     // A ruling of a cylinder or cone that starts inside the face, where
@@ -10023,6 +10195,120 @@ mod tests {
             arena.pave_blocks.get_mut(leaves[0]).unwrap().start.vertex = far_vertex;
             unread("a vertex it does not hold", (topo, arena, face, cb), None);
         }
+    }
+
+    /// A section along `curve` from its parameter `a` to `b` (one point
+    /// where they are equal, a closed section).
+    fn conic_section(curve: &EdgeCurve, a: f64, b: f64) -> SectionEdge {
+        use brepkit_math::curves2d::{Curve2D, Line2D};
+        use brepkit_math::vec::{Point2, Vec2};
+        let at = |t: f64| match curve {
+            EdgeCurve::Circle(c) => c.evaluate(t),
+            EdgeCurve::Ellipse(e) => e.evaluate(t),
+            EdgeCurve::Line | EdgeCurve::NurbsCurve(_) => unreachable!(),
+        };
+        let line = Curve2D::Line(Line2D::new(Point2::new(0.0, 0.0), Vec2::new(1.0, 0.0)).unwrap());
+        SectionEdge {
+            curve_3d: curve.clone(),
+            pcurve_a: line.clone(),
+            pcurve_b: line,
+            start: at(a),
+            end: at(b),
+            start_uv_a: None,
+            end_uv_a: None,
+            start_uv_b: None,
+            end_uv_b: None,
+            target_face: None,
+            pave_block_id: None,
+        }
+    }
+
+    /// Arcs of a closed rim's own circle, on a frame turned over, are
+    /// dropped. A half turn of a circle 5 tolerances wider, a quarter turn
+    /// beside a short arc whose ends lie close (not a whole turn), and a
+    /// half turn tilted so that it strays from the rim most between nine
+    /// even samples, are kept.
+    #[test]
+    fn only_arcs_proved_on_a_closed_rim_are_dropped() {
+        use std::f64::consts::{FRAC_PI_2, PI, TAU};
+        let z = Vec3::new(0.0, 0.0, 1.0);
+        let origin = Point3::new(0.0, 0.0, 0.0);
+        let rim = EdgeCurve::Circle(Circle3D::new(origin, z, 1.0).unwrap());
+        let closed = conic_section(&rim, 0.0, 0.0);
+        let kept = |sections: Vec<SectionEdge>, tol: f64| {
+            drop_arcs_on_closed_sections(sections, tol)
+                .iter()
+                .map(|s| (s.start, s.end))
+                .collect::<Vec<_>>()
+        };
+
+        let over = EdgeCurve::Circle(
+            Circle3D::with_axes(
+                origin,
+                -z,
+                1.0,
+                Vec3::new(-1.0, 0.0, 0.0),
+                Vec3::new(0.0, 1.0, 0.0),
+            )
+            .unwrap(),
+        );
+        let arcs = [(0.0, 2.0), (2.0, 4.0), (4.0, TAU)].map(|(a, b)| conic_section(&over, a, b));
+        let mut sections = vec![closed.clone()];
+        sections.extend(arcs);
+        let mut wrong = Vec::new();
+        if kept(sections, 1e-7).len() != 1 {
+            wrong.push("arcs of the rim itself");
+        }
+
+        let wider = EdgeCurve::Circle(Circle3D::new(origin, z, 1.0 + 5e-7).unwrap());
+        let half = conic_section(&wider, 0.0, PI);
+        if kept(vec![closed.clone(), half], 1e-7).len() != 2 {
+            wrong.push("a half turn 5e-7 off the rim");
+        }
+
+        // An ellipse whose second axis a file rounded 2.6e-14 off unit, and
+        // arcs of it on its axes turned round: the splitter's unit frame
+        // reads no such ellipse, the axes as stored do.
+        let (u, v) = (
+            Vec3::new(0.6, 0.8, 0.0),
+            Vec3::new(-0.8, 0.6, 0.0) * (1.0 + 2.6e-14),
+        );
+        let oval = |u: Vec3, v: Vec3| {
+            EdgeCurve::Ellipse(
+                brepkit_math::curves::Ellipse3D::with_axes(origin, z, 1.8, 1.0, u, v).unwrap(),
+            )
+        };
+        let mut sections = vec![conic_section(&oval(u, v), 0.0, 0.0)];
+        sections.extend(
+            [(0.0, 2.0), (2.0, 4.0), (4.0, TAU)].map(|(a, b)| conic_section(&oval(-u, -v), a, b)),
+        );
+        if kept(sections, 1e-7).len() != 1 {
+            wrong.push("arcs of an ellipse rim on axes off unit");
+        }
+
+        let short = conic_section(&rim, 0.0, 5e-7);
+        let quarter = conic_section(&rim, FRAC_PI_2, PI);
+        if kept(vec![short, quarter], 1e-7).len() != 2 {
+            wrong.push("a short arc is not a closed rim");
+        }
+
+        // Tilted by 1.01e-6 about an axis a sixteenth of a turn from the
+        // half turn's start, it lies within 0.99e-6 of the rim at each
+        // eighth of its sweep, and 1.01e-6 off it a sixteenth past the
+        // middle.
+        let alpha = PI / 16.0;
+        let tilt = 1.01e-6_f64.asin();
+        let axis = Vec3::new(alpha.cos(), alpha.sin(), 0.0);
+        let normal = z * tilt.cos() + axis.cross(z) * tilt.sin();
+        let across = normal.cross(axis);
+        let u = axis * alpha.cos() - across * alpha.sin();
+        let v = axis * alpha.sin() + across * alpha.cos();
+        let tilted = EdgeCurve::Circle(Circle3D::with_axes(origin, normal, 1.0, u, v).unwrap());
+        let half = conic_section(&tilted, 0.0, PI);
+        if kept(vec![closed, half], 1e-6).len() != 2 {
+            wrong.push("a half turn 1.01e-6 off the rim between samples");
+        }
+        assert!(wrong.is_empty(), "{wrong:?}");
     }
 }
 

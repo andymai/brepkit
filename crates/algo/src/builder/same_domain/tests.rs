@@ -1740,3 +1740,181 @@ fn a_patch_crossing_another_along_sample_lines_does_not_lie_on_it() {
     let part = flat_patch(0.2, 0.7);
     assert!(nurbs_patch_lies_on(&flat, &part, &bf, &part.aabb()));
 }
+
+/// A half of the unit circle's cylinder, `side` 1 the upper and -1 the
+/// lower, one unit tall: the two halves of one closed wall.
+fn half_cylinder(side: f64) -> brepkit_math::nurbs::surface::NurbsSurface {
+    let w = std::f64::consts::FRAC_1_SQRT_2;
+    let profile = [
+        (1.0, 0.0, 1.0),
+        (1.0, side, w),
+        (0.0, side, 1.0),
+        (-1.0, side, w),
+        (-1.0, 0.0, 1.0),
+    ];
+    brepkit_math::nurbs::surface::NurbsSurface::new(
+        2,
+        1,
+        vec![0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0],
+        vec![0.0, 0.0, 1.0, 1.0],
+        profile
+            .iter()
+            .map(|&(x, y, _)| vec![Point3::new(x, y, 0.0), Point3::new(x, y, 1.0)])
+            .collect(),
+        profile.iter().map(|&(_, _, w)| vec![w, w]).collect(),
+    )
+    .unwrap()
+}
+
+/// The two halves of a closed wall meet only along their two edges, where
+/// the surfaces run on into each other: each holds the other's edge rows
+/// and no cell of the grid, and the two lie on one surface.
+#[test]
+fn the_halves_of_a_closed_wall_lie_on_one_surface() {
+    let (upper, lower) = (half_cylinder(1.0), half_cylinder(-1.0));
+    let (bu, bl) = (upper.aabb(), lower.aabb());
+    assert!(nurbs_patch_lies_on(&upper, &lower, &bu, &bl));
+    assert!(nurbs_patch_lies_on(&lower, &upper, &bl, &bu));
+}
+
+/// Half of the wall over the ellipse of semi-axes 1 along x and `ry` along
+/// y, one unit tall, `side` as in [`half_cylinder`]; `turned` runs its
+/// section the other way round.
+fn half_ellipse_wall(
+    side: f64,
+    ry: f64,
+    turned: bool,
+) -> brepkit_math::nurbs::surface::NurbsSurface {
+    let w = std::f64::consts::FRAC_1_SQRT_2;
+    let mut profile = [
+        (1.0, 0.0, 1.0),
+        (1.0, side * ry, w),
+        (0.0, side * ry, 1.0),
+        (-1.0, side * ry, w),
+        (-1.0, 0.0, 1.0),
+    ];
+    if turned {
+        profile.reverse();
+    }
+    brepkit_math::nurbs::surface::NurbsSurface::new(
+        2,
+        1,
+        vec![0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0],
+        vec![0.0, 0.0, 1.0, 1.0],
+        profile
+            .iter()
+            .map(|&(x, y, _)| vec![Point3::new(x, y, 0.0), Point3::new(x, y, 1.0)])
+            .collect(),
+        profile.iter().map(|&(_, _, w)| vec![w, w]).collect(),
+    )
+    .unwrap()
+}
+
+/// The upper half of a circle's wall and the lower half of an ellipse's,
+/// both through (±1, 0) and tangent there: they meet only along those two
+/// lines, as the two halves of one wall do, but the ellipse curves four
+/// times as tightly across them. They are two surfaces.
+#[test]
+fn halves_of_two_walls_tangent_along_their_seams_lie_on_no_one_surface() {
+    let (upper, lower) = (half_cylinder(1.0), half_ellipse_wall(-1.0, 0.5, false));
+    let (bu, bl) = (upper.aabb(), lower.aabb());
+    assert!(!nurbs_patch_lies_on(&upper, &lower, &bu, &bl));
+    assert!(!nurbs_patch_lies_on(&lower, &upper, &bl, &bu));
+}
+
+/// The polynomial with these roots, as its coefficients from the constant up.
+fn from_roots(roots: &[f64]) -> Vec<f64> {
+    let mut c = vec![1.0];
+    for &r in roots {
+        let mut next = vec![0.0; c.len() + 1];
+        for (i, &a) in c.iter().enumerate() {
+            next[i + 1] += a;
+            next[i] -= r * a;
+        }
+        c = next;
+    }
+    c
+}
+
+fn binomial(n: usize, k: usize) -> f64 {
+    (0..k).fold(1.0, |acc, i| {
+        #[allow(clippy::cast_precision_loss)]
+        let (n, i) = (n as f64, i as f64);
+        acc * (n - i) / (i + 1.0)
+    })
+}
+
+/// The sheet `(x, y, f(x))` over `x` in `[0, x1]` and `y` in `[0, 1]`, `f`
+/// given by its coefficients from the constant up: one Bezier span across,
+/// straight along `y`.
+fn polynomial_sheet(f: &[f64], x1: f64) -> brepkit_math::nurbs::surface::NurbsSurface {
+    let d = f.len() - 1;
+    // f(x1 s) in powers of s, then in the Bernstein basis of degree d.
+    let c: Vec<f64> = f
+        .iter()
+        .enumerate()
+        .map(|(i, &a)| a * x1.powi(i32::try_from(i).unwrap()))
+        .collect();
+    let z: Vec<f64> = (0..=d)
+        .map(|k| {
+            (0..=k)
+                .map(|i| binomial(k, i) / binomial(d, i) * c[i])
+                .sum()
+        })
+        .collect();
+    let mut knots = vec![0.0; d + 1];
+    knots.extend(vec![1.0; d + 1]);
+    brepkit_math::nurbs::surface::NurbsSurface::new(
+        d,
+        1,
+        knots,
+        vec![0.0, 0.0, 1.0, 1.0],
+        (0..=d)
+            .map(|k| {
+                #[allow(clippy::cast_precision_loss)]
+                let x = x1 * k as f64 / d as f64;
+                vec![Point3::new(x, 0.0, z[k]), Point3::new(x, 1.0, z[k])]
+            })
+            .collect(),
+        vec![vec![1.0; 2]; d + 1],
+    )
+    .unwrap()
+}
+
+/// A flat patch and a sheet tangent to it along both of its edges that
+/// crosses it in between, off the sample grid's lines: the sheet
+/// `u²(1 - u)²(u - 0.3)(u - 0.7)` over the unit square, and
+/// `x²(x - 1.1)(x - 2)²` over `[0, 2]`. Each holds only the other's edge
+/// rows, yet they cross: neither lies on the other.
+#[test]
+fn a_sheet_tangent_along_its_edges_and_crossing_between_does_not_lie_on_a_flat_patch() {
+    let cases: [(&[f64], f64); 2] = [
+        (&[0.0, 0.0, 1.0, 1.0, 0.3, 0.7], 1.0),
+        (&[0.0, 0.0, 1.1, 2.0, 2.0], 2.0),
+    ];
+    for (roots, x1) in cases {
+        let flat = flat_patch(0.0, x1);
+        let sheet = polynomial_sheet(&from_roots(roots), x1);
+        for &r in roots {
+            assert!(sheet.evaluate(r / x1, 0.5).z().abs() < 1e-12);
+        }
+        assert!(sheet.evaluate(0.5, 0.5).z().abs() > 1e-3);
+        let (bf, bs) = (flat.aabb(), sheet.aabb());
+        assert!(!nurbs_patch_lies_on(&flat, &sheet, &bf, &bs), "{roots:?}");
+        assert!(!nurbs_patch_lies_on(&sheet, &flat, &bs, &bf), "{roots:?}");
+    }
+}
+
+/// The two halves of a closed wall meet only along their two edges and
+/// share no area: whichever way each one's normal runs, they are no
+/// same-domain pair.
+#[test]
+fn the_halves_of_a_closed_wall_are_no_same_domain_pair() {
+    let tol = Tolerance::new();
+    let upper = FaceSurface::Nurbs(half_cylinder(1.0));
+    for lower in [half_cylinder(-1.0), half_ellipse_wall(-1.0, 1.0, true)] {
+        let lower = FaceSurface::Nurbs(lower);
+        assert_eq!(surfaces_same_domain(&upper, &lower, tol), None);
+        assert_eq!(surfaces_same_domain(&lower, &upper, tol), None);
+    }
+}

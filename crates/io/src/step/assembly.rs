@@ -211,6 +211,16 @@ impl Placements {
             .push((frames.find(parent), to * from_inverse));
     }
 
+    /// Millimetres per unit of the representation that holds shape item
+    /// `item`, the scale each of its placements ([`Self::instances`]) has.
+    pub(super) fn unit_of(&self, item: u64) -> f64 {
+        self.owner
+            .get(&item)
+            .and_then(|rep| self.scale.get(rep))
+            .copied()
+            .unwrap_or(self.default_scale)
+    }
+
     /// Every placement of shape item `item`, scaled to millimetres: one per
     /// chain of placements from its representation up to one nothing places.
     /// Each placement spends one of `allowance`.

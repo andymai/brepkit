@@ -468,13 +468,17 @@ fn unit_form(curve: &EdgeCurve) -> Option<(std::borrow::Cow<'_, EdgeCurve>, f64)
 /// A block read for [`block_lies_on_block`]: its curve, its span on that
 /// curve, its two ends, and the widest gap at a join of the pieces of a cut
 /// B-spline.
-type BlockRead = Option<(
+type BlockRead = Option<BlockParts>;
+
+/// The parts of a [`BlockRead`]: its curve, its span on that curve, its two
+/// ends, and the widest gap at a join.
+type BlockParts = (
     EdgeCurve,
     (f64, f64),
     brepkit_math::vec::Point3,
     brepkit_math::vec::Point3,
     f64,
-)>;
+);
 
 /// Whether the parts of their edges' curves that two blocks cover are one
 /// curve, within the length `linear`. The two blocks share their ends
@@ -558,6 +562,40 @@ pub fn spans_lie_on_one_curve(
     let room = linear - 2.0 * (i.4 + j.4);
     if room.is_nan() || room <= 0.0 {
         return Ok(false);
+    }
+    // A line and a circular arc through the same two points: the arc runs
+    // within its sagitta, r (1 - cos(sweep / 2)), of its chord while it
+    // sweeps under half a turn, and the line is that chord where its ends lie
+    // on the arc's (a sliver where a flat nearly meets a wall, a thousandth
+    // long, its sagitta far inside the tolerance). The circle is read in a
+    // unit frame (`unit_conic`), its radius the stored one times its first
+    // axis's length; the stored arc lies within the frame's gap of that one
+    // at each parameter, its ends included, so the gap counts twice.
+    let line_on_arc = |line: &BlockParts, arc: &BlockParts| -> bool {
+        let (EdgeCurve::Line, EdgeCurve::Circle(_)) = (&line.0, &arc.0) else {
+            return false;
+        };
+        let Some((unit, gap)) = crate::builder::pcurve_compute::unit_conic(&arc.0) else {
+            return false;
+        };
+        let EdgeCurve::Circle(c) = &*unit else {
+            return false;
+        };
+        let sweep = (arc.1.1 - arc.1.0).abs();
+        if sweep.is_nan() || sweep >= std::f64::consts::PI {
+            return false;
+        }
+        let ends = ((line.2 - arc.2).length().max((line.3 - arc.3).length()))
+            .min((line.2 - arc.3).length().max((line.3 - arc.2).length()));
+        let reach = [arc.2, arc.3]
+            .iter()
+            .map(|p| p.x().abs().max(p.y().abs()).max(p.z().abs()))
+            .fold(c.radius(), f64::max);
+        let sagitta = 2.0 * c.radius() * (0.25 * sweep).sin().powi(2);
+        sagitta + ends + 2.0 * gap + 64.0 * f64::EPSILON * reach <= room
+    };
+    if line_on_arc(&i, &j) || line_on_arc(&j, &i) {
+        return Ok(true);
     }
     if let Some(one) =
         crate::builder::face_splitter::conic_spans_one_curve((&i.0, i.1), (&j.0, j.1), room)
@@ -747,6 +785,63 @@ mod tests {
             );
             assert_eq!(common_blocks(&topo, &mut arena), common, "{other:?}");
         }
+    }
+
+    /// A circle's arc a thousandth long and the straight edge between its
+    /// ends (a flat a hair inside a rod's wall): within 1e-8 of each other,
+    /// they share their block. A line across half the circle does not.
+    #[test]
+    fn a_short_arc_and_its_chord_share_a_block() {
+        let r = 25.0;
+        let circle =
+            Circle3D::new(Point3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0), r).unwrap();
+        for (half, common) in [(0.0013 / (2.0 * r), 1), (1.2, 0)] {
+            let a = 0.5 * std::f64::consts::PI - half;
+            let b = 0.5 * std::f64::consts::PI + half;
+            let (p, q) = (circle.evaluate(a), circle.evaluate(b));
+            let mut topo = Topology::new();
+            let mut arena = GfaArena::new();
+            whole_edge(
+                &mut topo,
+                &mut arena,
+                p,
+                q,
+                EdgeCurve::Circle(circle.clone()),
+            );
+            whole_edge(&mut topo, &mut arena, p, q, EdgeCurve::Line);
+            assert_eq!(
+                common_blocks(&topo, &mut arena),
+                common,
+                "half sweep {half}"
+            );
+        }
+    }
+
+    /// A circle stored with radius 1 on axes 25 long, a circle of radius 25:
+    /// an arc of it whose sagitta is 1e-6, ten tolerances, and its chord do
+    /// not share a block. Read with the stored radius, the sagitta was 4e-8.
+    #[test]
+    fn an_arc_on_long_axes_and_its_chord_keep_two_blocks() {
+        let circle = Circle3D::with_axes(
+            Point3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+            1.0,
+            Vec3::new(25.0, 0.0, 0.0),
+            Vec3::new(0.0, 25.0, 0.0),
+        )
+        .unwrap();
+        let half = (2.0 * 1e-6 / 25.0_f64).sqrt();
+        let (a, b) = (
+            0.5 * std::f64::consts::PI - half,
+            0.5 * std::f64::consts::PI + half,
+        );
+        let (p, q) = (circle.evaluate(a), circle.evaluate(b));
+        assert!(((p - q).length() - 50.0 * half.sin()).abs() < 1e-12);
+        let mut topo = Topology::new();
+        let mut arena = GfaArena::new();
+        whole_edge(&mut topo, &mut arena, p, q, EdgeCurve::Circle(circle));
+        whole_edge(&mut topo, &mut arena, p, q, EdgeCurve::Line);
+        assert_eq!(common_blocks(&topo, &mut arena), 0);
     }
 
     /// A degree-1 B-spline along a line, but for one narrow span where it

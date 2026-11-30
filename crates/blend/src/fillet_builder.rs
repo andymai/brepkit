@@ -765,6 +765,7 @@ impl<'a> FilletBuilder<'a> {
         // Whole, it would take each face's wire on along it to the corner and
         // back.
         let mut spokes: Vec<(brepkit_math::vec::Point3, brepkit_math::vec::Point3)> = Vec::new();
+        let mut curved_spokes: Vec<corner::CurvedSpoke> = Vec::new();
         if let Some(fillet_plan) = plan.as_ref() {
             for junction in &fillet_plan.junctions {
                 if junction.incident_contours.len() != 2 {
@@ -787,11 +788,13 @@ impl<'a> FilletBuilder<'a> {
                 .iter()
                 .map(|result| &result.stripe)
                 .collect();
-            for spoke in corner::tangent_junction_spokes(topo, fillet_plan, &stripes)? {
+            let (straight, curved) = corner::tangent_junction_spokes(topo, fillet_plan, &stripes)?;
+            for spoke in straight {
                 if !spokes.contains(&spoke) {
                     spokes.push(spoke);
                 }
             }
+            curved_spokes.extend(curved);
         }
         // A one-edge fillet splits every edge so its end caps take the notch,
         // unless an end's cap cannot: that end keeps its runout closure,
@@ -803,6 +806,7 @@ impl<'a> FilletBuilder<'a> {
                 unsplit: &unsplit_vertices,
                 notchable: &notchable_vertices,
                 spokes: &spokes,
+                curved_spokes: &curved_spokes,
             }
         };
         let mut restriction_faces: Vec<FaceId> = restrictions_by_face.keys().copied().collect();
@@ -4381,14 +4385,41 @@ fn contact_forward_for_spine(
 fn build_in_place(
     topo: &mut Topology,
     solid: SolidId,
-    edge_sets: Vec<(Vec<EdgeId>, RadiusLaw)>,
+    mut edge_sets: Vec<(Vec<EdgeId>, RadiusLaw)>,
 ) -> Result<BlendResult, BlendError> {
-    FilletBuilder {
+    let scope = trimmer::SplitScope::of_solid(topo, solid)?;
+    let pieces = crate::kinked_rim::split_kinked_rims(topo, &scope, solid, &mut edge_sets)?;
+    let (tips, around) = crate::tight_tip::split_tight_rims(topo, &scope, solid, &mut edge_sets)?;
+    let by_pick = |error| {
+        crate::kinked_rim::error_by_pick(crate::kinked_rim::error_by_pick(error, &around), &pieces)
+    };
+    let result = FilletBuilder {
         topo,
         solid,
         edge_sets,
     }
     .build_in_place()
+    .map_err(by_pick)?;
+    let mut left_sharp = None;
+    if !tips.is_empty() {
+        if result.failed.is_empty() {
+            match crate::tight_tip::round_tips(topo, result.solid, &tips) {
+                Ok(()) => {}
+                Err(BlendError::PlanningFailure { reason }) => left_sharp = Some(reason),
+                Err(error) => return Err(by_pick(error)),
+            }
+        } else {
+            left_sharp = Some(
+                "rounding a tight tip: the rest of the round failed, so its tips are left sharp"
+                    .to_owned(),
+            );
+        }
+    }
+    let mut result = crate::kinked_rim::report_by_pick(result, &around);
+    if let Some(reason) = left_sharp {
+        result = crate::tight_tip::refuse(result, solid, &reason);
+    }
+    Ok(crate::kinked_rim::report_by_pick(result, &pieces))
 }
 
 /// The fillet of `shared` built in place on `solid` after `join` edits its
@@ -4506,19 +4537,34 @@ fn kept_wall_boundary_height(
                 }
                 continue;
             }
+            let p0 = topo.vertex(ends[0])?.point();
+            let p1 = topo.vertex(ends[1])?.point();
+            // A conic arc's height is h + a cos t + b sin t: its lowest is
+            // an end, or the conic's lowest point where the arc reaches it
+            // (an arc of a cross bore's ellipse need not).
+            let arc_lowest = |center: Point3, a: f64, b: f64| {
+                let (t0, t1) = edge.curve().domain_with_endpoints(p0, p1);
+                let t_low = b.atan2(a) + std::f64::consts::PI;
+                let k = ((t0 - t_low) / std::f64::consts::TAU).ceil();
+                let ends_low = height(p0).min(height(p1));
+                if t_low + k * std::f64::consts::TAU <= t1 {
+                    ends_low.min(height(center) - a.hypot(b))
+                } else {
+                    ends_low
+                }
+            };
             let edge_lowest = match edge.curve() {
-                EdgeCurve::Line => {
-                    height(topo.vertex(ends[0])?.point()).min(height(topo.vertex(ends[1])?.point()))
-                }
-                EdgeCurve::Circle(c) => {
-                    let across = (1.0 - c.normal().dot(toward).powi(2)).max(0.0).sqrt();
-                    height(c.center()) - c.radius() * across
-                }
-                EdgeCurve::Ellipse(el) => {
-                    let u = el.semi_major() * el.u_axis().dot(toward);
-                    let v = el.semi_minor() * el.v_axis().dot(toward);
-                    height(el.center()) - u.hypot(v)
-                }
+                EdgeCurve::Line => height(p0).min(height(p1)),
+                EdgeCurve::Circle(c) => arc_lowest(
+                    c.center(),
+                    c.radius() * c.u_axis().dot(toward),
+                    c.radius() * c.v_axis().dot(toward),
+                ),
+                EdgeCurve::Ellipse(el) => arc_lowest(
+                    el.center(),
+                    el.semi_major() * el.u_axis().dot(toward),
+                    el.semi_minor() * el.v_axis().dot(toward),
+                ),
                 EdgeCurve::NurbsCurve(n) => {
                     if n.weights().iter().all(|&w| w.is_finite() && w > 0.0) {
                         n.control_points()
@@ -6665,8 +6711,9 @@ fn walked_run_back(
         ..
     } = walked;
     // A contact on a side face ends on the cap's corner edge with that face,
-    // within as far as the edge stands off the face (a B-spline skin's edge
-    // stands off it, a file's tolerance) and the walk's own tolerance. A
+    // within as far as the edge stands off the face and the cap (a B-spline
+    // skin's edge stands off both, a file's tolerance: the contact is cut on
+    // the cap's surface) and the walk's own tolerance. A
     // round that swallowed a narrow face has its sections pivoted and its
     // contact on the wall refitted through them, within that fit too. A
     // contact missing its corner edge by more is left to the runout.
@@ -6685,8 +6732,12 @@ fn walked_run_back(
             .iter()
             .map(|surface| edge_off_surface(edge.curve(), a, b, surface))
             .fold(f64::INFINITY, f64::min);
+        let cap_off = match run_on {
+            RunOnCap::Face(cap) => edge_off_surface(edge.curve(), a, b, topo.face(cap)?.surface()),
+            RunOnCap::Plane(..) => 0.0,
+        };
         if off.is_finite() {
-            slack = slack.max(off);
+            slack = slack.max(off + if cap_off.is_finite() { cap_off } else { 0.0 });
         }
     }
     let corner_tol = if pivot.is_some() {
@@ -10105,7 +10156,7 @@ fn cut_contact_crossing<F: crate::blend_func::BlendFunction>(
 /// Join bands built piece by piece along a round end to end, each piece's
 /// last section the next one's first: a band only C0 at the joins, each
 /// piece taking a share of the parameter range as long as its `lengths`.
-fn join_bands(
+pub(crate) fn join_bands(
     pieces: &[brepkit_math::nurbs::surface::NurbsSurface],
     lengths: &[f64],
 ) -> Result<brepkit_math::nurbs::surface::NurbsSurface, BlendError> {
