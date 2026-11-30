@@ -1,0 +1,14 @@
+crates/operations/src/chamfer_arcs.rs
+  h_b755e1950659f4 691-695,697-718,822-832
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "53e9f5795312f572975b960a87006b06d42ad477",
+  "prompts": {},
+  "humans": {
+    "h_b755e1950659f4": {
+      "author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
