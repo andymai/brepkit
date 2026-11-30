@@ -253,12 +253,14 @@ fn nurbs_span(curve: &NurbsCurve, t0: f64, t1: f64) -> Result<NurbsCurve, brepki
 /// knots and control points past the last `p` of that run do not shape the
 /// curve over its domain. Any other end is cut there.
 fn clamped(curve: &NurbsCurve) -> Result<NurbsCurve, brepkit_math::MathError> {
+    // Knots count as one only where `curve_split` counts them so: a wider
+    // band would merge a narrow span next to an end into it.
+    const SAME_KNOT: f64 = 1e-15;
     let p = curve.degree();
     let (d0, d1) = curve.domain();
-    let eps = 1e-12 * (d1 - d0);
     let mut curve = curve.clone();
 
-    let at_start = |k: &f64| (k - d0).abs() <= eps;
+    let at_start = |k: &f64| (k - d0).abs() < SAME_KNOT;
     curve = match curve.knots().iter().rposition(at_start) {
         Some(last) if curve.knots().iter().filter(|k| at_start(k)).count() >= p => {
             let mut knots = vec![d0; p + 1];
@@ -273,7 +275,7 @@ fn clamped(curve: &NurbsCurve) -> Result<NurbsCurve, brepkit_math::MathError> {
         _ => brepkit_math::nurbs::knot_ops::curve_split(&curve, d0)?.1,
     };
 
-    let at_end = |k: &f64| (k - d1).abs() <= eps;
+    let at_end = |k: &f64| (k - d1).abs() < SAME_KNOT;
     curve = match curve.knots().iter().position(at_end) {
         Some(first) if curve.knots().iter().filter(|k| at_end(k)).count() >= p => {
             let mut knots = curve.knots()[..first].to_vec();
@@ -3215,6 +3217,19 @@ mod tests {
     use crate::test_helpers::{assert_euler_genus0, euler_characteristic};
 
     use super::*;
+
+    /// A clamped spline whose first and last spans are 1e-13 wide: those
+    /// spans hold two of its legs, and clamping keeps each knot and point.
+    #[test]
+    fn clamping_keeps_spans_next_to_the_ends() {
+        let knots = vec![0.0, 0.0, 1e-13, 1.0 - 1e-13, 1.0, 1.0];
+        let points =
+            [(5.0, 0.0), (10.0, 1.0), (10.0, 2.0), (5.0, 3.0)].map(|(r, z)| Point3::new(r, 0.0, z));
+        let curve = NurbsCurve::new(1, knots.clone(), points.to_vec(), vec![1.0; 4]).unwrap();
+        let got = clamped(&curve).unwrap();
+        assert_eq!(got.knots(), knots);
+        assert_eq!(got.control_points().len(), 4);
+    }
 
     /// Count mesh edges used by exactly one triangle (open boundary edges); 0 ⇒
     /// watertight.
