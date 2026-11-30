@@ -2781,17 +2781,10 @@ struct TrivialRelation {
     b_in_a: bool,
 }
 
-/// Detect the trivial operand relationships (identical / contained).
-///
-/// [`boolean`] uses this to take copy/empty shortcuts. [`boolean_with_evolution`]
-/// consults the same detection BEFORE its faithful raw-GFA provenance path:
-/// these are exactly the fully-coincident-boundary configurations the raw GFA
-/// mis-splits (coincident walls dropped into an open shell whose
-/// position-duplicate free edges slip past the by-edge-id validation gate), so
-/// the evolution path must route them through [`boolean`]'s shortcuts instead.
-/// The result of `op` where one operand lies inside the other by every
-/// containment test but the outer faces' proof, or `None`. A cut of the tool
-/// out of the blank (a cavity) is left to the paths that build it.
+/// The result of `op` where one operand is proved inside the other, the
+/// faces round a hole in the outer solid that the inner one wraps round
+/// included (see [`outer_faces_hold`]), or `None`. A cut of the tool out of
+/// the blank (a cavity) is left to the paths that build it.
 fn contained_answer(
     topo: &mut Topology,
     op: BooleanOp,
@@ -2802,11 +2795,14 @@ fn contained_answer(
     use brepkit_algo::classifier::try_build_analytic_classifier;
     let ca = try_build_analytic_classifier(topo, a);
     let cb = try_build_analytic_classifier(topo, b);
-    let rel = detect_relation(topo, a, b, ca.as_ref(), cb.as_ref(), tol, false);
+    let rel = detect_relation(topo, a, b, ca.as_ref(), cb.as_ref(), tol, true);
     if rel.identical || rel.a_in_b == rel.b_in_a {
         return Ok(None);
     }
     let inner_outer = if rel.a_in_b { (a, b) } else { (b, a) };
+    if !pieces_inside(topo, inner_outer.0, inner_outer.1, tol) {
+        return Ok(None);
+    }
     Ok(match (op, rel.a_in_b) {
         (BooleanOp::Intersect, _) => Some(crate::copy::copy_solid(topo, inner_outer.0)?),
         (BooleanOp::Fuse, _) => Some(crate::copy::copy_solid(topo, inner_outer.1)?),
@@ -2819,6 +2815,40 @@ fn contained_answer(
     })
 }
 
+/// Whether each piece of `inner` holds a point that the ray cast reads
+/// inside both `inner` and `outer`. With the boundary of `outer` proved to
+/// cross no piece of `inner` ([`outer_faces_hold`]), each piece lies wholly
+/// inside `outer` or wholly outside, so that point shows which: a piece
+/// that only touches `outer`, every vertex on its boundary, reads outside.
+fn pieces_inside(
+    topo: &Topology,
+    inner: SolidId,
+    outer: SolidId,
+    tol: brepkit_math::tolerance::Tolerance,
+) -> bool {
+    use crate::classify::{PointClassification, classify_point};
+    let pieces = crate::boolean::assembly::manifold_pieces(topo, inner);
+    !pieces.is_empty()
+        && pieces.iter().all(|piece| {
+            component_interior_point(topo, piece).is_some_and(|p| {
+                [inner, outer].into_iter().all(|solid| {
+                    matches!(
+                        classify_point(topo, solid, p, 0.0, tol.linear),
+                        Ok(PointClassification::Inside)
+                    )
+                })
+            })
+        })
+}
+
+/// Detect the trivial operand relationships (identical / contained).
+///
+/// [`boolean`] uses this to take copy/empty shortcuts. [`boolean_with_evolution`]
+/// consults the same detection BEFORE its faithful raw-GFA provenance path:
+/// these are exactly the fully-coincident-boundary configurations the raw GFA
+/// mis-splits (coincident walls dropped into an open shell whose
+/// position-duplicate free edges slip past the by-edge-id validation gate), so
+/// the evolution path must route them through [`boolean`]'s shortcuts instead.
 fn detect_trivial_relation(
     topo: &Topology,
     a: SolidId,
@@ -2827,12 +2857,12 @@ fn detect_trivial_relation(
     cb: Option<&brepkit_algo::classifier::AnalyticClassifier>,
     tol: brepkit_math::tolerance::Tolerance,
 ) -> TrivialRelation {
-    detect_relation(topo, a, b, ca, cb, tol, true)
+    detect_relation(topo, a, b, ca, cb, tol, false)
 }
 
-/// [`detect_trivial_relation`], with `outer_faces_hold` (each outer face
-/// near the inner solid proved to keep it on the material side) asked only
-/// where `prove_outer_faces`.
+/// [`detect_trivial_relation`], with the faces round a hole in the outer
+/// solid proved too where `holes` (see [`outer_faces_hold`]), for the
+/// containment that answers a boolean every exact path failed.
 #[allow(clippy::too_many_lines)]
 fn detect_relation(
     topo: &Topology,
@@ -2841,7 +2871,7 @@ fn detect_relation(
     ca: Option<&brepkit_algo::classifier::AnalyticClassifier>,
     cb: Option<&brepkit_algo::classifier::AnalyticClassifier>,
     tol: brepkit_math::tolerance::Tolerance,
-    prove_outer_faces: bool,
+    holes: bool,
 ) -> TrivialRelation {
     // Use measure::solid_bounding_box — it expands for surface curvature
     // (cylinder vertex projection, sphere/torus analytic). The naive
@@ -3299,7 +3329,7 @@ fn detect_relation(
     let b_in_a = !hollow(a)
         && (b_vertex_term || (ca.is_none() && aabb_strictly_contains(&aabb_b, &aabb_a)))
         && nurbs_faces_proved_inside(topo, b, a, tol)
-        && (!prove_outer_faces || outer_faces_hold(topo, b, a, tol))
+        && outer_faces_hold(topo, b, a, tol, holes)
         && !center_outside(topo, b, a, &aabb_b)
         && !boundary_probe_outside(topo, b, a, &aabb_b)
         && !axis_outside(topo, b, ca, &aabb_b)
@@ -3309,7 +3339,7 @@ fn detect_relation(
     let a_in_b = !hollow(b)
         && (a_vertex_term || (cb.is_none() && aabb_strictly_contains(&aabb_a, &aabb_b)))
         && nurbs_faces_proved_inside(topo, a, b, tol)
-        && (!prove_outer_faces || outer_faces_hold(topo, a, b, tol))
+        && outer_faces_hold(topo, a, b, tol, holes)
         && !center_outside(topo, a, b, &aabb_a)
         && !boundary_probe_outside(topo, a, b, &aabb_a)
         && !axis_outside(topo, a, cb, &aabb_a)
@@ -3516,8 +3546,13 @@ fn nurbs_faces_proved_inside(
 /// outward normal than the plane; a cylinder, cone or sphere face with the
 /// material inside it holds `inner` where its [`Gauge`] over `inner` reads
 /// no more than the surface. Each bound is the tolerance past the surface.
-/// A near face of any other kind (a torus, a B-spline, a face round a hole)
-/// is not proved.
+/// Where `holes`, two more proofs read the faces round a hole in `outer`
+/// that `inner` wraps round: a cylinder face holds `inner` where its
+/// [`Bore`] shows `inner` no nearer its axis than its radius, and a plane
+/// face where its part inside the box that holds `inner` lies on a face of
+/// `inner` ([`wall_on_face`]), the boundary of `inner`, which its inside
+/// does not meet. A near face of any other kind (a torus, a B-spline) is
+/// not proved.
 ///
 /// Where every near face holds it, `inner` crosses the boundary of `outer`
 /// nowhere, so each piece of `inner` lies wholly inside `outer` or wholly
@@ -3528,6 +3563,7 @@ fn outer_faces_hold(
     inner: SolidId,
     outer: SolidId,
     tol: brepkit_math::tolerance::Tolerance,
+    holes: bool,
 ) -> bool {
     let Ok(inner_box) = crate::measure::solid_outer_bounds(topo, inner) else {
         return false;
@@ -3560,13 +3596,18 @@ fn outer_faces_hold(
             } else {
                 (n, d / normal.length())
             };
-            return reach_along(topo, &inner_faces, n).is_some_and(|r| r <= offset + tol.linear);
+            return reach_along(topo, &inner_faces, n).is_some_and(|r| r <= offset + tol.linear)
+                || (holes && wall_on_face(topo, fid, &inner_faces, &inner_box, tol.linear));
         }
         Gauge::round_material(topo, fid).is_some_and(|(gauge, limit)| {
             gauge
                 .over(topo, &inner_faces)
                 .is_some_and(|r| r <= limit + tol.linear)
-        })
+        }) || (holes
+            && Bore::of(topo, fid).is_some_and(|bore| {
+                bore.least_over(topo, &inner_faces, &inner_box, tol.linear)
+                    .is_some_and(|d| d >= bore.radius - tol.linear)
+            }))
     })
 }
 
@@ -3775,6 +3816,301 @@ impl Gauge {
             most = points.into_iter().map(|p| self.at(p)).fold(most, f64::max);
         }
         most.is_finite().then_some(most)
+    }
+}
+
+/// Whether the part of plane face `fid` inside the box `held` lies on one of
+/// `faces`, within `tol`: a convex plane face bounded by lines, with no
+/// holes, whose plane holds each corner of that part within `tol` and whose
+/// sides hold each one on the face's side.
+///
+/// The part's corners are those of the face's outline (lines, or no proof)
+/// cut by the box's six sides in turn, then across each side of the outline
+/// by the most `faces` reach that way, both ways: `faces` lie in each such
+/// half-space. Each cut keeps every corner of the part of the outline on
+/// the kept side, so the part, the face's holes aside, lies in the hull of
+/// those corners, and so in a convex face that holds them.
+fn wall_on_face(
+    topo: &Topology,
+    fid: FaceId,
+    faces: &[FaceId],
+    held: &brepkit_math::aabb::Aabb3,
+    tol: f64,
+) -> bool {
+    let (Some(outline), Ok(face)) = (straight_outline(topo, fid), topo.face(fid)) else {
+        return false;
+    };
+    let FaceSurface::Plane { normal, .. } = face.surface() else {
+        return false;
+    };
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    let low = [held.min.x(), held.min.y(), held.min.z()];
+    let high = [held.max.x(), held.max.y(), held.max.z()];
+    let coordinate = |p: Point3, k: usize| [p.x(), p.y(), p.z()][k];
+    let mut part = outline.clone();
+    for k in 0..3 {
+        part = cut_polygon(&part, |p| coordinate(p, k) - low[k]);
+        part = cut_polygon(&part, |p| high[k] - coordinate(p, k));
+    }
+    // The box turns with the world's axes, not the face's: across each side
+    // of the outline, both ways, the reach of `faces` cuts it too.
+    for (i, &a) in outline.iter().enumerate() {
+        let b = outline[(i + 1) % outline.len()];
+        let Ok(across) = (b - a).cross(*normal).normalize() else {
+            continue;
+        };
+        for m in [across, -across] {
+            if let Some(most) = reach_along(topo, faces, m) {
+                part = cut_polygon(&part, |p| most - m.dot(p - origin));
+            }
+        }
+    }
+    if part.is_empty() {
+        return true;
+    }
+    faces.iter().any(|&g| {
+        let Ok(face) = topo.face(g) else {
+            return false;
+        };
+        let FaceSurface::Plane { normal, d } = face.surface() else {
+            return false;
+        };
+        let (Ok(n), len) = (normal.normalize(), normal.length()) else {
+            return false;
+        };
+        let offset = d / len;
+        if !face.inner_wires().is_empty()
+            || part
+                .iter()
+                .any(|&p| (n.dot(p - origin) - offset).abs() > tol)
+        {
+            return false;
+        }
+        let (Some(outline), Ok(frame)) = (
+            straight_outline(topo, g),
+            brepkit_math::frame::Frame3::from_normal(origin, n),
+        ) else {
+            return false;
+        };
+        let flat = |p: Point3| {
+            brepkit_math::vec::Point2::new((p - origin).dot(frame.x), (p - origin).dot(frame.y))
+        };
+        let corners: Vec<_> = outline.iter().map(|&p| flat(p)).collect();
+        convex_holds(&corners, part.iter().map(|&p| flat(p)), tol)
+    })
+}
+
+/// The corners of a face's outer wire, in its order, where every edge of it
+/// is a line; `None` otherwise.
+fn straight_outline(topo: &Topology, fid: FaceId) -> Option<Vec<Point3>> {
+    let face = topo.face(fid).ok()?;
+    let wire = topo.wire(face.outer_wire()).ok()?;
+    wire.edges()
+        .iter()
+        .map(|oe| {
+            let edge = topo.edge(oe.edge()).ok()?;
+            matches!(edge.curve(), EdgeCurve::Line).then_some(())?;
+            Some(topo.vertex(oe.oriented_start(edge)).ok()?.point())
+        })
+        .collect()
+}
+
+/// The polygon `corners` cut to where `side` reads no less than nothing,
+/// `side` linear: each corner on that side, and where an edge crosses to
+/// the other, the point where it does.
+fn cut_polygon(corners: &[Point3], side: impl Fn(Point3) -> f64) -> Vec<Point3> {
+    let mut out = Vec::with_capacity(corners.len() + 2);
+    for (i, &p) in corners.iter().enumerate() {
+        let q = corners[(i + 1) % corners.len()];
+        let (sp, sq) = (side(p), side(q));
+        if sp >= 0.0 {
+            out.push(p);
+        }
+        if (sp >= 0.0) != (sq >= 0.0) {
+            out.push(p + (q - p) * (sp / (sp - sq)));
+        }
+    }
+    out
+}
+
+/// Whether the convex polygon `corners` holds each of `points`, each no
+/// farther than `tol` outside any of its sides. `false` where the polygon
+/// is not convex or has no area.
+fn convex_holds(
+    corners: &[brepkit_math::vec::Point2],
+    points: impl Iterator<Item = brepkit_math::vec::Point2>,
+    tol: f64,
+) -> bool {
+    let n = corners.len();
+    if n < 3 {
+        return false;
+    }
+    let side = |i: usize| (corners[i], corners[(i + 1) % n]);
+    let area: f64 = (0..n)
+        .map(|i| {
+            let (a, b) = side(i);
+            a.x() * b.y() - a.y() * b.x()
+        })
+        .sum();
+    if area.abs() <= f64::EPSILON {
+        return false;
+    }
+    let turn = area.signum();
+    // Each corner on the inner side of every side, within the rounding of
+    // the polygon's size: so the polygon is convex.
+    let size = corners
+        .iter()
+        .map(|c| c.x().abs().max(c.y().abs()))
+        .fold(0.0_f64, f64::max);
+    let inward = |i: usize, p: brepkit_math::vec::Point2| -> Option<f64> {
+        let (a, b) = side(i);
+        let along = b - a;
+        let length = along.length();
+        (length > 0.0)
+            .then(|| turn * (along.x() * (p.y() - a.y()) - along.y() * (p.x() - a.x())) / length)
+    };
+    let slack = 64.0 * f64::EPSILON * size;
+    for i in 0..n {
+        for &c in corners {
+            match inward(i, c) {
+                Some(depth) if depth >= -slack => {}
+                Some(_) => return false,
+                None => {}
+            }
+        }
+    }
+    points
+        .into_iter()
+        .all(|p| (0..n).all(|i| inward(i, p).is_none_or(|depth| depth >= -tol)))
+}
+
+/// A cylinder face round a hole, its material outside the cylinder: its
+/// axis (a point and the unit direction) and its radius. A solid no nearer
+/// the axis than the radius lies outside the whole cylinder, so it crosses
+/// the face nowhere.
+struct Bore {
+    origin: Point3,
+    axis: Vec3,
+    radius: f64,
+}
+
+impl Bore {
+    /// The bore of a cylinder face whose outward normal, read at its vertex
+    /// farthest from the axis, runs in toward the axis; `None` otherwise.
+    fn of(topo: &Topology, fid: FaceId) -> Option<Self> {
+        let face = topo.face(fid).ok()?;
+        let FaceSurface::Cylinder(c) = face.surface() else {
+            return None;
+        };
+        let bore = Self {
+            origin: c.origin(),
+            axis: c.axis().normalize().ok()?,
+            radius: c.radius(),
+        };
+        let mut corners = Vec::new();
+        edge_points(topo, fid, None, &mut corners)?;
+        let p = corners
+            .iter()
+            .copied()
+            .max_by(|x, y| bore.away(*x).total_cmp(&bore.away(*y)))?;
+        let w = p - bore.origin;
+        let out = (w - bore.axis * w.dot(bore.axis)).normalize().ok()?;
+        let (u, v) = face.surface().project_point(p)?;
+        let normal = face.surface().normal(u, v);
+        let outward = if face.is_reversed() { -normal } else { normal };
+        (outward.dot(out) < 0.0).then_some(bore)
+    }
+
+    /// The distance of `p` from the axis.
+    fn away(&self, p: Point3) -> f64 {
+        let w = p - self.origin;
+        (w - self.axis * w.dot(self.axis)).length()
+    }
+
+    /// A bound from below on the distance from the axis over `faces`, all
+    /// inside `held` (a box that holds them), with `tol` the linear
+    /// tolerance a face's edges may stray from its plane. Each face reads
+    /// the most of the bounds that apply to it:
+    ///
+    /// - any face: the distance of its box's centre less half its diagonal,
+    ///   as the distance moves by no more than the point;
+    /// - a plane: its offset from the axis less `|n . a| R`, `R` the most
+    ///   any point of `held` lies from the axis point nearest its centre;
+    ///   and where the axis meets the plane outside the face, `|n . a|`
+    ///   times the distance from that point to the face's boundary;
+    /// - a cylinder about an axis along this one: the gap between the
+    ///   axes less its radius, either way round, less `2 R` times the gap
+    ///   between the axes' directions.
+    ///
+    /// `None` where a face's box is not found.
+    fn least_over(
+        &self,
+        topo: &Topology,
+        faces: &[FaceId],
+        held: &brepkit_math::aabb::Aabb3,
+        tol: f64,
+    ) -> Option<f64> {
+        let origin = Point3::new(0.0, 0.0, 0.0);
+        let centre = held.min + (held.max - held.min) * 0.5;
+        let foot = self.origin + self.axis * self.axis.dot(centre - self.origin);
+        let reach = [held.min.x(), held.max.x()]
+            .into_iter()
+            .flat_map(|x| [held.min.y(), held.max.y()].map(|y| (x, y)))
+            .flat_map(|(x, y)| [held.min.z(), held.max.z()].map(|z| Point3::new(x, y, z)))
+            .map(|p| (p - foot).length())
+            .fold(0.0_f64, f64::max);
+        let mut least = f64::INFINITY;
+        for &fid in faces {
+            let face = topo.face(fid).ok()?;
+            let bounds = crate::measure::face_set_bounding_box(topo, &[fid])
+                .and_then(|b| crate::measure::hold_nurbs_faces(topo, &[fid], b))
+                .ok()?;
+            let middle = bounds.min + (bounds.max - bounds.min) * 0.5;
+            let mut bound = self.away(middle) - 0.5 * (bounds.max - bounds.min).length();
+            match face.surface() {
+                FaceSurface::Plane { normal, d } => {
+                    let len = normal.length();
+                    let n = normal.normalize().ok()?;
+                    let offset = d / len;
+                    let along = n.dot(self.axis);
+                    let off = offset - n.dot(foot - origin);
+                    bound = bound.max(off.abs() - along.abs() * reach);
+                    if along != 0.0 {
+                        let pierce = foot + self.axis * (off / along);
+                        let frame = brepkit_math::frame::Frame3::from_normal(pierce, n).ok()?;
+                        if let Ok(Some(pieces)) = brepkit_topology::planar::face_boundary_2d(
+                            topo, fid, pierce, frame.x, frame.y,
+                        ) {
+                            let at = brepkit_math::vec::Point2::new(0.0, 0.0);
+                            if brepkit_math::region2d::point_in_region(&pieces, at, tol)
+                                == Some(false)
+                            {
+                                let gap = brepkit_math::region2d::distance_to_boundary(&pieces, at);
+                                bound = bound.max(along.abs() * gap);
+                            }
+                        }
+                    }
+                }
+                FaceSurface::Cylinder(c) => {
+                    let axis = c.axis().normalize().ok()?;
+                    let axis = if axis.dot(self.axis) < 0.0 {
+                        -axis
+                    } else {
+                        axis
+                    };
+                    let w = c.origin() - foot;
+                    let between = (w - axis * w.dot(axis)).length();
+                    let turn = (axis - self.axis).length();
+                    bound = bound.max((between - c.radius()).abs() - 2.0 * reach * turn);
+                }
+                FaceSurface::Cone(_)
+                | FaceSurface::Sphere(_)
+                | FaceSurface::Torus(_)
+                | FaceSurface::Nurbs(_) => {}
+            }
+            least = least.min(bound);
+        }
+        least.is_finite().then_some(least)
     }
 }
 

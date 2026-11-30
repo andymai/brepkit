@@ -10718,10 +10718,12 @@ fn an_ellipse_whose_semi_minor_axis_is_the_longer_still_reaches_past_the_band() 
         for solid in [drum, cut] {
             transform_solid(&mut topo, solid, pose).unwrap();
         }
-        assert!(
-            !outer_faces_hold(&topo, cut, drum, tol),
-            "pose {k}: the rod pokes out"
-        );
+        for holes in [false, true] {
+            assert!(
+                !outer_faces_hold(&topo, cut, drum, tol, holes),
+                "pose {k}: the rod pokes out"
+            );
+        }
         let mut swapped = 0;
         for f in brepkit_topology::explorer::solid_faces(&topo, cut).unwrap() {
             let face = topo.face(f).unwrap();
@@ -10758,10 +10760,12 @@ fn an_ellipse_whose_semi_minor_axis_is_the_longer_still_reaches_past_the_band() 
             swapped > 0,
             "pose {k}: no ellipse to store short axis first"
         );
-        assert!(
-            !outer_faces_hold(&topo, cut, drum, tol),
-            "pose {k}: the rod pokes out, its ellipse stored short axis first"
-        );
+        for holes in [false, true] {
+            assert!(
+                !outer_faces_hold(&topo, cut, drum, tol, holes),
+                "pose {k}: the rod pokes out, its ellipse stored short axis first"
+            );
+        }
     }
 }
 
@@ -10894,4 +10898,123 @@ fn scaling_a_wall_with_no_spline_edge_draws_no_outline() {
 
     assert!(hyperbola > 0, "the cone slice's outline was never drawn");
     assert_eq!(bore, 0, "a plain bore's wall drew its outline");
+}
+
+/// The poses the containment tests below read: upright, turned, and
+/// mirrored.
+fn containment_poses() -> [brepkit_math::mat::Mat4; 3] {
+    use brepkit_math::mat::Mat4;
+    [
+        Mat4::identity(),
+        Mat4::translation(3.0, -2.0, 1.0) * Mat4::rotation_x(0.4) * Mat4::rotation_z(0.6),
+        Mat4::translation(1.0, 0.5, -2.0) * Mat4::scale(-1.0, 1.0, 1.0),
+    ]
+}
+
+/// A ring of radii 1 and 0.3 that pokes 0.01 past the band of a rod of
+/// radius 3 (alone or fused with a block), turned and tilted so that every
+/// vertex, probe and witness reads it inside the rod. No proof does, so the
+/// containment answers none of the booleans, in three poses.
+#[test]
+fn a_ring_poking_out_of_a_rod_is_not_answered_by_containment() {
+    use crate::classify::{PointClassification, classify_point};
+    use crate::transform::transform_solid;
+    use brepkit_math::mat::Mat4;
+    use std::f64::consts::{FRAC_1_SQRT_2, PI};
+    let tol = Tolerance::new();
+    let out = Vec3::new(FRAC_1_SQRT_2, FRAC_1_SQRT_2, 0.0);
+    for (k, pose) in containment_poses().iter().enumerate() {
+        for with_block in [false, true] {
+            for (turn, tilt) in [(PI, 0.0_f64), (2.0, 0.0), (0.0, 0.3), (2.5, 0.3)] {
+                let what = format!("pose {k}, block {with_block}, turn {turn}, tilt {tilt}");
+                let mut topo = Topology::new();
+                let mut rod = crate::primitives::make_cylinder(&mut topo, 3.0, 2.0).unwrap();
+                if with_block {
+                    let block = crate::primitives::make_box(&mut topo, 3.0, 1.0, 1.0).unwrap();
+                    transform_solid(&mut topo, block, &Mat4::translation(-4.0, -0.5, 0.5)).unwrap();
+                    rod = boolean(&mut topo, BooleanOp::Fuse, rod, block).unwrap();
+                }
+                let ring = crate::primitives::make_torus(&mut topo, 1.0, 0.3, 16).unwrap();
+                let centre = 3.01 - (tilt.cos() + 0.3);
+                let place = Mat4::translation(centre * FRAC_1_SQRT_2, centre * FRAC_1_SQRT_2, 1.0)
+                    * Mat4::rotation_z(PI / 4.0)
+                    * Mat4::rotation_y(tilt)
+                    * Mat4::rotation_z(turn);
+                transform_solid(&mut topo, ring, &place).unwrap();
+                for solid in [rod, ring] {
+                    transform_solid(&mut topo, solid, pose).unwrap();
+                }
+                let poke = pose.mul_point(Point3::new(0.0, 0.0, 1.0 - tilt.sin()) + out * 3.005);
+                let read = |topo: &Topology, s| classify_point(topo, s, poke, 1e-3, 1e-7).unwrap();
+                assert_eq!(read(&topo, ring), PointClassification::Inside, "{what}");
+                assert_eq!(read(&topo, rod), PointClassification::Outside, "{what}");
+                for op in [BooleanOp::Fuse, BooleanOp::Intersect, BooleanOp::Cut] {
+                    for (a, b) in [(rod, ring), (ring, rod)] {
+                        let answer = contained_answer(&mut topo, op, a, b, tol);
+                        assert!(matches!(answer, Ok(None)), "{what}, {op:?}: {answer:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A 10 x 10 x 4 block with a hole through it about (5, 5), and a plate
+/// from (3, 3, 1.5) to (7, 7, 2.5) with the same hole, lying in the block.
+/// The hole is round (radius 1) or square (2 wide). The block's walls round
+/// the hole hold the plate only by the proofs for a hole: the bore's axis,
+/// or the plate's own wall each of the block's lies on. A plate whose hole
+/// is smaller pokes into the block's: no proof holds it, and the
+/// containment answers nothing. Upright, turned and mirrored.
+#[test]
+fn a_plate_round_a_hole_through_a_block_is_proved_inside_it() {
+    use crate::transform::transform_solid;
+    use brepkit_math::mat::Mat4;
+    let tol = Tolerance::new();
+    let hole = |topo: &mut Topology, round: bool, half: f64, z: (f64, f64)| -> SolidId {
+        let s = if round {
+            crate::primitives::make_cylinder(topo, half, z.1 - z.0).unwrap()
+        } else {
+            crate::primitives::make_box(topo, 2.0 * half, 2.0 * half, z.1 - z.0).unwrap()
+        };
+        let at = if round {
+            Mat4::translation(5.0, 5.0, z.0)
+        } else {
+            Mat4::translation(5.0 - half, 5.0 - half, z.0)
+        };
+        transform_solid(topo, s, &at).unwrap();
+        s
+    };
+    for round in [true, false] {
+        for (k, pose) in containment_poses().iter().enumerate() {
+            for (plate_hole, held) in [(1.0, true), (0.8, false)] {
+                let what = format!("round {round}, pose {k}, plate hole {plate_hole}");
+                let mut topo = Topology::new();
+                let block = crate::primitives::make_box(&mut topo, 10.0, 10.0, 4.0).unwrap();
+                let bore = hole(&mut topo, round, 1.0, (-1.0, 5.0));
+                let block = boolean(&mut topo, BooleanOp::Cut, block, bore).unwrap();
+                let plate = crate::primitives::make_box(&mut topo, 4.0, 4.0, 1.0).unwrap();
+                transform_solid(&mut topo, plate, &Mat4::translation(3.0, 3.0, 1.5)).unwrap();
+                let bore = hole(&mut topo, round, plate_hole, (1.0, 3.0));
+                let plate = boolean(&mut topo, BooleanOp::Cut, plate, bore).unwrap();
+                for solid in [block, plate] {
+                    transform_solid(&mut topo, solid, pose).unwrap();
+                }
+                assert!(!outer_faces_hold(&topo, plate, block, tol, false), "{what}");
+                assert_eq!(
+                    outer_faces_hold(&topo, plate, block, tol, true),
+                    held,
+                    "{what}"
+                );
+                let answer =
+                    contained_answer(&mut topo, BooleanOp::Intersect, plate, block, tol).unwrap();
+                assert_eq!(answer.is_some(), held, "{what}");
+                if let Some(common) = answer {
+                    let want = 16.0 - if round { std::f64::consts::PI } else { 4.0 };
+                    let volume = crate::measure::solid_volume(&topo, common, 1e-4).unwrap();
+                    assert!((volume - want).abs() < 1e-9 * want, "{what}: {volume}");
+                }
+            }
+        }
+    }
 }
