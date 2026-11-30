@@ -1,5 +1,28 @@
 # Changelog
 
+## [4.12.0](https://github.com/andymai/brepkit/compare/v4.11.62...v4.12.0) (2026-11-30)
+
+
+### Features
+
+* **operations:** chamfer a rim's convex arcs beside a block by cutting their bevel rings ([#2788](https://github.com/andymai/brepkit/issues/2788)) ([7cf55a0](https://github.com/andymai/brepkit/commit/7cf55a00f941e353e089199fa2cebfe5f45b2473))
+* **operations:** chamfer separate straight edges by cutting their prisms ([#2784](https://github.com/andymai/brepkit/issues/2784)) ([ed73392](https://github.com/andymai/brepkit/commit/ed733926fe01ba416afa3029b9d853a54e5ad622))
+* **operations:** round a cap's rim over walls shorter than the radius ([#2850](https://github.com/andymai/brepkit/issues/2850)) ([b781507](https://github.com/andymai/brepkit/commit/b78150761e0c0e3175b36740583d019879bc7cdd))
+
+
+### Bug Fixes
+
+* **algo:** cut a plane through rounds meeting in mitres ([#2846](https://github.com/andymai/brepkit/issues/2846)) ([edf1a9d](https://github.com/andymai/brepkit/commit/edf1a9d50c147c6b777443b1d1430265c7b4ec9f))
+* **algo:** keep a holed plane face's section whose line crosses its outline beyond one end ([#2946](https://github.com/andymai/brepkit/issues/2946)) ([ae5ad13](https://github.com/andymai/brepkit/commit/ae5ad1317636eb67c0dca7321aec8e7c1fbc4e3d))
+* **algo:** split a curved face's conic edges where sections end on them ([#2949](https://github.com/andymai/brepkit/issues/2949)) ([e3e841e](https://github.com/andymai/brepkit/commit/e3e841ec8689ce6cdd671f72551be6e670c91cbc))
+* **algo:** split a plane face's B-spline boundary edges where sections end on them ([#2945](https://github.com/andymai/brepkit/issues/2945)) ([9af81b1](https://github.com/andymai/brepkit/commit/9af81b1d34ac61f898b6f8fff440d04990f0526b))
+* **algo:** the halves of a closed B-spline wall lie on one surface ([#2764](https://github.com/andymai/brepkit/issues/2764)) ([de792f9](https://github.com/andymai/brepkit/commit/de792f9557d584001efba002729b5f870c396a3f))
+* **blend:** round a closed rim whose curve meets itself at an angle ([#2876](https://github.com/andymai/brepkit/issues/2876)) ([a3c9f36](https://github.com/andymai/brepkit/commit/a3c9f3675daba8de3178a8ba65f4ef22fe3beb02))
+* **io,algo:** read STEP hyperbola and parabola edges; bound cones by their edges' samples ([#2947](https://github.com/andymai/brepkit/issues/2947)) ([435809a](https://github.com/andymai/brepkit/commit/435809a3a2cf95d8de9263658ed26044249e35e3))
+* **operations:** cover a short B-spline edge's vertex gap beside its curve's end ([#2914](https://github.com/andymai/brepkit/issues/2914)) ([e6b9d59](https://github.com/andymai/brepkit/commit/e6b9d5925bd6b545e50b1939623a03041e80c92b))
+* **operations:** retry a boolean with B-spline walls closed round a turn split in two ([#2943](https://github.com/andymai/brepkit/issues/2943)) ([d09463c](https://github.com/andymai/brepkit/commit/d09463ceb04b6e0563230f0683af69650ae4a18a))
+* **topology:** read a B-spline edge's ends within a file's tolerance at their projections ([#2905](https://github.com/andymai/brepkit/issues/2905)) ([2287fce](https://github.com/andymai/brepkit/commit/2287fce034fe270490e9925e3c1a999c6b95c6fe))
+
 ## [4.11.62](https://github.com/andymai/brepkit/compare/v4.11.61...v4.11.62) (2026-11-29)
 
 

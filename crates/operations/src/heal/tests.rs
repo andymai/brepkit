@@ -1724,3 +1724,286 @@ fn the_extent_bound_reads_two_distances_a_point() {
     });
     assert!((got - 20.0).abs() < 1e-6, "{got}");
 }
+
+/// The faces of a tube as `with_tubes_split` takes one, `at` along x: a wall
+/// closed along u round an oval, `belly` times as wide half way up, between
+/// two caps. The seam's curve is `seam` of the line where the surface closes,
+/// and the top rim's is `top` of the oval there. The wall comes first.
+fn tube_faces(
+    topo: &mut Topology,
+    at: f64,
+    belly: f64,
+    seam: &dyn Fn(&brepkit_math::nurbs::NurbsCurve) -> brepkit_topology::edge::EdgeCurve,
+    top: &dyn Fn(Vec<brepkit_math::vec::Point3>) -> Vec<brepkit_math::vec::Point3>,
+) -> [FaceId; 3] {
+    use brepkit_math::nurbs::NurbsCurve;
+    use brepkit_math::nurbs::surface::NurbsSurface;
+    use brepkit_math::vec::{Point3, Vec3};
+    use brepkit_topology::edge::{Edge, EdgeCurve};
+    use brepkit_topology::face::{Face, FaceSurface};
+    use brepkit_topology::vertex::Vertex;
+    use brepkit_topology::wire::{OrientedEdge, Wire};
+
+    let ring = |z: f64, scale: f64| -> Vec<Point3> {
+        [
+            (20.0, 0.0),
+            (20.0, 12.0),
+            (0.0, 14.0),
+            (-20.0, 12.0),
+            (-20.0, -12.0),
+            (0.0, -14.0),
+            (20.0, -12.0),
+            (20.0, 0.0),
+        ]
+        .iter()
+        .map(|&(x, y): &(f64, f64)| Point3::new(at + scale * x, scale * y, z))
+        .collect()
+    };
+    let knots = vec![0.0, 0.0, 0.0, 0.0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.0, 1.0, 1.0];
+    let rows = [ring(0.0, 1.0), ring(5.0, belly), ring(10.0, 1.0)];
+    let surface = NurbsSurface::new(
+        3,
+        2,
+        knots.clone(),
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        (0..8)
+            .map(|i| rows.iter().map(|r| r[i]).collect())
+            .collect(),
+        vec![vec![1.0; 3]; 8],
+    )
+    .unwrap();
+    let line = NurbsCurve::new(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        rows.iter().map(|r| r[0]).collect(),
+        vec![1.0; 3],
+    )
+    .unwrap();
+    let rim = |points| {
+        EdgeCurve::NurbsCurve(NurbsCurve::new(3, knots.clone(), points, vec![1.0; 8]).unwrap())
+    };
+    let a = topo.add_vertex(Vertex::new(rows[0][0], 1e-7));
+    let b = topo.add_vertex(Vertex::new(rows[2][0], 1e-7));
+    let low = topo.add_edge(Edge::new(a, a, rim(rows[0].clone())));
+    let high = topo.add_edge(Edge::new(b, b, rim(top(rows[2].clone()))));
+    let side = topo.add_edge(Edge::new(a, b, seam(&line)));
+    let mut face = |edges: &[(brepkit_topology::edge::EdgeId, bool)], surface| {
+        let edges = edges
+            .iter()
+            .map(|&(e, forward)| OrientedEdge::new(e, forward))
+            .collect();
+        let wire = topo.add_wire(Wire::new(edges, true).unwrap());
+        topo.add_face(Face::new(wire, Vec::new(), surface))
+    };
+    let cap = |z: f64, up: f64| FaceSurface::Plane {
+        normal: Vec3::new(0.0, 0.0, up),
+        d: z * up,
+    };
+    [
+        face(
+            &[(low, true), (side, true), (high, false), (side, false)],
+            FaceSurface::Nurbs(surface),
+        ),
+        face(&[(low, false)], cap(0.0, -1.0)),
+        face(&[(high, true)], cap(10.0, 1.0)),
+    ]
+}
+
+/// A tube is split only where its whole seam lies on the line where its
+/// surface closes: that line's own curve, run either way and on any knot
+/// scale, or one straight segment with it. A seam meeting only the line's
+/// ends, or off it by 1e-3 between them, leaves the face whole.
+#[test]
+fn a_tube_is_split_only_with_its_whole_seam_on_the_closing_line() {
+    use brepkit_math::nurbs::NurbsCurve;
+    use brepkit_math::vec::Vec3;
+    use brepkit_topology::edge::EdgeCurve;
+    type Seam<'a> = &'a dyn Fn(&NurbsCurve) -> EdgeCurve;
+
+    let with_middle = |line: &NurbsCurve, by: Vec3| {
+        let mut points = line.control_points().to_vec();
+        points[1] = points[1] + by;
+        EdgeCurve::NurbsCurve(
+            NurbsCurve::new(2, line.knots().to_vec(), points, line.weights().to_vec()).unwrap(),
+        )
+    };
+    let own = |line: &NurbsCurve| EdgeCurve::NurbsCurve(line.clone());
+    let back = |line: &NurbsCurve| EdgeCurve::NurbsCurve(line.clone()).reversed().unwrap();
+    let rescaled = |line: &NurbsCurve| {
+        EdgeCurve::NurbsCurve(
+            NurbsCurve::new(
+                2,
+                vec![2.0, 2.0, 2.0, 5.0, 5.0, 5.0],
+                line.control_points().to_vec(),
+                vec![3.0; 3],
+            )
+            .unwrap(),
+        )
+    };
+    let cubic = |line: &NurbsCurve| {
+        let (p, q) = (line.control_points()[0], line.control_points()[2]);
+        EdgeCurve::NurbsCurve(
+            NurbsCurve::new(
+                3,
+                vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+                (0..4).map(|k| p + (q - p) * (f64::from(k) / 3.0)).collect(),
+                vec![1.0; 4],
+            )
+            .unwrap(),
+        )
+    };
+    let straight = |_: &NurbsCurve| EdgeCurve::Line;
+    let bowed = |line: &NurbsCurve| with_middle(line, Vec3::new(-3.0, 3.0, 0.0));
+    let nudged = |line: &NurbsCurve| with_middle(line, Vec3::new(0.0, 1e-3, 0.0));
+    // A middle control point 3.6e-5 aside takes the seam 1.8e-5 off the line,
+    // under a millionth of the tube's size and far past its 1e-7 tolerance;
+    // 5e-8 aside keeps it within that tolerance.
+    let aside = |line: &NurbsCurve| with_middle(line, Vec3::new(0.0, 3.6e-5, 0.0));
+    let close = |line: &NurbsCurve| with_middle(line, Vec3::new(0.0, 5e-8, 0.0));
+    let cases: [(&str, f64, Seam, bool); 15] = [
+        ("curved line, its own curve", 1.2, &own, true),
+        ("curved line, run backward", 1.2, &back, true),
+        ("curved line, other knots and weights", 1.2, &rescaled, true),
+        ("curved line, a bowed seam", 1.2, &bowed, false),
+        ("curved line, a nudged seam", 1.2, &nudged, false),
+        ("curved line, a straight seam", 1.2, &straight, false),
+        ("straight line, a straight seam", 1.0, &straight, true),
+        ("straight line, a cubic along it", 1.0, &cubic, true),
+        ("straight line, its own curve", 1.0, &own, true),
+        ("straight line, a bowed seam", 1.0, &bowed, false),
+        ("straight line, a nudged seam", 1.0, &nudged, false),
+        ("curved line, a seam 1.8e-5 off", 1.2, &aside, false),
+        ("straight line, a seam 1.8e-5 off", 1.0, &aside, false),
+        (
+            "curved line, a seam within its tolerance",
+            1.2,
+            &close,
+            true,
+        ),
+        (
+            "straight line, a seam within its tolerance",
+            1.0,
+            &close,
+            true,
+        ),
+    ];
+    for (label, belly, seam, splits) in cases {
+        let mut topo = Topology::new();
+        let [wall, ..] = tube_faces(&mut topo, 0.0, belly, seam, &|points| points);
+        let planned = tube_split_plan(&topo, wall).unwrap().is_some();
+        assert_eq!(planned, splits, "{label}");
+    }
+}
+
+/// A seam may stand off the closing line by what it or its vertices allow, as
+/// far as a millionth of the tube's size: no looser than that.
+#[test]
+fn a_seam_s_allowance_off_the_closing_line_is_its_tolerances_within_the_model_s_band() {
+    use brepkit_math::nurbs::NurbsCurve;
+    use brepkit_math::vec::Vec3;
+    use brepkit_topology::edge::EdgeCurve;
+
+    for (label, aside, own, at_ends, splits) in [
+        ("neither allows it", 3.6e-5, None, 1e-7, false),
+        ("the edge allows it", 3.6e-5, Some(1e-4), 1e-7, true),
+        ("the vertices allow it", 3.6e-5, None, 1e-4, true),
+        ("past the band", 6e-3, Some(1e-2), 1e-2, false),
+    ] {
+        let mut topo = Topology::new();
+        let seam = move |line: &NurbsCurve| {
+            let mut points = line.control_points().to_vec();
+            points[1] = points[1] + Vec3::new(0.0, aside, 0.0);
+            let bent = NurbsCurve::new(2, line.knots().to_vec(), points, vec![1.0; 3]);
+            EdgeCurve::NurbsCurve(bent.unwrap())
+        };
+        let [wall, ..] = tube_faces(&mut topo, 0.0, 1.2, &seam, &|points| points);
+        let wire = topo.face(wall).unwrap().outer_wire();
+        let side = topo.wire(wire).unwrap().edges()[1].edge();
+        topo.edge_mut(side).unwrap().set_tolerance(own);
+        let ends = {
+            let edge = topo.edge(side).unwrap();
+            [edge.start(), edge.end()]
+        };
+        for v in ends {
+            topo.vertex_mut(v).unwrap().set_tolerance(at_ends);
+        }
+        let planned = tube_split_plan(&topo, wall).unwrap().is_some();
+        assert_eq!(planned, splits, "{label}");
+    }
+}
+
+/// A rim that cannot be started over at its vertex leaves its tube whole,
+/// beside a tube that does split. Every edge still bounds two sides: a rim
+/// split before the other failed is in pieces on that tube's wall too.
+#[test]
+fn a_rim_that_cannot_start_at_its_vertex_leaves_its_tube_whole() {
+    use brepkit_math::vec::Vec3;
+    use brepkit_topology::edge::EdgeCurve;
+    use brepkit_topology::shell::Shell;
+    use brepkit_topology::solid::Solid;
+
+    let mut topo = Topology::new();
+    let line = |_: &brepkit_math::nurbs::NurbsCurve| EdgeCurve::Line;
+    let mut faces = tube_faces(&mut topo, 0.0, 1.0, &line, &|points| points).to_vec();
+    // A top rim that starts away from its vertex and does not close, so it
+    // cannot be started over there.
+    faces.extend(tube_faces(&mut topo, 100.0, 1.0, &line, &|mut points| {
+        points[0] = points[0] + Vec3::new(0.0, 0.5, 0.0);
+        points
+    }));
+    let shell = topo.add_shell(Shell::new(faces).unwrap());
+    let solid = topo.add_solid(Solid::new(shell, Vec::new()));
+
+    let split = with_tubes_split(&mut topo, solid).unwrap().unwrap();
+    let faces = brepkit_topology::explorer::solid_faces(&topo, split).unwrap();
+    assert_eq!(faces.len(), 7);
+    let mut uses = std::collections::HashMap::new();
+    for face in faces {
+        let wire = topo.face(face).unwrap().outer_wire();
+        for oriented in topo.wire(wire).unwrap().edges() {
+            *uses.entry(oriented.edge()).or_insert(0) += 1;
+        }
+    }
+    assert!(uses.values().all(|&n| n == 2), "{uses:?}");
+}
+
+/// A closed rational rim started over at a point is the same curve from
+/// there, also where its first and last weights differ: each parameter past
+/// the old end reads the old curve one turn back.
+#[test]
+fn a_rational_loop_started_over_keeps_its_points() {
+    use brepkit_math::nurbs::NurbsCurve;
+    use brepkit_math::vec::Point3;
+
+    let points: Vec<Point3> = [
+        (20.0, 0.0),
+        (20.0, 12.0),
+        (0.0, 14.0),
+        (-20.0, 12.0),
+        (-20.0, -12.0),
+        (0.0, -14.0),
+        (20.0, -12.0),
+        (20.0, 0.0),
+    ]
+    .iter()
+    .map(|&(x, y)| Point3::new(x, y, 0.0))
+    .collect();
+    let curve = NurbsCurve::new(
+        3,
+        vec![0.0, 0.0, 0.0, 0.0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.0, 1.0, 1.0],
+        points,
+        vec![1.0, 0.7, 1.3, 0.9, 1.1, 0.8, 1.2, 2.5],
+    )
+    .unwrap();
+    let from = curve.evaluate(0.37);
+    let turned = started_at(&curve, from, 1e-9).unwrap();
+    let (a, b) = turned.domain();
+    assert!((turned.evaluate(a) - from).length() < 1e-9);
+    assert!((turned.evaluate(b) - from).length() < 1e-9);
+    for k in 0..=200 {
+        let t = a + (b - a) * (f64::from(k) / 200.0);
+        let before = if t > 1.0 { t - 1.0 } else { t };
+        let off = (turned.evaluate(t) - curve.evaluate(before)).length();
+        assert!(off < 1e-9, "at {t}: {off}");
+    }
+}
