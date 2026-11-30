@@ -1,5 +1,19 @@
 # Changelog
 
+## [4.12.1](https://github.com/andymai/brepkit/compare/v4.12.0...v4.12.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* **blend:** round a closed rim past its outline's tightest bend ([#2884](https://github.com/andymai/brepkit/issues/2884)) ([45eba27](https://github.com/andymai/brepkit/commit/45eba27fd72df17156c152b79a4878bdd2dce4a8))
+* **operations,check:** revolve a dome or an egg as one wall, full or part turn ([#2942](https://github.com/andymai/brepkit/issues/2942)) ([dd23b01](https://github.com/andymai/brepkit/commit/dd23b0181efa26547fdb53aae9e6c8ca73bd859d))
+* **operations:** revolve an ellipse or spline edge as one wall, full or part turn ([#2940](https://github.com/andymai/brepkit/issues/2940)) ([629f236](https://github.com/andymai/brepkit/commit/629f236b4c1eef4d7c6dc58a6fffbbbc96f7f703))
+
+
+### Performance
+
+* **check:** settle a B-spline face's volume at its partials' noise, and match its sides through their knots' rounding ([#2944](https://github.com/andymai/brepkit/issues/2944)) ([276b9df](https://github.com/andymai/brepkit/commit/276b9df6689e8f044ef57e9e49473b981230775d))
+
 ## [4.12.0](https://github.com/andymai/brepkit/compare/v4.11.62...v4.12.0) (2026-11-30)
 
 
