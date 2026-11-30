@@ -278,7 +278,8 @@ fn assert_faces_face_out(topo: &Topology, solid: SolidId, step: f64, what: &str)
 /// so each rim has one tip, and the round's two ends meet at one corner on
 /// the cap. The round comes out with the cap's loop along the round's
 /// contact running the same way as the round's, and the shell does not
-/// close: the fillet is refused, and the slab is left as it was.
+/// close: the fillet is refused, each pick fails, and the slab is left as
+/// it was.
 #[test]
 fn a_round_past_one_tight_end_is_refused_not_left_open() {
     let egg = smooth_egg();
@@ -287,24 +288,23 @@ fn a_round_past_one_tight_end_is_refused_not_left_open() {
         let solid = slab(&mut topo, &egg);
         let counts = solid_entity_counts(&topo, solid).unwrap();
         let edges: Vec<EdgeId> = zs.iter().map(|&z| rim_at(&topo, solid, z)).collect();
-        match fillet_v2(&mut topo, solid, &edges, 3.5) {
-            Err(_) => {}
-            Ok(result) if result.failed.is_empty() => {
-                let report = validate_solid(&topo, result.solid).unwrap();
-                assert!(report.is_valid(), "rims {zs:?}: {:?}", report.issues);
-                assert_faces_face_out(&topo, result.solid, 0.035, "egg");
-            }
-            Ok(result) => {
-                assert!(
-                    result.succeeded.is_empty(),
-                    "rims {zs:?}: {:?}",
-                    result.succeeded
-                );
-                let failed: Vec<EdgeId> = result.failed.iter().map(|(e, _)| *e).collect();
-                assert_eq!(failed, edges, "rims {zs:?}");
-                assert_eq!(result.solid, solid, "rims {zs:?}");
-            }
-        }
+        let result = fillet_v2(&mut topo, solid, &edges, 3.5).unwrap();
+        assert!(
+            result.succeeded.is_empty(),
+            "rims {zs:?}: {:?}",
+            result.succeeded
+        );
+        let failed: Vec<EdgeId> = result.failed.iter().map(|(e, _)| *e).collect();
+        assert_eq!(failed, edges, "rims {zs:?}");
+        assert!(
+            result
+                .failed
+                .iter()
+                .all(|(_, error)| error.to_string().contains("rounding a tight tip")),
+            "rims {zs:?}: {:?}",
+            result.failed
+        );
+        assert_eq!(result.solid, solid, "rims {zs:?}");
         assert_eq!(
             solid_entity_counts(&topo, solid).unwrap(),
             counts,
