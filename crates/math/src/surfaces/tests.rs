@@ -415,6 +415,54 @@ fn revolution_empty_input_error() {
     );
 }
 
+/// `evaluate` walks the segment between two neighbouring profile points, so
+/// a profile of one point has none to walk. A radius below zero is no
+/// distance from the axis, and a radius or height that is not finite or is
+/// past the size limit gives points that may not be finite, as does such an
+/// origin. Each is refused; a profile through the axis, with a radius of
+/// zero, is built.
+#[test]
+fn revolution_refuses_a_profile_it_cannot_walk() {
+    use crate::curves::SIZE_LIMIT;
+    let rev = |radii: Vec<f64>, heights: Vec<f64>| {
+        RevolutionSurface::new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+            radii,
+            heights,
+        )
+    };
+    assert!(rev(vec![0.0, 2.0, 0.0], vec![-1.0, 0.0, 1.0]).is_ok());
+    assert!(rev(vec![SIZE_LIMIT, 1.0], vec![-SIZE_LIMIT, SIZE_LIMIT]).is_ok());
+    assert!(rev(vec![1.0], vec![0.0]).is_err());
+    for bad in [-1.0, f64::NAN, f64::INFINITY, SIZE_LIMIT * 2.0] {
+        assert!(rev(vec![1.0, bad], vec![0.0, 1.0]).is_err(), "radius {bad}");
+    }
+    for bad in [f64::NAN, f64::NEG_INFINITY, -SIZE_LIMIT * 2.0] {
+        assert!(rev(vec![1.0, 1.0], vec![0.0, bad]).is_err(), "height {bad}");
+    }
+    for bad in [f64::NAN, f64::INFINITY, SIZE_LIMIT * 2.0, -SIZE_LIMIT * 2.0] {
+        for origin in [Point3::new(bad, 0.0, 0.0), Point3::new(0.0, 0.0, bad)] {
+            let at = RevolutionSurface::new(
+                origin,
+                Vec3::new(0.0, 0.0, 1.0),
+                vec![1.0, 1.0],
+                vec![0.0, 1.0],
+            );
+            assert!(at.is_err(), "origin {origin:?}");
+        }
+    }
+}
+
+/// A spindle torus, its minor radius past its major one, is a surface the
+/// constructor builds: fillets make them and the projection reads them.
+#[test]
+fn torus_new_builds_a_spindle_torus() {
+    let t = ToroidalSurface::new(Point3::new(0.0, 0.0, 0.0), 1.0, 2.0).unwrap();
+    assert!(approx_eq(t.evaluate(0.0, PI).x(), -1.0));
+    assert!(ToroidalSurface::new(Point3::new(0.0, 0.0, 0.0), 1.0, f64::NAN).is_err());
+}
+
 #[test]
 fn revolution_mismatched_lengths_error() {
     assert!(
@@ -789,4 +837,51 @@ fn rational_cone_lies_on_the_cone() {
             assert!(off.abs() < 1e-9, "({i}, {j}) lies {off} off the cone");
         }
     }
+}
+
+/// Each constructor refuses a radius or angle that is not finite and in
+/// range. A test of `value <= 0.0` alone lets NaN through, since every
+/// comparison with NaN is false.
+#[test]
+fn constructors_refuse_sizes_that_are_not_finite_and_in_range() {
+    let (o, z, x) = (
+        Point3::new(0.0, 0.0, 0.0),
+        Vec3::new(0.0, 0.0, 1.0),
+        Vec3::new(1.0, 0.0, 0.0),
+    );
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -1.0] {
+        assert!(CylindricalSurface::new(o, z, bad).is_err(), "{bad}");
+        assert!(
+            CylindricalSurface::with_ref_dir(o, z, bad, x).is_err(),
+            "{bad}"
+        );
+        assert!(SphericalSurface::new(o, bad).is_err(), "{bad}");
+        assert!(SphericalSurface::with_axis(o, bad, z).is_err(), "{bad}");
+        assert!(
+            SphericalSurface::with_axis_and_ref_dir(o, bad, z, x).is_err(),
+            "{bad}"
+        );
+        for (major, minor) in [(bad, 1.0), (3.0, bad)] {
+            assert!(
+                ToroidalSurface::new(o, major, minor).is_err(),
+                "{major} {minor}"
+            );
+            assert!(
+                ToroidalSurface::with_axis(o, major, minor, z).is_err(),
+                "{major} {minor}"
+            );
+            assert!(
+                ToroidalSurface::with_axis_and_ref_dir(o, major, minor, z, x).is_err(),
+                "{major} {minor}"
+            );
+        }
+    }
+    for bad in [f64::NAN, f64::INFINITY, 0.0, FRAC_PI_2, 2.0] {
+        assert!(ConicalSurface::new(o, z, bad).is_err(), "{bad}");
+        assert!(ConicalSurface::with_ref_dir(o, z, bad, x).is_err(), "{bad}");
+    }
+    assert!(CylindricalSurface::new(o, z, 2.0).is_ok());
+    assert!(ConicalSurface::new(o, z, 0.5).is_ok());
+    assert!(SphericalSurface::new(o, 2.0).is_ok());
+    assert!(ToroidalSurface::new(o, 3.0, 1.0).is_ok());
 }

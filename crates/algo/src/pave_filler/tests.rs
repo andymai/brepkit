@@ -1997,6 +1997,93 @@ fn near_coincident_arcs_get_middles_on_their_own_curves() {
     assert_ne!(middles[0], middles[1], "the arcs share one middle");
 }
 
+/// Two kites sharing the ends (5 + root 3, 6) and (5 - root 3, 6) of their
+/// arcs, one per operand: an arc of the circle of radius 2 about (5, 5) and
+/// an arc of the ellipse about (5, 4) of semi-axes 3 along y and
+/// `3 root 3 / root 5` along x, each closed by two lines through its own
+/// apex. The arcs have the same ends and the same middle (5, 7) but part by
+/// more than 0.02 between, and no other edge joins their ends: they are two
+/// paths, so each takes a middle on its own curve. Every case runs upright,
+/// turned and mirrored.
+#[test]
+fn arcs_through_one_middle_on_two_curves_are_two_paths() {
+    use brepkit_math::curves::{Circle3D, Ellipse3D};
+    use brepkit_math::madd::Madd;
+    use brepkit_math::mat::Mat4;
+    use brepkit_math::tolerance::Tolerance;
+    use brepkit_topology::solid::SolidId;
+
+    let poses = [
+        Mat4::identity(),
+        Mat4::translation(3.0, -2.0, 1.0) * Mat4::rotation_x(0.4) * Mat4::rotation_z(0.6),
+        Mat4::translation(1.0, 0.5, -2.0) * Mat4::scale(-1.0, 1.0, 1.0),
+    ];
+    let c30 = 0.75f64.sqrt();
+    let sx = 3.0 * 3.0f64.sqrt() / 5.0f64.sqrt();
+    for (k, pose) in poses.into_iter().enumerate() {
+        let at = |x: f64, y: f64| pose.mul_point(Point3::new(x, y, 0.0));
+        let (u, v) = (at(1.0, 0.0) - at(0.0, 0.0), at(0.0, 1.0) - at(0.0, 0.0));
+        let n = u.cross(v);
+        let normal = n.normalize().unwrap();
+        let d = normal.dot(at(0.0, 0.0) - Point3::new(0.0, 0.0, 0.0));
+        let mut topo = Topology::default();
+        let p = topo.add_vertex(Vertex::new(at(2.0f64.madd(c30, 5.0), 6.0), 1e-7));
+        let q = topo.add_vertex(Vertex::new(at((-2.0f64).madd(c30, 5.0), 6.0), 1e-7));
+        let mut kite =
+            |curve: EdgeCurve, apex: Point3| -> (SolidId, brepkit_topology::edge::EdgeId) {
+                let c = topo.add_vertex(Vertex::new(apex, 1e-7));
+                let arc = topo.add_edge(Edge::new(p, q, curve));
+                let down = topo.add_edge(Edge::new(q, c, EdgeCurve::Line));
+                let up = topo.add_edge(Edge::new(c, p, EdgeCurve::Line));
+                let wire = topo.add_wire(
+                    Wire::new(
+                        vec![
+                            OrientedEdge::new(arc, true),
+                            OrientedEdge::new(down, true),
+                            OrientedEdge::new(up, true),
+                        ],
+                        true,
+                    )
+                    .unwrap(),
+                );
+                let face = topo.add_face(Face::new(wire, vec![], FaceSurface::Plane { normal, d }));
+                let shell = topo.add_shell(Shell::new(vec![face]).unwrap());
+                (topo.add_solid(Solid::new(shell, vec![])), arc)
+            };
+        let circle = Circle3D::with_axes(at(5.0, 5.0), n, 2.0, u, v).unwrap();
+        let ellipse = Ellipse3D::with_axes(at(5.0, 4.0), n, 3.0, sx, v, -u).unwrap();
+        let (a, arc_a) = kite(EdgeCurve::Circle(circle.clone()), at(5.0, 3.0));
+        let (b, arc_b) = kite(EdgeCurve::Ellipse(ellipse.clone()), at(5.0, 2.0));
+        let tol = Tolerance::new();
+        let mut arena = GfaArena::new();
+        PaveFiller::with_tolerance(&mut topo, a, b, tol)
+            .init_pave_blocks(&mut arena)
+            .unwrap();
+        super::pave_co_endpoint_curves(&mut topo, &[a, b], tol, &mut arena).unwrap();
+        let on_curve = [
+            Box::new(move |x: Point3| (circle.evaluate(circle.project(x)) - x).length())
+                as Box<dyn Fn(Point3) -> f64>,
+            Box::new(move |x: Point3| (ellipse.evaluate(ellipse.project(x)) - x).length()),
+        ];
+        for (arc, off) in [arc_a, arc_b].into_iter().zip(on_curve) {
+            let pb = arena.edge_pave_blocks[&arc][0];
+            let paves = &arena.pave_blocks.get(pb).unwrap().extra_paves;
+            assert_eq!(
+                paves.len(),
+                1,
+                "pose {k}: arc {arc:?} paved {} times",
+                paves.len()
+            );
+            let middle = topo.vertex(paves[0].vertex).unwrap().point();
+            assert!((middle - at(5.0, 7.0)).length() < 1e-9, "pose {k}");
+            assert!(
+                off(middle) < 1e-9,
+                "pose {k}: arc {arc:?}'s middle lies off its curve"
+            );
+        }
+    }
+}
+
 /// Records a section on `curve` between two new vertices, as phase FF does.
 fn recorded_section(
     topo: &mut Topology,
@@ -3261,5 +3348,380 @@ fn two_crossings_in_one_place_cut_a_section_once() {
             topo.vertex(piece[1]).unwrap().point(),
         );
         assert!((p - q).length() > tol.linear, "a piece {p:?} to {q:?}");
+    }
+}
+
+/// The common blocks whose pave blocks come from more than one of `edges`,
+/// each as the edges' indices in `edges`, sorted.
+fn common_blocks_across(
+    arena: &GfaArena,
+    edges: &[brepkit_topology::edge::EdgeId],
+) -> Vec<Vec<usize>> {
+    let mut joined = Vec::new();
+    for (_, cb) in arena.common_blocks.iter() {
+        let mut from: Vec<usize> = cb
+            .pave_blocks
+            .iter()
+            .filter_map(|&pb| arena.pave_blocks.get(pb))
+            .filter_map(|pb| edges.iter().position(|&e| e == pb.original_edge))
+            .collect();
+        from.sort_unstable();
+        from.dedup();
+        if from.len() > 1 {
+            joined.push(from);
+        }
+    }
+    joined.sort();
+    joined
+}
+
+/// A planar sheet in `z = 0` bounded by `arc` (an edge from `p` to `q`, used
+/// forward or backward) and the line between `q` and `p`.
+fn sheet_on_arc(
+    topo: &mut Topology,
+    arc: brepkit_topology::edge::EdgeId,
+    forward: bool,
+) -> brepkit_topology::solid::SolidId {
+    let (from, to) = {
+        let e = topo.edge(arc).unwrap();
+        if forward {
+            (e.start(), e.end())
+        } else {
+            (e.end(), e.start())
+        }
+    };
+    let chord = topo.add_edge(Edge::new(to, from, EdgeCurve::Line));
+    let wire = topo.add_wire(
+        Wire::new(
+            vec![
+                OrientedEdge::new(arc, forward),
+                OrientedEdge::new(chord, true),
+            ],
+            true,
+        )
+        .unwrap(),
+    );
+    let face = topo.add_face(Face::new(
+        wire,
+        vec![],
+        FaceSurface::Plane {
+            normal: Vec3::new(0.0, 0.0, 1.0),
+            d: 0.0,
+        },
+    ));
+    let shell = topo.add_shell(Shell::new(vec![face]).unwrap());
+    topo.add_solid(Solid::new(shell, vec![]))
+}
+
+/// An arc of a sixth of a turn and the rest of its circle, with one pair of
+/// ends, the rest stored from the arc's end or from its start about the
+/// reversed normal. As the edges of two sheets, each is paved at its middle
+/// before any block meets another, so no block is common to both. As two
+/// loose tool edges over a plate's top, each stays one block, and the two
+/// blocks stay apart.
+#[test]
+fn an_arc_and_the_rest_of_its_circle_share_no_common_block() {
+    use brepkit_math::curves::Circle3D;
+    use brepkit_math::tolerance::Tolerance;
+    let pi = std::f64::consts::PI;
+    let tol = Tolerance::new();
+    let centre = Point3::new(5.0, 5.0, 0.0);
+    let up = Circle3D::new(centre, Vec3::new(0.0, 0.0, 1.0), 2.0).unwrap();
+    let down = Circle3D::new(centre, Vec3::new(0.0, 0.0, -1.0), 2.0).unwrap();
+    for back in [false, true] {
+        // The arc and the rest, with their own vertices: the edges, and
+        // whether the rest runs from the arc's start.
+        let edges = |topo: &mut Topology| {
+            let mut vertex = |t: f64| topo.add_vertex(Vertex::new(up.evaluate(t), 1e-7));
+            let (p, q, p2, q2) = (
+                vertex(0.2),
+                vertex(0.2 + pi / 3.0),
+                vertex(0.2),
+                vertex(0.2 + pi / 3.0),
+            );
+            let arc = topo.add_edge(Edge::new(p, q, EdgeCurve::Circle(up.clone())));
+            let rest = if back {
+                topo.add_edge(Edge::new(p2, q2, EdgeCurve::Circle(down.clone())))
+            } else {
+                topo.add_edge(Edge::new(q2, p2, EdgeCurve::Circle(up.clone())))
+            };
+            (arc, rest)
+        };
+        let leaves = |arena: &GfaArena, edge| {
+            arena
+                .collect_leaf_pave_blocks(&arena.edge_pave_blocks[&edge])
+                .len()
+        };
+
+        let mut topo = Topology::default();
+        let (arc, rest) = edges(&mut topo);
+        let a = sheet_on_arc(&mut topo, arc, true);
+        let b = sheet_on_arc(&mut topo, rest, !back);
+        let mut arena = GfaArena::new();
+        crate::pave_filler::run_pave_filler(&mut topo, a, b, tol, &mut arena).unwrap();
+        assert_eq!(
+            common_blocks_across(&arena, &[arc, rest]),
+            Vec::<Vec<usize>>::new()
+        );
+        assert_eq!(
+            (leaves(&arena, arc), leaves(&arena, rest)),
+            (2, 2),
+            "sheets"
+        );
+
+        let mut topo = Topology::default();
+        let plate = make_box(&mut topo, [0.0, 0.0, -2.0], [10.0, 10.0, 0.0]);
+        let (arc, rest) = edges(&mut topo);
+        let mut arena = GfaArena::new();
+        crate::pave_filler::run_pave_filler_with_edges(
+            &mut topo,
+            &[plate],
+            &[arc, rest],
+            tol,
+            &mut arena,
+        )
+        .unwrap();
+        assert_eq!(
+            common_blocks_across(&arena, &[arc, rest]),
+            Vec::<Vec<usize>>::new(),
+            "tool edges, the rest about -z: {back}"
+        );
+        assert_eq!((leaves(&arena, arc), leaves(&arena, rest)), (1, 1), "tools");
+    }
+}
+
+/// A bicubic sheet over `[-50, 50]` squared with four knot spans each way,
+/// bent along `z`, moved by `pose`.
+fn bent_sheet(pose: &dyn Fn(Point3) -> Point3) -> brepkit_math::nurbs::surface::NurbsSurface {
+    let knots = vec![0.0, 0.0, 0.0, 0.0, 0.25, 0.5, 0.75, 1.0, 1.0, 1.0, 1.0];
+    let points = (0..7)
+        .map(|i| {
+            (0..7)
+                .map(|j| {
+                    let (x, y) = (
+                        -50.0 + 100.0 * f64::from(i) / 6.0,
+                        -50.0 + 100.0 * f64::from(j) / 6.0,
+                    );
+                    pose(Point3::new(
+                        x,
+                        y,
+                        4.0 * ((x / 30.0).sin() + (y / 20.0).cos()),
+                    ))
+                })
+                .collect()
+        })
+        .collect();
+    brepkit_math::nurbs::surface::NurbsSurface::new(
+        3,
+        3,
+        knots.clone(),
+        knots,
+        points,
+        vec![vec![1.0; 7]; 7],
+    )
+    .unwrap()
+}
+
+/// The curve of `surface` at `at` along `v` (`along_v`) or along `u`.
+fn sheet_iso(
+    surface: &brepkit_math::nurbs::surface::NurbsSurface,
+    at: f64,
+    along_v: bool,
+) -> brepkit_math::nurbs::curve::NurbsCurve {
+    use brepkit_math::nurbs::basis::{basis_funs, find_span};
+    let net = surface.control_points();
+    let (knots, p, count) = if along_v {
+        (surface.knots_u(), surface.degree_u(), net.len())
+    } else {
+        (surface.knots_v(), surface.degree_v(), net[0].len())
+    };
+    let span = find_span(count, p, at, knots);
+    let basis = basis_funs(span, at, p, knots);
+    let length = if along_v { net[0].len() } else { net.len() };
+    let points = (0..length)
+        .map(|k| {
+            let mut sum = Vec3::new(0.0, 0.0, 0.0);
+            for (i, b) in basis.iter().enumerate() {
+                let c = if along_v {
+                    net[span - p + i][k]
+                } else {
+                    net[k][span - p + i]
+                };
+                sum += Vec3::new(c.x(), c.y(), c.z()) * *b;
+            }
+            Point3::new(sum.x(), sum.y(), sum.z())
+        })
+        .collect();
+    let (other, degree) = if along_v {
+        (surface.knots_v(), surface.degree_v())
+    } else {
+        (surface.knots_u(), surface.degree_u())
+    };
+    brepkit_math::nurbs::curve::NurbsCurve::new(degree, other.to_vec(), points, vec![1.0; length])
+        .unwrap()
+}
+
+/// A piece of a large B-spline sheet, a few hundredths of its parameters
+/// each way and bounded by four of the sheet's own curves, is the only face
+/// of one source of a GFA store, beside a box over it. The store proves a
+/// pcurve for each of the piece's edges, and phase EF boxes the piece by
+/// the sheet cut to them: a box that holds every point of the piece and is
+/// less than a tenth the size of the sheet's, where without the pcurves it
+/// takes the whole sheet's. In three poses, one mirrored and moved 1e4.
+#[test]
+fn a_small_piece_of_a_large_nurbs_sheet_is_boxed_to_the_piece() {
+    use brepkit_topology::face::FaceSurface;
+    let tol = brepkit_math::tolerance::Tolerance::new();
+    let turn = |p: Point3| {
+        let (s, c) = 0.7_f64.sin_cos();
+        Point3::new(
+            c * p.x() - s * p.y() + 30.0,
+            s * p.x() + c * p.y() - 12.0,
+            p.z() + 5.0,
+        )
+    };
+    let mirror = |p: Point3| Point3::new(-p.x() + 1.0e4, p.y() - 2.0e4, p.z() + 3.0e3);
+    let poses: [(&str, &dyn Fn(Point3) -> Point3); 3] = [
+        ("upright", &|p| p),
+        ("turned", &turn),
+        ("mirrored", &mirror),
+    ];
+    let ((u0, u1), (v0, v1)) = ((0.40, 0.47), (0.55, 0.61));
+    for (tag, pose) in poses {
+        let sheet = bent_sheet(pose);
+        let mut topo = Topology::new();
+        let corner = |u: f64, v: f64| sheet.evaluate(u, v);
+        let corners = [
+            corner(u0, v0),
+            corner(u1, v0),
+            corner(u1, v1),
+            corner(u0, v1),
+        ];
+        let vertices: Vec<_> = corners
+            .iter()
+            .map(|&p| topo.add_vertex(Vertex::new(p, 1e-7)))
+            .collect();
+        let mut edge = |a: usize, b: usize, curve| {
+            topo.add_edge(Edge::new(
+                vertices[a],
+                vertices[b],
+                EdgeCurve::NurbsCurve(curve),
+            ))
+        };
+        let bottom = edge(0, 1, sheet_iso(&sheet, v0, false));
+        let right = edge(1, 2, sheet_iso(&sheet, u1, true));
+        let top = edge(3, 2, sheet_iso(&sheet, v1, false));
+        let left = edge(0, 3, sheet_iso(&sheet, u0, true));
+        let wire = topo.add_wire(
+            Wire::new(
+                vec![
+                    OrientedEdge::new(bottom, true),
+                    OrientedEdge::new(right, true),
+                    OrientedEdge::new(top, false),
+                    OrientedEdge::new(left, false),
+                ],
+                true,
+            )
+            .unwrap(),
+        );
+        let face = topo.add_face(Face::new(wire, vec![], FaceSurface::Nurbs(sheet.clone())));
+        let shell = topo.add_shell(Shell::new(vec![face]).unwrap());
+        let piece = topo.add_solid(Solid::new(shell, vec![]));
+        let middle = corner(0.435, 0.58);
+        let over = make_box(
+            &mut topo,
+            [middle.x() - 3.0, middle.y() - 3.0, middle.z() - 3.0],
+            [middle.x() + 3.0, middle.y() + 3.0, middle.z() + 3.0],
+        );
+
+        let boxed = |with_pcurves: bool| {
+            let mut store = crate::ds::GfaShapeStore::new(&topo, piece, over).unwrap();
+            if with_pcurves {
+                crate::ds::shape_store::prove_source_pcurves(
+                    &mut store.topo,
+                    &[store.solid_a, store.solid_b],
+                    &[],
+                    tol,
+                )
+                .unwrap();
+            }
+            let fid =
+                brepkit_topology::explorer::solid_faces(&store.topo, store.solid_a).unwrap()[0];
+            let face = store.topo.face(fid).unwrap();
+            let FaceSurface::Nurbs(surface) = face.surface() else {
+                unreachable!()
+            };
+            let held =
+                super::helpers::nurbs_face_box(&store.topo, fid, surface, tol, 1e-6).unwrap();
+            let carried = brepkit_topology::explorer::face_edges(&store.topo, fid)
+                .unwrap()
+                .iter()
+                .filter(|&&e| store.topo.pcurves().contains(e, fid))
+                .count();
+            (held, carried)
+        };
+        let whole = sheet.aabb();
+        let size = |b: brepkit_math::aabb::Aabb3| (b.max - b.min).length();
+        let (bare, none) = boxed(false);
+        assert_eq!(none, 0, "{tag}");
+        assert!(
+            size(bare) >= size(whole),
+            "{tag}: {bare:?} against {whole:?}"
+        );
+        let (held, carried) = boxed(true);
+        assert_eq!(carried, 4, "{tag}: pcurves");
+        assert!(
+            size(held) < 0.1 * size(whole),
+            "{tag}: {held:?} against {whole:?}"
+        );
+        for i in 0..=20 {
+            for j in 0..=20 {
+                let u = u0 + (u1 - u0) * f64::from(i) / 20.0;
+                let v = v0 + (v1 - v0) * f64::from(j) / 20.0;
+                let p = sheet.evaluate(u, v);
+                assert!(
+                    held.contains_point(p),
+                    "{tag}: ({u}, {v}) at {p:?} off {held:?}"
+                );
+            }
+        }
+    }
+}
+
+/// A B-spline section `(1000 t, 100 t^2, 0)` on [0, 1], cut at t = 1e-7:
+/// each piece is its own span of the curve, its parameters kept. The whole
+/// curve read between the first piece's ends reads all of its domain, so a
+/// piece that kept the whole curve would read all of it.
+#[test]
+fn a_bspline_section_cut_near_its_start_keeps_each_piece_to_its_span() {
+    use crate::ds::Pave;
+    use brepkit_math::madd::Madd;
+    use brepkit_math::nurbs::curve::NurbsCurve;
+    let mut topo = Topology::new();
+    let poles = vec![
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(500.0, 0.0, 0.0),
+        Point3::new(1000.0, 100.0, 0.0),
+    ];
+    let nurbs =
+        NurbsCurve::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], poles, vec![1.0; 3]).unwrap();
+    let at = |t: f64| nurbs.evaluate(t);
+    let whole = EdgeCurve::NurbsCurve(nurbs.clone());
+    assert_eq!(whole.domain_with_endpoints(at(0.0), at(1e-7)), (0.0, 1.0));
+    let paves: Vec<Pave> = [0.0, 1e-7, 1.0]
+        .iter()
+        .map(|&t| Pave::new(topo.add_vertex(Vertex::new(at(t), 1e-7)), t))
+        .collect();
+    let pieces = super::pieces_of(&whole, &paves).unwrap();
+    for (piece, (t0, t1)) in pieces.iter().zip([(0.0, 1e-7), (1e-7, 1.0)]) {
+        let EdgeCurve::NurbsCurve(cut) = piece else {
+            panic!("a B-spline piece: {piece:?}");
+        };
+        assert_eq!(cut.domain(), (t0, t1));
+        assert_eq!(piece.domain_with_endpoints(at(t0), at(t1)), (t0, t1));
+        for k in 0..=8 {
+            let t = (t1 - t0).madd(f64::from(k) / 8.0, t0);
+            assert!((cut.evaluate(t) - at(t)).length() <= 1e-9, "{t}");
+        }
     }
 }

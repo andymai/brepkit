@@ -15,6 +15,7 @@ pub mod link_existing;
 pub mod make_blocks;
 pub mod make_pcurves;
 pub mod make_split_edges;
+mod nurbs_trim;
 pub mod phase_ee;
 pub mod phase_ef;
 pub mod phase_ff;
@@ -22,6 +23,7 @@ pub mod phase_ff_coplanar;
 pub mod phase_ve;
 pub mod phase_vf;
 pub mod phase_vv;
+pub mod section_tolerance;
 mod tool_edges;
 
 #[cfg(test)]
@@ -210,14 +212,33 @@ fn pave_co_endpoint_curves(
         }
         // Coincident copies (an edge of each operand along one path, where
         // two stacked prisms meet) are one path: the group needs pieces only
-        // when it holds two. Copies whose middles agree within the vertex
-        // tolerance share one middle vertex so they split alike; a copy
-        // farther off gets a vertex on its own curve.
+        // when it holds two. An edge is a copy of a path's first edge only
+        // where the two are proved one curve within 100 tolerances along
+        // their whole length; a circle's and an ellipse's arcs through the
+        // same ends and middle are two paths. Copies whose middles agree
+        // within the vertex tolerance share one middle vertex so they split
+        // alike; a copy farther off gets a vertex on its own curve.
+        let one_path = |x: EdgeId, y: EdgeId| -> bool {
+            let read = |e: EdgeId| -> Option<(&EdgeCurve, Point3, Point3)> {
+                let edge = topo.edge(e).ok()?;
+                Some((
+                    edge.curve(),
+                    topo.vertex(edge.start()).ok()?.point(),
+                    topo.vertex(edge.end()).ok()?.point(),
+                ))
+            };
+            match (read(x), read(y)) {
+                (Some(a), Some(b)) => {
+                    crate::builder::face_splitter::curves_one_curve(a, b, tol.linear * 100.0)
+                }
+                _ => false,
+            }
+        };
         let mut paths: Vec<(Point3, Vec<usize>)> = Vec::new();
         for (i, m) in middles.iter().enumerate() {
             match paths
                 .iter_mut()
-                .find(|(mid, _)| (*mid - m.3).length() <= tol.linear * 100.0)
+                .find(|(_, copies)| one_path(middles[copies[0]].0, m.0))
             {
                 Some((_, copies)) => copies.push(i),
                 None => paths.push((m.3, vec![i])),
@@ -939,20 +960,27 @@ fn split_sections_at_triple_points(
             }
             paves.push(w[1]);
         }
-        for (n, w) in paves.windows(2).enumerate() {
-            let edge = topo.add_edge(Edge::new(w[0].vertex, w[1].vertex, original.curve.clone()));
+        // Each piece of a B-spline is its own span of the curve, cut by knot
+        // insertion with its parameters kept: a piece that keeps the whole
+        // curve reads all of it where its ends lie too near each other in
+        // the curve's parameter to find their span.
+        let pieces = pieces_of(&original.curve, &paves)?;
+        for (n, (w, piece_curve)) in paves.windows(2).zip(pieces).enumerate() {
+            let edge = topo.add_edge(Edge::new(w[0].vertex, w[1].vertex, piece_curve.clone()));
             let piece = arena.pave_blocks.alloc(PaveBlock::new(edge, w[0], w[1]));
             let t_range = (w[0].parameter, w[1].parameter);
             if n == 0 {
                 let first = &mut arena.curves[index];
                 first.pave_blocks = vec![piece];
                 first.t_range = t_range;
+                first.curve = piece_curve;
                 continue;
             }
             let next = arena.curves.len();
             let mut curve = original.clone();
             curve.pave_blocks = vec![piece];
             curve.t_range = t_range;
+            curve.curve = piece_curve;
             arena.curves.push(curve);
             arena.interference.ff.push(Interference::FF {
                 f1: original.face_a,
@@ -1211,9 +1239,13 @@ fn split_sections_at_rim_vertices(
 /// face there, and the boundary edge is split at the same vertex. The window
 /// such a section is trimmed to cannot see every boundary: a whole cylinder
 /// band notched by an earlier boolean keeps its `v` window, and the section
-/// runs on past the notch's edge without a vertex where it crosses it. A
-/// section on a plane face stays whole: the face's outline clips it later,
-/// and a piece wholly off the face slips past that clip.
+/// runs on past the notch's edge without a vertex where it crosses it.
+///
+/// A section on a plane face is cut only where an edge of one of the face's
+/// holes crosses the other face: the piece inside the hole is air, which
+/// the face's split drops by its middle, and the face's outline clips the
+/// rest later. A B-spline section is cut there too, where a projection
+/// proves the crossing within the tolerance of the curve.
 ///
 /// # Errors
 ///
@@ -1233,6 +1265,9 @@ fn split_sections_at_boundary_crossings(
 
     /// A crossing this near a section's end is that end.
     const WELD: f64 = 1e-5;
+    /// A crossing's vertex, its rank, and whether its edge bounds a hole of
+    /// a plane face it belongs to.
+    type Crossing = (VertexId, usize, bool);
 
     let pair = |a: FaceId, b: FaceId| (a.index().min(b.index()), a.index().max(b.index()));
     let linear = tol.linear;
@@ -1247,7 +1282,16 @@ fn split_sections_at_boundary_crossings(
     // MakeBlocks splits it: of the paves that coincide on a block it keeps
     // one, and the section must end at that same vertex. The rank is the
     // one that vertex has on its edge: a block's own end, or a pave.
-    let mut crossings: HashMap<(usize, usize), Vec<(VertexId, usize)>> = HashMap::new();
+    let mut crossings: HashMap<(usize, usize), Vec<Crossing>> = HashMap::new();
+    let hole_of_plane = |topo: &Topology, edge: brepkit_topology::edge::EdgeId, owner: FaceId| {
+        topo.face(owner).is_ok_and(|f| {
+            matches!(f.surface(), FaceSurface::Plane { .. })
+                && f.inner_wires().iter().any(|&w| {
+                    topo.wire(w)
+                        .is_ok_and(|w| w.edges().iter().any(|oe| oe.edge() == edge))
+                })
+        })
+    };
     for interf in &arena.interference.ef {
         let Interference::EF {
             edge,
@@ -1276,9 +1320,10 @@ fn split_sections_at_boundary_crossings(
             .unwrap_or((vertex, 1));
         for owner in topo.faces_of_edge(*edge) {
             if owner != *face {
+                let entry = (kept.0, kept.1, hole_of_plane(topo, *edge, owner));
                 let list = crossings.entry(pair(owner, *face)).or_default();
-                if !list.contains(&kept) {
-                    list.push(kept);
+                if !list.contains(&entry) {
+                    list.push(entry);
                 }
             }
         }
@@ -1305,9 +1350,7 @@ fn split_sections_at_boundary_crossings(
             topo.face(face)
                 .map(|f| matches!(f.surface(), FaceSurface::Plane { .. }))
         };
-        if planar(original.face_a)? || planar(original.face_b)? {
-            continue;
-        }
+        let on_plane = planar(original.face_a)? || planar(original.face_b)?;
         let (start, end) = (pb.start, pb.end);
         let (p0, p1) = (start.parameter, end.parameter);
         let (lo, hi) = (p0.min(p1), p0.max(p1));
@@ -1324,7 +1367,10 @@ fn split_sections_at_boundary_crossings(
         // earliest rank and then the lowest index keeps, as the rim pass
         // does: no piece is shorter than the linear tolerance.
         let mut cuts: Vec<(f64, VertexId, usize)> = Vec::new();
-        for &(vertex, rank) in list {
+        for &(vertex, rank, hole) in list {
+            if on_plane && !hole {
+                continue;
+            }
             let p = topo.vertex(vertex)?.point();
             if (p - a).length() <= WELD || (p - b).length() <= WELD {
                 continue;
@@ -1348,6 +1394,17 @@ fn split_sections_at_boundary_crossings(
                         lo + (t - lo).rem_euclid(std::f64::consts::TAU),
                         e.evaluate(t),
                     )
+                }
+                // A B-spline's paves read its own parameter.
+                EdgeCurve::NurbsCurve(nurbs) if on_plane => {
+                    let Ok(found) = brepkit_math::nurbs::projection::project_point_to_curve(
+                        nurbs,
+                        p,
+                        1e-3 * tol.linear,
+                    ) else {
+                        continue;
+                    };
+                    (found.parameter, found.point)
                 }
                 EdgeCurve::NurbsCurve(_) => continue,
             };
@@ -1377,9 +1434,14 @@ fn split_sections_at_boundary_crossings(
         let mut paves = vec![start];
         paves.extend(cuts.into_iter().map(|(at, v, _)| Pave::new(v, at)));
         paves.push(end);
-        for (n, w) in paves.windows(2).enumerate() {
+        // Each piece of a B-spline is its own span of the curve, cut by knot
+        // insertion with its parameters kept: a piece that keeps the whole
+        // curve reads all of it where its ends lie too near each other in
+        // the curve's parameter to find their span.
+        let pieces = pieces_of(&original.curve, &paves)?;
+        for (n, (w, piece_curve)) in paves.windows(2).zip(pieces).enumerate() {
             let piece_edge =
-                topo.add_edge(Edge::new(w[0].vertex, w[1].vertex, original.curve.clone()));
+                topo.add_edge(Edge::new(w[0].vertex, w[1].vertex, piece_curve.clone()));
             let piece = arena
                 .pave_blocks
                 .alloc(PaveBlock::new(piece_edge, w[0], w[1]));
@@ -1388,12 +1450,14 @@ fn split_sections_at_boundary_crossings(
                 let first = &mut arena.curves[index];
                 first.pave_blocks = vec![piece];
                 first.t_range = t_range;
+                first.curve = piece_curve;
                 continue;
             }
             let next = arena.curves.len();
             let mut curve = original.clone();
             curve.pave_blocks = vec![piece];
             curve.t_range = t_range;
+            curve.curve = piece_curve;
             arena.curves.push(curve);
             arena.interference.ff.push(Interference::FF {
                 f1: original.face_a,
@@ -1409,6 +1473,52 @@ fn split_sections_at_boundary_crossings(
         }
     }
     Ok(())
+}
+
+/// Each piece's curve between consecutive paves of a section: a B-spline's
+/// span between the paves' parameters, cut out by knot insertion with its
+/// parameters kept ([`spline_between`]), any other curve whole. The section
+/// is refused where a cut fails: a piece that kept the whole B-spline would
+/// read all of it.
+fn pieces_of(
+    curve: &brepkit_topology::edge::EdgeCurve,
+    paves: &[crate::ds::Pave],
+) -> Result<Vec<brepkit_topology::edge::EdgeCurve>, AlgoError> {
+    use brepkit_topology::edge::EdgeCurve;
+    paves
+        .windows(2)
+        .map(|w| match curve {
+            EdgeCurve::NurbsCurve(nurbs) => spline_between(nurbs, (w[0].parameter, w[1].parameter))
+                .map(EdgeCurve::NurbsCurve)
+                .ok_or_else(|| {
+                    AlgoError::IntersectionFailed(format!(
+                        "no piece of a B-spline section over [{}, {}]",
+                        w[0].parameter, w[1].parameter
+                    ))
+                }),
+            other => Ok(other.clone()),
+        })
+        .collect()
+}
+
+/// The span of a B-spline between parameters `t0` and `t1` of its domain,
+/// cut out by knot insertion with its parameters kept. `None` where a cut
+/// fails.
+fn spline_between(
+    nurbs: &brepkit_math::nurbs::curve::NurbsCurve,
+    (t0, t1): (f64, f64),
+) -> Option<brepkit_math::nurbs::curve::NurbsCurve> {
+    use brepkit_math::nurbs::knot_ops::curve_split;
+    let (d0, d1) = nurbs.domain();
+    let (lo, hi) = (t0.min(t1), t0.max(t1));
+    let mut piece = nurbs.clone();
+    if lo > d0 {
+        piece = curve_split(&piece, lo).ok()?.1;
+    }
+    if hi < d1 {
+        piece = curve_split(&piece, hi).ok()?.0;
+    }
+    Some(piece)
 }
 
 /// Run the complete PaveFiller pipeline (both stages).
@@ -1445,6 +1555,10 @@ pub fn run_pave_filler(
     gfa_time!(
         "force_interf_ee",
         force_interf_ee::perform(topo, tol, arena)
+    )?;
+    gfa_time!(
+        "section_tolerance",
+        section_tolerance::perform(topo, tol, arena)
     )?;
     gfa_time!("link_existing", link_existing::perform(topo, tol, arena))?;
     gfa_time!("make_split_edges", make_split_edges::perform(topo, arena))?;
@@ -1594,6 +1708,7 @@ fn run_pave_filler_over(
     make_blocks::perform(topo, arena)?;
     tool_edges::perform(topo, body, tool_edges, tol, arena)?;
     force_interf_ee::perform(topo, tol, arena)?;
+    section_tolerance::perform(topo, tol, arena)?;
     link_existing::perform(topo, tol, arena)?;
     make_split_edges::perform(topo, arena)?;
     make_pcurves::perform(topo, arena)?;

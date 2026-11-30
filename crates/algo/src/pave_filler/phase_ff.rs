@@ -25,6 +25,8 @@ use crate::builder::same_domain::nurbs_patch_lies_on;
 use crate::ds::{GfaArena, Interference, IntersectionCurveDS, Pave, PaveBlock};
 use crate::error::AlgoError;
 
+mod extrusion_rulings;
+
 /// Default number of samples for NURBS intersection.
 const NURBS_SAMPLES: usize = 32;
 
@@ -149,6 +151,12 @@ impl JunctionRegistry {
             .entry(Self::pair_key(fa, fb))
             .or_default()
             .push(p);
+    }
+
+    fn crossings_of(&self, fa: FaceId, fb: FaceId) -> &[Point3] {
+        self.crossings
+            .get(&Self::pair_key(fa, fb))
+            .map_or(&[], Vec::as_slice)
     }
 
     /// The pair's boundary crossing lying on `raw` within `band`, at a
@@ -404,6 +412,28 @@ pub fn perform(
                         || nurbs_patch_lies_on(nb, na, bbox_b, bbox_a) =>
                 {
                     coincident_boundary_curves(topo, (fa, na), (fb, nb))
+                }
+                (FaceSurface::Cylinder(cyl), FaceSurface::Nurbs(nurbs))
+                    if let Some(lines) = extrusion_rulings::cylinder_extrusion_rulings(
+                        cyl,
+                        nurbs,
+                        (bbox_a, bbox_b),
+                        tol.linear,
+                        v_range_a,
+                    ) =>
+                {
+                    lines
+                }
+                (FaceSurface::Nurbs(nurbs), FaceSurface::Cylinder(cyl))
+                    if let Some(lines) = extrusion_rulings::cylinder_extrusion_rulings(
+                        cyl,
+                        nurbs,
+                        (bbox_a, bbox_b),
+                        tol.linear,
+                        v_range_b,
+                    ) =>
+                {
+                    lines
                 }
                 _ => compute_raw_curves(surf_a, surf_b, bbox_a, bbox_b, v_range_a, v_range_b)?,
             };
@@ -1170,7 +1200,7 @@ fn edge_hull_box(topo: &Topology, edge: &brepkit_topology::edge::Edge) -> Option
             topo.vertex(edge.end()).ok()?.point(),
         ]),
         EdgeCurve::Circle(c) => Some(reach(c.center(), c.radius())),
-        EdgeCurve::Ellipse(e) => Some(reach(e.center(), e.semi_major())),
+        EdgeCurve::Ellipse(e) => Some(reach(e.center(), e.semi_major().max(e.semi_minor()))),
         EdgeCurve::NurbsCurve(n) => Aabb3::try_from_points(n.control_points().iter().copied()),
     }
 }
@@ -1865,6 +1895,11 @@ enum FaceExtent {
         margin: f64,
         /// Every boundary edge is a line, so the polygons are the face.
         exact: bool,
+        /// The face's own region in the frame, its arcs read as arcs. A
+        /// sampled arc's polygon cuts across the face by its sag, a band a
+        /// thin section near the arc can run along (a lens between a rod's
+        /// rim and a wall that touches it).
+        region: Option<brepkit_topology::planar::PlanarRegion>,
     },
     /// Analytic lateral face (cylinder/cone/sphere/torus): bound by the
     /// axial `v` parameter range of the face and, for a partial-arc patch
@@ -1997,10 +2032,10 @@ impl FaceExtent {
             // margin instead of one scaled to the wide diagonal — a diagonal
             // margin lets a section overshoot the thin band onto the cylinder
             // seam, so the per-tread arcs never stop at the tread boundary.
-            let bb = brepkit_math::aabb::Aabb3::from_points(
+            let bb = brepkit_math::aabb::Aabb3::try_from_points(
                 poly.iter()
                     .map(|p| brepkit_math::vec::Point3::new(p.x(), p.y(), 0.0)),
-            );
+            )?;
             let extent = bb.max - bb.min;
             let smaller = extent.x().abs().min(extent.y().abs());
             let exact = std::iter::once(face.outer_wire())
@@ -2011,12 +2046,27 @@ impl FaceExtent {
                     topo.edge(oe.edge())
                         .is_ok_and(|e| matches!(e.curve(), EdgeCurve::Line))
                 });
+            let region = if exact {
+                None
+            } else {
+                brepkit_topology::planar::face_region_2d(
+                    topo,
+                    face_id,
+                    frame.origin(),
+                    frame.u_axis(),
+                    frame.v_axis(),
+                    tol.linear,
+                )
+                .ok()
+                .flatten()
+            };
             Some(Self::Plane {
                 frame,
                 poly,
                 holes,
                 margin: (smaller * 0.01).max(tol.linear),
                 exact,
+                region,
             })
         } else {
             // A whole, untrimmed torus has no `v_range` (its boundary is the
@@ -2188,12 +2238,13 @@ impl FaceExtent {
     }
 
     /// Whether the strict test reads the face itself rather than a sampled
-    /// stand-in for a curved boundary: a plane bounded by lines, a cylinder
-    /// or cone band between rulings and coaxial circles, or a face whose
+    /// stand-in for a curved boundary: a plane bounded by lines or read by
+    /// its region, a cylinder or cone band between rulings and coaxial
+    /// circles, or a face whose
     /// sampled `(u, v)` boundary sags off its edges by no more than 1e-6.
     fn is_exact(&self) -> bool {
         match self {
-            Self::Plane { exact, .. } => *exact,
+            Self::Plane { exact, region, .. } => *exact || region.is_some(),
             Self::Analytic {
                 exact_window,
                 uv_poly,
@@ -2234,6 +2285,11 @@ impl FaceExtent {
     /// rides the margin band along a boundary (a tangency graze).
     fn contains_strict(&self, p: Point3, depth: f64) -> bool {
         match self {
+            Self::Plane {
+                frame,
+                region: Some(region),
+                ..
+            } => region.contains_clear(frame.project(p), depth),
             Self::Plane {
                 frame, poly, holes, ..
             } => {
@@ -2807,6 +2863,23 @@ fn restrict_curves_to_faces(
                 raw.curve.type_tag(),
                 inb.iter().filter(|v| **v).count()
             );
+        }
+        // A marched loop leaves a face only where the face's outline crosses
+        // the partner's surface. Samples can miss a short run past the outline
+        // (a rod's footprint on a ball just past the equator that bounds the
+        // face), so the loop is cut at those crossings where they lie on it.
+        if closed
+            && matches!(raw.curve, EdgeCurve::NurbsCurve(_))
+            && let Some(pieces) = split_closed_section_at_crossings(
+                &raw,
+                ext_a,
+                ext_b,
+                junctions.crossings_of(fa, fb),
+                tol,
+            )
+        {
+            out.extend(pieces);
+            continue;
         }
         // An in-both run spanning fewer than two segments (b1-b0 < 2, i.e. at
         // most two consecutive in-both samples) is a tangency/grazing point —
@@ -4269,6 +4342,164 @@ fn trim_closed_curve_to_inboth_arc(
         // evaluates correctly.
         vec![one_arc(t0, t1)]
     }
+}
+
+/// The parameter of the point of a closed curve nearest `p`, searched about
+/// the nearest of the samples `ts` (which run from one end of the curve's
+/// range to the other). The first and last samples are one point at the
+/// seam, so a point next to it is searched for after the start and before
+/// the end, and the nearer of the two is kept.
+fn parameter_nearest(point_at: &dyn Fn(f64) -> Point3, ts: &[f64], p: Point3) -> Option<f64> {
+    let last = ts.len().checked_sub(1).filter(|&n| n > 0)?;
+    let off = |t: f64| (point_at(t) - p).length();
+    let nearest = (0..=last).min_by(|&i, &j| off(ts[i]).total_cmp(&off(ts[j])))?;
+    let search = |mut a: f64, mut b: f64| {
+        for _ in 0..60 {
+            let m1 = a + (b - a) / 3.0;
+            let m2 = b - (b - a) / 3.0;
+            if off(m1) < off(m2) {
+                b = m2;
+            } else {
+                a = m1;
+            }
+        }
+        f64::midpoint(a, b)
+    };
+    if nearest == 0 || nearest == last {
+        let (after, before) = (search(ts[0], ts[1]), search(ts[last - 1], ts[last]));
+        return Some(if off(before) < off(after) {
+            before
+        } else {
+            after
+        });
+    }
+    Some(search(ts[nearest - 1], ts[nearest + 1]))
+}
+
+/// A closed marched section cut at the pair's boundary crossings that lie
+/// on it, with each piece kept whose middle lies on both faces. The section
+/// leaves a face only across the face's outline, where the outline meets
+/// the partner's surface, so each piece between two such points lies on
+/// both faces or off one of them along its whole length. Pieces on both
+/// faces next to each other join into one section, so a point where the loop
+/// only touches an outline cuts nothing. `None` when fewer
+/// than two crossings lie on the section, when a piece's middle lies so near
+/// an outline that a face's strict test and its margin test disagree, when
+/// points along a piece read on both sides, or when every piece lies on
+/// both faces.
+fn split_closed_section_at_crossings(
+    raw: &RawCurve,
+    ext_a: &FaceExtent,
+    ext_b: &FaceExtent,
+    crossings: &[Point3],
+    tol: Tolerance,
+) -> Option<Vec<RawCurve>> {
+    const SAMPLES: usize = 512;
+    let (lo, hi) = raw.t_range;
+    let span = hi - lo;
+    if span <= 0.0 || crossings.len() < 2 {
+        return None;
+    }
+    let point_at = |t: f64| raw.curve.evaluate_with_endpoints(t, raw.p_start, raw.p_end);
+    #[allow(clippy::cast_precision_loss)]
+    let ts: Vec<f64> = (0..=SAMPLES)
+        .map(|i| span.madd(i as f64 / SAMPLES as f64, lo))
+        .collect();
+    let mut cuts: Vec<(f64, Point3)> = Vec::new();
+    for &p in crossings {
+        let s = parameter_nearest(&point_at, &ts, p)?;
+        if (point_at(s) - p).length() > 100.0 * tol.linear
+            || cuts
+                .iter()
+                .any(|&(_, q)| (q - p).length() <= 100.0 * tol.linear)
+        {
+            continue;
+        }
+        cuts.push((s, p));
+    }
+    if cuts.len() < 2 {
+        return None;
+    }
+    cuts.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let piece = |t_range: (f64, f64), p_start: Point3, p_end: Point3| RawCurve {
+        curve: raw.curve.clone(),
+        bbox: raw.bbox,
+        t_range,
+        p_start,
+        p_end,
+    };
+    // Each piece between two cuts, unwrapped past the end of the domain, and
+    // whether it lies on both faces.
+    let n = cuts.len();
+    let mut pieces: Vec<(f64, Point3, f64, Point3, bool)> = Vec::with_capacity(n);
+    for (k, &(s0, p0)) in cuts.iter().enumerate() {
+        let (s1, p1) = cuts
+            .get(k + 1)
+            .copied()
+            .unwrap_or((cuts[0].0 + span, cuts[0].1));
+        // Whether the point a fraction `f` along the piece lies on both
+        // faces, strictly and within the margins.
+        let reads = |f: f64| {
+            let t = (s1 - s0).madd(f, s0);
+            let m = point_at(if t > hi { t - span } else { t });
+            (
+                ext_a.contains_strict(m, 0.0) && ext_b.contains_strict(m, 0.0),
+                ext_a.contains(m) && ext_b.contains(m),
+            )
+        };
+        let (strict, lenient) = reads(0.5);
+        // A piece read on both sides along it crosses an outline at a point
+        // the crossings miss.
+        if strict != lenient
+            || (1..8).any(|k| {
+                let (s, l) = reads(f64::from(k) / 8.0);
+                s == l && s != strict
+            })
+        {
+            return None;
+        }
+        pieces.push((s0, p0, s1, p1, strict));
+    }
+    // A loop that only touches an outline (a rod's wall tangent to a drum's
+    // rims) stays whole.
+    let first_off = pieces.iter().position(|piece| !piece.4)?;
+    // Each run of pieces on both faces, from the piece after one off them,
+    // is one section: a cut where the loop only touches an outline joins
+    // the pieces either side.
+    let mut runs: Vec<(f64, Point3, f64, Point3)> = Vec::new();
+    let mut open: Option<(f64, Point3, f64, Point3)> = None;
+    for step in 1..=n {
+        let k = (first_off + step) % n;
+        let shift = if first_off + step >= n { span } else { 0.0 };
+        let (s0, p0, s1, p1, on) = pieces[k];
+        let (s0, s1) = (s0 + shift, s1 + shift);
+        if on {
+            open = Some(open.map_or((s0, p0, s1, p1), |(a, pa, _, _)| (a, pa, s1, p1)));
+        } else if let Some(run) = open.take() {
+            runs.push(run);
+        }
+    }
+    let mut out = Vec::with_capacity(runs.len());
+    for (s0, p0, s1, p1) in runs {
+        // Back into the domain, or past its end at most.
+        let back = span * ((s0 - lo) / span).floor();
+        let (s0, s1) = (s0 - back, s1 - back);
+        if s1 <= hi {
+            out.push(piece((s0, s1), p0, p1));
+            continue;
+        }
+        // A clamped spline is read only inside its domain, and a cut where
+        // the domain ends would put a vertex in the middle of the piece.
+        let EdgeCurve::NurbsCurve(spline) = &raw.curve else {
+            return None;
+        };
+        let from_s0 = crate::builder::fill_images_faces::start_closed_curve_at(spline, s0)?;
+        out.push(RawCurve {
+            curve: EdgeCurve::NurbsCurve(from_s0),
+            ..piece((s0, s1), p0, p1)
+        });
+    }
+    Some(out)
 }
 
 /// Trim a closed `Ellipse` section (the intersection of a thin planar tread
@@ -6640,8 +6871,13 @@ fn compute_face_bbox(topo: &Topology, face_id: FaceId, tol: Tolerance) -> Result
         FaceSurface::Torus(t) => torus_patch_box(topo, face_id, t),
         // A NURBS face can bulge far past its boundary (a lofted wall
         // between its two rims); its control net bounds it.
-        FaceSurface::Nurbs(n) => Some(n.aabb()),
-        _ => None,
+        FaceSurface::Nurbs(n) => {
+            super::helpers::weights_bound(face_id, n)?;
+            Some(n.aabb())
+        }
+        // A cone's tip rises past the wire round its base.
+        FaceSurface::Cone(_) => super::helpers::analytic_face_box(topo, face_id, tol)?,
+        FaceSurface::Plane { .. } | FaceSurface::Cylinder(_) => None,
     };
 
     let bounds = match (points.is_empty(), surface_bbox) {
@@ -6654,10 +6890,7 @@ fn compute_face_bbox(topo: &Topology, face_id: FaceId, tol: Tolerance) -> Result
             max: Point3::new(0.0, 0.0, 0.0),
         },
     };
-    match topo.face(face_id)?.surface() {
-        FaceSurface::Nurbs(n) => super::helpers::nurbs_face_box(topo, face_id, n, bounds, tol),
-        _ => Ok(bounds),
-    }
+    Ok(bounds)
 }
 
 /// The box of a ring torus face over the ring and tube angles its outer wire
@@ -6670,7 +6903,7 @@ fn compute_face_bbox(topo: &Topology, face_id: FaceId, tol: Tolerance) -> Result
 /// wire's edges exactly (`torus_edge_reach`); a wire with an edge that does
 /// not read so takes the whole torus's box. `None` on a horn or spindle
 /// torus, whose far sheet's points do not project to their own angles.
-fn torus_patch_box(
+pub(super) fn torus_patch_box(
     topo: &Topology,
     face_id: FaceId,
     torus: &brepkit_math::surfaces::ToroidalSurface,
@@ -6899,8 +7132,9 @@ fn turn_left_by(arcs: &[(f64, f64)]) -> Option<(f64, f64)> {
 /// center into the face's hemisphere, reversed faces included: their wire
 /// still runs about the sphere's outward normal. Returns `None` when the wire
 /// is degenerate or near-planar through the center, so the side is
-/// ambiguous. Shared by the broad-phase AABB and the section in-both filter
-/// so the two stay consistent.
+/// ambiguous, and when the wire does not lie on the side the axis points
+/// to, so the face reaches past that hemisphere. Shared by the broad-phase
+/// AABB and the section in-both filter so the two stay consistent.
 fn sphere_region_axis(
     topo: &Topology,
     face_id: FaceId,
@@ -6962,7 +7196,76 @@ fn sphere_region_axis(
     if scale < tol.linear * tol.linear || len < scale * tol.linear {
         return None;
     }
-    Some(axis * (1.0 / len))
+    let axis = axis * (1.0 / len);
+    // The wire runs round the side of the face, which lies in the half-ball
+    // the axis points into only where the whole wire does: the wire of a ball
+    // less a small cap runs round the cap, and the face holds both sides.
+    let lowest = lowest_along_wire(topo, face.outer_wire(), center, axis)?;
+    (lowest >= -10.0 * tol.linear).then_some(axis)
+}
+
+/// The least that `(p - center) . axis` takes over the points `p` of a
+/// wire's edges: exact on lines, circles and ellipses, and over the control
+/// points of a B-spline edge, whose curve lies in their hull. `None` where a
+/// B-spline edge has a weight that is not a positive normal float: one below
+/// the least normal float can carry the curve out of that hull.
+fn lowest_along_wire(
+    topo: &Topology,
+    wire_id: brepkit_topology::wire::WireId,
+    center: Point3,
+    axis: Vec3,
+) -> Option<f64> {
+    use std::f64::consts::{PI, TAU};
+    let height = |p: Point3| (p - center).dot(axis);
+    let mut lowest = f64::INFINITY;
+    for oe in topo.wire(wire_id).ok()?.edges() {
+        let edge = topo.edge(oe.edge()).ok()?;
+        let (start, end) = (
+            topo.vertex(edge.start()).ok()?.point(),
+            topo.vertex(edge.end()).ok()?.point(),
+        );
+        lowest = lowest.min(height(start)).min(height(end));
+        let (t0, t1) = edge.curve().domain_with_endpoints(start, end);
+        // A conic `o + a cos t u + b sin t v` stands at `k + A cos t + B sin t`,
+        // least where `t` is the angle of `(A, B)` turned half a turn.
+        let conic = |o: Point3, (a, u): (f64, Vec3), (b, v): (f64, Vec3)| {
+            let (k, big_a, big_b) = (height(o), a * u.dot(axis), b * v.dot(axis));
+            let (lo, hi) = (t0.min(t1), t0.max(t1));
+            let at = |t: f64| big_b.madd(t.sin(), big_a.madd(t.cos(), k));
+            let least = big_b.atan2(big_a) + PI;
+            let inside = hi - lo >= TAU || lo + (least - lo).rem_euclid(TAU) <= hi;
+            let ends = at(lo).min(at(hi));
+            if inside {
+                ends.min(k - big_a.hypot(big_b))
+            } else {
+                ends
+            }
+        };
+        let least = match edge.curve() {
+            EdgeCurve::Line => height(start).min(height(end)),
+            EdgeCurve::Circle(c) => conic(
+                c.center(),
+                (c.radius(), c.u_axis()),
+                (c.radius(), c.v_axis()),
+            ),
+            EdgeCurve::Ellipse(e) => conic(
+                e.center(),
+                (e.semi_major(), e.u_axis()),
+                (e.semi_minor(), e.v_axis()),
+            ),
+            EdgeCurve::NurbsCurve(n) => {
+                if n.weights().iter().any(|&w| w <= 0.0 || !w.is_normal()) {
+                    return None;
+                }
+                n.control_points()
+                    .iter()
+                    .map(|&p| height(p))
+                    .fold(f64::INFINITY, f64::min)
+            }
+        };
+        lowest = lowest.min(least);
+    }
+    Some(lowest)
 }
 
 /// True when every edge of the face has zero spatial extent (a degenerate seam
@@ -6997,6 +7300,172 @@ fn face_boundary_all_degenerate(
         }
     }
     Ok(true)
+}
+
+/// [`face_boundary_all_degenerate`] for one wire: every edge of `wire_id`
+/// stays within `tol` of its start, as a torus's seam placeholders do.
+fn wire_all_degenerate(
+    topo: &Topology,
+    wire_id: brepkit_topology::wire::WireId,
+    tol: Tolerance,
+) -> bool {
+    let Ok(wire) = topo.wire(wire_id) else {
+        return false;
+    };
+    !wire.edges().is_empty()
+        && wire.edges().iter().all(|oe| {
+            let Ok(edge) = topo.edge(oe.edge()) else {
+                return false;
+            };
+            let (Ok(sv), Ok(ev)) = (topo.vertex(edge.start()), topo.vertex(edge.end())) else {
+                return false;
+            };
+            let (sp, ep) = (sv.point(), ev.point());
+            let (t0, t1) = edge.curve().domain_with_endpoints(sp, ep);
+            [0.0, 0.25, 0.5, 0.75, 1.0].iter().all(|&frac| {
+                let p = edge
+                    .curve()
+                    .evaluate_with_endpoints((t1 - t0).madd(frac, t0), sp, ep);
+                (p - sp).length() <= tol.linear
+            })
+        })
+}
+
+/// A torus patch's wires drawn in its `(u, v)`, and how far inside its
+/// wires the polygon drawn from their samples may stray.
+struct TorusPatch {
+    loops: crate::classifier::FaceLoops2d,
+    slack: f64,
+}
+
+/// A torus face's wires drawn in its `(u, v)`, when they bound a patch the
+/// polygon reads: the face is not read by its angles already (`read`), has
+/// no holes, and its outer wire is no seam placeholder, turns round neither
+/// of the torus's angles, runs counterclockwise in `(u, v)` (the face lies
+/// to its left), and spans less than a turn in each angle. Any other face
+/// keeps its box.
+fn torus_patch_loops(
+    topo: &Topology,
+    fid: FaceId,
+    read: bool,
+    tol: Tolerance,
+) -> Option<TorusPatch> {
+    use crate::builder::classify_2d::distance_to_polygon_boundary;
+    let face = topo.face(fid).ok()?;
+    let FaceSurface::Torus(torus) = face.surface() else {
+        return None;
+    };
+    if read
+        || !face.inner_wires().is_empty()
+        || wire_all_degenerate(topo, face.outer_wire(), tol)
+        || torus_wire_turns(topo, face.outer_wire(), torus) != Some((0, 0))
+    {
+        return None;
+    }
+    let loops = crate::classifier::FaceLoops2d::new(topo, fid).ok()?;
+    let outer = &loops.outer;
+    if outer.len() < 3 {
+        return None;
+    }
+    let twice_area: f64 = outer
+        .iter()
+        .zip(outer.iter().cycle().skip(1))
+        .map(|(a, b)| a.x() * b.y() - b.x() * a.y())
+        .sum();
+    let span = |coord: fn(&brepkit_math::vec::Point2) -> f64| {
+        let (lo, hi) = outer
+            .iter()
+            .map(coord)
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), c| {
+                (lo.min(c), hi.max(c))
+            });
+        hi - lo
+    };
+    let turn = std::f64::consts::TAU - 1e-9;
+    if twice_area <= 0.0 || span(|p| p.x()) >= turn || span(|p| p.y()) >= turn {
+        return None;
+    }
+    // The polygon joins the wires' samples by chords; its farthest from the
+    // wires sampled eight times as finely bounds how far a point inside them
+    // may stand outside it.
+    let mut slack = 0.0f64;
+    for p in wire_samples(topo, face.outer_wire(), 128)? {
+        slack = slack.max(distance_to_polygon_boundary(loops.to_uv(p)?, outer));
+    }
+    Some(TorusPatch {
+        loops,
+        slack: 1.25 * slack,
+    })
+}
+
+/// Points along a wire in its order, `per_edge` to each edge; `None` on a
+/// lookup failure.
+fn wire_samples(
+    topo: &Topology,
+    wire_id: brepkit_topology::wire::WireId,
+    per_edge: u32,
+) -> Option<Vec<Point3>> {
+    let mut points = Vec::new();
+    for oe in topo.wire(wire_id).ok()?.edges() {
+        let edge = topo.edge(oe.edge()).ok()?;
+        let (sp, ep) = (
+            topo.vertex(edge.start()).ok()?.point(),
+            topo.vertex(edge.end()).ok()?.point(),
+        );
+        let (t0, t1) = edge.curve().domain_with_endpoints(sp, ep);
+        for k in 0..per_edge {
+            let f = f64::from(k) / f64::from(per_edge);
+            let f = if oe.is_forward() { f } else { 1.0 - f };
+            points.push(
+                edge.curve()
+                    .evaluate_with_endpoints((t1 - t0).madd(f, t0), sp, ep),
+            );
+        }
+    }
+    Some(points)
+}
+
+/// How many times a wire turns round a torus's axis and round its tube, read
+/// off its samples' angles; `None` on a lookup failure.
+fn torus_wire_turns(
+    topo: &Topology,
+    wire_id: brepkit_topology::wire::WireId,
+    torus: &brepkit_math::surfaces::ToroidalSurface,
+) -> Option<(i64, i64)> {
+    let wrap = |d: f64| {
+        let d = d.rem_euclid(std::f64::consts::TAU);
+        if d > std::f64::consts::PI {
+            d - std::f64::consts::TAU
+        } else {
+            d
+        }
+    };
+    let angles: Vec<(f64, f64)> = wire_samples(topo, wire_id, 64)?
+        .into_iter()
+        .map(|p| torus.project_point(p))
+        .collect();
+    let (mut du, mut dv) = (0.0, 0.0);
+    for (i, &(u, v)) in angles.iter().enumerate() {
+        let (un, vn) = angles[(i + 1) % angles.len()];
+        du += wrap(un - u);
+        dv += wrap(vn - v);
+    }
+    #[allow(clippy::cast_possible_truncation)]
+    let turns = |d: f64| (d / std::f64::consts::TAU).round() as i64;
+    Some((turns(du), turns(dv)))
+}
+
+/// Whether `p` lies on the torus patch (inside its polygon, or within the
+/// polygon's slack of its boundary), or there is no patch to read.
+fn on_torus_patch(patch: Option<&TorusPatch>, p: Point3) -> bool {
+    use crate::builder::classify_2d::{boundary_eps, distance_to_polygon_boundary};
+    patch.is_none_or(|t| {
+        let l = &t.loops;
+        l.to_uv(p).is_none_or(|q| {
+            l.contains(q)
+                || distance_to_polygon_boundary(q, &l.outer) <= boundary_eps(&l.outer) + t.slack
+        })
+    })
 }
 
 /// Compute AABBs for a list of faces.
@@ -9263,6 +9732,62 @@ fn circle_face_hits(
                         edge_hits.push((t, p, Some(oe.edge())));
                     }
                 }
+                // An edge passing through the circle's plane between its
+                // ends, at a point on the circle: the face leaves the circle
+                // there, as a round's face does where its mitre with the next
+                // round crosses a plane cutting both rounds. A crossing at a
+                // sample, or within `clear` of one, lies between the samples
+                // on either side clear of the plane. An edge within the fit's
+                // reach of the circle all along, running with it (a contact
+                // curve wavering about the circle's plane), only runs along
+                // it. An edge so short it lies within the plane's band crosses
+                // it only standing steeply across it.
+                let along = (0..=PIECES).all(|k| {
+                    let f = f64::from(k) / f64::from(PIECES);
+                    let q = at(f);
+                    let run =
+                        curve.tangent_with_endpoints((t1 - t0).madd(f, t0), sv.point(), ev.point());
+                    off_circle(q) <= tol.linear * 1e3
+                        && run.normalize().is_ok_and(|run| {
+                            run.dot(circle.tangent(circle.project(q))).abs() >= 0.99
+                        })
+                });
+                let chord = ev.point() - sv.point();
+                let steep = circle.normal().dot(chord).abs() >= 0.5 * chord.length()
+                    && chord.length() > 0.0;
+                if !along && (!in_plane || steep) {
+                    let clear = tol.linear * 10.0;
+                    let side = |f: f64| circle.normal().dot(at(f) - circle.center());
+                    let mut last: Option<(f64, f64)> = None;
+                    for k in 0..=PIECES {
+                        let f = f64::from(k) / f64::from(PIECES);
+                        let s = side(f);
+                        if s.abs() <= clear {
+                            continue;
+                        }
+                        if let Some((mut lo, mut s_lo)) = last
+                            && s_lo * s < 0.0
+                        {
+                            let mut hi = f;
+                            for _ in 0..60 {
+                                let m = f64::midpoint(lo, hi);
+                                let sm = side(m);
+                                if (sm > 0.0) == (s_lo > 0.0) {
+                                    (lo, s_lo) = (m, sm);
+                                } else {
+                                    hi = m;
+                                }
+                            }
+                            let q = at(f64::midpoint(lo, hi));
+                            if off_circle(q) <= tol.linear * 100.0 {
+                                let p = circle.evaluate(circle.project(q));
+                                let t = circle.project(p).rem_euclid(std::f64::consts::TAU);
+                                edge_hits.push((t, p, Some(oe.edge())));
+                            }
+                        }
+                        last = Some((f, s));
+                    }
+                }
             }
         }
         for (t, p, src) in edge_hits {
@@ -9917,6 +10442,14 @@ fn emit_split_circle_arcs(
     // axes, grows as the torus turns, and can hold an arc off the face: a
     // groove's meridian arc round the outside of the tube.
     let (torus_a, torus_b) = (TorusRegion::of(topo, face_a), TorusRegion::of(topo, face_b));
+    // A torus face those angles do not give (a round's piece ending on its
+    // mitres with the next rounds) is read against its own wires in its
+    // `(u, v)` (see [`torus_patch_loops`]): its box holds the arc of the
+    // circle that runs on along the next pieces of the same torus.
+    let (tloops_a, tloops_b) = (
+        torus_patch_loops(topo, face_a, torus_a.is_some(), tol),
+        torus_patch_loops(topo, face_b, torus_b.is_some(), tol),
+    );
     // A wall's trim stands in for its box, which samples an oblique rim
     // too coarsely to hold the arcs just under its peak.
     let in_both = |p: Point3| -> bool {
@@ -9930,9 +10463,12 @@ fn emit_split_circle_arcs(
             side.as_ref()
                 .is_none_or(|(c, axis)| (p - *c).dot(*axis) >= -side_eps)
         };
+        // A ball face's trim reads it whole; the half-space its outline
+        // gives holds the face only while the face lies within a hemisphere
+        // (a ball less a narrow slot runs past the half-space all round).
         a_ok && b_ok
-            && side_ok(&side_a)
-            && side_ok(&side_b)
+            && (ball_a.is_some() || side_ok(&side_a))
+            && (ball_b.is_some() || side_ok(&side_b))
             && in_region(&loops_a, p)
             && in_region(&loops_b, p)
             && trim_a.as_ref().is_none_or(|t| t.holds(p, side_eps))
@@ -9941,6 +10477,8 @@ fn emit_split_circle_arcs(
             && ball_b.as_ref().is_none_or(|t| t.holds(p, side_eps))
             && torus_a.as_ref().is_none_or(|t| t.holds(p, side_eps))
             && torus_b.as_ref().is_none_or(|t| t.holds(p, side_eps))
+            && on_torus_patch(tloops_a.as_ref(), p)
+            && on_torus_patch(tloops_b.as_ref(), p)
     };
 
     // Pass 1: determine which arcs survive the AABB filter, *before*
@@ -11164,6 +11702,89 @@ fn piece_side(
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
+
+    /// A face on a flat B-spline sheet over the unit square, bounded by the
+    /// square's four sides, whose sheet has a weight that is zero, or below
+    /// the least normal float, has no box its control points prove: phase
+    /// FF refuses it, as it boxes the face with a weight of one.
+    #[test]
+    fn a_nurbs_face_with_a_weight_that_bounds_nothing_has_no_box() {
+        use brepkit_math::nurbs::surface::NurbsSurface;
+        use brepkit_topology::edge::Edge;
+        use brepkit_topology::face::Face;
+        use brepkit_topology::vertex::Vertex;
+        use brepkit_topology::wire::{OrientedEdge, Wire};
+        for weight in [1.0, 0.0, 1e-310] {
+            let mut topo = Topology::new();
+            let rows = [0.0, 1.0]
+                .iter()
+                .map(|&x| [0.0, 1.0].iter().map(|&y| Point3::new(x, y, 0.0)).collect())
+                .collect();
+            let knots = vec![0.0, 0.0, 1.0, 1.0];
+            let sheet = NurbsSurface::new(
+                1,
+                1,
+                knots.clone(),
+                knots,
+                rows,
+                vec![vec![1.0, 1.0], vec![1.0, weight]],
+            )
+            .unwrap();
+            let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
+            let v =
+                corners.map(|(x, y)| topo.add_vertex(Vertex::new(Point3::new(x, y, 0.0), 1e-7)));
+            let sides = (0..4)
+                .map(|k| {
+                    let e = topo.add_edge(Edge::new(v[k], v[(k + 1) % 4], EdgeCurve::Line));
+                    OrientedEdge::new(e, true)
+                })
+                .collect();
+            let wire = topo.add_wire(Wire::new(sides, true).unwrap());
+            let face = topo.add_face(Face::new(wire, vec![], FaceSurface::Nurbs(sheet)));
+            let boxed = compute_face_bbox(&topo, face, Tolerance::new());
+            assert_eq!(boxed.is_ok(), weight > 0.5, "weight {weight}: {boxed:?}");
+        }
+    }
+
+    /// On a closed rational unit circle sampled 512 times from 0 to 1, the
+    /// points at 0.99999 and at 0.00001 are both nearest the sample at the
+    /// seam. Each is found on its own side of the seam, to within rounding.
+    #[test]
+    fn a_point_beside_a_closed_curves_seam_is_found_on_its_side() {
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        let corners = [
+            (1.0, 0.0),
+            (1.0, 1.0),
+            (0.0, 1.0),
+            (-1.0, 1.0),
+            (-1.0, 0.0),
+            (-1.0, -1.0),
+            (0.0, -1.0),
+            (1.0, -1.0),
+            (1.0, 0.0),
+        ];
+        let circle = brepkit_math::nurbs::curve::NurbsCurve::new(
+            2,
+            vec![
+                0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0,
+            ],
+            corners
+                .iter()
+                .map(|&(x, y)| Point3::new(x, y, 0.0))
+                .collect(),
+            vec![1.0, s, 1.0, s, 1.0, s, 1.0, s, 1.0],
+        )
+        .unwrap();
+        let point_at = |t: f64| circle.evaluate(t);
+        #[allow(clippy::cast_precision_loss)]
+        let ts: Vec<f64> = (0..=512).map(|i| i as f64 / 512.0).collect();
+        for t in [0.99999, 0.00001] {
+            let p = point_at(t);
+            let found = parameter_nearest(&point_at, &ts, p).unwrap();
+            assert!((found - t).abs() < 1e-9, "{found} against {t}");
+            assert!((point_at(found) - p).length() < 1e-12, "{found}");
+        }
+    }
 
     /// An arc of a long thin ellipse across the tip of its major axis is
     /// slow at its middle and fast at its ends: over 8e-7 radians about the
@@ -12513,6 +13134,139 @@ mod tests {
         );
     }
 
+    /// A face whose outer wire runs along `spline` from its start to its end,
+    /// then by lines through `rest` back to the start.
+    fn face_with_spline_side(
+        topo: &mut Topology,
+        spline: brepkit_math::nurbs::curve::NurbsCurve,
+        rest: &[Point3],
+    ) -> FaceId {
+        use brepkit_topology::face::Face;
+        use brepkit_topology::wire::{OrientedEdge, Wire};
+        let (t0, t1) = spline.domain();
+        let mut points = vec![spline.evaluate(t0), spline.evaluate(t1)];
+        points.extend_from_slice(rest);
+        let vertices: Vec<_> = points
+            .iter()
+            .map(|&p| topo.add_vertex(Vertex::new(p, 1e-7)))
+            .collect();
+        let mut edges = vec![OrientedEdge::new(
+            topo.add_edge(Edge::new(
+                vertices[0],
+                vertices[1],
+                EdgeCurve::NurbsCurve(spline),
+            )),
+            true,
+        )];
+        for k in 1..vertices.len() {
+            let next = vertices[(k + 1) % vertices.len()];
+            edges.push(OrientedEdge::new(
+                topo.add_edge(Edge::new(vertices[k], next, EdgeCurve::Line)),
+                true,
+            ));
+        }
+        let wire = topo.add_wire(Wire::new(edges, true).unwrap());
+        topo.add_face(Face::new(
+            wire,
+            Vec::new(),
+            FaceSurface::Plane {
+                normal: Vec3::new(1.0, 0.0, 0.0),
+                d: 1.0,
+            },
+        ))
+    }
+
+    /// A straight spline from `(1, 0, -1)` up to `(1, 0, top)`, the face's
+    /// other corners at `y = 1`.
+    fn face_up_through_the_circle(topo: &mut Topology, top: f64) -> FaceId {
+        let spline = brepkit_math::nurbs::curve::NurbsCurve::new(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![Point3::new(1.0, 0.0, -1.0), Point3::new(1.0, 0.0, top)],
+            vec![1.0, 1.0],
+        )
+        .unwrap();
+        face_with_spline_side(
+            topo,
+            spline,
+            &[Point3::new(1.0, 1.0, top), Point3::new(1.0, 1.0, -1.0)],
+        )
+    }
+
+    /// A spline edge crossing the circle's plane on the circle at its
+    /// middle, where a sample of the scan falls, or a little off it, within
+    /// the scan's clearance of that sample: the face leaves the circle there.
+    #[test]
+    fn a_spline_crossing_the_circle_at_a_sample_is_found() {
+        let circle = unit_circle_xy();
+        let tol = Tolerance::default();
+        for top in [1.0, 1.0 + 1e-6] {
+            let mut topo = Topology::new();
+            let face = face_up_through_the_circle(&mut topo, top);
+            let hits = circle_face_hits(&topo, face, &circle, false, tol);
+            assert_eq!(hits.len(), 1, "top {top}: {hits:?}");
+            assert!(
+                (hits[0].1 - Point3::new(1.0, 0.0, 0.0)).length() < 1e-9,
+                "top {top}: {hits:?}"
+            );
+        }
+    }
+
+    /// A straight spline 1e-4 long, and one 1e-5 long that lies within the
+    /// plane's band, each standing across the circle's plane at the circle:
+    /// each stays within the fit's reach of the circle, but runs across it,
+    /// and the face leaves the circle where it crosses.
+    #[test]
+    fn a_short_spline_across_the_circle_crosses_it() {
+        let circle = unit_circle_xy();
+        let tol = Tolerance::default();
+        for half in [5e-5, 5e-6] {
+            let spline = brepkit_math::nurbs::curve::NurbsCurve::new(
+                1,
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![Point3::new(1.0, 0.0, -half), Point3::new(1.0, 0.0, half)],
+                vec![1.0, 1.0],
+            )
+            .unwrap();
+            let mut topo = Topology::new();
+            let face = face_with_spline_side(
+                &mut topo,
+                spline,
+                &[Point3::new(1.0, 1.0, half), Point3::new(1.0, 1.0, -half)],
+            );
+            let hits = circle_face_hits(&topo, face, &circle, false, tol);
+            assert_eq!(hits.len(), 1, "half length {half}: {hits:?}");
+            assert!(
+                (hits[0].1 - Point3::new(1.0, 0.0, 0.0)).length() < 1e-9,
+                "half length {half}: {hits:?}"
+            );
+        }
+    }
+
+    /// A quarter of the circle as a spline wavering up to 6e-5 about its
+    /// plane, crossing it twice: it runs along the circle, and the face
+    /// does not leave the circle where it crosses.
+    #[test]
+    fn a_spline_wavering_along_the_circle_does_not_cross_it() {
+        let circle = unit_circle_xy();
+        let tol = Tolerance::default();
+        let spline = brepkit_math::nurbs::curve::NurbsCurve::new(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![
+                Point3::new(1.0, 0.0, -6e-5),
+                Point3::new(1.0, 1.0, 2e-4),
+                Point3::new(0.0, 1.0, -6e-5),
+            ],
+            vec![1.0, std::f64::consts::FRAC_1_SQRT_2, 1.0],
+        )
+        .unwrap();
+        let mut topo = Topology::new();
+        let face = face_with_spline_side(&mut topo, spline, &[Point3::new(0.0, 0.0, -6e-5)]);
+        let hits = circle_face_hits(&topo, face, &circle, false, tol);
+        assert!(hits.is_empty(), "{hits:?}");
+    }
+
     fn unit_circle_xy() -> brepkit_math::curves::Circle3D {
         // `new` picks u_axis from a derived frame; pin it to +X so the test can
         // name parameters and points interchangeably.
@@ -12825,6 +13579,38 @@ mod tests {
         // join at the seam where the closed curve's endpoints coincide.
         assert!((out[0].t_range.1 - d1).abs() < 1e-9);
         assert!((out[1].t_range.0 - d0).abs() < 1e-9);
+    }
+
+    /// A wire of one straight B-spline edge whose control points stand at
+    /// height 1 over a unit ball's centre: with weights of 1 its least
+    /// height is 1, and with weights below the least normal float it is not
+    /// read, as the curve can then fall out of its control points' hull.
+    #[test]
+    fn a_wire_with_subnormal_weights_has_no_least_height() {
+        use brepkit_math::nurbs::curve::NurbsCurve;
+        use brepkit_topology::wire::{OrientedEdge, Wire};
+        let least = |weight: f64| {
+            let mut topo = Topology::default();
+            let (a, b) = (Point3::new(-1.0, 0.0, 1.0), Point3::new(1.0, 0.0, 1.0));
+            let curve =
+                NurbsCurve::new(1, vec![0.0, 0.0, 1.0, 1.0], vec![a, b], vec![weight; 2]).unwrap();
+            let (va, vb) = (
+                topo.add_vertex(Vertex::new(a, 1e-7)),
+                topo.add_vertex(Vertex::new(b, 1e-7)),
+            );
+            let edge = topo.add_edge(Edge::new(va, vb, EdgeCurve::NurbsCurve(curve)));
+            let wire =
+                topo.add_wire(Wire::new(vec![OrientedEdge::new(edge, true)], false).unwrap());
+            lowest_along_wire(
+                &topo,
+                wire,
+                Point3::new(0.0, 0.0, 0.0),
+                Vec3::new(0.0, 0.0, 1.0),
+            )
+        };
+        assert!(least(1.0).is_some_and(|h| (h - 1.0).abs() < 1e-12));
+        assert_eq!(least(f64::from_bits(1)), None);
+        assert_eq!(least(f64::MIN_POSITIVE * 0.5), None);
     }
 
     #[test]
@@ -14415,6 +15201,161 @@ mod tests {
             vec![]
         };
         topo.add_face(Face::new(outer, holes, FaceSurface::Torus(torus)))
+    }
+
+    /// A face of the ring torus bounded by splines through `curves`' points,
+    /// each spline running on from the last one's end.
+    fn torus_face_by_splines(topo: &mut Topology, curves: &[Vec<Point3>]) -> FaceId {
+        use brepkit_topology::face::Face;
+        use brepkit_topology::wire::{OrientedEdge, Wire};
+        let starts: Vec<_> = curves
+            .iter()
+            .map(|c| topo.add_vertex(Vertex::new(c[0], 1e-7)))
+            .collect();
+        let mut edges = Vec::new();
+        for (i, points) in curves.iter().enumerate() {
+            let spline = brepkit_math::nurbs::fitting::interpolate(points, 3).unwrap();
+            let end = starts[(i + 1) % starts.len()];
+            edges.push(OrientedEdge::new(
+                topo.add_edge(Edge::new(starts[i], end, EdgeCurve::NurbsCurve(spline))),
+                true,
+            ));
+        }
+        let wire = topo.add_wire(Wire::new(edges, true).unwrap());
+        topo.add_face(Face::new(wire, vec![], FaceSurface::Torus(ring_torus())))
+    }
+
+    /// The patch of the ring torus beyond the plane `x = 5`, round the outer
+    /// equator at `u = 0`: its rim, the plane's section, in two halves from
+    /// `(u, v) = (0.43, 0)` over `v > 0` to `(-0.43, 0)` and back, the way
+    /// round that keeps the patch on the left, or the other way.
+    fn patch_beyond_x_5(topo: &mut Topology, left: bool) -> FaceId {
+        let torus = ring_torus();
+        let top = (2.0_f64 / 3.0).acos();
+        let at = |theta: f64| {
+            let v = top * theta.sin();
+            let u = (5.0 / 1.5f64.madd(v.cos(), 4.0)).min(1.0).acos();
+            torus.evaluate(if theta.cos() >= 0.0 { u } else { -u }, v)
+        };
+        let half = |from: f64| -> Vec<Point3> {
+            (0..=32)
+                .map(|k| at(std::f64::consts::PI.madd(f64::from(k) / 32.0, from)))
+                .collect()
+        };
+        let (first, second) = (half(0.0), half(std::f64::consts::PI));
+        if left {
+            torus_face_by_splines(topo, &[first, second])
+        } else {
+            let back = |c: Vec<Point3>| c.into_iter().rev().collect::<Vec<_>>();
+            torus_face_by_splines(topo, &[back(second), back(first)])
+        }
+    }
+
+    /// Points just inside the patch's rim, between the samples its polygon
+    /// joins by chords, stay on it: the polygon's slack covers their sag.
+    #[test]
+    fn a_point_just_inside_a_curved_torus_rim_is_on_its_patch() {
+        let torus = ring_torus();
+        let mut topo = Topology::new();
+        let face = patch_beyond_x_5(&mut topo, true);
+        let patch = torus_patch_loops(&topo, face, false, Tolerance::new()).unwrap();
+        let tight = TorusPatch {
+            loops: crate::classifier::FaceLoops2d::new(&topo, face).unwrap(),
+            slack: 0.0,
+        };
+        let mut missed = 0;
+        for oe in topo
+            .wire(topo.face(face).unwrap().outer_wire())
+            .unwrap()
+            .edges()
+        {
+            let edge = topo.edge(oe.edge()).unwrap();
+            let (sp, ep) = (
+                topo.vertex(edge.start()).unwrap().point(),
+                topo.vertex(edge.end()).unwrap().point(),
+            );
+            let (t0, t1) = edge.curve().domain_with_endpoints(sp, ep);
+            for k in 0..16 {
+                let t = (t1 - t0).madd((f64::from(k) + 0.5) / 16.0, t0);
+                let (u, v) = torus.project_point(edge.curve().evaluate_with_endpoints(t, sp, ep));
+                let inward = 1e-4 / u.hypot(v);
+                let p = torus.evaluate(u * (1.0 - inward), v * (1.0 - inward));
+                assert!(on_torus_patch(Some(&patch), p), "({u}, {v}) moved in");
+                if !on_torus_patch(Some(&tight), p) {
+                    missed += 1;
+                }
+            }
+        }
+        assert!(missed > 0, "no point lies between the polygon and its rim");
+    }
+
+    /// The same patch bounded the other way round is the rest of the torus,
+    /// which the polygon does not read: the face keeps its box.
+    #[test]
+    fn a_torus_patch_bounded_clockwise_keeps_its_box() {
+        let mut topo = Topology::new();
+        let face = patch_beyond_x_5(&mut topo, false);
+        assert!(torus_patch_loops(&topo, face, false, Tolerance::new()).is_none());
+        let left = patch_beyond_x_5(&mut topo, true);
+        assert!(torus_patch_loops(&topo, left, false, Tolerance::new()).is_some());
+    }
+
+    /// A strip winding twice round the axis, `0.1 u <= v <= 0.1 u + 0.1` for
+    /// `u` from 0 to `4 pi`, turns round neither angle, but spans two turns of
+    /// `u`: the polygon does not read it, and the face keeps its box.
+    #[test]
+    fn a_torus_strip_spanning_two_turns_keeps_its_box() {
+        let torus = ring_torus();
+        let four_pi = 2.0 * std::f64::consts::TAU;
+        let helix = |lift: f64, back: bool| -> Vec<Point3> {
+            let mut points: Vec<Point3> = (0..=128)
+                .map(|k| {
+                    let u = four_pi * f64::from(k) / 128.0;
+                    torus.evaluate(u, 0.1f64.madd(u, lift))
+                })
+                .collect();
+            if back {
+                points.reverse();
+            }
+            points
+        };
+        let rung = |u: f64, up: bool| -> Vec<Point3> {
+            (0..=4)
+                .map(|k| {
+                    let s = f64::from(k) / 4.0;
+                    let s = if up { s } else { 1.0 - s };
+                    torus.evaluate(u, 0.1f64.madd(u, 0.1 * s))
+                })
+                .collect()
+        };
+        let mut topo = Topology::new();
+        let face = torus_face_by_splines(
+            &mut topo,
+            &[
+                helix(0.0, false),
+                rung(four_pi, true),
+                helix(0.1, true),
+                rung(0.0, false),
+            ],
+        );
+        assert!(torus_patch_loops(&topo, face, false, Tolerance::new()).is_none());
+    }
+
+    /// The upper tube clipped to `x <= 3` runs round the axis, and with its
+    /// hole has a hole: neither is a patch its wires' polygon reads, and a
+    /// point on the upper tube at `u = pi` stays on it.
+    #[test]
+    fn a_torus_face_round_the_axis_or_with_a_hole_keeps_its_box() {
+        let torus = ring_torus();
+        for hole in [false, true] {
+            let mut topo = Topology::new();
+            let face = upper_tube_clipped_to_x_3(&mut topo, hole);
+            let loops = torus_patch_loops(&topo, face, false, Tolerance::new());
+            assert!(
+                on_torus_patch(loops.as_ref(), torus.evaluate(std::f64::consts::PI, 1.5)),
+                "hole {hole}"
+            );
+        }
     }
 
     /// A band that leaves out 0.1 of the tube, less than its samples' largest

@@ -36,6 +36,14 @@ static FACE_SPLIT_PROBES: AtomicU64 = AtomicU64::new(0);
 static LOCAL_VERTEX_INSERTS: AtomicU64 = AtomicU64::new(0);
 #[cfg(feature = "perf-counters")]
 static SECTION_FIT_POINTS: AtomicU64 = AtomicU64::new(0);
+#[cfg(feature = "perf-counters")]
+static UNPROVED_PCURVES: AtomicU64 = AtomicU64::new(0);
+#[cfg(feature = "perf-counters")]
+thread_local! {
+    // Kept per thread: the outline is drawn on the thread that runs the
+    // boolean, so a test reads its own count while others run beside it.
+    static OUTLINE_SAMPLES: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
+}
 
 /// Count one pave-vertex distance comparison (per candidate examined while
 /// snapping an intersection endpoint to a coincident vertex). Crate-internal:
@@ -104,6 +112,25 @@ pub(crate) fn bump_section_fit_points(_n: u64) {
     SECTION_FIT_POINTS.fetch_add(_n, Ordering::Relaxed);
 }
 
+/// Count one pcurve built with no proof that its image lies within the
+/// tolerance of its edge: a fit through samples, a straight pcurve on a
+/// B-spline surface, or an ellipse on a wall checked at samples.
+/// Crate-internal.
+#[inline]
+pub(crate) fn bump_unproved_pcurve() {
+    #[cfg(feature = "perf-counters")]
+    UNPROVED_PCURVES.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Count `n` curve points sampled to draw a cylinder's or cone's outline
+/// before its sections are clipped to it, on this thread. Crate-internal.
+#[inline]
+#[allow(clippy::used_underscore_binding)]
+pub(crate) fn bump_outline_samples(_n: u64) {
+    #[cfg(feature = "perf-counters")]
+    OUTLINE_SAMPLES.with(|count| count.set(count.get() + _n));
+}
+
 /// A snapshot of every work counter since the last [`reset`]. Only available
 /// with `perf-counters`.
 #[cfg(feature = "perf-counters")]
@@ -122,6 +149,13 @@ pub struct PerfSnapshot {
     pub local_vertex_inserts: u64,
     /// Points fed to section-curve NURBS interpolation in the FF phase.
     pub section_fit_points: u64,
+    /// Pcurves built with no proof that their image lies within the
+    /// tolerance of their edge.
+    pub unproved_pcurves: u64,
+    /// Curve points sampled on this thread to draw cylinders' and cones'
+    /// outlines for the clip of their sections. Unlike the other counters,
+    /// this one is per thread, and [`reset`] clears only this thread's.
+    pub outline_samples: u64,
 }
 
 /// Reset all counters to zero. Only available with `perf-counters`.
@@ -133,6 +167,8 @@ pub fn reset() {
     FACE_SPLIT_PROBES.store(0, Ordering::Relaxed);
     LOCAL_VERTEX_INSERTS.store(0, Ordering::Relaxed);
     SECTION_FIT_POINTS.store(0, Ordering::Relaxed);
+    UNPROVED_PCURVES.store(0, Ordering::Relaxed);
+    OUTLINE_SAMPLES.with(|count| count.set(0));
 }
 
 /// Every work counter since the last [`reset`]. Only available with
@@ -147,6 +183,8 @@ pub fn snapshot() -> PerfSnapshot {
         face_split_probes: FACE_SPLIT_PROBES.load(Ordering::Relaxed),
         local_vertex_inserts: LOCAL_VERTEX_INSERTS.load(Ordering::Relaxed),
         section_fit_points: SECTION_FIT_POINTS.load(Ordering::Relaxed),
+        unproved_pcurves: UNPROVED_PCURVES.load(Ordering::Relaxed),
+        outline_samples: OUTLINE_SAMPLES.with(core::cell::Cell::get),
     }
 }
 

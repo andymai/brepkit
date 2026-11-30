@@ -10104,6 +10104,106 @@ fn fuse_box_top_crossing_plate_hole_keeps_the_open_part() {
     }
 }
 
+/// A unit cube from `(x, 0, 0)` whose top face carries two holes at its
+/// centre, each one closed edge of no length, the same edge once each way.
+/// Every edge has two uses, every wire closes and every edge lies on its
+/// faces, but with the two holes one loop, `V - E + F - L = 9 - 13 + 6 - 1 =
+/// 1`, and no closed surface has an odd count.
+fn cube_with_a_hole_of_no_size_both_ways(topo: &mut Topology, x: f64) -> SolidId {
+    let cube = make_unit_cube_manifold_at(topo, x, 0.0, 0.0);
+    let top = brepkit_topology::explorer::solid_faces(topo, cube)
+        .unwrap()
+        .into_iter()
+        .find(|&f| {
+            matches!(topo.face(f).unwrap().surface(), FaceSurface::Plane { normal, .. }
+                if normal.z() > 0.5)
+        })
+        .unwrap();
+    let centre = topo.add_vertex(Vertex::new(Point3::new(x + 0.5, 0.5, 1.0), 1e-7));
+    let point = topo.add_edge(Edge::new(centre, centre, EdgeCurve::Line));
+    let holes = [true, false].map(|forward| {
+        topo.add_wire(Wire::new(vec![OrientedEdge::new(point, forward)], true).unwrap())
+    });
+    let (outer, surface) = {
+        let face = topo.face(top).unwrap();
+        (face.outer_wire(), face.surface().clone())
+    };
+    *topo.face_mut(top).unwrap() = Face::new(outer, holes.to_vec(), surface);
+    cube
+}
+
+/// The strict gate refuses a solid whose counts break the Euler-Poincaré
+/// relation, though its edges, wires and faces pass every other test.
+#[test]
+fn the_strict_gate_rejects_a_solid_with_a_wrong_euler_count() {
+    let mut topo = Topology::new();
+    let cube = cube_with_a_hole_of_no_size_both_ways(&mut topo, 0.0);
+    assert_eq!(
+        brepkit_topology::explorer::solid_entity_counts(&topo, cube).unwrap(),
+        (6, 13, 9)
+    );
+    let err = super::assembly::validate_boolean_result(&topo, cube).unwrap_err();
+    assert!(err.to_string().contains("Euler"), "{err}");
+}
+
+/// Two copies of [`cube_with_a_hole_of_no_size_both_ways`], apart, as one
+/// solid. Each piece reads `V - E + F - L = 1`, which no closed surface has,
+/// but the two together read 2, the count of one sphere. Read piece by
+/// piece, both the validator and the strict gate report the Euler fault.
+#[test]
+fn two_pieces_with_odd_euler_counts_do_not_pass_as_one_sphere() {
+    let mut topo = Topology::new();
+    let faces: Vec<FaceId> = [0.0, 3.0]
+        .into_iter()
+        .flat_map(|x| {
+            let cube = cube_with_a_hole_of_no_size_both_ways(&mut topo, x);
+            brepkit_topology::explorer::solid_faces(&topo, cube).unwrap()
+        })
+        .collect();
+    let shell = topo.add_shell(brepkit_topology::shell::Shell::new(faces).unwrap());
+    let both = topo.add_solid(brepkit_topology::solid::Solid::new(shell, vec![]));
+    assert_eq!(
+        brepkit_topology::explorer::solid_entity_counts(&topo, both).unwrap(),
+        (12, 26, 18)
+    );
+    let report = crate::validate::validate_solid(&topo, both).unwrap();
+    assert!(
+        report
+            .issues
+            .iter()
+            .any(|i| i.description.contains("Euler")),
+        "{:?}",
+        report.issues
+    );
+    let err = super::assembly::validate_boolean_result(&topo, both).unwrap_err();
+    assert!(err.to_string().contains("Euler"), "{err}");
+}
+
+/// A cluster of three overlapping cubes whose one-pass fuse gives a solid
+/// with a wrong Euler count: `fuse_cluster` does not return it, and fuses the
+/// cubes one at a time instead, to the union's volume.
+#[test]
+fn fuse_cluster_refuses_a_one_pass_fuse_with_a_wrong_euler_count() {
+    let mut topo = Topology::new();
+    let cluster = [0.0, 0.5, 1.0].map(|x| make_unit_cube_manifold_at(&mut topo, x, 0.25 * x, 0.0));
+    let mut bad = None;
+    let fused = super::fuse_cluster_with(&mut topo, &cluster, |topo, _| {
+        let solid = cube_with_a_hole_of_no_size_both_ways(topo, 0.0);
+        bad = Some(solid);
+        Ok(solid)
+    })
+    .unwrap();
+    assert_ne!(Some(fused), bad, "the cluster kept the one-pass result");
+    let report = crate::validate::validate_solid(&topo, fused).unwrap();
+    assert!(report.is_valid(), "{:?}", report.issues);
+    let volume = crate::measure::solid_volume(&topo, fused, 1e-3).unwrap();
+    // Three unit cubes, each overlapping the next in 0.5 x 0.875 x 1.
+    assert!(
+        (volume - (3.0 - 2.0 * 0.5 * 0.875)).abs() < 1e-9,
+        "volume {volume}"
+    );
+}
+
 /// A hole that lies outside its face's outline passes the edge counts of the
 /// strict gate, but its face bounds the wrong region: the gate rejects it.
 #[test]
@@ -10573,4 +10673,225 @@ fn cut_per_piece_drops_a_piece_inside_the_tool() {
             );
         }
     }
+}
+
+/// A rod of radius 1 along x, cut square to a plane 60 degrees off its
+/// axis, ends in an ellipse of semi-axes 1 and 2 whose long axis runs
+/// across the axis of a drum of radius 2.9. Where the rod meets the plane
+/// one side out, it pokes 0.009 past the drum's band. Stored with its
+/// semi-major axis 1 and its semi-minor axis 2, as a loaded ellipse can be,
+/// the ellipse is still read by its longer axis, and the drum's faces do
+/// not hold the rod, in three poses.
+#[test]
+fn an_ellipse_whose_semi_minor_axis_is_the_longer_still_reaches_past_the_band() {
+    use crate::transform::transform_solid;
+    use brepkit_math::curves::Ellipse3D;
+    use brepkit_math::mat::Mat4;
+    use std::f64::consts::{FRAC_PI_2, FRAC_PI_3};
+    let tol = Tolerance::new();
+    let poses = [
+        Mat4::identity(),
+        Mat4::translation(3.0, -2.0, 1.0) * Mat4::rotation_x(0.4) * Mat4::rotation_z(0.6),
+        Mat4::translation(1.0, 0.5, -2.0) * Mat4::scale(-1.0, 1.0, 1.0),
+    ];
+    for (k, pose) in poses.iter().enumerate() {
+        let mut topo = Topology::new();
+        let drum = crate::primitives::make_cylinder(&mut topo, 2.9, 5.0).unwrap();
+        let rod = crate::primitives::make_cylinder(&mut topo, 1.0, 4.2).unwrap();
+        transform_solid(
+            &mut topo,
+            rod,
+            &(Mat4::translation(-1.0, 0.0, 2.5) * Mat4::rotation_y(FRAC_PI_2)),
+        )
+        .unwrap();
+        // Past the plane through (1, 0) whose normal leans 60 degrees from x.
+        let past = crate::primitives::make_box(&mut topo, 10.0, 10.0, 10.0).unwrap();
+        transform_solid(
+            &mut topo,
+            past,
+            &(Mat4::translation(1.0, 0.0, 2.5)
+                * Mat4::rotation_z(FRAC_PI_3)
+                * Mat4::translation(0.0, -5.0, -5.0)),
+        )
+        .unwrap();
+        let cut = boolean(&mut topo, BooleanOp::Cut, rod, past).unwrap();
+        for solid in [drum, cut] {
+            transform_solid(&mut topo, solid, pose).unwrap();
+        }
+        assert!(
+            !outer_faces_hold(&topo, cut, drum, tol),
+            "pose {k}: the rod pokes out"
+        );
+        let mut swapped = 0;
+        for f in brepkit_topology::explorer::solid_faces(&topo, cut).unwrap() {
+            let face = topo.face(f).unwrap();
+            let wires: Vec<_> = std::iter::once(face.outer_wire())
+                .chain(face.inner_wires().iter().copied())
+                .collect();
+            for w in wires {
+                let edges: Vec<_> = topo.wire(w).unwrap().edges().to_vec();
+                for oe in edges {
+                    let EdgeCurve::Ellipse(e) = topo.edge(oe.edge()).unwrap().curve().clone()
+                    else {
+                        continue;
+                    };
+                    if e.semi_major() < e.semi_minor() {
+                        continue;
+                    }
+                    let short_first = Ellipse3D::with_axes(
+                        e.center(),
+                        e.normal(),
+                        e.semi_minor(),
+                        e.semi_major(),
+                        e.v_axis(),
+                        -e.u_axis(),
+                    )
+                    .unwrap();
+                    topo.edge_mut(oe.edge())
+                        .unwrap()
+                        .set_curve(EdgeCurve::Ellipse(short_first));
+                    swapped += 1;
+                }
+            }
+        }
+        assert!(
+            swapped > 0,
+            "pose {k}: no ellipse to store short axis first"
+        );
+        assert!(
+            !outer_faces_hold(&topo, cut, drum, tol),
+            "pose {k}: the rod pokes out, its ellipse stored short axis first"
+        );
+    }
+}
+
+/// Two unit boxes side by side, the second's top plane raised 1e-4 off the
+/// edges it holds. The two boxes' edges at the meeting line of their tops are
+/// one edge of the fused solid, between the first box's top and the second's:
+/// it holds the 1e-4 the raised plane stands off it, and lies within that of
+/// each face it bounds. Upright, turned and moved off the origin.
+#[test]
+fn a_shared_edge_holds_the_tolerance_one_of_its_copies_needs() {
+    use brepkit_math::mat::Mat4;
+    let raised = 1.0 + 1e-4;
+    let off = raised - 1.0;
+    for (name, pose) in [
+        ("upright", Mat4::identity()),
+        (
+            "turned",
+            Mat4::rotation_z(0.9) * Mat4::rotation_x(0.4) * Mat4::rotation_y(1.3),
+        ),
+        (
+            "moved",
+            Mat4::translation(250.0, -40.0, 75.0) * Mat4::rotation_y(-0.6),
+        ),
+    ] {
+        let mut topo = Topology::new();
+        let first = crate::primitives::make_box(&mut topo, 1.0, 1.0, 1.0).unwrap();
+        let second = crate::primitives::make_box(&mut topo, 1.0, 1.0, 1.0).unwrap();
+        crate::transform::transform_solid(&mut topo, second, &Mat4::translation(1.0, 0.0, 0.0))
+            .unwrap();
+        let top = brepkit_topology::explorer::solid_faces(&topo, second)
+            .unwrap()
+            .into_iter()
+            .find(|&f| {
+                matches!(topo.face(f).unwrap().surface(),
+                    FaceSurface::Plane { normal, d } if normal.z() > 0.5 && (d - 1.0).abs() < 1e-9)
+            })
+            .unwrap();
+        topo.face_mut(top).unwrap().set_surface(FaceSurface::Plane {
+            normal: Vec3::new(0.0, 0.0, 1.0),
+            d: raised,
+        });
+        for s in [first, second] {
+            crate::transform::transform_solid(&mut topo, s, &pose).unwrap();
+        }
+        let fused = boolean(&mut topo, BooleanOp::Fuse, first, second).unwrap();
+
+        let meeting =
+            [Point3::new(1.0, 0.0, 1.0), Point3::new(1.0, 1.0, 1.0)].map(|p| pose.mul_point(p));
+        let near = |a: Point3, b: Point3| (a - b).length() < 1e-6;
+        let mut faces_of_shared = 0;
+        for face in brepkit_topology::explorer::solid_faces(&topo, fused).unwrap() {
+            let f = topo.face(face).unwrap();
+            let FaceSurface::Plane { normal, d } = *f.surface() else {
+                panic!("{name}: a box face that is not a plane");
+            };
+            for wire in std::iter::once(f.outer_wire()).chain(f.inner_wires().iter().copied()) {
+                for oe in topo.wire(wire).unwrap().edges() {
+                    let edge = topo.edge(oe.edge()).unwrap();
+                    let (p, q) = (
+                        topo.vertex(edge.start()).unwrap().point(),
+                        topo.vertex(edge.end()).unwrap().point(),
+                    );
+                    if !((near(p, meeting[0]) && near(q, meeting[1]))
+                        || (near(p, meeting[1]) && near(q, meeting[0])))
+                    {
+                        continue;
+                    }
+                    faces_of_shared += 1;
+                    let held = edge.tolerance().unwrap_or(Tolerance::new().linear);
+                    assert!(held + 1e-9 >= off, "{name}: the shared edge holds {held:e}");
+                    let mid = Point3::new(
+                        f64::midpoint(p.x(), q.x()),
+                        f64::midpoint(p.y(), q.y()),
+                        f64::midpoint(p.z(), q.z()),
+                    );
+                    for at in [p, mid, q] {
+                        let gap = (normal.dot(Vec3::new(at.x(), at.y(), at.z())) - d).abs();
+                        assert!(
+                            gap <= held + 1e-9,
+                            "{name}: the shared edge is {gap:e} off a face and holds {held:e}"
+                        );
+                    }
+                }
+            }
+        }
+        assert_eq!(faces_of_shared, 2, "{name}: the faces of the shared edge");
+    }
+}
+
+/// A cylinder's or cone's sections are clipped to its outline only where
+/// that outline holds a B-spline edge (an earlier cut's bite). A plain bore
+/// through a plate has none on its wall, so no curve point is sampled to
+/// draw the wall's outline. A cone slice cut across its hyperbola, a
+/// B-spline edge on its cone faces, does sample: the counter is live. The
+/// count is each thread's own: the slice is cut on a thread of its own
+/// between this thread's reset and its read, and none of its samples reach
+/// this thread's count, as other tests' booleans running alongside do not.
+/// Runs only with `--features perf-counters`.
+#[cfg(feature = "perf-counters")]
+#[test]
+fn scaling_a_wall_with_no_spline_edge_draws_no_outline() {
+    use brepkit_algo::bop::BooleanOp as GfaOp;
+    use brepkit_math::mat::Mat4;
+
+    brepkit_algo::perf::reset();
+    let hyperbola = std::thread::spawn(|| {
+        let mut topo = Topology::new();
+        let cone = crate::primitives::make_cone(&mut topo, 10.0, 0.0, 20.0).unwrap();
+        let keep = crate::primitives::make_box(&mut topo, 16.0, 40.0, 22.0).unwrap();
+        crate::transform::transform_solid(&mut topo, keep, &Mat4::translation(4.0, -20.0, -1.0))
+            .unwrap();
+        let slice = boolean(&mut topo, BooleanOp::Intersect, cone, keep).unwrap();
+        let cap = crate::primitives::make_box(&mut topo, 40.0, 40.0, 20.0).unwrap();
+        crate::transform::transform_solid(&mut topo, cap, &Mat4::translation(-20.0, -20.0, 6.0))
+            .unwrap();
+        brepkit_algo::perf::reset();
+        brepkit_algo::gfa::boolean(&mut topo, GfaOp::Cut, slice, cap).unwrap();
+        brepkit_algo::perf::snapshot().outline_samples
+    })
+    .join()
+    .unwrap();
+
+    let mut topo = Topology::new();
+    let plate = crate::primitives::make_box(&mut topo, 30.0, 30.0, 4.0).unwrap();
+    let rod = crate::primitives::make_cylinder(&mut topo, 10.0, 10.0).unwrap();
+    crate::transform::transform_solid(&mut topo, rod, &Mat4::translation(15.0, 15.0, -3.0))
+        .unwrap();
+    brepkit_algo::gfa::boolean(&mut topo, GfaOp::Cut, plate, rod).unwrap();
+    let bore = brepkit_algo::perf::snapshot().outline_samples;
+
+    assert!(hyperbola > 0, "the cone slice's outline was never drawn");
+    assert_eq!(bore, 0, "a plain bore's wall drew its outline");
 }

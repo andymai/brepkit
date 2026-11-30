@@ -2559,33 +2559,58 @@ fn complementary_regions_of_closed_surface(
     if !matches!(fi.surface(), FaceSurface::Sphere(_) | FaceSurface::Torus(_)) {
         return false;
     }
-    let traversal = |face: &brepkit_topology::face::Face| -> Option<Vec<(QVert, QVert)>> {
+    // Each edge as the wire runs it: its ends, and the points a quarter and
+    // three quarters of the way along. An edge that closes on one vertex (a
+    // whole circle) has one end, so only those points tell its way round.
+    let traversal = |face: &brepkit_topology::face::Face| -> Option<Vec<[QVert; 4]>> {
         let wire = topo.wire(face.outer_wire()).ok()?;
         wire.edges()
             .iter()
             .map(|oe| {
                 let edge = topo.edge(oe.edge()).ok()?;
-                let at = |v| {
-                    topo.vertex(arena.resolve_vertex(v))
-                        .ok()
-                        .map(|vertex| quantize_point(vertex.point(), scale))
+                let start = topo
+                    .vertex(arena.resolve_vertex(edge.start()))
+                    .ok()?
+                    .point();
+                let end = topo.vertex(arena.resolve_vertex(edge.end())).ok()?.point();
+                let (t0, t1) = edge.curve().domain_with_endpoints(start, end);
+                let along = |f: f64| {
+                    let f = if oe.is_forward() { f } else { 1.0 - f };
+                    let p = edge
+                        .curve()
+                        .evaluate_with_endpoints((t1 - t0).madd(f, t0), start, end);
+                    quantize_point(p, scale / 100.0)
                 };
-                let (from, to) = (at(edge.start())?, at(edge.end())?);
-                Some(if oe.is_forward() {
-                    (from, to)
+                let (from, to) = if oe.is_forward() {
+                    (start, end)
                 } else {
-                    (to, from)
-                })
+                    (end, start)
+                };
+                Some([
+                    quantize_point(from, scale),
+                    along(0.25),
+                    along(0.75),
+                    quantize_point(to, scale),
+                ])
             })
             .collect()
     };
     let (Some(ti), Some(tj)) = (traversal(fi), traversal(fj)) else {
         return false;
     };
-    let Some(&(from, to)) = ti.iter().find(|(from, to)| from != to) else {
+    let Some(&[from, ahead, behind, to]) = ti
+        .iter()
+        .find(|[from, .., to]| from != to)
+        .or_else(|| ti.first())
+    else {
         return false;
     };
-    let (same_way, opposite_way) = (tj.contains(&(from, to)), tj.contains(&(to, from)));
+    let same_way = tj
+        .iter()
+        .any(|&[f, a, _, t]| (f, t) == (from, to) && (from != to || a == ahead));
+    let opposite_way = tj
+        .iter()
+        .any(|&[f, a, _, t]| (f, t) == (to, from) && (from != to || a == behind));
     if same_way == opposite_way {
         return false;
     }
@@ -2639,7 +2664,9 @@ fn same_source_complementary_split(
 /// of `nb`'s points in that overlap, each within 1e-6 of `na`. Two such
 /// patches (an extruded outline's wall and a tool cut from the same
 /// sketch) have no section curve; marching them returns scraps along
-/// wherever the solver happens to land.
+/// wherever the solver happens to land. Two pieces of one surface that meet
+/// only along their edges (a closed wall's two halves) have none either,
+/// where [`apart_but_along_seams`] holds.
 #[allow(clippy::redundant_pub_crate)]
 pub(crate) fn nurbs_patch_lies_on(
     na: &brepkit_math::nurbs::surface::NurbsSurface,
@@ -2650,15 +2677,16 @@ pub(crate) fn nurbs_patch_lies_on(
     nurbs_patch_on(na, nb, bbox_a, bbox_b).is_some()
 }
 
-/// As [`nurbs_patch_lies_on`], and whether the two patches' normals agree
-/// where they meet (read where they both turn cleanly, the votes of every
-/// held point summed).
+/// As [`nurbs_patch_lies_on`]: whether the two patches' normals agree where
+/// they meet (read where they both turn cleanly, the votes of every held
+/// point summed), and whether they meet only along their edges (see
+/// [`apart_but_along_seams`]) rather than over a cell of `nb`'s grid.
 fn nurbs_patch_on(
     na: &brepkit_math::nurbs::surface::NurbsSurface,
     nb: &brepkit_math::nurbs::surface::NurbsSurface,
     bbox_a: &Aabb3,
     bbox_b: &Aabb3,
-) -> Option<bool> {
+) -> Option<(bool, bool)> {
     const N: usize = 9;
     const GAP: f64 = 1e-6;
     let lo = Point3::new(
@@ -2694,9 +2722,12 @@ fn nurbs_patch_on(
             .ok()
             .filter(|proj| proj.distance <= GAP)
     };
-    let mut held = 0usize;
+    let mut held: Vec<HeldSample> = Vec::new();
     let mut held_at = [[false; N]; N];
     let mut agree = 0.0;
+    // Whether every sample held lies on the patch's own edges, the two
+    // surfaces tangent there.
+    let mut along_edges = true;
     for (i, row) in held_at.iter_mut().enumerate() {
         for (j, cell) in row.iter_mut().enumerate() {
             #[allow(clippy::cast_precision_loss)]
@@ -2706,12 +2737,25 @@ fn nurbs_patch_on(
                 continue;
             }
             let proj = lies_on(p)?;
-            held += 1;
+            held.push(HeldSample {
+                on_u_edge: i == 0 || i == N - 1,
+                on_v_edge: j == 0 || j == N - 1,
+                at: (u, v),
+                foot: (proj.u, proj.v),
+                point: p,
+            });
             *cell = true;
+            let edge = i == 0 || i == N - 1 || j == 0 || j == N - 1;
             if let (Ok(a), Ok(b)) = (na.normal(proj.u, proj.v), nb.normal(u, v)) {
                 agree += a.dot(b);
+                along_edges &= edge && a.dot(b).abs() >= 1.0 - 1e-6;
+            } else {
+                along_edges = false;
             }
         }
+    }
+    if held.len() < N * 2 {
+        return None;
     }
     // Samples outside the overlap are passed over, so two patches crossing
     // along grid lines (a flat patch and a wave meeting it at a quarter and
@@ -2733,7 +2777,150 @@ fn nurbs_patch_on(
             cells += 1;
         }
     }
-    (held >= N * 2 && cells > 0).then_some(agree >= 0.0)
+    if cells > 0 {
+        return Some((agree >= 0.0, false));
+    }
+    // Two pieces of one surface (a closed extrusion's wall in two faces)
+    // hold only each other's edge rows, the surfaces tangent there.
+    (along_edges && apart_but_along_seams(na, nb, &held)).then_some((agree >= 0.0, true))
+}
+
+/// A sample of `nb` held on `na`, for [`apart_but_along_seams`].
+struct HeldSample {
+    /// Whether it lies on one of `nb`'s two edges of constant `u`.
+    on_u_edge: bool,
+    /// Whether it lies on one of `nb`'s two edges of constant `v`.
+    on_v_edge: bool,
+    /// Its parameters on `nb`.
+    at: (f64, f64),
+    /// Its foot's parameters on `na`.
+    foot: (f64, f64),
+    point: Point3,
+}
+
+/// Whether `nb`, whose only samples on `na` are `held` along its own edges
+/// (the surfaces tangent at each), meets `na` along their edges alone and
+/// runs on into it as one surface across them.
+///
+/// The held points lie in one plane, and each patch's control net lies on
+/// its own side of it, every row (or every column) but its first and last
+/// clear of it. With positive weights each patch then touches the plane only
+/// along its edges, so the two meet nowhere else. Across each held point
+/// the two must also curve alike, their normal curvatures across the edge
+/// equal: two walls tangent along their seams but over different sections
+/// (a circle's half and an ellipse's) meet as these do and are two surfaces.
+fn apart_but_along_seams(
+    na: &brepkit_math::nurbs::surface::NurbsSurface,
+    nb: &brepkit_math::nurbs::surface::NurbsSurface,
+    held: &[HeldSample],
+) -> bool {
+    const GAP: f64 = 1e-6;
+    // Relative to the patch's size: curvatures this close read as equal.
+    const BEND: f64 = 1e-6;
+    // The edges held run one way: across `u` (rows of constant `u`) or `v`.
+    let seams_along_v = held.iter().all(|h| h.on_u_edge);
+    if seams_along_v == held.iter().all(|h| h.on_v_edge) {
+        return false;
+    }
+    let Some(first) = held.first().map(|h| h.point) else {
+        return false;
+    };
+    let Some(far) = held
+        .iter()
+        .map(|h| h.point)
+        .max_by(|a, b| (*a - first).length().total_cmp(&(*b - first).length()))
+    else {
+        return false;
+    };
+    let span = far - first;
+    let Some(wide) = held
+        .iter()
+        .map(|h| span.cross(h.point - first))
+        .max_by(|a, b| a.length().total_cmp(&b.length()))
+    else {
+        return false;
+    };
+    if wide.length() <= GAP * span.length() {
+        return false;
+    }
+    let Ok(normal) = wide.normalize() else {
+        return false;
+    };
+    let off = |p: Point3| normal.dot(p - first);
+    if held.iter().any(|h| off(h.point).abs() > GAP) {
+        return false;
+    }
+    // Whether `s` keeps to the plane's positive side, its rows or its columns
+    // but the first and last clear of the plane.
+    let side = |s: &brepkit_math::nurbs::surface::NurbsSurface| -> Option<bool> {
+        if s.weights()
+            .iter()
+            .flatten()
+            .any(|&w| w.is_nan() || w <= 0.0)
+        {
+            return None;
+        }
+        let d: Vec<Vec<f64>> = s
+            .control_points()
+            .iter()
+            .map(|row| row.iter().map(|&c| off(c)).collect())
+            .collect();
+        let far = d
+            .iter()
+            .flatten()
+            .copied()
+            .max_by(|a, b| a.abs().total_cmp(&b.abs()))?;
+        let sign = far.signum();
+        if far.abs() <= GAP || d.iter().flatten().any(|&x| sign * x < -GAP) {
+            return None;
+        }
+        let (rows, cols) = (d.len(), d.first().map_or(0, Vec::len));
+        let clear = |x: &f64| sign * x > GAP;
+        let rows_clear = rows > 2 && d[1..rows - 1].iter().flatten().all(clear);
+        let cols_clear = cols > 2 && d.iter().all(|row| row[1..cols - 1].iter().all(clear));
+        (rows_clear || cols_clear).then_some(sign > 0.0)
+    };
+    match (side(na), side(nb)) {
+        (Some(a), Some(b)) if a != b => {}
+        _ => return false,
+    }
+    // The surface's normal curvature along unit `t` in its tangent plane at
+    // `(u, v)`, with its unit normal there.
+    let bend = |s: &brepkit_math::nurbs::surface::NurbsSurface,
+                (u, v): (f64, f64),
+                t: brepkit_math::vec::Vec3| {
+        let d = s.derivatives(u, v, 2);
+        let (su, sv) = (d[1][0], d[0][1]);
+        let n = su.cross(sv).normalize().ok()?;
+        let (e, f, g) = (su.dot(su), su.dot(sv), sv.dot(sv));
+        let det = e * g - f * f;
+        if det <= 0.0 {
+            return None;
+        }
+        let t = (t - n * t.dot(n)).normalize().ok()?;
+        let (tu, tv) = (t.dot(su), t.dot(sv));
+        let (a, b) = ((g * tu - f * tv) / det, (e * tv - f * tu) / det);
+        let second = a * a * d[2][0].dot(n) + 2.0 * a * b * d[1][1].dot(n) + b * b * d[0][2].dot(n);
+        Some((second, n))
+    };
+    let size = (nb.aabb().max - nb.aabb().min).length();
+    held.iter().all(|h| {
+        let d = nb.derivatives(h.at.0, h.at.1, 1);
+        let seam = if seams_along_v { d[0][1] } else { d[1][0] };
+        let Ok(n) = d[1][0].cross(d[0][1]).normalize() else {
+            return false;
+        };
+        let Ok(across) = n.cross(seam).normalize() else {
+            return false;
+        };
+        match (bend(nb, h.at, across), bend(na, h.foot, across)) {
+            (Some((kb, nb_n)), Some((ka, na_n))) => {
+                let ka = if na_n.dot(nb_n) < 0.0 { -ka } else { ka };
+                (ka - kb).abs() * size <= BEND
+            }
+            _ => false,
+        }
+    })
 }
 
 /// Check if two surfaces represent the same geometric domain.
@@ -2842,8 +3029,10 @@ pub(crate) fn surfaces_same_domain(
         // each patch's points are held to the other.
         (FaceSurface::Nurbs(na), FaceSurface::Nurbs(nb)) => {
             let (ba, bb) = (na.aabb(), nb.aabb());
-            let same = nurbs_patch_on(na, nb, &ba, &bb)?;
-            nurbs_patch_on(nb, na, &bb, &ba).map(|_| same)
+            // Patches meeting only along their edges share no area.
+            let (same, edges_only) = nurbs_patch_on(na, nb, &ba, &bb)?;
+            let (_, back_edges_only) = nurbs_patch_on(nb, na, &bb, &ba)?;
+            (!edges_only && !back_edges_only).then_some(same)
         }
         _ => None,
     }

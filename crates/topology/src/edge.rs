@@ -1,6 +1,6 @@
 //! Edge — a curve bounded by two vertices.
 
-use brepkit_math::curves::{Circle3D, Ellipse3D};
+use brepkit_math::curves::{Circle3D, Ellipse3D, SIZE_LIMIT};
 use brepkit_math::nurbs::curve::NurbsCurve;
 use brepkit_math::traits::ParametricCurve;
 use brepkit_math::vec::{Point3, Vec3};
@@ -24,7 +24,72 @@ pub enum EdgeCurve {
     Ellipse(Ellipse3D),
 }
 
+/// How far from 1 the length of a frame's axis may be, and how far from 0
+/// the dot product of two of its axes. The frames of every primitive, in
+/// every pose, and of every fixture are within 5e-15.
+const FRAME_SLACK: f64 = 1e-6;
+
+/// Whether `v` is finite and of unit length.
+pub(crate) fn is_unit(v: Vec3) -> bool {
+    [v.x(), v.y(), v.z()].iter().all(|c| c.is_finite()) && (v.length() - 1.0).abs() <= FRAME_SLACK
+}
+
+/// Whether `a`, `b` and `c` are unit axes at right angles that turn right
+/// handed, `c` along `a` cross `b`. A conic runs counter-clockwise about
+/// its normal, and a surface of revolution's parameters turn its normal
+/// outward, only on such a frame; with two axes alike, a circle is a
+/// segment.
+pub(crate) fn is_frame(a: Vec3, b: Vec3, c: Vec3) -> bool {
+    [a, b, c].into_iter().all(is_unit)
+        && [a.dot(b), a.dot(c), b.dot(c)]
+            .iter()
+            .all(|d| d.abs() <= FRAME_SLACK)
+        && a.cross(b).dot(c) > 0.0
+}
+
+/// Whether each coordinate of `p` is finite and at most
+/// [`SIZE_LIMIT`] in magnitude.
+pub(crate) fn is_bounded_point(p: Point3) -> bool {
+    [p.x(), p.y(), p.z()].iter().all(|c| c.abs() <= SIZE_LIMIT)
+}
+
+/// Whether `r` is a positive length of at most [`SIZE_LIMIT`].
+pub(crate) fn is_length(r: f64) -> bool {
+    r > 0.0 && r <= SIZE_LIMIT
+}
+
 impl EdgeCurve {
+    /// Whether the curve gives a finite point at each parameter of its
+    /// domain, on the shape its type names. A curve read from data, and not
+    /// built by a constructor, can hold any values.
+    ///
+    /// A NURBS curve passes [`NurbsCurve::is_well_formed`]. A circle's
+    /// radius and an ellipse's semi-axes are positive, they and the centre's
+    /// coordinates are at most [`SIZE_LIMIT`] in magnitude, and the two axes
+    /// and the normal make a right-handed frame of unit axes at right
+    /// angles. An ellipse's `semi_major` is at least its `semi_minor`, as its
+    /// constructors give it: code that reads its size from `semi_major` alone
+    /// needs that.
+    #[must_use]
+    pub fn is_well_formed(&self) -> bool {
+        match self {
+            Self::Line => true,
+            Self::NurbsCurve(n) => n.is_well_formed(),
+            Self::Circle(c) => {
+                is_bounded_point(c.center())
+                    && is_length(c.radius())
+                    && is_frame(c.u_axis(), c.v_axis(), c.normal())
+            }
+            Self::Ellipse(e) => {
+                is_bounded_point(e.center())
+                    && is_length(e.semi_major())
+                    && is_length(e.semi_minor())
+                    && e.semi_minor() <= e.semi_major()
+                    && is_frame(e.u_axis(), e.v_axis(), e.normal())
+            }
+        }
+    }
+
     /// The same point set traversed the opposite way.
     ///
     /// A circle or ellipse runs counter-clockwise about its normal, so
@@ -130,6 +195,9 @@ impl EdgeCurve {
         const END_EPS: f64 = 1e-6;
         // NURBS sub-span on-curve band (the weld scale).
         const WELD_EPS: f64 = 1e-5;
+        // How far a file's vertex may stand off its edge's curve and still
+        // bound a piece of it: a file's edge tolerance.
+        const FILE_EPS: f64 = 1e-4;
         match self {
             Self::Line => (0.0, 1.0),
             Self::Circle(c) => {
@@ -195,6 +263,29 @@ impl EdgeCurve {
                         && pb.distance < WELD_EPS
                         && dt.abs() > 1e-6 * (d1 - d0)
                         && (dt > 0.0 || curve_open || backward_shorter)
+                    {
+                        return (pa.parameter, pb.parameter);
+                    }
+                    // A file's vertices stand off its edge's curve by up to
+                    // the edge's tolerance, past the weld band (4e-5 on a
+                    // degree-7 piece of a longer section). On an open curve
+                    // both ends within that read at their projections: read
+                    // whole, the edge ran on to the curve's own ends, and the
+                    // faces it bounds took in area past their vertices.
+                    // That is taken only where the curve runs on past the
+                    // vertices by more than a hundredth of the edge: a curve
+                    // ending just past them reads whole, as it does in any
+                    // scale, and its vertices take the gap as tolerance. The
+                    // run-on is measured from the vertices' projections, so
+                    // their offsets off the curve do not count toward it.
+                    let chord = (end - start).length();
+                    let runs_on = ((p0 - pa.point).length().max((p1 - pb.point).length()))
+                        .min((p1 - pa.point).length().max((p0 - pb.point).length()));
+                    if curve_open
+                        && runs_on > 1e-2 * chord
+                        && pa.distance < FILE_EPS
+                        && pb.distance < FILE_EPS
+                        && dt.abs() > 1e-6 * (d1 - d0)
                     {
                         return (pa.parameter, pb.parameter);
                     }
@@ -402,6 +493,94 @@ mod tests {
         assert!(!arc.is_straight_between(a, b, 1e-9));
     }
 
+    /// A circle or ellipse is well formed only on a right-handed frame of
+    /// unit axes at right angles: with its two axes alike it is a segment,
+    /// and with its normal turned round it runs the other way about it.
+    #[test]
+    fn a_conic_needs_a_right_handed_unit_frame() {
+        let o = Point3::new(1.0, 2.0, 3.0);
+        let (x, y, z) = (
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+        );
+        let circle = |n, u, v| EdgeCurve::Circle(Circle3D::with_axes(o, n, 2.0, u, v).unwrap());
+        let ellipse =
+            |n, u, v| EdgeCurve::Ellipse(Ellipse3D::with_axes(o, n, 2.0, 1.0, u, v).unwrap());
+        let tilted = Vec3::new(1.0, 1e-3, 0.0).normalize().unwrap();
+        for (n, u, v, good) in [
+            (z, x, y, true),
+            (x, y, z, true),
+            (z, x, x, false),
+            (-z, x, y, false),
+            (z, tilted, y, false),
+            (z * 2.0, x, y, false),
+        ] {
+            assert_eq!(circle(n, u, v).is_well_formed(), good, "{n:?} {u:?} {v:?}");
+            assert_eq!(ellipse(n, u, v).is_well_formed(), good, "{n:?} {u:?} {v:?}");
+        }
+        assert!(
+            EdgeCurve::Circle(Circle3D::new(o, Vec3::new(1.0, -2.0, 0.5), 3.0).unwrap())
+                .is_well_formed()
+        );
+    }
+
+    /// The constructors put an ellipse's larger semi-axis on `u_axis`, and
+    /// code that reads its size from `semi_major` alone relies on that
+    /// order. An ellipse read from data with the smaller one first is not
+    /// well formed.
+    #[test]
+    fn an_ellipse_with_its_smaller_axis_first_is_not_well_formed() {
+        let o = Point3::new(1.0, 2.0, 3.0);
+        let (x, y, z) = (
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+        );
+        let ellipse = |a, b| EdgeCurve::Ellipse(Ellipse3D::with_axes(o, z, a, b, x, y).unwrap());
+        assert!(!ellipse(1.0, 4.0).is_well_formed());
+        assert!(ellipse(4.0, 1.0).is_well_formed());
+        assert!(ellipse(4.0, 4.0).is_well_formed());
+    }
+
+    /// A conic is well formed only while each point it gives is finite: its
+    /// centre's coordinates and its radii are at most
+    /// [`brepkit_math::curves::SIZE_LIMIT`]. With both at the largest float,
+    /// a point is not finite.
+    #[test]
+    fn a_conic_past_the_size_limit_is_not_well_formed() {
+        use brepkit_math::curves::SIZE_LIMIT;
+        let (x, y, z) = (
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+        );
+        let circle = |c: f64, r| Circle3D::with_axes(Point3::new(c, 0.0, 0.0), z, r, x, y).unwrap();
+        let ellipse =
+            |c: f64, a| Ellipse3D::with_axes(Point3::new(c, 0.0, 0.0), z, a, 1.0, x, y).unwrap();
+        let far = circle(f64::MAX, f64::MAX).evaluate(0.0);
+        assert!(!far.x().is_finite(), "{far:?}");
+        for (c, r, good) in [
+            (SIZE_LIMIT, SIZE_LIMIT, true),
+            (-SIZE_LIMIT, 1.0, true),
+            (SIZE_LIMIT * 2.0, 1.0, false),
+            (-SIZE_LIMIT * 2.0, 1.0, false),
+            (0.0, SIZE_LIMIT * 2.0, false),
+            (f64::MAX, f64::MAX, false),
+        ] {
+            assert_eq!(
+                EdgeCurve::Circle(circle(c, r)).is_well_formed(),
+                good,
+                "{c} {r}"
+            );
+            assert_eq!(
+                EdgeCurve::Ellipse(ellipse(c, r)).is_well_formed(),
+                good,
+                "{c} {r}"
+            );
+        }
+    }
+
     fn make_test_vertices() -> (VertexId, VertexId) {
         let mut arena: Arena<Vertex> = Arena::new();
         let v0 = arena.alloc(Vertex::new(Point3::new(0.0, 0.0, 0.0), 1e-7));
@@ -570,6 +749,51 @@ mod tests {
         let tc = d0 + 0.9 * (d1 - d0);
         let pc = brepkit_math::traits::ParametricCurve::evaluate(&n, tc);
         assert_full_domain(curve.domain_with_endpoints(pc, pb), d0, d1);
+    }
+
+    /// A file's vertices stand off their edge's curve by up to the edge's
+    /// tolerance, past the weld band: the edge is still the piece between
+    /// them, not the whole curve.
+    #[test]
+    fn nurbs_domain_ends_a_file_s_tolerance_off_the_curve_are_trimmed() {
+        let curve = open_nurbs();
+        let EdgeCurve::NurbsCurve(n) = &curve else {
+            unreachable!()
+        };
+        let (d0, d1) = brepkit_math::traits::ParametricCurve::domain(n);
+        let ta = d0 + 0.25 * (d1 - d0);
+        let tb = d0 + 0.7 * (d1 - d0);
+        let off = Vec3::new(0.0, 0.0, 4e-5);
+        let pa = brepkit_math::traits::ParametricCurve::evaluate(n, ta);
+        let pb = brepkit_math::traits::ParametricCurve::evaluate(n, tb) + off;
+        for (start, end, want) in [(pa, pb, (ta, tb)), (pb, pa, (tb, ta))] {
+            let (t0, t1) = curve.domain_with_endpoints(start, end);
+            assert!(
+                (t0 - want.0).abs() < 1e-6 && (t1 - want.1).abs() < 1e-6,
+                "got ({t0}, {t1}), expected {want:?}"
+            );
+        }
+    }
+
+    /// A curve that ends just past its vertices reads whole, however far the
+    /// vertices stand off it, so a scaled copy of the edge reads the same.
+    #[test]
+    fn nurbs_domain_ignores_the_vertex_offsets_when_the_curve_barely_runs_on() {
+        for s in [1.0, 25.4] {
+            let curve = EdgeCurve::NurbsCurve(
+                brepkit_math::nurbs::curve::NurbsCurve::new(
+                    1,
+                    vec![0.0, 0.0, 1.0, 1.0],
+                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.002 * s, 0.0, 0.0)],
+                    vec![1.0; 2],
+                )
+                .unwrap(),
+            );
+            let a = Point3::new(0.000_01 * s, 0.0, 4e-5 * s);
+            let b = Point3::new(0.001_99 * s, 0.0, 4e-5 * s);
+            assert_eq!(curve.domain_with_endpoints(a, b), (0.0, 1.0), "scale {s}");
+            assert_eq!(curve.domain_with_endpoints(b, a), (0.0, 1.0), "scale {s}");
+        }
     }
 
     #[test]

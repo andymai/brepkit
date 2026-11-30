@@ -92,6 +92,7 @@ pub(crate) fn maybe_split_closed_wire_with(
             }
         } else if edge.start() == edge.end() {
             let n = closed_edge_segments(edge.curve(), deflection);
+            crate::tessellate::check_count("a closed edge's chords", n, deflection)?;
             let mut split_edges = split_closed_edge(topo, oe.edge(), n, tol)?;
             if !oe.is_forward() {
                 split_edges.reverse();
@@ -250,9 +251,11 @@ fn closed_edge_segments(curve: &EdgeCurve, deflection: f64) -> usize {
                 false,
             )
         }
-        EdgeCurve::Ellipse(e) => {
-            brepkit_math::chord::segments_for_chord_deviation(e.semi_major(), TAU, deflection)
-        }
+        EdgeCurve::Ellipse(e) => brepkit_math::chord::segments_for_chord_deviation(
+            e.semi_major().max(e.semi_minor()),
+            TAU,
+            deflection,
+        ),
         EdgeCurve::NurbsCurve(nc) => {
             // Estimate characteristic radius from control polygon bounding box.
             let pts = nc.control_points();

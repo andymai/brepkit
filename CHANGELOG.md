@@ -1,5 +1,151 @@
 # Changelog
 
+## [4.11.62](https://github.com/andymai/brepkit/compare/v4.11.61...v4.11.62) (2026-11-29)
+
+
+### Bug Fixes
+
+* **algo:** cut plane sections at a hole's rim, and read a touch at a section's end there ([#2925](https://github.com/andymai/brepkit/issues/2925)) ([d8874ad](https://github.com/andymai/brepkit/commit/d8874ad623c350a3f9292abe6499ad1975b721eb))
+* **algo:** drop a section piece across a hole that the filler cut at the rim ([#2951](https://github.com/andymai/brepkit/issues/2951)) ([aed29eb](https://github.com/andymai/brepkit/commit/aed29ebd7f1ae4b472ca77de03911f325c774bf7))
+* **blend:** merge a chamfer end's two coplanar faces at an inside corner ([#2808](https://github.com/andymai/brepkit/issues/2808)) ([a1dfa66](https://github.com/andymai/brepkit/commit/a1dfa6681cb8380b72180c99be671918e7355fa7))
+* **blend:** mitre full rounds whose pinches meet on the sharp edge ([#2863](https://github.com/andymai/brepkit/issues/2863)) ([ad9d5eb](https://github.com/andymai/brepkit/commit/ad9d5eb28bd14c9237bb2c56075fe0e47900cce7))
+* **blend:** read a wall's arcs by their own extent under a rim's round ([#2782](https://github.com/andymai/brepkit/issues/2782)) ([7f342ae](https://github.com/andymai/brepkit/commit/7f342ae1daba5c4154331be76709edbcd7489eab))
+* **blend:** set walked rounds back to their common ball at a convex corner, and split curved junction spokes ([#2795](https://github.com/andymai/brepkit/issues/2795)) ([c9981fa](https://github.com/andymai/brepkit/commit/c9981fa6adfd1ae7c2ffb8f470ba0b02b9dc4379))
+* **io:** read a curved face's outline as the loop that runs its seam both ways ([#2950](https://github.com/andymai/brepkit/issues/2950)) ([581e88e](https://github.com/andymai/brepkit/commit/581e88e1f93ee6cde79f6b9d70ede456b54929f9))
+* **math:** keep a plane section near the faces it is kept for ([#2752](https://github.com/andymai/brepkit/issues/2752)) ([3617d24](https://github.com/andymai/brepkit/commit/3617d24b7bc7b3292de2bd2f42e6b9f8eaa11d1f))
+* **math:** read a long chord's sag from the arc it spans, not its turn ([#2787](https://github.com/andymai/brepkit/issues/2787)) ([2a5b72f](https://github.com/andymai/brepkit/commit/2a5b72f6df3a6229c3226de39f6c33b91917e2f9))
+* **operations:** follow a bore's wall through the circles it is split along ([#2783](https://github.com/andymai/brepkit/issues/2783)) ([de32b22](https://github.com/andymai/brepkit/commit/de32b228582e133c9f9fffadbae14f87f39f4a47))
+* **topology:** read a B-spline loop's winding past a sample where a partial vanishes ([#2724](https://github.com/andymai/brepkit/issues/2724)) ([a8c9deb](https://github.com/andymai/brepkit/commit/a8c9deb14c6637c4c517cc5b9314f783d6b8ff12))
+
+
+### Performance
+
+* **check:** integrate a wall closed along u over its domain ([#2941](https://github.com/andymai/brepkit/issues/2941)) ([d277b99](https://github.com/andymai/brepkit/commit/d277b99b0d21106caf2246de9db0cc06df8f5de1))
+
+## [4.11.61](https://github.com/andymai/brepkit/compare/v4.11.60...v4.11.61) (2026-11-26)
+
+
+### Bug Fixes
+
+* **algo,math:** prove B-spline section, edge and vertex tolerances, and merge arcs only on a proof ([#2921](https://github.com/andymai/brepkit/issues/2921)) ([81bce01](https://github.com/andymai/brepkit/commit/81bce01b8ab6d346a6d8e53337e878b2d46c0c2b))
+* **operations:** read a crowded twisted patch's cells by a proved bound at its weights' pace ([#2929](https://github.com/andymai/brepkit/issues/2929)) ([7b54f4a](https://github.com/andymai/brepkit/commit/7b54f4a2a54d8020a353b00036cf021fa97d8edc))
+
+## [4.11.60](https://github.com/andymai/brepkit/compare/v4.11.59...v4.11.60) (2026-11-26)
+
+
+### Bug Fixes
+
+* **algo:** cut a coplanar cap along its partner's ellipse rim at proved crossings ([#2913](https://github.com/andymai/brepkit/issues/2913)) ([d5a3251](https://github.com/andymai/brepkit/commit/d5a32518502a891a032d6295b70cd91cbc563b54))
+* **math:** count each curve and surface fit's work before it runs, and refuse one past 1e9 ([#2923](https://github.com/andymai/brepkit/issues/2923)) ([9f6af0a](https://github.com/andymai/brepkit/commit/9f6af0a69f71dc0b36fdce2cc0c1c6a5575c6ab7))
+* **operations:** refine B-spline face grids to the deflection, and refuse past the sample limits ([#2912](https://github.com/andymai/brepkit/issues/2912)) ([e2138b7](https://github.com/andymai/brepkit/commit/e2138b73103ab4779c500dbcb593c17b30552e34))
+
+## [4.11.59](https://github.com/andymai/brepkit/compare/v4.11.58...v4.11.59) (2026-11-25)
+
+
+### Bug Fixes
+
+* **algo:** pave co-endpoint edges and find common blocks only on a whole-length proof ([#2902](https://github.com/andymai/brepkit/issues/2902)) ([57fa715](https://github.com/andymai/brepkit/commit/57fa715d440596aed0effaa0e58dca1b7f6c37f1))
+* **math:** give every finite non-zero vector a length and a direction, at any scale ([#2904](https://github.com/andymai/brepkit/issues/2904)) ([0c57ee0](https://github.com/andymai/brepkit/commit/0c57ee0dd53b934eaebe75f39a4c1850ddd8ff62))
+* **operations,algo:** hold no solid inside a B-spline-walled one it pokes out of, and end sections on rims ([#2899](https://github.com/andymai/brepkit/issues/2899)) ([b863d78](https://github.com/andymai/brepkit/commit/b863d78df55cd51df15b0b3256edc8a107a416b6))
+
+## [4.11.58](https://github.com/andymai/brepkit/compare/v4.11.57...v4.11.58) (2026-11-25)
+
+
+### Bug Fixes
+
+* **algo:** cut a rod against an elliptic wall on exact rulings, and refuse an N-way fuse with an unpaired edge ([#2879](https://github.com/andymai/brepkit/issues/2879)) ([fb27c8d](https://github.com/andymai/brepkit/commit/fb27c8d6dad32f4b9eb898250ab4218d888eadc1))
+* **math,algo,operations:** a box never hides a point that is not finite, and no box panics ([#2898](https://github.com/andymai/brepkit/issues/2898)) ([33c7b56](https://github.com/andymai/brepkit/commit/33c7b5637f0c8116a688101ab96c0064176d08af))
+
+## [4.11.57](https://github.com/andymai/brepkit/compare/v4.11.56...v4.11.57) (2026-11-25)
+
+
+### Bug Fixes
+
+* **wasm,topology,math:** check each batch arm's sizes, coordinates and counts as its binding does ([#2887](https://github.com/andymai/brepkit/issues/2887)) ([c493507](https://github.com/andymai/brepkit/commit/c4935072390caa23773c19bf832ec4bccfd3d19f))
+
+## [4.11.56](https://github.com/andymai/brepkit/compare/v4.11.55...v4.11.56) (2026-11-25)
+
+
+### Bug Fixes
+
+* **algo:** split a face by two curves through the same ends and middle ([#2871](https://github.com/andymai/brepkit/issues/2871)) ([9da5c42](https://github.com/andymai/brepkit/commit/9da5c42db0ce5d2a8804ad6be59d8949b2246d0a))
+
+## [4.11.55](https://github.com/andymai/brepkit/compare/v4.11.54...v4.11.55) (2026-11-25)
+
+
+### Bug Fixes
+
+* **operations,io,math,wasm:** bound mesh samples, JS sizes and counts, and points read from files ([#2859](https://github.com/andymai/brepkit/issues/2859)) ([02ac534](https://github.com/andymai/brepkit/commit/02ac534c80e47993472c1d1c5fdcc3e8ef2cae96))
+
+## [4.11.54](https://github.com/andymai/brepkit/compare/v4.11.53...v4.11.54) (2026-11-25)
+
+
+### Bug Fixes
+
+* **algo:** prove a NURBS surface's sides apart, and keep a crossing of a NURBS face only inside its pcurves ([#2841](https://github.com/andymai/brepkit/issues/2841)) ([57892c6](https://github.com/andymai/brepkit/commit/57892c62e05fa7194200065b865b6452e9a2ffe3))
+* **operations:** refuse a chamfer chain that no chamfer fits, for its cause ([#2865](https://github.com/andymai/brepkit/issues/2865)) ([017e343](https://github.com/andymai/brepkit/commit/017e343384437f71e1cc3cc340b336cc29335039))
+
+## [4.11.53](https://github.com/andymai/brepkit/compare/v4.11.52...v4.11.53) (2026-11-25)
+
+
+### Bug Fixes
+
+* **algo:** keep an arc and the rest of its circle apart in the section dedup and common blocks ([#2855](https://github.com/andymai/brepkit/issues/2855)) ([bfc99db](https://github.com/andymai/brepkit/commit/bfc99db98e6b66e040f7a7a7504da70172a9025d))
+
+## [4.11.52](https://github.com/andymai/brepkit/compare/v4.11.51...v4.11.52) (2026-11-25)
+
+
+### Bug Fixes
+
+* **algo,operations:** prove pcurves for B-spline faces in each GFA store, so phase EF boxes a piece by the piece ([#2852](https://github.com/andymai/brepkit/issues/2852)) ([5169f0d](https://github.com/andymai/brepkit/commit/5169f0d00a226c1df66471a4dfe69cc35575c54b))
+
+## [4.11.51](https://github.com/andymai/brepkit/compare/v4.11.50...v4.11.51) (2026-11-25)
+
+
+### Bug Fixes
+
+* **algo,operations:** give a straight pcurve only under a 3D bound, and refuse a fuse result that breaks Euler ([#2825](https://github.com/andymai/brepkit/issues/2825)) ([9e65ab5](https://github.com/andymai/brepkit/commit/9e65ab5ee856aa85e48ea12f1e921d5cf8817c6a))
+* **algo:** cut a whole circle on a plane face where another section meets it, not peel it as a cap ([#2845](https://github.com/andymai/brepkit/issues/2845)) ([ac7dade](https://github.com/andymai/brepkit/commit/ac7dade667fae975d02d0ef1ba1dd3ef7d7cb4d5))
+* **algo:** keep an arc apart from the line between its ends in the plane arrangement ([#2837](https://github.com/andymai/brepkit/issues/2837)) ([4af2de9](https://github.com/andymai/brepkit/commit/4af2de9f2635d8272c5eb6f6ef5907b401ac8e43))
+* **math,io,wasm,operations:** refuse NaN and huge sizes, check analytic geometry on load and in wasm, and refuse a face too far out to mesh ([#2834](https://github.com/andymai/brepkit/issues/2834)) ([78c85b2](https://github.com/andymai/brepkit/commit/78c85b2aa0ca1d47351d518ab34d0aab0f6e9850))
+
+## [4.11.50](https://github.com/andymai/brepkit/compare/v4.11.49...v4.11.50) (2026-11-24)
+
+
+### Bug Fixes
+
+* **algo:** find an edge's crossings of a ring face exactly, and box a NURBS face by its control points, in phase EF ([#2815](https://github.com/andymai/brepkit/issues/2815)) ([16993cf](https://github.com/andymai/brepkit/commit/16993cf34ab48cb3ce0e7e8726ff6f5d5f4dac0f))
+* **algo:** split a ball face that holds a pole of every chart about the pole it holds ([#2798](https://github.com/andymai/brepkit/issues/2798)) ([ced51c1](https://github.com/andymai/brepkit/commit/ced51c1373683f88cbb9f30cc4603b6f1151dc22))
+
+## [4.11.49](https://github.com/andymai/brepkit/compare/v4.11.48...v4.11.49) (2026-11-24)
+
+
+### Bug Fixes
+
+* **io,operations:** refuse malformed NURBS on load, and report an edge whose curve misses its vertex ([#2807](https://github.com/andymai/brepkit/issues/2807)) ([9f8aed4](https://github.com/andymai/brepkit/commit/9f8aed488e33b8d2d48ba7208cf7ea9609daf600))
+
+## [4.11.48](https://github.com/andymai/brepkit/compare/v4.11.47...v4.11.48) (2026-11-24)
+
+
+### Bug Fixes
+
+* **algo:** box a curved face by all of it in phase EF, and read a ball face's side only where its wire lies there ([#2791](https://github.com/andymai/brepkit/issues/2791)) ([90c13b1](https://github.com/andymai/brepkit/commit/90c13b1328970153b08310e077ddb9a54e4b514e))
+
+## [4.11.47](https://github.com/andymai/brepkit/compare/v4.11.46...v4.11.47) (2026-11-24)
+
+
+### Bug Fixes
+
+* **math:** prove that the marcher's seeds reach every part of a section, or refuse ([#2790](https://github.com/andymai/brepkit/issues/2790)) ([1fedae6](https://github.com/andymai/brepkit/commit/1fedae6dc6724d26553742298ead18d590f93f90))
+
+## [4.11.46](https://github.com/andymai/brepkit/compare/v4.11.45...v4.11.46) (2026-11-24)
+
+
+### Bug Fixes
+
+* **math:** march each section branch by its curvature and close loops only from the seed's side, and place the fit's first points by its miss ([#2777](https://github.com/andymai/brepkit/issues/2777)) ([53dc48d](https://github.com/andymai/brepkit/commit/53dc48d05256943b79eaf5b047f0becc07e86462))
+* **operations,algo:** bound make_sphere's hemispheres by one circle at the equator ([#2786](https://github.com/andymai/brepkit/issues/2786)) ([39a174d](https://github.com/andymai/brepkit/commit/39a174ddb6e61d1469fd83c9ab5dd012c1be3e5f))
+
 ## [4.11.45](https://github.com/andymai/brepkit/compare/v4.11.44...v4.11.45) (2026-11-23)
 
 

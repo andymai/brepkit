@@ -10,7 +10,7 @@ use brepkit_math::madd::Madd;
 use std::collections::HashMap;
 use std::f64::consts::TAU;
 
-use brepkit_math::vec::{Point2, Vec2};
+use brepkit_math::vec::{Point2, Point3, Vec2};
 
 use super::split_types::OrientedPCurveEdge;
 
@@ -72,7 +72,25 @@ pub fn build_wire_loops_with_winding(
     v_periodic: bool,
     cw_boundary: bool,
 ) -> Vec<Vec<OrientedPCurveEdge>> {
-    trace_loops(edges, tol, (u_periodic, v_periodic), cw_boundary, false)
+    trace_loops(
+        edges,
+        tol,
+        (u_periodic, v_periodic),
+        (cw_boundary, false),
+        false,
+    )
+}
+
+/// [`build_wire_loops_with_winding`] on a plane face, which no period wraps.
+/// There a line edge's straight pcurve is its exact image, and an edge drawn
+/// on the same straight segment between the same two points is that
+/// segment to the walk.
+pub fn build_wire_loops_flat(
+    edges: &[OrientedPCurveEdge],
+    tol: f64,
+    cw_boundary: bool,
+) -> Vec<Vec<OrientedPCurveEdge>> {
+    trace_loops(edges, tol, (false, false), (cw_boundary, false), true)
 }
 
 /// [`build_wire_loops`] on a ball face round a pole of its chart. The
@@ -84,15 +102,15 @@ pub fn build_wire_loops_round_a_pole(
     edges: &[OrientedPCurveEdge],
     tol: f64,
 ) -> Vec<Vec<OrientedPCurveEdge>> {
-    trace_loops(edges, tol, (true, false), false, true)
+    trace_loops(edges, tol, (true, false), (false, true), false)
 }
 
 fn trace_loops(
     edges: &[OrientedPCurveEdge],
     tol: f64,
     (u_periodic, v_periodic): (bool, bool),
-    cw_boundary: bool,
-    close_a_turn: bool,
+    (cw_boundary, close_a_turn): (bool, bool),
+    flat: bool,
 ) -> Vec<Vec<OrientedPCurveEdge>> {
     if edges.is_empty() {
         return Vec::new();
@@ -183,13 +201,11 @@ fn trace_loops(
             // still order by curvature.
             let score = |entry: &VertexEntry| {
                 let turn = turn_score(incoming_angle, entry.angle);
-                if continues_straight(incoming_exact, entry.exact)
-                    || continues_one_conic(
-                        current_edge,
-                        &edges[entry.edge_idx],
-                        incoming_angle,
-                        entry.angle,
-                    )
+                let leaving = &edges[entry.edge_idx];
+                let sections =
+                    current_edge.source_edge_idx.is_some() && leaving.source_edge_idx.is_some();
+                if !sections && continues_straight(incoming_exact, entry.exact)
+                    || continues_one_conic(current_edge, leaving, incoming_angle, entry.angle)
                 {
                     TAU + turn
                 } else {
@@ -231,9 +247,40 @@ fn trace_loops(
                 let candidate = &edges[entry.edge_idx];
                 if quantize_uv_periodic(candidate.end_uv, tol, u_period, v_period) == arriving_start
                 {
-                    // Check if this is truly the reverse edge (same line, opposite direction).
+                    // Check if this is truly the reverse edge (same curve,
+                    // opposite direction): a section's own twin, or another
+                    // edge leaving close by and proved one curve with it. Two
+                    // edges that leave the vertex close together, even along
+                    // one heading, are two curves unless proved one (a circle
+                    // and an ellipse through the same ends, two B-splines
+                    // that part between their ends). On a plane face, an edge
+                    // drawn on a line edge's straight pcurve, its exact image,
+                    // is that segment to the walk, which reads the face's
+                    // parameters: an arc along the face's own rim drawn as
+                    // its chord, and the chord itself.
                     let angle_diff = (entry.angle - incoming_angle).abs();
-                    let is_reverse = angle_diff < 0.1 || (angle_diff - TAU).abs() < 0.1;
+                    let close = angle_diff < 0.1 || (angle_diff - TAU).abs() < 0.1;
+                    let twin = current_edge.source_edge_idx.is_some()
+                        && current_edge.source_edge_idx == candidate.source_edge_idx
+                        && current_edge.forward != candidate.forward;
+                    let one_segment =
+                        flat && matches!(
+                            (&current_edge.pcurve, &candidate.pcurve),
+                            (
+                                brepkit_math::curves2d::Curve2D::Line(_),
+                                brepkit_math::curves2d::Curve2D::Line(_)
+                            )
+                        ) && [&current_edge.curve_3d, &candidate.curve_3d]
+                            .iter()
+                            .any(|c| matches!(c, brepkit_topology::edge::EdgeCurve::Line));
+                    let is_reverse = twin
+                        || close
+                            && (one_segment
+                                || super::face_splitter::edges_one_curve(
+                                    current_edge,
+                                    candidate,
+                                    10.0 * tol,
+                                ));
                     if is_reverse {
                         continue;
                     }
@@ -328,6 +375,44 @@ pub fn build_wire_loops_dcel_measured(
     v_periodic: bool,
     area_of: Option<LoopArea<'_>>,
     rim_ccw: Option<bool>,
+) -> Vec<Vec<OrientedPCurveEdge>> {
+    dcel_trace(edges, tol, u_periodic, v_periodic, area_of, rim_ccw, None)
+}
+
+/// Whether a loop bounds no area, read in some plane of the caller's.
+pub type LoopFlat<'a> = &'a dyn Fn(&[OrientedPCurveEdge]) -> bool;
+
+/// [`build_wire_loops_dcel_measured`] with no area function, an orbit
+/// dropped as bounding no area where `flat` reads it so. `tol` welds the
+/// graph's nodes in `(u, v)` and nothing else: an area read in another
+/// plane is measured against lengths in that plane, not in `(u, v)`.
+pub fn build_wire_loops_dcel_flat(
+    edges: &[OrientedPCurveEdge],
+    tol: f64,
+    u_periodic: bool,
+    v_periodic: bool,
+    rim_ccw: Option<bool>,
+    flat: LoopFlat<'_>,
+) -> Vec<Vec<OrientedPCurveEdge>> {
+    dcel_trace(
+        edges,
+        tol,
+        u_periodic,
+        v_periodic,
+        None,
+        rim_ccw,
+        Some(flat),
+    )
+}
+
+fn dcel_trace(
+    edges: &[OrientedPCurveEdge],
+    tol: f64,
+    u_periodic: bool,
+    v_periodic: bool,
+    area_of: Option<LoopArea<'_>>,
+    rim_ccw: Option<bool>,
+    flat: Option<LoopFlat<'_>>,
 ) -> Vec<Vec<OrientedPCurveEdge>> {
     if edges.is_empty() {
         return Vec::new();
@@ -509,7 +594,11 @@ pub fn build_wire_loops_dcel_measured(
         }
         // A zero-area orbit walks out-and-back around a dangling chain (the
         // graph can carry genuinely unpaired sections); it is not a region.
-        if area.abs() <= perimeter * tol {
+        let no_area = match flat {
+            Some(f) => f(&orbit.iter().map(|&i| halves[i].clone()).collect::<Vec<_>>()),
+            None => area.abs() <= perimeter * tol,
+        };
+        if no_area {
             continue;
         }
         orbits.push((area, orbit));
@@ -558,9 +647,84 @@ pub fn remove_pendant_sections(
     u_periodic: bool,
     v_periodic: bool,
 ) -> Vec<OrientedPCurveEdge> {
+    peel_pendant_sections(edges, tol, u_periodic, v_periodic, false)
+}
+
+/// [`remove_pendant_sections`], but a vertex that only edges closed on
+/// themselves touch ([`closes_on_itself`]) is no free end: such an edge
+/// bounds a disc of its own (a small circle round no pole of a ball).
+pub fn remove_pendant_sections_but_loops(
+    edges: &[OrientedPCurveEdge],
+    tol: f64,
+    u_periodic: bool,
+    v_periodic: bool,
+) -> Vec<OrientedPCurveEdge> {
+    peel_pendant_sections(edges, tol, u_periodic, v_periodic, true)
+}
+
+/// Whether `e` ends where it starts, a weld (`100 tol`) apart, and its
+/// curve is not proved to stay within a weld of its start ([`runs_off`]).
+/// An edge and its twin read alike.
+pub fn closes_on_itself(e: &OrientedPCurveEdge, tol: f64) -> bool {
+    let weld = 100.0 * tol;
+    (e.start_3d - e.end_3d).length() <= weld && runs_off(e, weld)
+}
+
+/// Whether `e`'s curve may run farther than `reach` from its start: true
+/// unless a bound proves it does not. Read in the curve's own way, so that
+/// an edge and its twin read alike. A line runs between its ends. A conic's
+/// arc of sweep `s` lies within its largest radius times `2 sin(s / 2)`
+/// (`s` at most half a turn) of its start. A spline's piece over each knot
+/// span lies in the hull of its Bezier points where their weights are
+/// positive; a weight that is not, or a piece not read, proves nothing.
+pub fn runs_off(e: &OrientedPCurveEdge, reach: f64) -> bool {
+    use brepkit_math::nurbs::decompose::curve_bezier_between;
+    use brepkit_topology::edge::EdgeCurve;
+    let (from, to) = if e.forward {
+        (e.start_3d, e.end_3d)
+    } else {
+        (e.end_3d, e.start_3d)
+    };
+    let (t0, t1) = e.curve_3d.domain_with_endpoints(from, to);
+    let conic = |radius: f64, at_t0: Point3| {
+        let sweep = (t1 - t0).abs().min(std::f64::consts::PI);
+        (at_t0 - from).length() + 2.0 * radius * (0.5 * sweep).sin() > reach
+    };
+    match &e.curve_3d {
+        EdgeCurve::Line => (to - from).length() > reach,
+        EdgeCurve::Circle(c) => conic(c.radius(), c.evaluate(t0)),
+        EdgeCurve::Ellipse(el) => conic(el.semi_major().max(el.semi_minor()), el.evaluate(t0)),
+        EdgeCurve::NurbsCurve(n) => {
+            let (lo, hi) = (t0.min(t1), t0.max(t1));
+            let mut ts = vec![lo];
+            ts.extend(n.knots().iter().copied().filter(|&k| lo < k && k < hi));
+            ts.push(hi);
+            ts.dedup();
+            ts.windows(2).any(|w| {
+                curve_bezier_between(n, w[0], w[1]).map_or(true, |points| {
+                    points.iter().any(|&[x, y, z, w]| {
+                        w <= 0.0 || (Point3::new(x / w, y / w, z / w) - from).length() > reach
+                    })
+                })
+            })
+        }
+    }
+}
+
+fn peel_pendant_sections(
+    edges: &[OrientedPCurveEdge],
+    tol: f64,
+    u_periodic: bool,
+    v_periodic: bool,
+    keep_loops: bool,
+) -> Vec<OrientedPCurveEdge> {
     let u_period = if u_periodic { Some(TAU) } else { None };
     let v_period = if v_periodic { Some(TAU) } else { None };
     let mut alive = vec![true; edges.len()];
+    let closed: Vec<bool> = edges
+        .iter()
+        .map(|e| keep_loops && closes_on_itself(e, tol))
+        .collect();
 
     loop {
         let mut vmap: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
@@ -587,6 +751,7 @@ pub fn remove_pendant_sections(
                 && incident
                     .iter()
                     .all(|&i| edges[i].source_edge_idx == Some(src))
+                && !incident.iter().all(|&i| closed[i])
             {
                 pendant_src = Some(pendant_src.map_or(src, |cur| cur.min(src)));
             }
@@ -1031,6 +1196,12 @@ fn exact_nurbs_angle(edge: &OrientedPCurveEdge, at_start: bool) -> Option<f64> {
 /// agree to 2.4e-7 (a scoop's side edge). A hole's arc pieces, fitted one by
 /// one, kink by 3e-6 to 1e-5, and the hole weave relies on the walk reading
 /// those as turns (the keyholed knuckle cuts), so the band stays below them.
+///
+/// The walk does not ask this of a section that runs on into a section. Two
+/// pieces of one section curve meet with one tangent where their pcurves are
+/// exact, and that section is a turn like any other where a second section
+/// crosses it (as in [`continues_one_conic`]): ranked last, the walk turned
+/// onto the crossing section where the first curves toward the face.
 fn continues_straight(incoming: Option<f64>, outgoing: Option<f64>) -> bool {
     const STRAIGHT: f64 = 1e-6;
     let (Some(back), Some(out)) = (incoming, outgoing) else {
@@ -1263,6 +1434,175 @@ mod tests {
             2,
             "dividing section must survive"
         );
+    }
+
+    /// A frame of the plane: its name, where it takes a point, and whether
+    /// it turns the plane over.
+    type Frame = (&'static str, Box<dyn Fn(f64, f64) -> Point2>, bool);
+
+    /// A face above a quadratic B-spline from (3, 5) to (7, 5) over four
+    /// spans, its middle control point at (5, 5.3), up to y = 8, and a
+    /// section in both directions along a second one that differs from it in
+    /// that point alone, at (5, 5.6): the two share their end spans, so they
+    /// leave both ends along one heading, and part between. Arriving along
+    /// the lower spline, the walk turns back along the section, round the
+    /// lens between them, not up the face's side, and each of the two loops
+    /// takes the section once. Upright, turned and mirrored in the plane.
+    #[test]
+    fn two_b_splines_along_one_heading_close_the_lens_between_them() {
+        use brepkit_math::curves2d::NurbsCurve2D;
+        use brepkit_math::nurbs::curve::NurbsCurve;
+        let (sin, cos) = 0.7f64.sin_cos();
+        let frames: [Frame; 3] = [
+            ("upright", Box::new(Point2::new), false),
+            (
+                "turned",
+                Box::new(move |x, y| {
+                    Point2::new(3.0 + x * cos - y * sin, -2.0 + x * sin + y * cos)
+                }),
+                false,
+            ),
+            ("mirrored", Box::new(|x, y| Point2::new(-x, y)), true),
+        ];
+        for (name, at, mirrored) in &frames {
+            let knots = vec![0.0, 0.0, 0.0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.0, 1.0];
+            let point = |p: Point2| brepkit_math::vec::Point3::new(p.x(), p.y(), 0.0);
+            let spline = |middle: f64| {
+                let uv: Vec<Point2> = [
+                    (3.0, 5.0),
+                    (3.5, 5.1),
+                    (4.0, 5.2),
+                    (5.0, middle),
+                    (6.0, 5.2),
+                    (6.5, 5.1),
+                    (7.0, 5.0),
+                ]
+                .iter()
+                .map(|&(x, y)| at(x, y))
+                .collect();
+                let space = uv.iter().map(|&p| point(p)).collect();
+                (
+                    Curve2D::Nurbs(NurbsCurve2D::new(2, knots.clone(), uv, vec![1.0; 7]).unwrap()),
+                    EdgeCurve::NurbsCurve(
+                        NurbsCurve::new(2, knots.clone(), space, vec![1.0; 7]).unwrap(),
+                    ),
+                )
+            };
+            let (s, e) = (at(3.0, 5.0), at(7.0, 5.0));
+            let edge = |(pcurve, curve_3d): (Curve2D, EdgeCurve), forward, src| {
+                let (from, to) = if forward { (s, e) } else { (e, s) };
+                OrientedPCurveEdge {
+                    curve_3d,
+                    pcurve,
+                    start_uv: from,
+                    end_uv: to,
+                    start_3d: point(from),
+                    end_3d: point(to),
+                    forward,
+                    source_edge_idx: src,
+                    pave_block_id: None,
+                }
+            };
+            let mut edges = vec![edge(spline(5.3), true, None)];
+            for (from, to) in [
+                ((7.0, 5.0), (7.0, 8.0)),
+                ((7.0, 8.0), (3.0, 8.0)),
+                ((3.0, 8.0), (3.0, 5.0)),
+            ] {
+                let mut side = make_line_edge(at(from.0, from.1), at(to.0, to.1));
+                side.start_3d = point(side.start_uv);
+                side.end_3d = point(side.end_uv);
+                edges.push(side);
+            }
+            let upper = spline(5.6);
+            edges.push(edge(upper.clone(), true, Some(9)));
+            edges.push(edge(upper, false, Some(9)));
+            let loops = build_wire_loops_with_winding(&edges, 1e-7, false, false, *mirrored);
+            assert_eq!(loops.len(), 2, "{name}: the loops");
+            for lp in &loops {
+                let taken = lp.iter().filter(|e| e.source_edge_idx == Some(9)).count();
+                assert_eq!(taken, 1, "{name}: a loop takes the section {taken} times");
+            }
+        }
+    }
+
+    /// The face above a B-spline and the section along a second one of the
+    /// test before, on a face that is no plane, each spline drawn as its
+    /// chord in the face's parameters: the two straight pcurves are one
+    /// segment there, but the splines part in space, so the walk still turns
+    /// back along the section round the lens, and each loop takes it once.
+    /// Upright, turned and mirrored in the plane.
+    #[test]
+    fn two_b_splines_drawn_as_one_chord_off_a_plane_close_their_lens() {
+        use brepkit_math::nurbs::curve::NurbsCurve;
+        let (sin, cos) = 0.7f64.sin_cos();
+        let frames: [Frame; 3] = [
+            ("upright", Box::new(Point2::new), false),
+            (
+                "turned",
+                Box::new(move |x, y| {
+                    Point2::new(3.0 + x * cos - y * sin, -2.0 + x * sin + y * cos)
+                }),
+                false,
+            ),
+            ("mirrored", Box::new(|x, y| Point2::new(-x, y)), true),
+        ];
+        for (name, at, mirrored) in &frames {
+            let knots = vec![0.0, 0.0, 0.0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.0, 1.0];
+            let point = |p: Point2| brepkit_math::vec::Point3::new(p.x(), p.y(), 0.0);
+            let (s, e) = (at(3.0, 5.0), at(7.0, 5.0));
+            let spline = |middle: f64| {
+                let space = [
+                    (3.0, 5.0),
+                    (3.5, 5.1),
+                    (4.0, 5.2),
+                    (5.0, middle),
+                    (6.0, 5.2),
+                    (6.5, 5.1),
+                    (7.0, 5.0),
+                ]
+                .iter()
+                .map(|&(x, y)| point(at(x, y)))
+                .collect();
+                EdgeCurve::NurbsCurve(
+                    NurbsCurve::new(2, knots.clone(), space, vec![1.0; 7]).unwrap(),
+                )
+            };
+            let edge = |curve_3d: EdgeCurve, forward: bool, src| {
+                let (from, to) = if forward { (s, e) } else { (e, s) };
+                let dir = Vec2::new(e.x() - s.x(), e.y() - s.y());
+                OrientedPCurveEdge {
+                    curve_3d,
+                    pcurve: Curve2D::Line(Line2D::new(s, dir).unwrap()),
+                    start_uv: from,
+                    end_uv: to,
+                    start_3d: point(from),
+                    end_3d: point(to),
+                    forward,
+                    source_edge_idx: src,
+                    pave_block_id: None,
+                }
+            };
+            let mut edges = vec![edge(spline(5.3), true, None)];
+            for (from, to) in [
+                ((7.0, 5.0), (7.0, 8.0)),
+                ((7.0, 8.0), (3.0, 8.0)),
+                ((3.0, 8.0), (3.0, 5.0)),
+            ] {
+                let mut side = make_line_edge(at(from.0, from.1), at(to.0, to.1));
+                side.start_3d = point(side.start_uv);
+                side.end_3d = point(side.end_uv);
+                edges.push(side);
+            }
+            edges.push(edge(spline(5.6), true, Some(9)));
+            edges.push(edge(spline(5.6), false, Some(9)));
+            let loops = build_wire_loops_with_winding(&edges, 1e-7, false, false, *mirrored);
+            assert_eq!(loops.len(), 2, "{name}: the loops");
+            for lp in &loops {
+                let taken = lp.iter().filter(|e| e.source_edge_idx == Some(9)).count();
+                assert_eq!(taken, 1, "{name}: a loop takes the section {taken} times");
+            }
+        }
     }
 
     #[test]
@@ -2005,5 +2345,46 @@ mod tests {
             };
             assert_eq!(key(&again), key(&reference), "peel result must not vary");
         }
+    }
+
+    /// A unit circle's arc from angle 0 round to `TAU - 5e-8`, its ends 5e-8
+    /// apart, laid in the chart of its angle, and its twin.
+    fn near_turn() -> [OrientedPCurveEdge; 2] {
+        use brepkit_math::curves::Circle3D;
+        use brepkit_math::vec::{Point3, Vec3};
+        use brepkit_topology::edge::EdgeCurve;
+        let circle =
+            Circle3D::new(Point3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0), 1.0).unwrap();
+        let end = TAU - 5e-8;
+        let forward = OrientedPCurveEdge {
+            curve_3d: EdgeCurve::Circle(circle.clone()),
+            pcurve: Curve2D::Line(Line2D::new(Point2::new(0.0, 0.0), Vec2::new(1.0, 0.0)).unwrap()),
+            start_uv: Point2::new(0.0, 0.0),
+            end_uv: Point2::new(end, 0.0),
+            start_3d: circle.evaluate(0.0),
+            end_3d: circle.evaluate(end),
+            forward: true,
+            source_edge_idx: Some(0),
+            pave_block_id: None,
+        };
+        let back = OrientedPCurveEdge {
+            start_uv: forward.end_uv,
+            end_uv: forward.start_uv,
+            start_3d: forward.end_3d,
+            end_3d: forward.start_3d,
+            forward: false,
+            ..forward.clone()
+        };
+        [forward, back]
+    }
+
+    #[test]
+    fn an_arc_and_its_twin_close_on_themselves_alike() {
+        let [forward, back] = near_turn();
+        assert!(closes_on_itself(&forward, 1e-7));
+        assert!(closes_on_itself(&back, 1e-7));
+        // Pruned with its twin, the arc stands: its vertex is no free end.
+        let kept = remove_pendant_sections_but_loops(&[forward, back], 1e-7, true, false);
+        assert_eq!(kept.len(), 2);
     }
 }
