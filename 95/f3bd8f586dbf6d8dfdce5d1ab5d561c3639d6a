@@ -1,0 +1,31 @@
+crates/check/src/classify/boundary.rs
+  s_0eaada1aff8e6a::t_6ab5d7aaf09346 361-364,470-478,525
+crates/check/src/classify/ray_surface.rs
+  s_0eaada1aff8e6a::t_898b73210caf38 245-252
+  s_0eaada1aff8e6a::t_40bde9061ee865 85-87,89
+  s_0eaada1aff8e6a::t_a60b06a76bc833 232-240,243-244,253-254
+  s_0eaada1aff8e6a::t_039d56c8eb7de8 241-242
+  s_0eaada1aff8e6a::t_f4ddbd8664c740 255
+crates/check/tests/flat_cone_faces.rs
+  s_0eaada1aff8e6a::t_039d56c8eb7de8 356-360
+  s_0eaada1aff8e6a::t_965dcd3e284a33 447
+  s_0eaada1aff8e6a::t_a60b06a76bc833 272-277,280-285,303-304,306-309,329-331,334-346,423-446,448-467,469-471,473
+  s_0eaada1aff8e6a::t_898b73210caf38 468
+  s_0eaada1aff8e6a::t_c992c06bd08be8 472
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "95f3bd8f586dbf6d8dfdce5d1ab5d561c3639d6a",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
