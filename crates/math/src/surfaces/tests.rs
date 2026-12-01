@@ -958,3 +958,17 @@ fn a_point_a_rounding_under_a_flat_cone_s_apex_plane_reads_on_its_near_nappe() {
         }
     }
 }
+
+/// A cone moved far from the origin across its axis keeps its far nappe: the
+/// coordinates across the axis leave no rounding in a height along it.
+#[test]
+fn a_cone_far_from_the_origin_across_its_axis_keeps_its_far_nappe() {
+    let axis = Vec3::new(0.0, 0.0, 1.0);
+    for (far, r, under) in [(1e8, 5.0, 5e-8), (1e12, 0.0, 0.01)] {
+        let cone = ConicalSurface::new(Point3::new(far, 0.0, 0.0), axis, 1e-8).unwrap();
+        let (_, v) = cone.project_point(Point3::new(far + r, 0.0, -under));
+        assert!(v < 0.0, "{far:e} across, {under:e} under: v {v}");
+        let (_, v) = cone.project_point(Point3::new(far + r, 0.0, under));
+        assert!(v >= 0.0, "{far:e} across, {under:e} over: v {v}");
+    }
+}

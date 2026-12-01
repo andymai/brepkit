@@ -388,17 +388,20 @@ impl ConicalSurface {
 
     /// The nappe that [`Self::project_point`] reads `point` on, as
     /// [`Self::foot_v`]'s `side`: -1.0 past the apex, else 1.0. A height over
-    /// the apex within rounding of the point's and the apex's coordinates
-    /// does not place a point past it, and at or under a sine of 1e-15 the
-    /// two nappes lie within rounding of each other: such points read on the
-    /// nappe where `v` grows.
+    /// the apex within its rounding does not place a point past it, and at or
+    /// under a sine of 1e-15 the two nappes lie within rounding of each other:
+    /// such points read on the nappe where `v` grows.
     #[must_use]
     pub fn nappe_of(&self, point: Point3) -> f64 {
-        let height = self.axis.dot(point - self.apex);
-        let size = [point, self.apex]
-            .iter()
-            .flat_map(|p| [p.x(), p.y(), p.z()])
-            .fold(0.0_f64, |m, c| m.max(c.abs()));
+        let offset = point - self.apex;
+        let height = self.axis.dot(offset);
+        // A coordinate's rounding reaches the height only as far as the axis
+        // leans along it, and the axis's own reaches it over the offset.
+        let along = |axis: f64, p: f64, a: f64| axis.abs() * p.abs().max(a.abs());
+        let size = along(self.axis.x(), point.x(), self.apex.x())
+            + along(self.axis.y(), point.y(), self.apex.y())
+            + along(self.axis.z(), point.z(), self.apex.z())
+            + offset.length();
         if height < -64.0 * f64::EPSILON * size && self.half_angle.sin() > 1e-15 {
             -1.0
         } else {
