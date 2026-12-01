@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.12.6](https://github.com/andymai/brepkit/compare/v4.12.5...v4.12.6) (2026-12-01)
+
+
+### Bug Fixes
+
+* **blend:** carry a walked round on to the plane wall of the round it meets ([#2976](https://github.com/andymai/brepkit/issues/2976)) ([4884f3b](https://github.com/andymai/brepkit/commit/4884f3b25c721a2697abaf721a1baeb5812181c8))
+
 ## [4.12.5](https://github.com/andymai/brepkit/compare/v4.12.4...v4.12.5) (2026-12-01)
 
 
