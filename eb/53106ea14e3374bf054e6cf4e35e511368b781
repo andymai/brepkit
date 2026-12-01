@@ -1,0 +1,23 @@
+crates/topology/src/edge.rs
+  s_0eaada1aff8e6a::t_1e02e23a64bed5 199,292-298,304-309,311-314,317-320,323-324,547-630
+  s_0eaada1aff8e6a::t_53d3d22813d4e2 299-303
+crates/operations/tests/spline_wall_cut_beside_its_curve_end.rs
+  s_0eaada1aff8e6a::t_68c98b2a283aa0 1-116
+  s_0eaada1aff8e6a::t_7ff337578641a0 117-118
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "eb53106ea14e3374bf054e6cf4e35e511368b781",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
