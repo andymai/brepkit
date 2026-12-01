@@ -1,0 +1,19 @@
+crates/topology/src/edge.rs
+  s_0eaada1aff8e6a::t_53d3d22813d4e2 299-303
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "97eaa6fe7fb0caabb13fa4266cae780f5c37906d",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
