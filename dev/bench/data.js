@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796103051809,
+  "lastUpdate": 1796107666673,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -81647,6 +81647,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 28859450,
             "range": "± 300530",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hi@andymai.com",
+            "name": "Andy Aragon",
+            "username": "andymai"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4884f3b25c721a2697abaf721a1baeb5812181c8",
+          "message": "fix(blend): carry a walked round on to the plane wall of the round it meets (#2976)\n\n## What\n\nA flat cut into a tapered peg's end leaves a lobe. Its inner face `F`\nmeets the end face `E` square and the peg's cone wall at an acute angle.\n`main` refuses to round the lobe's outline on `F`: \"the fillet leaves an\ninvalid solid: face 13: wire 14 crosses itself\". At each corner, a\nstraight round on `F` and `E` meets a walked round on `F` and the wall,\nand the third edge stays sharp. The walked round stops short of `E`.\n\nWith this change, the builder carries the walked round on to `E`. The\nstraight round ends on it along a crease, and `E` takes a notch where\nthe walked round meets it. The result is a valid, closed solid of 16\nfaces.\n\n## Fix\n\nThe first commit is #2685's third commit by Eric Vaughan. The second\ncommit fixes the faults that held it back:\n\n- **The last ball rests on the wall.** The carry solved its last ball\nwith the wall's own projection. On a cone, that projection keeps a\npoint's height. So the ball sat r (1 - cos 10°) into the wall, and its\nsection lay in `E`'s plane only for that reason. The ball now rests on\neach face along the face's normal. Its contact on the wall lies on `E`,\nand its centre lies r sin 10° below `E`.\n- **The notch is where the band meets `E`.** The band runs on past `E`\nuntil both of its sides are past it. The notch is the curve where the\nband meets `E`'s plane, from the straight round's contact to the wall.\nThe builder fits a cubic through points on both and checks it on both\nbetween the points.\n- **The builder keeps the carry only where it builds the crossing.** It\ntries the crossing only at corners it carried a round to. At a corner\nwhere either of the two rounds could carry, it carries neither. Where it\ndoes not meet a carried corner, it undoes the build in a transaction.\nThen it builds the fillet again without the carry, as on `main`.\n- **A round carried at both ends gets one rebuild.** Each end runs on\npast its last section. The builder does not carry a round that it\nalready carried on past a cap.\n- `junction_carry.rs` uses the `shared_and_walls` of `corner.rs`, not a\ncopy.\n\n## Volume check\n\nThe tests compare each result with a model of the rolling balls. The\nmodel starts from the lobe as read. It removes the part that a ball of\nthe radius cannot reach while it rolls on `F` and `E`, or on `F` and the\nwall. It ends the walked rounds at the lobe's foot, and the test samples\nit for its volume.\n\nAt r = 1, with 4 million samples for each of its three regions, the\nmodel removes 16.6057 and the fillet 16.6046, 0.007% apart. #2685's test\ncompared the whole volume within 1e-5, which permits an error of 0.41.\nThe rounds remove only 16.6, so the new tests compare the removed\nvolume.\n\n## Tests\n\n- `crates/io/tests/fillet_walked_round_meets_a_round.rs`:\n- `a_walked_round_runs_on_to_the_end_face_past_the_straight_round`\nrounds the lobe at r = 1, upright, turned, tilted and mirrored.\n- `rounds_of_other_radii_run_on_to_the_end_face` rounds it at r = 0.5,\n1.6 and 2.5.\n- Each result passes `validate_solid`. The check crate finds no error,\nno face wound against its surface and no overlap. No loop crosses\nitself, the mesh closes once welded, and the removed volume is within\n0.2% of the model's. Both tests fail on `main`, which refuses the\nfillet.\n- `a_corner_not_met_after_the_carry_is_made_as_before` cuts a hole in\n`E`. The builder then cannot build the crossing. It makes the fillet\nagain without the carry, and `fillet_v2` refuses it as on `main`.\n- A unit test rebuilds a round carried at both ends. The band runs\nthrough both ends' sections. No part in the sweep below carries a round\nat both ends.\n- A sweep of 252 cases compared `main` and this branch. It covered the\nlobe, a cone slab and a torus slab. Each had sizes 0.1, 1 and 10, 7\nradii from 0.5 to 2.5, and 4 poses.\n- Lobe: `main` refuses all 84. This branch makes all 84. Each passes\nboth validators and its mesh closes once welded. Each removed volume is\nwithin 0.07% of the model's.\n  - Slabs: both give the same refusal or error in all 168 cases.\n- The blend, operations and io tests: 3793 passed, 0 failed, 28 ignored.\n- The `pose_sweep` and `truth_audit` output does not change, apart from\nthe sweep's run time.\n\nSplit from #2685 by Eric Vaughan. The ledge corner split of #2685 is not\npart of this change.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n---------\n\nCo-authored-by: Eric Vaughan <eric.d.vaughan@gmail.com>\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T22:43:40-08:00",
+          "tree_id": "0ec7299f8b5c3170e8fe39547b48907e67c2e02d",
+          "url": "https://github.com/andymai/brepkit/commit/4884f3b25c721a2697abaf721a1baeb5812181c8"
+        },
+        "date": 1796107653586,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1000346,
+            "range": "± 2323",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1057583,
+            "range": "± 2377",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 12364,
+            "range": "± 176",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 610227,
+            "range": "± 11543",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 22658650,
+            "range": "± 99453",
             "unit": "ns/iter"
           }
         ]
