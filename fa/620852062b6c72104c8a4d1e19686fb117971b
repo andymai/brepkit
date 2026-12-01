@@ -1,0 +1,29 @@
+crates/blend/src/fillet_builder/junction_carry.rs
+  s_0eaada1aff8e6a::t_e2f0bab9a87720 196-197,199-202,208-213,215
+  s_0eaada1aff8e6a::t_ca57c4e6c75b4b 14-24,28-29,32-33,40-46,48-112,116-122,124-125,128,130-187,190-194,205-207,214,216-221,226-260,283-307,309-339,341-413,416-483,487-491,496-498,519,521,524-526,528-533
+  s_0eaada1aff8e6a::t_929c0a37033b82 13,534-648,650-662
+crates/blend/src/corner.rs
+  s_0eaada1aff8e6a::t_131189e8869a19 494,566,8301,8527-8529
+  s_0eaada1aff8e6a::t_05b68cc852f2bb 445-493,495-565,567-592,7911,8165-8170,8234,8251-8253,8256-8263,8295-8300,8302-8304,8309,8320-8328,8477-8478,8484,8492,8509-8512,8530-8531
+crates/blend/src/fillet_builder.rs
+  s_0eaada1aff8e6a::t_1907b1ace2373c 6229
+  s_0eaada1aff8e6a::t_679be74fb39588 78-80,91,143,393,395-401,1525,1528-1534,4417-4451,6203-6207,6212-6213,6219-6222,6224-6228,6230-6241
+crates/io/tests/fillet_walked_round_meets_a_round.rs
+  s_0eaada1aff8e6a::t_789e60a7afce95 6-28,32,34,37-40,176-315,320-364,366-379,383,389-392,394-397,399-400,403-438
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "fa620852062b6c72104c8a4d1e19686fb117971b",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
