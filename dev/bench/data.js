@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796096198227,
+  "lastUpdate": 1796097859902,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -81539,6 +81539,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 28925681,
             "range": "± 61511",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a611ca3580d2655f7bcd4190bddfe97655becd97",
+          "message": "fix(math): project a point on a nearly flat cone along its generator (#2781)\n\n## What\n\nA file can store a flat annulus as a cone a hair from flat. On `main`,\n`ConicalSurface::project_point` reads a cone's `v` as the point's height\nover the apex divided by the sine of the half angle. On such a cone, a\npoint a little off the surface moves `v` a long way.\n\n#2970 shows two solids with a lid on a cone 1e-8 rad from flat, a rod\nand a bored rod. On `main`, the `check` point classifier reads many of\ntheir test points on the wrong side. `solid_volume` reads the bored rod\nas low as 491.0085, where 1507.9645 is correct. Their meshes are open.\n\n## Fix\n\n- **`v` on a nearly flat cone.** This applies where the sine of the half\nangle is 0.05 or less, within 3 degrees of flat. There, `v` is the foot\non the generator at the point's own angle. A point on the cone keeps its\nown `v`, and `v` is negative past the apex. A point within rounding of\nthe apex's plane reads on the near side. So does each point of a cone\nwith a sine of 1e-15 or less. Steeper cones keep the old reading, which\ncallers use as the cone's level at a point's height.\n- **Code that works with `v` by hand follows the same rule.**\n- The `check` volume integrator reads all of a face's wires on one side\nof the apex.\n- The pcurve of an ellipse on a cone wall takes the far side only when\neach sample lies past the apex.\n- `plane_cone_chamfer` takes the wall's `v` from a point of the contact\ncircle, not from a point on the axis.\n  - `face_loops` draws a cone face by the size of `v`.\n- **Rays meet both halves of a flat cone.** The ray cast now takes\n`sin²` from the angle. On a cone 1e-8 rad from flat, `1 - cos²` came out\nas 0.\n- **A lid holds its apex.** A cone face can have an outline that goes\nonce round the axis, with no vertex at the apex. It now reads as the\nsurface from that outline to the apex. This does not apply when a hole\nalso goes round the axis.\n\n## Results on #2970\n\nWith the apex in the lid's plane, and 5e-8 and 1e-7 under it, upright\nand turned, both solids now read right. Each has 0 of 60 points wrong, a\nvolume within 1e-8 of the correct one, and a closed mesh.\n\n## Still wrong\n\n`main` also gets these wrong, so this change leaves them. #2970 stays\nopen.\n\n- With the apex 1e-7 above the lid, the rod reads 3 of 60 points wrong\nupright and 4 turned. Mirrored, up to 11 points stay wrong.\n- On the far side of the apex, the volume integrator can mirror a face\nthrough the axis. The area is right and the centroid is mirrored. In\nsome cases, `main` read NaN or an area near 0, and the branch now gives\nthe mirrored centroid.\n- A stored pcurve on the far side still gives a point turned half round\nthe axis.\n\nPart of #2970.\n\n## Tests\n\n- `crates/math/src/surfaces/tests.rs` has five new projection tests.\nThey cover the foot, both sides of the apex, rounding at its plane and a\ncone far from the origin.\n- `crates/check/tests/flat_cone_faces.rs` checks the areas of flat\nfaces, a solid's volume, the rod's 60 points in different poses, and a\ncut-off cone with a window.\n- One test each covers a ray across both halves of a cone, the wall\nellipse pcurve and the chamfer's wall `v`.\n- The tests that came with the last four commits failed before their\nfixes.\n- The math, geometry, topology, algo, blend, check, heal, offset,\noperations and io tests, with #2976 merged in: 6112 passed, 0 failed, 28\nignored.\n- With #2976 merged in, the `pose_sweep` and `truth_audit` output\nmatches `main`, apart from the sweep's run time.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-11-30T20:00:17-08:00",
+          "tree_id": "d860781468536e3991ec0be3483261922444a152",
+          "url": "https://github.com/andymai/brepkit/commit/a611ca3580d2655f7bcd4190bddfe97655becd97"
+        },
+        "date": 1796097849522,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1001329,
+            "range": "± 7492",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1060168,
+            "range": "± 54272",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 12169,
+            "range": "± 18",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 613169,
+            "range": "± 1960",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 22628224,
+            "range": "± 73472",
             "unit": "ns/iter"
           }
         ]
