@@ -935,3 +935,26 @@ fn a_cone_flat_to_rounding_projects_a_point_past_its_apex_to_a_positive_v() {
         }
     }
 }
+
+/// A height over the apex within rounding of the coordinates places a point
+/// on neither nappe: a point of a flat cone's apex plane, a hair under it,
+/// reads on the nappe where `v` grows, with `evaluate` giving it back. A
+/// point clearly under the plane still reads on the far nappe.
+#[test]
+fn a_point_a_rounding_under_a_flat_cone_s_apex_plane_reads_on_its_near_nappe() {
+    let slant = Vec3::new(0.3, -0.5, 0.8).normalize().unwrap();
+    for axis in [Vec3::new(0.0, 0.0, 1.0), slant] {
+        let apex = Point3::new(1.0, -2.0, 3.0);
+        let cone = ConicalSurface::new(apex, axis, 1e-8).unwrap();
+        let across = cone.x_axis() * 0.6 + cone.y_axis() * 0.8;
+        for r in [2.0, 15.0] {
+            let p = apex + across * r - axis * 1e-14;
+            let (u, v) = cone.project_point(p);
+            assert!((v - r).abs() < 1e-9, "{axis:?} r {r}: v {v}");
+            assert!((cone.evaluate(u, v) - p).length() < 1e-6, "{axis:?} r {r}");
+            let under = apex + across * r - axis * 1e-9;
+            let (_, v) = cone.project_point(under);
+            assert!((v + r).abs() < 1e-9, "{axis:?} r {r}: v {v} 1e-9 under");
+        }
+    }
+}

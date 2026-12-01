@@ -386,14 +386,20 @@ impl ConicalSurface {
         height.madd(sin_a, side * radius * cos_a)
     }
 
-    /// The nappe that [`Self::project_point`] reads a point `height` along
-    /// the axis from the apex on, as [`Self::foot_v`]'s `side`: -1.0 past
-    /// the apex, else 1.0. At or under a sine of 1e-15 the two nappes lie
-    /// within rounding of each other, and every point reads on the one where
-    /// `v` grows.
+    /// The nappe that [`Self::project_point`] reads `point` on, as
+    /// [`Self::foot_v`]'s `side`: -1.0 past the apex, else 1.0. A height over
+    /// the apex within rounding of the point's and the apex's coordinates
+    /// does not place a point past it, and at or under a sine of 1e-15 the
+    /// two nappes lie within rounding of each other: such points read on the
+    /// nappe where `v` grows.
     #[must_use]
-    pub fn nappe_of(&self, height: f64) -> f64 {
-        if height < 0.0 && self.half_angle.sin() > 1e-15 {
+    pub fn nappe_of(&self, point: Point3) -> f64 {
+        let height = self.axis.dot(point - self.apex);
+        let size = [point, self.apex]
+            .iter()
+            .flat_map(|p| [p.x(), p.y(), p.z()])
+            .fold(0.0_f64, |m, c| m.max(c.abs()));
+        if height < -64.0 * f64::EPSILON * size && self.half_angle.sin() > 1e-15 {
             -1.0
         } else {
             1.0
@@ -436,7 +442,7 @@ impl ConicalSurface {
         let v = if sin_a.abs() > Self::FOOT_SINE {
             h / sin_a
         } else {
-            self.foot_v(h, radial.length(), self.nappe_of(h))
+            self.foot_v(h, radial.length(), self.nappe_of(point))
         };
 
         (u, v)

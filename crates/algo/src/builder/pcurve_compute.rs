@@ -697,7 +697,7 @@ fn wall_ellipse_pcurve(
             let past = (0..=PCURVE_SAMPLES).all(|k| {
                 #[allow(clippy::cast_precision_loss)]
                 let t = span.madd(k as f64 / PCURVE_SAMPLES as f64, ta);
-                c.nappe_of(c.axis().dot(ellipse.evaluate(t) - c.apex())) < 0.0
+                c.nappe_of(ellipse.evaluate(t)) < 0.0
             });
             Some((c, if past { -1.0 } else { 1.0 }))
         }
