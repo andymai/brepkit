@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796115628323,
+  "lastUpdate": 1796155454000,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -81809,6 +81809,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 28627930,
             "range": "± 174902",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hi@andymai.com",
+            "name": "Andy Aragon",
+            "username": "andymai"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9b42463f076acfbbed7e944edc771a3116ea322e",
+          "message": "ci(publish): publish brepkit-wasm to npm with trusted publishing (#2981)\n\n## What\n\nThe `publish` job in `publish.yml` no longer sets `NODE_AUTH_TOKEN` from\n`secrets.NPM_TOKEN`. The step `npm publish --provenance` now\nauthenticates with npm trusted publishing.\n\n## Why\n\nnpm plans to remove direct publish with tokens that bypass 2FA. The\ntarget is January 2027. The publish log of 4.12.3 printed the warning of\nnpm for this token.\n\nThe trusted publisher for `brepkit-wasm` is now set on npmjs.com for\n`publish.yml`.\n\n## How verified\n\n`actionlint` passes on the file. The job already has `id-token: write`\nand runs Node 24 with `setup-node`.\n\nThe publish step skips a version that is already on npm. So only the\nnext release shows that the OIDC exchange works.\n\nThe `publish` job sets no `environment`. The trusted publisher must\nleave its environment field empty. If the publish fails, fix the setting\non npmjs.com and run the job again.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nSwitches `brepkit-wasm` publishing from an npm token to npm trusted\npublishing so the npm OIDC exchange authenticates the publish job. The\n`publish` step no longer sets `NODE_AUTH_TOKEN`.\n\n- npm plans to remove token-based publishing that bypasses 2FA in\nJanuary 2027; the last publish emitted the deprecation warning.\n- The trusted publisher for `brepkit-wasm` is configured on npmjs.com\nfor `publish.yml`.\n- The publish step skips versions already on npm, so the OIDC exchange\nonly shows up on the next release.\n- The `publish` job defines no environment, and the trusted publisher\nmust keep its environment field empty; if the publish fails, fix the\nnpmjs.com setting and rerun the job.\n\n<sup>Written for commit 0135b5d392a37319c03ab37b43ecdd8da94a5ad9.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/2981?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n<a\nhref=\"https://www.cubic.dev/action/auto-fix/pr/andymai/brepkit/2981?returnTo=https%3A%2F%2Fgithub.com%2Fandymai%2Fbrepkit%2Fpull%2F2981&source=description\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/turn-on-auto-fix-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/turn-on-auto-fix-light.svg\"><img\nalt=\"Turn on auto-fix\"\nsrc=\"https://www.cubic.dev/buttons/turn-on-auto-fix-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->",
+          "timestamp": "2026-12-01T12:00:03-08:00",
+          "tree_id": "11895f9cf64d0667366bbeeca85c759c7806da5e",
+          "url": "https://github.com/andymai/brepkit/commit/9b42463f076acfbbed7e944edc771a3116ea322e"
+        },
+        "date": 1796155441135,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1000087,
+            "range": "± 2429",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1064248,
+            "range": "± 4068",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 12178,
+            "range": "± 25",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 620909,
+            "range": "± 2432",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 22730715,
+            "range": "± 142162",
             "unit": "ns/iter"
           }
         ]
