@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.12.5](https://github.com/andymai/brepkit/compare/v4.12.4...v4.12.5) (2026-12-01)
+
+
+### Bug Fixes
+
+* **math:** project a point on a nearly flat cone along its generator ([#2781](https://github.com/andymai/brepkit/issues/2781)) ([a611ca3](https://github.com/andymai/brepkit/commit/a611ca3580d2655f7bcd4190bddfe97655becd97))
+
 ## [4.12.4](https://github.com/andymai/brepkit/compare/v4.12.3...v4.12.4) (2026-12-01)
 
 
