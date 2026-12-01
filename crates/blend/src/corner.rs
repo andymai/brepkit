@@ -442,11 +442,154 @@ fn edge_distance(topo: &Topology, edge: EdgeId, point: Point3) -> Option<f64> {
     Some(dist(0.5 * (lo + hi)))
 }
 
-/// [`contacts_crossing`] of any two edges, conics among them.
-fn edges_crossing(topo: &Topology, a: EdgeId, b: EdgeId, guess: Point3) -> Option<Point3> {
-    let (domain_a, curve_a) = any_edge_curve_eval(topo, a)?;
-    let (domain_b, curve_b) = any_edge_curve_eval(topo, b)?;
-    curves_crossing((domain_a, &*curve_a), (domain_b, &*curve_b), guess)
+/// Where `curve` crosses the plane `(n, level)`, the crossing nearest
+/// `near`: a scan for a change of side, then bisection. `None` where it does
+/// not cross.
+fn curve_meets_plane(
+    curve: &brepkit_math::nurbs::curve::NurbsCurve,
+    (n, level): (Vec3, f64),
+    near: Point3,
+) -> Option<Point3> {
+    const SAMPLES: usize = 256;
+    let (t0, t1) = curve.domain();
+    let off = |t: f64| {
+        let p = curve.evaluate(t);
+        n.dot(Vec3::new(p.x(), p.y(), p.z())) - level
+    };
+    #[allow(clippy::cast_precision_loss)]
+    let at = |k: usize| t0 + (t1 - t0) * (k as f64) / (SAMPLES as f64);
+    let mut best: Option<Point3> = None;
+    for k in 1..=SAMPLES {
+        let (mut lo, mut hi) = (at(k - 1), at(k));
+        let (flo, fhi) = (off(lo), off(hi));
+        if (flo <= 0.0) == (fhi <= 0.0) {
+            continue;
+        }
+        for _ in 0..100 {
+            let mid = f64::midpoint(lo, hi);
+            if (off(mid) <= 0.0) == (flo <= 0.0) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        let p = curve.evaluate(f64::midpoint(lo, hi));
+        if best.is_none_or(|b| (p - near).length() < (b - near).length()) {
+            best = Some(p);
+        }
+    }
+    best
+}
+
+/// `count` points on both `band` and the plane `(n, level)` from `from` to
+/// `to`, each on the plane square to the chord at its share of the way
+/// along it (see [`crease_points`]).
+fn band_plane_points(
+    band: &FaceSurface,
+    (n, level): (Vec3, f64),
+    from: Point3,
+    to: Point3,
+    count: usize,
+) -> Option<Vec<Point3>> {
+    let tol = 0.1 * CREASE_FIT;
+    let chord = to - from;
+    let length = chord.length();
+    let d = chord.normalize().ok()?;
+    let mut points = Vec::with_capacity(count);
+    points.push(from);
+    for k in 1..count.saturating_sub(1) {
+        #[allow(clippy::cast_precision_loss)]
+        let target = from + chord * (k as f64 / (count - 1) as f64);
+        let residual = |u: f64, v: f64| -> Option<(Point3, [f64; 2])> {
+            let p = band.evaluate(u, v)?;
+            Some((
+                p,
+                [
+                    d.dot(p - target),
+                    n.dot(Vec3::new(p.x(), p.y(), p.z())) - level,
+                ],
+            ))
+        };
+        let (mut u, mut v) = band.project_point(target)?;
+        let mut done = None;
+        for _ in 0..40 {
+            let (p, f) = residual(u, v)?;
+            if f[0].abs().max(f[1].abs()) <= tol {
+                done = Some(p);
+                break;
+            }
+            let h = 1e-7;
+            let (_, fu) = residual(u + h, v)?;
+            let (_, fv) = residual(u, v + h)?;
+            let j = [
+                [(fu[0] - f[0]) / h, (fv[0] - f[0]) / h],
+                [(fu[1] - f[1]) / h, (fv[1] - f[1]) / h],
+            ];
+            let det = j[0][0].madd(j[1][1], -(j[0][1] * j[1][0]));
+            if det.abs() <= 1e-300 {
+                return None;
+            }
+            u -= f[0].madd(j[1][1], -(f[1] * j[0][1])) / det;
+            v -= j[0][0].madd(f[1], -(j[1][0] * f[0])) / det;
+        }
+        let p = done?;
+        if (p - target).length() > length {
+            return None;
+        }
+        points.push(p);
+    }
+    points.push(to);
+    Some(points)
+}
+
+/// Where `band` meets the plane `(n, level)` from `from` to `to`: a cubic
+/// through points on both, their count doubled until it lies on both
+/// between them, read at the quarters between each two points within
+/// [`CREASE_FIT`] (see [`fitted_crease`]). `None` where it never does.
+fn fitted_band_plane_curve(
+    band: &FaceSurface,
+    plane: (Vec3, f64),
+    from: Point3,
+    to: Point3,
+) -> Option<brepkit_math::nurbs::curve::NurbsCurve> {
+    let tol = CREASE_FIT;
+    let (n, level) = plane;
+    let off = |p: Point3| {
+        Some(surface_distance(band, p)?.max((n.dot(Vec3::new(p.x(), p.y(), p.z())) - level).abs()))
+    };
+    let mut count = EXTRUDED_CREASE_POINTS;
+    loop {
+        let points = band_plane_points(band, plane, from, to, count)?;
+        let curve = brepkit_math::nurbs::fitting::interpolate(&points, 3).ok()?;
+        let mut lengths = Vec::with_capacity(points.len());
+        let mut total = 0.0;
+        lengths.push(0.0);
+        for pair in points.windows(2) {
+            total += (pair[1] - pair[0]).length();
+            lengths.push(total);
+        }
+        if total <= tol {
+            return None;
+        }
+        let (t0, t1) = curve.domain();
+        let mut on = true;
+        'check: for pair in lengths.windows(2) {
+            for quarter in [0.25, 0.5, 0.75] {
+                let along = (pair[1] - pair[0]).madd(quarter, pair[0]) / total;
+                if off(curve.evaluate((t1 - t0).madd(along, t0)))? > tol {
+                    on = false;
+                    break 'check;
+                }
+            }
+        }
+        if on {
+            return Some(curve);
+        }
+        if count >= MOST_CREASE_POINTS {
+            return None;
+        }
+        count = 2 * count - 1;
+    }
 }
 
 /// The point where two curves, each a domain and its point at a parameter,
@@ -7765,7 +7908,7 @@ struct JunctionCrossing {
 
 /// The faces of two stripes' rounds at a corner: the face they share, then
 /// each one's other face. `None` unless they share exactly one.
-fn shared_and_walls(a: &Stripe, b: &Stripe) -> Option<(FaceId, FaceId, FaceId)> {
+pub fn shared_and_walls(a: &Stripe, b: &Stripe) -> Option<(FaceId, FaceId, FaceId)> {
     let f = [a.face1, a.face2]
         .into_iter()
         .find(|&face| face == b.face1 || face == b.face2)?;
@@ -8019,10 +8162,12 @@ fn plan_junction_crossing(
 /// `B` (stripe `ib`) at a corner whose third edge is left sharp, `A`
 /// carried on to `WB`'s plane before the trim (see
 /// `fillet_builder::junction_carry`): `A`'s section at the corner ends on
-/// `WB`'s plane at `s`, on the third edge, and lies in that plane, so it is
-/// where `A` meets `WB`. `B`'s contact on `WB` crosses it at `r`, and the
-/// rounds meet along the crease from where their contacts on `F` cross
-/// (`q`) to `r` (see [`JunctionCrossing`]). The trim may have left `A`'s
+/// `WB`'s plane at `s`, on the third edge, and its band runs on past the
+/// plane. `A` meets the plane along a curve across its band, from `s` to
+/// where its side on `F` crosses the plane; `B`'s contact on `WB` crosses
+/// that curve at `r`, and the rounds meet along the crease from where their
+/// contacts on `F` cross (`q`) to `r` (see [`JunctionCrossing`]). The notch
+/// `WB` takes is that curve from `r` to `s`. The trim may have left `A`'s
 /// contact on `WA` joined to the corner by an edge of `WA`'s, the third edge
 /// whole: that edge goes, and the third edge is cut back to `s`.
 #[allow(clippy::too_many_lines)]
@@ -8086,7 +8231,7 @@ fn plan_walked_junction_crossing(
     } else {
         (section_b.p2, section_b.p1)
     };
-    if !on_plane(s) || !on_plane(bw_end) || !on_plane(af_end) || !on_plane(section_a.center) {
+    if !on_plane(s) || !on_plane(bw_end) || n.dot(to(af_end)) - level >= -tol {
         return None;
     }
 
@@ -8103,12 +8248,19 @@ fn plan_walked_junction_crossing(
     {
         return None;
     }
-    // The section is where `A` meets `WB`'s plane: a circle in it.
-    let EdgeCurve::Circle(_) = topo.edge(a_section).ok()?.curve() else {
+    // Where `A` meets `WB`'s plane, from `s` across the band to where its
+    // side on `F`, run on past the plane, crosses it.
+    let FaceSurface::Nurbs(band) = &a.surface else {
         return None;
     };
-    let notch = topo.edge(a_section).ok()?.curve().clone();
-    let notch_reversed = topo.edge(a_section).ok()?.start() == v_s;
+    let f_row = if a.face1 == f_source {
+        0
+    } else {
+        band.control_points().len().checked_sub(1)?
+    };
+    let f_side = crate::fillet_builder::band_side(band, f_row).ok()?;
+    let f_end = curve_meets_plane(&f_side, (n, level), af_end)?;
+    let across = fitted_band_plane_curve(&a.surface, (n, level), s, f_end)?;
 
     // The third edge runs on from `s` on both walls, or `WA` runs from `s`
     // to the corner first, beside it.
@@ -8140,12 +8292,21 @@ fn plan_walked_junction_crossing(
         b_f_contact,
         af_end + (bf_end - af_end) * 0.5,
     )?;
-    let r = edges_crossing(topo, b_w_contact, a_section, bw_end)?;
+    let ((b0, b1), b_curve) = any_edge_curve_eval(topo, b_w_contact)?;
+    let r = [bw_end, s, f_end, s + (f_end - s) * 0.5]
+        .into_iter()
+        .find_map(|guess| {
+            curves_crossing(
+                ((b0, b1), &*b_curve),
+                (across.domain(), &|t| across.evaluate(t)),
+                guess,
+            )
+        })?;
     let r_at_end = (r - bw_end).length() <= TOL;
     if (q - af_end).length() <= tol
         || (q - bf_end).length() <= tol
         || (r - s).length() <= tol
-        || (r - af_end).length() <= tol
+        || (r - f_end).length() <= tol
     {
         return None;
     }
@@ -8156,6 +8317,15 @@ fn plan_walked_junction_crossing(
         return None;
     }
     let r_vertex = if r_at_end { bw_end } else { r };
+    // The notch: the curve from `s`, its start, to `r`.
+    let at_r =
+        brepkit_math::nurbs::projection::project_point_to_curve(&across, r_vertex, 1e-12).ok()?;
+    if at_r.distance > tol {
+        return None;
+    }
+    let (to_r, _) = brepkit_math::nurbs::knot_ops::curve_split(&across, at_r.parameter).ok()?;
+    let notch = EdgeCurve::NurbsCurve(to_r);
+    let notch_reversed = true;
     let b_away = b.spine_edges().iter().find_map(|&edge| {
         let data = topo.edge(edge).ok()?;
         edge_direction_away_from(topo, data, junction.vertex)
@@ -8304,12 +8474,14 @@ fn apply_junction_crossing(
 
 /// Build the crossing of every two rounds of different radii that meet at
 /// a corner of three faces and cross there (see [`JunctionCrossing`]), and
-/// return the corners they close.
+/// of each walked round carried on to the plane wall of the round it meets
+/// at a corner in `carried`, and return the corners they close.
 ///
 /// # Errors
 /// [`BlendError::PlanningFailure`] where two such rounds cross and their
 /// meeting cannot be built, [`BlendError::CornerFailure`] where the surgery
 /// leaves a wire open, or a topology lookup failure.
+#[allow(clippy::too_many_arguments)]
 pub fn apply_junction_crossings(
     topo: &mut Topology,
     stripes: &[Stripe],
@@ -8317,6 +8489,7 @@ pub fn apply_junction_crossings(
     contour_to_stripe: &[Option<usize>],
     support_faces: &[(FaceId, FaceId)],
     stripe_faces: &[Option<FaceId>],
+    carried: &std::collections::HashSet<VertexId>,
     registry: &mut BoundaryRegistry,
 ) -> Result<std::collections::HashSet<VertexId>, BlendError> {
     let mut closed = std::collections::HashSet::new();
@@ -8333,7 +8506,10 @@ pub fn apply_junction_crossings(
             continue;
         };
         // A walked round carried on to the other round's plane wall.
-        let walked = [(i, j), (j, i)].into_iter().find_map(|pair| {
+        let walked = carried
+            .contains(&junction.vertex)
+            .then_some([(i, j), (j, i)]);
+        let walked = walked.into_iter().flatten().find_map(|pair| {
             plan_walked_junction_crossing(
                 topo,
                 junction,
@@ -8346,6 +8522,11 @@ pub fn apply_junction_crossings(
         if let Some(plan) = walked {
             apply_junction_crossing(topo, &plan, registry)?;
             closed.insert(junction.vertex);
+            continue;
+        }
+        // A corner carried on to and not met so is left open: the fillet is
+        // made again without the carry.
+        if carried.contains(&junction.vertex) {
             continue;
         }
         let (Some(si), Some(sj)) = (
