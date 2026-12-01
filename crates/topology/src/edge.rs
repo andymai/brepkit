@@ -289,6 +289,40 @@ impl EdgeCurve {
                     {
                         return (pa.parameter, pb.parameter);
                     }
+                    // On an open curve, a piece from a point inside the curve
+                    // to a vertex that stands off it past that band, beside
+                    // one of the curve's own ends, runs to that end: a piece
+                    // of a file's edge that a boolean split, whose vertex
+                    // stands off the end of the edge's curve by the file's
+                    // tolerance (5e-3, say). Read whole, the piece ran through
+                    // the other pieces. The vertex lies within a hundredth of
+                    // the piece's chord of that end, nearer it than the other
+                    // end by more than the weld band, and its own projection
+                    // lies on the piece. The curve runs on past the piece's
+                    // other end by more than a hundredth of the chord, so the
+                    // piece is not the whole curve run either way. Any other
+                    // such piece reads whole.
+                    let snap = FILE_EPS.max(1e-2 * chord);
+                    let to_end = |on: f64, on_point: Point3, off: Point3, foot: f64| {
+                        let (to0, to1) = ((off - p0).length(), (off - p1).length());
+                        if to0.min(to1) >= snap || (to0 - to1).abs() <= WELD_EPS {
+                            return None;
+                        }
+                        let (t, other) = if to0 < to1 { (d0, p1) } else { (d1, p0) };
+                        let runs_on = (other - on_point).length() > 1e-2 * chord;
+                        let foot_on_piece = (foot - on) * (foot - t) <= 0.0;
+                        (runs_on && foot_on_piece && (t - on).abs() > 1e-6 * (d1 - d0)).then_some(t)
+                    };
+                    let snapped = match (pa.distance < WELD_EPS, pb.distance < WELD_EPS) {
+                        (true, false) => to_end(pa.parameter, pa.point, end, pb.parameter)
+                            .map(|t| (pa.parameter, t)),
+                        (false, true) => to_end(pb.parameter, pb.point, start, pa.parameter)
+                            .map(|t| (t, pb.parameter)),
+                        _ => None,
+                    };
+                    if curve_open && let Some(span) = snapped {
+                        return span;
+                    }
                     // The forward sub-arc across the seam has a `(t0, t1)`
                     // form too when it ends or starts on the closure point,
                     // which projects to the domain's start: it runs to the
@@ -469,6 +503,130 @@ mod tests {
     use crate::arena::Arena;
     use crate::vertex::Vertex;
     use brepkit_math::vec::Point3;
+
+    /// A piece of an open B-spline section from a point on it to a vertex
+    /// standing 5e-3 off the curve's end (a file's vertex, off its face's
+    /// surface by its tolerance) runs from that point to the curve's end:
+    /// read whole, it would be the whole curve, through the other piece.
+    #[test]
+    fn a_piece_to_a_vertex_off_the_curve_s_end_ends_there() {
+        let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        let curve = EdgeCurve::NurbsCurve(
+            brepkit_math::nurbs::curve::NurbsCurve::new(
+                2,
+                knots,
+                vec![
+                    Point3::new(0.0, 0.0, 0.0),
+                    Point3::new(5.0, 10.0, 0.0),
+                    Point3::new(10.0, 0.0, 0.0),
+                ],
+                vec![1.0; 3],
+            )
+            .unwrap(),
+        );
+        let middle = curve.evaluate_with_endpoints(
+            0.5,
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(10.0, 0.0, 0.0),
+        );
+        let off = Point3::new(10.0, 0.0, 5e-3);
+        let (t0, t1) = curve.domain_with_endpoints(middle, off);
+        assert!(
+            (t0 - 0.5).abs() < 1e-9 && (t1 - 1.0).abs() < 1e-12,
+            "{t0} {t1}"
+        );
+        let (t0, t1) = curve.domain_with_endpoints(Point3::new(0.0, 0.0, -5e-3), middle);
+        assert!(t0.abs() < 1e-12 && (t1 - 0.5).abs() < 1e-9, "{t0} {t1}");
+        // Both ends off the curve: nothing to read the piece from.
+        assert_eq!(
+            curve.domain_with_endpoints(Point3::new(0.0, 0.0, -5e-3), off),
+            (0.0, 1.0)
+        );
+    }
+
+    /// A curve whose two ends lie 1e-3 apart, both within a hundredth of the
+    /// piece's chord of a vertex 5e-3 off them: the piece runs to the nearer
+    /// end, either way along the curve. With the vertex as near one end as
+    /// the other, the piece reads whole.
+    #[test]
+    fn a_piece_runs_to_the_nearer_of_two_close_curve_ends() {
+        let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+        let curve = EdgeCurve::NurbsCurve(
+            NurbsCurve::new(
+                3,
+                knots,
+                vec![
+                    Point3::new(0.0, 0.0, 0.0),
+                    Point3::new(10.0, 0.0, 0.0),
+                    Point3::new(0.0, 10.0, 0.0),
+                    Point3::new(0.0, 1e-3, 0.0),
+                ],
+                vec![1.0; 4],
+            )
+            .unwrap(),
+        );
+        let EdgeCurve::NurbsCurve(n) = &curve else {
+            unreachable!()
+        };
+        let inside = n.evaluate(0.75);
+        let off = Point3::new(0.0, 1e-3, 5e-3);
+        let (t0, t1) = curve.domain_with_endpoints(inside, off);
+        assert!(
+            (t0 - 0.75).abs() < 1e-9 && (t1 - 1.0).abs() < 1e-12,
+            "{t0} {t1}"
+        );
+        let (t0, t1) = curve.domain_with_endpoints(off, inside);
+        assert!(
+            (t0 - 1.0).abs() < 1e-12 && (t1 - 0.75).abs() < 1e-9,
+            "{t0} {t1}"
+        );
+        let midway = Point3::new(0.0, 5e-4, 5e-3);
+        assert_eq!(curve.domain_with_endpoints(inside, midway), (0.0, 1.0));
+    }
+
+    /// A whole curve run against its edge, one vertex on its end and the
+    /// other 2e-5 off its other end, reads whole and forward: it has no
+    /// point inside it to run a piece from.
+    #[test]
+    fn a_whole_curve_run_backward_past_the_band_reads_whole() {
+        let curve = EdgeCurve::NurbsCurve(
+            NurbsCurve::new(
+                1,
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![Point3::new(2.0, 0.0, 0.0), Point3::new(0.0, 0.0, 2e-5)],
+                vec![1.0; 2],
+            )
+            .unwrap(),
+        );
+        let (o, x) = (Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0));
+        assert_eq!(curve.domain_with_endpoints(o, x), (0.0, 1.0));
+        assert_eq!(curve.domain_with_endpoints(x, o), (0.0, 1.0));
+    }
+
+    /// A vertex within a hundredth of the piece's chord of the curve's end,
+    /// which lies nearer a point of the curve off the piece that would run
+    /// to that end, is not read as the end: the piece reads whole.
+    #[test]
+    fn a_piece_whose_vertex_projects_off_it_reads_whole() {
+        let curve = EdgeCurve::NurbsCurve(
+            NurbsCurve::new(
+                1,
+                vec![0.0, 0.0, 0.25, 0.5, 0.75, 1.0, 1.0],
+                vec![
+                    Point3::new(0.0, 0.0, 0.0),
+                    Point3::new(10.0, 0.0, 0.0),
+                    Point3::new(10.0, 10.0, 0.0),
+                    Point3::new(0.0, 10.0, 0.0),
+                    Point3::new(5.0, 0.05, 0.0),
+                ],
+                vec![1.0; 5],
+            )
+            .unwrap(),
+        );
+        let corner = Point3::new(10.0, 10.0, 0.0);
+        let off = Point3::new(5.0, 0.01, 0.0);
+        assert_eq!(curve.domain_with_endpoints(corner, off), (0.0, 1.0));
+    }
 
     /// A line, and a NURBS curve whose control points lie on the segment
     /// between its ends, are straight; a NURBS curve with a control point
