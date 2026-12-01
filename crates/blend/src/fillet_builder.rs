@@ -35,6 +35,7 @@ use crate::walker::{Walker, WalkerConfig, approximate_blend_surface, interpolate
 use crate::{BlendError, BlendResult};
 
 mod concave_first;
+mod junction_carry;
 mod one_sphere;
 mod wall_run_up;
 
@@ -74,6 +75,9 @@ pub struct FilletBuilder<'a> {
     solid: SolidId,
     /// Edge sets to fillet, each with their radius/law.
     edge_sets: Vec<(Vec<EdgeId>, RadiusLaw)>,
+    /// Whether walked rounds are carried on to the plane walls of the rounds
+    /// they meet (`junction_carry`), set when any is.
+    wall_carry: Option<std::rc::Rc<std::cell::Cell<bool>>>,
 }
 
 impl<'a> FilletBuilder<'a> {
@@ -84,6 +88,7 @@ impl<'a> FilletBuilder<'a> {
             topo,
             solid,
             edge_sets: Vec::new(),
+            wall_carry: None,
         }
     }
 
@@ -135,6 +140,7 @@ impl<'a> FilletBuilder<'a> {
             topo,
             solid,
             edge_sets,
+            ..
         } = self;
         if let Some(stages) = concave_first::stages(topo, solid, &edge_sets)? {
             // A staged attempt that falls back leaves nothing in the arena.
@@ -384,8 +390,15 @@ impl<'a> FilletBuilder<'a> {
             HashSet::new()
         };
         pivot_crossing_rounds(topo, &mut stripe_results, &pick_order)?;
+        let mut carried_to_walls = HashSet::new();
         let tilted_caps = if let Some(plan) = plan.as_ref() {
-            run_stripes_to_tilted_caps(topo, plan, &mut stripe_results)?
+            run_stripes_to_tilted_caps(
+                topo,
+                plan,
+                &mut stripe_results,
+                self.wall_carry.as_ref(),
+                &mut carried_to_walls,
+            )?
         } else {
             TiltedCaps::new()
         };
@@ -1509,8 +1522,16 @@ impl<'a> FilletBuilder<'a> {
                 &contour_to_stripe,
                 &stripe_support_faces,
                 &stripe_faces,
+                &carried_to_walls,
                 &mut boundary_registry,
             )?;
+            if carried_to_walls.iter().any(|vertex| !met.contains(vertex)) {
+                return Err(BlendError::PlanningFailure {
+                    reason: "a walked round carried on to a plane wall does not meet the round \
+                             there"
+                        .into(),
+                });
+            }
             let junctions: Vec<crate::fillet_plan::VertexJunction> = fillet_plan
                 .junctions
                 .iter()
@@ -4393,12 +4414,42 @@ fn build_in_place(
     let by_pick = |error| {
         crate::kinked_rim::error_by_pick(crate::kinked_rim::error_by_pick(error, &around), &pieces)
     };
-    let result = FilletBuilder {
-        topo,
-        solid,
-        edge_sets,
+    // Walked rounds carried on to the plane walls of the rounds they meet
+    // first: where any is, and the fillet is not made whole so, it is made
+    // again without the carry, as it was before.
+    let laws: Vec<(Vec<EdgeId>, std::sync::Arc<RadiusLaw>)> = edge_sets
+        .into_iter()
+        .map(|(edges, law)| (edges, std::sync::Arc::new(law)))
+        .collect();
+    let edge_sets_again = || -> Vec<(Vec<EdgeId>, RadiusLaw)> {
+        laws.iter()
+            .map(|(edges, law)| (edges.clone(), read_law(law)))
+            .collect()
+    };
+    let flag = std::rc::Rc::new(std::cell::Cell::new(false));
+    let carried = topo.transaction(|topo| {
+        let result = FilletBuilder {
+            topo,
+            solid,
+            edge_sets: edge_sets_again(),
+            wall_carry: Some(std::rc::Rc::clone(&flag)),
+        }
+        .build_in_place();
+        if flag.get() && !result.as_ref().is_ok_and(|made| made.failed.is_empty()) {
+            return Err(());
+        }
+        Ok(result)
+    });
+    let result = match carried {
+        Ok(result) => result,
+        Err(()) => FilletBuilder {
+            topo,
+            solid,
+            edge_sets: edge_sets_again(),
+            wall_carry: None,
+        }
+        .build_in_place(),
     }
-    .build_in_place()
     .map_err(by_pick)?;
     let mut left_sharp = None;
     if !tips.is_empty() {
@@ -6149,16 +6200,45 @@ fn pivot_walked_round(
 /// fitted face) is taken the same way: each contact runs to where it meets
 /// the cap's surface, on the cap's corner edge, and the band ends on its
 /// intersection with that surface, each of the band's rulings cut by it.
+///
+/// Where `wall_carry` is given, a walked round meeting a round along a
+/// plane wall is carried on to that wall first (`junction_carry`), unless
+/// an end of it was carried on past a cap just before; the corners carried
+/// on go in `carried`, and `wall_carry` is set when there are any.
 fn run_stripes_to_tilted_caps(
     topo: &Topology,
     plan: &crate::fillet_plan::FilletPlan,
     stripe_results: &mut [StripeResult],
+    wall_carry: Option<&std::rc::Rc<std::cell::Cell<bool>>>,
+    carried: &mut HashSet<VertexId>,
 ) -> Result<TiltedCaps, BlendError> {
     // Below this the cap is square to the band's axis.
     const SQUARE: f64 = 1e-9;
     // A cap this oblique to the axis is left to the runout.
     const OBLIQUE: f64 = 0.05;
+    let sections_before: Vec<usize> = stripe_results
+        .iter()
+        .map(|result| result.stripe.sections.len())
+        .collect();
     carry_walked_rounds(topo, plan, stripe_results)?;
+    if let Some(flag) = wall_carry {
+        let past_caps: HashSet<usize> = stripe_results
+            .iter()
+            .zip(&sections_before)
+            .enumerate()
+            .filter(|(_, (result, before))| result.stripe.sections.len() != **before)
+            .map(|(index, _)| index)
+            .collect();
+        *carried = junction_carry::carry_walked_rounds_to_junction_walls(
+            topo,
+            plan,
+            stripe_results,
+            &past_caps,
+        )?;
+        if !carried.is_empty() {
+            flag.set(true);
+        }
+    }
     let mut caps = TiltedCaps::new();
     // A terminal whose contact would run back past nearly all of it, or all
     // of it and on, is tried again once the others are done: the far end may
