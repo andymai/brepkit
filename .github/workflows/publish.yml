@@ -144,6 +144,8 @@ jobs:
         env:
           TAG_NAME: ${{ github.event.release.tag_name || format('v{0}', github.event.inputs.publish_version) }}
 
+      # No token is set: npm exchanges this job's OIDC token (id-token: write)
+      # through the trusted publisher of brepkit-wasm for publish.yml.
       - name: Publish to npm (skip if already published)
         working-directory: crates/wasm/pkg
         run: |
@@ -160,8 +162,6 @@ jobs:
             fi
             exit 1
           }
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   # Publishes the Rust crates. Separate from the WASM job so a crates.io outage
   # cannot block the npm release (brepjs pins the npm package, not the crates).
