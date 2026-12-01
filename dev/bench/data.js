@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796112621395,
+  "lastUpdate": 1796115628323,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -81755,6 +81755,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 23100729,
             "range": "± 140567",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hi@andymai.com",
+            "name": "Andy Aragon",
+            "username": "andymai"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4f44e1e8d25a9a88affffad1eaf5a3db256a102a",
+          "message": "test(operations): read a solid with a lid on a flat cone right in two poses (#2979)\n\n## What\n\n#2970 gives two solids, a rod and a bored rod. Each has a lid on a cone\n1e-8 rad from flat. The issue asks for a test of both, with the apex in\nthe lid's plane, and 5e-8 and 1e-7 under it, upright and turned.\n\nThe `check` crate cannot call the `operations` crate. So its tests run\nneither the mesher nor the `operations` volume. This test runs both.\n\n## Tests\n\n`crates/operations/tests/flat_cone_lid_reads_right.rs` builds 12 solids:\n2 solids, 3 apex heights and 2 poses. Its 3 tests each run all 12.\n\n- 60 points, in 10 columns at 6 heights, each read their side of the\nsolid. The test uses `classify_point` with default options.\n- The volume from `solid_volume` of `operations` and of `check` is\nwithin a relative 1e-6 of the true one. For example, the turned rod with\nits apex in the lid's plane has an `operations` volume 6.4e-10 relative\noff, which is 1.01e-6 absolute.\n- The mesh at deflection 0.01 passes `is_watertight`, and its volume is\nwithin 0.5% of the true one.\n\nThe 3 tests pass on `main`. With the commit of #2781 reverted, all 3\nfail on the first solid, the upright rod with its apex in the lid's\nplane:\n\n- The point (3, 0, 0.5) reads `Outside`.\n- The `operations` volume is 1308.997, where 1570.796 is right.\n- The mesh fails `is_watertight`.\n\nThe rod with its apex above the lid, and the mirrored poses, still read\nwrong. #2781 lists them. This test does not run them.\n\nPart of #2970.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)",
+          "timestamp": "2026-12-01T00:55:41-08:00",
+          "tree_id": "ad0dea6dadd891c8f5f76d557248109c6d074d99",
+          "url": "https://github.com/andymai/brepkit/commit/4f44e1e8d25a9a88affffad1eaf5a3db256a102a"
+        },
+        "date": 1796115611959,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1258408,
+            "range": "± 6078",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1327179,
+            "range": "± 5185",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 14860,
+            "range": "± 315",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 765906,
+            "range": "± 3994",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 28627930,
+            "range": "± 174902",
             "unit": "ns/iter"
           }
         ]
