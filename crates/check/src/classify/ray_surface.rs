@@ -82,9 +82,11 @@ pub fn ray_cone(origin: Point3, direction: Vec3, cone: &ConicalSurface) -> Small
     let ov = origin - cone.apex();
     let axis = cone.axis();
 
-    let cos_a = cone.half_angle().cos();
+    // Both squares from the angle itself: `1 - cos^2` keeps no digits of a
+    // cone within 1e-8 of flat, which sets its hits on either nappe at will.
+    let (sin_a, cos_a) = cone.half_angle().sin_cos();
     let cos2 = cos_a * cos_a;
-    let sin2 = 1.0 - cos2;
+    let sin2 = sin_a * sin_a;
 
     let d_dot_a = direction.dot(axis);
     let ov_dot_a = ov.dot(axis);
@@ -226,6 +228,30 @@ mod tests {
     use super::*;
 
     const TOL: f64 = 1e-10;
+
+    /// A ray up through a cone 1e-8 from flat meets its far nappe and then
+    /// its near one, each at its own height `r tan a` from the apex plane.
+    #[test]
+    fn a_ray_across_a_nearly_flat_cone_meets_both_nappes() {
+        let alpha: f64 = 1e-8;
+        let cone = ConicalSurface::new(Point3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0), alpha)
+            .unwrap();
+        for r in [2.0, 5.0, 13.0] {
+            let hits = ray_cone(Point3::new(r, 0.0, -1.0), Vec3::new(0.0, 0.0, 1.0), &cone);
+            // The origin's height, a unit from the apex plane, rounds the
+            // quadratic's constant term by an ulp of one: a tenth of the rise.
+            let rise = r * alpha.tan();
+            assert_eq!(hits.len(), 2, "r {r}: {hits:?}");
+            assert!(
+                (hits[0] - (1.0 - rise)).abs() < 0.1 * rise,
+                "r {r}: {hits:?}"
+            );
+            assert!(
+                (hits[1] - (1.0 + rise)).abs() < 0.1 * rise,
+                "r {r}: {hits:?}"
+            );
+        }
+    }
 
     #[test]
     fn ray_sphere_through_center() {

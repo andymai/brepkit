@@ -269,9 +269,20 @@ mod tests {
     /// along the z axis to radius 2, its lid on the flat cone. Returns the
     /// solid and the lid.
     fn bored(t: &mut Topology, under: f64) -> (SolidId, FaceId) {
+        lidded(t, under, true)
+    }
+
+    /// [`bored`], or with `bore` false the cylinder whole, its lid a disc on
+    /// the flat cone that holds the cone's apex.
+    fn lidded(t: &mut Topology, under: f64, bore: bool) -> (SolidId, FaceId) {
         let mut rims = Vec::new();
         let mut faces = Vec::new();
-        for (x, r, hole) in [(3.0, 10.0, false), (0.0, 2.0, true)] {
+        let walls: &[(f64, f64, bool)] = if bore {
+            &[(3.0, 10.0, false), (0.0, 2.0, true)]
+        } else {
+            &[(3.0, 10.0, false)]
+        };
+        for &(x, r, hole) in walls {
             let low = circle(t, (x, 0.0, 0.0), r, 0.0);
             let high = circle(t, (x, 0.0, H), r, 0.0);
             let (a, b) = (t.edge(low).unwrap().start(), t.edge(high).unwrap().start());
@@ -289,17 +300,13 @@ mod tests {
             }));
             rims.push((low, high));
         }
-        let (outer, inner) = (
-            wire(t, &[(rims[0].0, false)]),
-            wire(t, &[(rims[1].0, true)]),
-        );
+        let outer = wire(t, &[(rims[0].0, false)]);
+        let inner: Vec<WireId> = rims[1..].iter().map(|r| wire(t, &[(r.0, true)])).collect();
         let floor = FaceSurface::Plane { normal: -Z, d: 0.0 };
-        faces.push(t.add_face(Face::new(outer, vec![inner], floor)));
-        let (outer, inner) = (
-            wire(t, &[(rims[0].1, false)]),
-            wire(t, &[(rims[1].1, true)]),
-        );
-        let lid = t.add_face(Face::new_reversed(outer, vec![inner], flat_cone(under)));
+        faces.push(t.add_face(Face::new(outer, inner, floor)));
+        let outer = wire(t, &[(rims[0].1, false)]);
+        let inner: Vec<WireId> = rims[1..].iter().map(|r| wire(t, &[(r.1, true)])).collect();
+        let lid = t.add_face(Face::new_reversed(outer, inner, flat_cone(under)));
         faces.push(lid);
         let shell = t.add_shell(Shell::new(faces).unwrap());
         (t.add_solid(Solid::new(shell, vec![])), lid)
@@ -319,12 +326,24 @@ mod tests {
         }
     }
 
-    /// `solid` carried to a general pose: its points, curves and surfaces.
-    fn posed(t: &mut Topology, solid: SolidId) {
-        let m = Mat4::translation(3.0, -2.0, 5.0)
+    /// A general pose.
+    fn turned() -> Mat4 {
+        Mat4::translation(3.0, -2.0, 5.0)
             * Mat4::rotation_x(0.4)
             * Mat4::rotation_y(1.1)
-            * Mat4::rotation_z(0.3);
+            * Mat4::rotation_z(0.3)
+    }
+
+    /// `solid` carried to a general pose: its points, curves and surfaces.
+    fn posed(t: &mut Topology, solid: SolidId) {
+        placed(t, solid, &turned());
+    }
+
+    /// `solid` carried by `m`, which may mirror it: its points, curves and
+    /// surfaces. A mirror leaves its faces turned inside out, which no ray's
+    /// count of crossings reads.
+    fn placed(t: &mut Topology, solid: SolidId, m: &Mat4) {
+        let m = *m;
         let origin = Point3::new(0.0, 0.0, 0.0);
         let at = |p: Point3| m.mul_point(p);
         let turn = |v: Vec3| m.mul_point(origin + v) - m.mul_point(origin);
@@ -334,14 +353,11 @@ mod tests {
         }
         for e in brepkit_topology::explorer::solid_edges(t, solid).unwrap() {
             if let EdgeCurve::Circle(c) = t.edge(e).unwrap().curve().clone() {
-                let moved = Circle3D::with_axes(
-                    at(c.center()),
-                    turn(c.normal()),
-                    c.radius(),
-                    turn(c.u_axis()),
-                    turn(c.v_axis()),
-                )
-                .unwrap();
+                // A mirror turns the frame left-handed: the normal is taken
+                // from the carried axes, so the circle runs as before.
+                let (u, v) = (turn(c.u_axis()), turn(c.v_axis()));
+                let moved =
+                    Circle3D::with_axes(at(c.center()), u.cross(v), c.radius(), u, v).unwrap();
                 t.edge_mut(e).unwrap().set_curve(EdgeCurve::Circle(moved));
             }
         }
@@ -402,6 +418,57 @@ mod tests {
                 vec![Some(false)],
                 "turned {turned}"
             );
+        }
+    }
+
+    /// A cylinder lidded by a disc on a cone 1e-8 from flat, the disc round
+    /// the cone's apex with no vertex there: every point of a grid reads on
+    /// its side of the solid. A ray meets both of the cone's nappes beside
+    /// the lid, the lid on one of them. The apex lies under the lid, upright,
+    /// turned and mirrored, or in its plane, upright and turned (mirrored, a
+    /// ray from (3, 0, 0.5) that crosses the lid meets neither nappe: its
+    /// quadratic's terms of 10 leave its roots' gap of 1e-14 to rounding).
+    #[test]
+    fn a_point_by_a_flat_cone_lid_round_the_apex_reads_its_side() {
+        use brepkit_check::classify::{ClassifyOptions, PointClassification, classify_point};
+        let columns = [
+            (3.0, 0.0),
+            (8.0, 0.0),
+            (-4.0, 3.0),
+            (3.0, -8.0),
+            (0.5, 0.5),
+            (14.0, 0.0),
+            (-7.8, 0.6),
+            (3.0, 11.0),
+            (-8.0, -5.0),
+            (15.0, 9.0),
+        ];
+        let mirrored = Mat4::scale(1.0, -1.0, 1.0) * turned();
+        for under in [5e-8, 1e-7, 0.0] {
+            for (pose, label) in [
+                (Mat4::identity(), "upright"),
+                (turned(), "turned"),
+                (mirrored, "mirrored"),
+            ] {
+                if under == 0.0 && label == "mirrored" {
+                    continue;
+                }
+                let mut t = Topology::new();
+                let (solid, _) = lidded(&mut t, under, false);
+                placed(&mut t, solid, &pose);
+                for (x, y) in columns {
+                    for z in [0.5, 1.5, 2.5, 3.5, 4.3, 4.8] {
+                        let p = pose.mul_point(Point3::new(x, y, z));
+                        let found = classify_point(&t, solid, p, &ClassifyOptions::default());
+                        let want = if (x - 3.0_f64).hypot(y) < 10.0 {
+                            PointClassification::Inside
+                        } else {
+                            PointClassification::Outside
+                        };
+                        assert_eq!(found.unwrap(), want, "{under:e} {label}: ({x}, {y}, {z})");
+                    }
+                }
+            }
         }
     }
 }
