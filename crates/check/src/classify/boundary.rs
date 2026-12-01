@@ -359,8 +359,8 @@ enum UvRegion {
     /// axis once, and the face lies between them.
     Band([Vec<(f64, f64)>; 2]),
     /// A cone face whose outer loop winds the axis once, with no vertex at
-    /// the apex: the face holds the apex, and lies between the loop and the
-    /// apex's row (the second rim), less its holes.
+    /// the apex and no hole winding with it: the face holds the apex, and lies
+    /// between the loop and the apex's row (the second rim), less its holes.
     Cap([Vec<(f64, f64)>; 2]),
 }
 
@@ -413,6 +413,21 @@ fn torus_axis_vertex(
         }
     }
     Ok(None)
+}
+
+/// Whether a hole of the face winds the axis once: a second rim, past
+/// which the face does not reach.
+fn has_winding_hole<F>(topo: &Topology, face_id: FaceId, project: &F) -> Result<bool, CheckError>
+where
+    F: Fn(Point3) -> (f64, f64),
+{
+    for &hole in topo.face(face_id)?.inner_wires() {
+        let hole = build_uv_boundary(&crate::util::wire_polygon(topo, hole)?, project, false);
+        if winds_once(&hole) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The outer region of a cylinder, cone or torus face in its `(u, v)`.
@@ -470,6 +485,7 @@ where
     } else if let Some(apex) = apex
         && !v_periodic
         && winds_once(&uv_boundary)
+        && !has_winding_hole(topo, face_id, project)?
     {
         // Closed straight back across the turn, the loop would bound the
         // strip between itself and its first point's `v`.

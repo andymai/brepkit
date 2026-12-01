@@ -471,4 +471,27 @@ mod tests {
             }
         }
     }
+
+    /// A cut-off cone with no seam, one rim its outline and the other a hole,
+    /// with a window beside them: the tip past the second rim is no part of
+    /// the face.
+    #[test]
+    fn a_seamless_cut_off_cone_with_a_window_does_not_reach_its_tip() {
+        use brepkit_check::classify::face_contains;
+        for under in [0.0, 1e-7, -1e-7] {
+            let mut t = Topology::new();
+            let outer = circle(&mut t, (0.0, 0.0, H), 10.0, 0.0);
+            let inner = circle(&mut t, (0.0, 0.0, H), 4.0, 0.0);
+            let (ow, iw) = (
+                wire(&mut t, &[(outer, false)]),
+                wire(&mut t, &[(inner, true)]),
+            );
+            let window = outline(&mut t, &[(6.0, -1.0), (8.0, -1.0), (8.0, 1.0), (6.0, 1.0)]);
+            let face = t.add_face(Face::new_reversed(ow, vec![iw, window], flat_cone(under)));
+            for (x, y) in [(2.0, 0.5), (-1.0, -2.0), (0.3, 0.2)] {
+                let found = face_contains(&t, face, Point3::new(x, y, H)).unwrap();
+                assert!(!found, "{under:e}: ({x}, {y}) is past the second rim");
+            }
+        }
+    }
 }
