@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.12.4](https://github.com/andymai/brepkit/compare/v4.12.3...v4.12.4) (2026-12-01)
+
+
+### Bug Fixes
+
+* **topology:** a B-spline piece ending at a vertex off its curve's end ends there ([#2765](https://github.com/andymai/brepkit/issues/2765)) ([e1b8440](https://github.com/andymai/brepkit/commit/e1b8440983a9aa528bd94aecf4cd020afbaa2612))
+
 ## [4.12.3](https://github.com/andymai/brepkit/compare/v4.12.2...v4.12.3) (2026-11-30)
 
 
