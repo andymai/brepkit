@@ -1452,7 +1452,7 @@ fn drawing_of<'s>(
         }
         FaceSurface::Cone(s) => {
             // The side of the apex the wires lie on, by their reach along
-            // the axis, which `v` follows: `v` is the reach over `sin a`.
+            // the axis, whose sign `v` takes.
             let (low, high) = reach(edges, s.apex(), s.axis())?;
             let sin_a = s.half_angle().sin();
             let (low, high) = if sin_a < 0.0 {
