@@ -1,0 +1,19 @@
+crates/operations/tests/flat_cone_lid_reads_right.rs
+  s_0eaada1aff8e6a::t_d5c0333a7ec051 246
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a1779da703d9af06ceece8c4d95c48a6f1cae0c0",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
