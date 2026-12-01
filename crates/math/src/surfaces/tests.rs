@@ -885,3 +885,90 @@ fn constructors_refuse_sizes_that_are_not_finite_and_in_range() {
     assert!(SphericalSurface::new(o, 2.0).is_ok());
     assert!(ToroidalSurface::new(o, 3.0, 1.0).is_ok());
 }
+
+/// An annulus written as a cone 1e-8 from flat, its apex 1e-7 off the
+/// annulus's plane (as a file's digits leave it): a point of the annulus
+/// lies within 1e-7 of the cone and projects to its distance from the apex
+/// along the generator, not its height over the apex over the angle's sine.
+#[test]
+fn a_nearly_flat_cone_projects_points_along_its_generator() {
+    let cone =
+        ConicalSurface::new(Point3::new(0.0, 0.0, -1e-7), Vec3::new(0.0, 0.0, 1.0), 1e-8).unwrap();
+    for r in [10.0, 15.0, 21.0] {
+        let (u, v) = cone.project_point(Point3::new(0.0, r, 0.0));
+        assert!((v - r).abs() < 1e-6, "r {r}: v {v}");
+        let back = cone.evaluate(u, v);
+        assert!((back - Point3::new(0.0, r, 0.0)).length() < 1e-6, "r {r}");
+    }
+}
+
+/// A negative `v` marks the other nappe, and a caller that reads one adds
+/// half a turn to `u`. So a point of that nappe projects to a negative `v`,
+/// also within the linear tolerance of the apex plane (`5e-8` under it here).
+#[test]
+fn a_flat_cone_projects_a_point_of_its_other_nappe_to_a_negative_v() {
+    let cone =
+        ConicalSurface::new(Point3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0), 1e-8).unwrap();
+    let p = cone.evaluate(0.0, -5.0);
+    let (u, v) = cone.project_point(p);
+    assert!((v + 5.0).abs() < 1e-9, "v {v}");
+    let back = cone.evaluate(u + std::f64::consts::PI, v);
+    assert!((back - p).length() < 1e-9, "u {u}, v {v}: {back:?}");
+}
+
+/// At or under a sine of 1e-15 the two nappes lie within rounding of each
+/// other, so a point a hair past the apex plane still projects to a positive
+/// `v`, which `evaluate` gives back without a half turn, in any pose.
+#[test]
+fn a_cone_flat_to_rounding_projects_a_point_past_its_apex_to_a_positive_v() {
+    let slant = Vec3::new(0.3, -0.5, 0.8).normalize().unwrap();
+    for axis in [Vec3::new(0.0, 0.0, 1.0), Vec3::new(0.0, 0.0, -1.0), slant] {
+        let apex = Point3::new(1.0, -2.0, 3.0);
+        let cone = ConicalSurface::new(apex, axis, 1e-16).unwrap();
+        let across = cone.x_axis() * 0.6 + cone.y_axis() * 0.8;
+        for r in [2.0, 15.0] {
+            let p = apex + across * r - axis * 1e-7;
+            let (u, v) = cone.project_point(p);
+            assert!((v - r).abs() < 1e-9, "{axis:?} r {r}: v {v}");
+            let back = cone.evaluate(u, v);
+            assert!((back - p).length() < 1e-6, "{axis:?} r {r}: {back:?}");
+        }
+    }
+}
+
+/// A height over the apex within rounding of the coordinates places a point
+/// on neither nappe: a point of a flat cone's apex plane, a hair under it,
+/// reads on the nappe where `v` grows, with `evaluate` giving it back. A
+/// point clearly under the plane still reads on the far nappe.
+#[test]
+fn a_point_a_rounding_under_a_flat_cone_s_apex_plane_reads_on_its_near_nappe() {
+    let slant = Vec3::new(0.3, -0.5, 0.8).normalize().unwrap();
+    for axis in [Vec3::new(0.0, 0.0, 1.0), slant] {
+        let apex = Point3::new(1.0, -2.0, 3.0);
+        let cone = ConicalSurface::new(apex, axis, 1e-8).unwrap();
+        let across = cone.x_axis() * 0.6 + cone.y_axis() * 0.8;
+        for r in [2.0, 15.0] {
+            let p = apex + across * r - axis * 1e-14;
+            let (u, v) = cone.project_point(p);
+            assert!((v - r).abs() < 1e-9, "{axis:?} r {r}: v {v}");
+            assert!((cone.evaluate(u, v) - p).length() < 1e-6, "{axis:?} r {r}");
+            let under = apex + across * r - axis * 1e-9;
+            let (_, v) = cone.project_point(under);
+            assert!((v + r).abs() < 1e-9, "{axis:?} r {r}: v {v} 1e-9 under");
+        }
+    }
+}
+
+/// A cone moved far from the origin across its axis keeps its far nappe: the
+/// coordinates across the axis leave no rounding in a height along it.
+#[test]
+fn a_cone_far_from_the_origin_across_its_axis_keeps_its_far_nappe() {
+    let axis = Vec3::new(0.0, 0.0, 1.0);
+    for (far, r, under) in [(1e8, 5.0, 5e-8), (1e12, 0.0, 0.01)] {
+        let cone = ConicalSurface::new(Point3::new(far, 0.0, 0.0), axis, 1e-8).unwrap();
+        let (_, v) = cone.project_point(Point3::new(far + r, 0.0, -under));
+        assert!(v < 0.0, "{far:e} across, {under:e} under: v {v}");
+        let (_, v) = cone.project_point(Point3::new(far + r, 0.0, under));
+        assert!(v >= 0.0, "{far:e} across, {under:e} over: v {v}");
+    }
+}

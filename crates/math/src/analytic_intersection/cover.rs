@@ -952,12 +952,15 @@ fn sheet_params(
 
 /// Bounds over the ball of `reach` about `q` of how fast the parameters
 /// [`sheet_params`] reads move with the point: `u` about an axis at one over
-/// the distance from it, a cylinder's `v` at one, a cone's (its height over
-/// the sine of its half-angle) at one over that sine, a ball's latitude at
-/// one over the distance from its centre, and a torus's tube angle at one
-/// over the distance from its centre circle. `None` where the ball reaches
-/// a point where they jump or have no bound: an axis, a centre, a cone's
-/// apex plane, or where a spindle torus's nearer sheet changes.
+/// the distance from it, a cylinder's `v` at one, a cone's at one over the
+/// sine of its half-angle, a ball's latitude at one over the distance from its
+/// centre, and a torus's tube angle at one over the distance from its centre
+/// circle. A cone's `v` moves at that rate where it is the height over the
+/// sine; at or under `ConicalSurface::FOOT_SINE`, where it is the foot on a
+/// generator, it moves no faster than the point, so there the bound is loose.
+/// `None` where the ball reaches a point where they jump or have no bound: an
+/// axis, a centre, a cone's apex plane, or where a spindle torus's nearer
+/// sheet changes.
 fn projection_rates(surface: &AnalyticSurface<'_>, q: Point3, reach: f64) -> Option<(f64, f64)> {
     let up = 1.0 + 1e-12;
     let inverse = |least: f64| (least > 0.0).then(|| up / least);

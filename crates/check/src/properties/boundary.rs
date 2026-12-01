@@ -14,7 +14,7 @@ use brepkit_math::madd::Madd;
 use brepkit_math::nurbs::curve::NurbsCurve;
 use brepkit_math::nurbs::surface::{NurbsRow, NurbsSurface, UBasis};
 use brepkit_math::quadrature::gauss_legendre_points;
-use brepkit_math::surfaces::SphericalSurface;
+use brepkit_math::surfaces::{ConicalSurface, SphericalSurface};
 use brepkit_math::traits::ParametricSurface;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
@@ -320,10 +320,23 @@ impl Trig {
 /// `a` and height `b` along the axis, with their `v` derivatives.
 #[derive(Clone, Copy)]
 enum Profile {
-    Cylinder { radius: f64 },
-    Cone { cos_a: f64, sin_a: f64 },
-    Sphere { radius: f64 },
-    Torus { major: f64, minor: f64 },
+    Cylinder {
+        radius: f64,
+    },
+    /// `foot` is the nappe a nearly flat cone's face lies on, as
+    /// [`ConicalSurface::foot_v`]'s `side`; `None` for a steeper cone.
+    Cone {
+        cos_a: f64,
+        sin_a: f64,
+        foot: Option<f64>,
+    },
+    Sphere {
+        radius: f64,
+    },
+    Torus {
+        major: f64,
+        minor: f64,
+    },
 }
 
 impl Profile {
@@ -331,7 +344,7 @@ impl Profile {
     fn at(self, v: f64) -> (f64, f64, f64, f64) {
         match self {
             Self::Cylinder { radius } => (radius, v, 0.0, 1.0),
-            Self::Cone { cos_a, sin_a } => (v * cos_a, v * sin_a, cos_a, sin_a),
+            Self::Cone { cos_a, sin_a, .. } => (v * cos_a, v * sin_a, cos_a, sin_a),
             Self::Sphere { radius } => {
                 let (sin_v, cos_v) = v.sin_cos();
                 (
@@ -380,15 +393,17 @@ impl Revolution {
         }
     }
 
-    pub(super) fn cone(s: &brepkit_math::surfaces::ConicalSurface) -> Self {
+    /// `side` is the nappe the face lies on, read only on a nearly flat cone.
+    pub(super) fn cone(s: &ConicalSurface, side: f64) -> Self {
         let o = s.apex();
         let (sin_a, cos_a) = s.half_angle().sin_cos();
+        let foot = (sin_a <= ConicalSurface::FOOT_SINE).then_some(side);
         Self {
             centre: Vec3::new(o.x(), o.y(), o.z()),
             x: s.x_axis(),
             y: s.y_axis(),
             z: s.axis(),
-            profile: Profile::Cone { cos_a, sin_a },
+            profile: Profile::Cone { cos_a, sin_a, foot },
         }
     }
 
@@ -419,22 +434,20 @@ impl Revolution {
 
     /// `dv/dt` of the point the chart's projection reads for a point moving
     /// at `velocity` through `p`, at `(u, v)`. The projection reads `v` from
-    /// the height along the axis on a cylinder and a cone, and from the
-    /// angle round the meridian's centre on a ball and a torus, so an edge
-    /// off the surface (a chord of a rim) is read where its points project.
+    /// the height along the axis on a cylinder and a steep cone, from the
+    /// foot on a generator on a nearly flat one, and from the angle round the
+    /// meridian's centre on a ball and a torus, so an edge off the surface (a
+    /// chord of a rim) is read where its points project.
     fn dv_dt(&self, p: Point3, velocity: Vec3, u: f64, v: f64) -> f64 {
         let (sin_u, cos_u) = u.sin_cos();
         let out = self.x * cos_u + self.y * sin_u;
         let (along, across) = (self.z.dot(velocity), out.dot(velocity));
         let centre = match self.profile {
             Profile::Cylinder { .. } => return along,
-            Profile::Cone { cos_a, sin_a } => {
-                return if sin_a.abs() > 1e-15 {
-                    along / sin_a
-                } else if cos_a.abs() > 1e-15 {
-                    across / cos_a
-                } else {
-                    0.0
+            Profile::Cone { cos_a, sin_a, foot } => {
+                return match foot {
+                    Some(side) => along.madd(sin_a, side * across * cos_a),
+                    None => along / sin_a,
                 };
             }
             Profile::Sphere { .. } => self.centre,
@@ -927,6 +940,38 @@ pub(super) fn integrate_by_boundary<S: ParametricSurface>(
     })
 }
 
+/// How far from one nappe of a nearly flat cone a point must lie, and nearer
+/// the other, to say that the face is on the other: about a file's tolerance.
+const NAPPES_APART: f64 = 1e-5;
+
+/// The nappes a face on a nearly flat cone may be read on, as
+/// [`ConicalSurface::foot_v`]'s `side`, from all its wires' points at once:
+/// the one its points say, or none when points say one each. Near the apex
+/// plane, or near the axis, a point lies about as close to either nappe and
+/// says nothing. With none saying, the face is read first on the one `v`
+/// grows on, which wires drawn about the surface's normal run round, and
+/// then on the other, which wires drawn the way its own parameters turn run
+/// round.
+fn flat_cone_sides(cone: &ConicalSurface, samples: &[Point3]) -> &'static [f64] {
+    let (sin_a, cos_a) = cone.half_angle().sin_cos();
+    let (mut grows, mut past) = (false, false);
+    for &p in samples {
+        let w = p - cone.apex();
+        let h = cone.axis().dot(w);
+        let r = (w - cone.axis() * h).length();
+        let to_grows = r.madd(sin_a, -(h * cos_a)).abs();
+        let to_past = r.madd(sin_a, h * cos_a).abs();
+        past |= to_grows > NAPPES_APART && to_past < to_grows;
+        grows |= to_past > NAPPES_APART && to_grows < to_past;
+    }
+    match (grows, past) {
+        (true, true) => &[],
+        (false, true) => &[-1.0],
+        (true, false) => &[1.0],
+        (false, false) => &[1.0, -1.0],
+    }
+}
+
 /// A face's wires as [`BoundaryEdge`]s in traversal order. Each open edge
 /// runs from where the wire stands (the stored flags need not chain), each
 /// closed one from its vertex. `None` for a closed line.
@@ -1085,29 +1130,47 @@ pub(super) fn curved_face_by_boundary(
             integrate_by_boundary(&chart, &wires, sign, about)
         }
         FaceSurface::Cone(s) => {
-            let vs: Vec<f64> = wire_samples(&wires)
-                .into_iter()
-                .map(|p| s.project_point(p).1)
-                .collect();
-            let slack = 1e-9 * vs.iter().fold(1.0_f64, |m, v| m.max(v.abs()));
-            let (low, high) = if vs.iter().all(|&v| v >= -slack) {
-                (Some(0.0), None)
-            } else if vs.iter().all(|&v| v <= slack) {
-                (None, Some(0.0))
+            let samples = wire_samples(&wires);
+            // A nearly flat cone's projection reads each point's nappe from
+            // the sign of its height alone, which rounding flips where the
+            // apex lies in the face's plane, so the face is read on one.
+            let read_on = |side: Option<f64>| {
+                let project = |p: Point3| {
+                    let (u, v) = s.project_point(p);
+                    let v = side.map_or(v, |side| {
+                        let w = p - s.apex();
+                        let h = s.axis().dot(w);
+                        s.foot_v(h, (w - s.axis() * h).length(), side)
+                    });
+                    (u, v)
+                };
+                let vs: Vec<f64> = samples.iter().map(|&p| project(p).1).collect();
+                let slack = 1e-9 * vs.iter().fold(1.0_f64, |m, v| m.max(v.abs()));
+                let (low, high) = if vs.iter().all(|&v| v >= -slack) {
+                    (Some(0.0), None)
+                } else if vs.iter().all(|&v| v <= slack) {
+                    (None, Some(0.0))
+                } else {
+                    return None;
+                };
+                let chart = Chart {
+                    surface: s,
+                    project: &project,
+                    v_ref: 0.0,
+                    low,
+                    high,
+                    v_periodic: false,
+                    revolution: Revolution::cone(s, side.unwrap_or(1.0)),
+                };
+                integrate_by_boundary(&chart, &wires, sign, about)
+            };
+            if s.half_angle().sin() <= ConicalSurface::FOOT_SINE {
+                flat_cone_sides(s, &samples)
+                    .iter()
+                    .find_map(|&side| read_on(Some(side)))
             } else {
-                return Ok(None);
-            };
-            let project = |p: Point3| s.project_point(p);
-            let chart = Chart {
-                surface: s,
-                project: &project,
-                v_ref: 0.0,
-                low,
-                high,
-                v_periodic: false,
-                revolution: Revolution::cone(s),
-            };
-            integrate_by_boundary(&chart, &wires, sign, about)
+                read_on(None)
+            }
         }
         FaceSurface::Sphere(s) => {
             let samples = wire_samples(&wires);
@@ -2496,7 +2559,13 @@ mod tests {
                             along,
                             about,
                         ))
-                        .max(sliver_gap(&cone, &Revolution::cone(&cone), u, along, about))
+                        .max(sliver_gap(
+                            &cone,
+                            &Revolution::cone(&cone, 1.0),
+                            u,
+                            along,
+                            about,
+                        ))
                         .max(sliver_gap(
                             &sphere,
                             &Revolution::sphere(&sphere),
@@ -2556,7 +2625,7 @@ mod tests {
                             along,
                             about,
                         ))
-                        .max(gap(&cone, &Revolution::cone(&cone), u, along, about))
+                        .max(gap(&cone, &Revolution::cone(&cone, 1.0), u, along, about))
                         .max(gap(
                             &sphere,
                             &Revolution::sphere(&sphere),

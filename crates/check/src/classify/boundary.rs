@@ -358,6 +358,10 @@ enum UvRegion {
     /// A band with no seam: its outer loop and its one hole each wind the
     /// axis once, and the face lies between them.
     Band([Vec<(f64, f64)>; 2]),
+    /// A cone face whose outer loop winds the axis once, with no vertex at
+    /// the apex and no hole winding with it: the face holds the apex, and lies
+    /// between the loop and the apex's row (the second rim), less its holes.
+    Cap([Vec<(f64, f64)>; 2]),
 }
 
 /// Whether a loop of unwrapped `(u, v)` samples winds the axis once.
@@ -409,6 +413,21 @@ fn torus_axis_vertex(
         }
     }
     Ok(None)
+}
+
+/// Whether a hole of the face winds the axis once: a second rim, past
+/// which the face does not reach.
+fn has_winding_hole<F>(topo: &Topology, face_id: FaceId, project: &F) -> Result<bool, CheckError>
+where
+    F: Fn(Point3) -> (f64, f64),
+{
+    for &hole in topo.face(face_id)?.inner_wires() {
+        let hole = build_uv_boundary(&crate::util::wire_polygon(topo, hole)?, project, false);
+        if winds_once(&hole) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The outer region of a cylinder, cone or torus face in its `(u, v)`.
@@ -463,6 +482,16 @@ where
         let last_u = uv_boundary[uv_boundary.len() - 1].0;
         uv_boundary.push((last_u, v_apex));
         uv_boundary.push((first_u, v_apex));
+    } else if let Some(apex) = apex
+        && !v_periodic
+        && winds_once(&uv_boundary)
+        && !has_winding_hole(topo, face_id, project)?
+    {
+        // Closed straight back across the turn, the loop would bound the
+        // strip between itself and its first point's `v`.
+        let (_, v_apex) = project(apex);
+        let row = uv_boundary.iter().map(|&(u, _)| (u, v_apex)).collect();
+        return Ok(UvRegion::Cap([uv_boundary, row]));
     }
     Ok(UvRegion::Bounded(uv_boundary))
 }
@@ -509,6 +538,7 @@ where
         UvRegion::Whole => true,
         UvRegion::Bounded(boundary) => point_in_uv_boundary(u, v, boundary, true, v_periodic),
         UvRegion::Band(rims) => return Ok(band_contains(rims, (u, v))),
+        UvRegion::Cap(rims) => band_contains(rims, (u, v)),
     };
     if !in_outer {
         return Ok(false);

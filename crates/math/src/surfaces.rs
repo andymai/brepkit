@@ -369,6 +369,46 @@ impl ConicalSurface {
         v * self.half_angle.cos()
     }
 
+    /// At or under this sine of the half angle, within 3 degrees of flat,
+    /// [`Self::project_point`] reads `v` as [`Self::foot_v`] and not as the
+    /// height over the sine. Code that reads or differentiates that `v` by
+    /// hand splits here too.
+    pub const FOOT_SINE: f64 = 0.05;
+
+    /// `v` of the foot, on the generator at its own angle, of a point
+    /// `height` along the axis from the apex and `radius` off it, on the
+    /// nappe `side`: 1.0 where `v` grows, -1.0 past the apex, where `v` is
+    /// negative. It is linear in `height` and `radius`, so their rates give
+    /// the rate of `v`.
+    #[must_use]
+    pub fn foot_v(&self, height: f64, radius: f64, side: f64) -> f64 {
+        let (sin_a, cos_a) = self.half_angle.sin_cos();
+        height.madd(sin_a, side * radius * cos_a)
+    }
+
+    /// The nappe that [`Self::project_point`] reads `point` on, as
+    /// [`Self::foot_v`]'s `side`: -1.0 past the apex, else 1.0. A height over
+    /// the apex within its rounding does not place a point past it, and at or
+    /// under a sine of 1e-15 the two nappes lie within rounding of each other:
+    /// such points read on the nappe where `v` grows.
+    #[must_use]
+    pub fn nappe_of(&self, point: Point3) -> f64 {
+        let offset = point - self.apex;
+        let height = self.axis.dot(offset);
+        // A coordinate's rounding reaches the height only as far as the axis
+        // leans along it, and the axis's own reaches it over the offset.
+        let along = |axis: f64, p: f64, a: f64| axis.abs() * p.abs().max(a.abs());
+        let size = along(self.axis.x(), point.x(), self.apex.x())
+            + along(self.axis.y(), point.y(), self.apex.y())
+            + along(self.axis.z(), point.z(), self.apex.z())
+            + offset.length();
+        if height < -64.0 * f64::EPSILON * size && self.half_angle.sin() > 1e-15 {
+            -1.0
+        } else {
+            1.0
+        }
+    }
+
     /// Project a 3D point onto the cone surface, returning `(u, v)` parameters.
     ///
     /// `u` is the angular parameter `[0, 2π)`, `v` is the distance from the
@@ -388,16 +428,24 @@ impl ConicalSurface {
 
         let u = y.atan2(x).rem_euclid(std::f64::consts::TAU);
 
+        // `v` is the point's height over the apex along the generator,
+        // `h / sin a`, which callers read as the cone's level at that height
+        // for points well off the cone too. A point off the cone by `d`
+        // moves that `v` by `d cot a`, so on a cone within 3 degrees of flat
+        // (sine under 0.05) a file's point a hair off it reads far along
+        // (an annulus written as a cone 1e-7 from a plane, its apex off the
+        // face's plane by as much, read `v` 30% long; cones 0.1 to 0.75
+        // degrees off flat measured parts up to 13% large), so there it is
+        // the foot on the nearer generator line
+        // through the point's angle instead: a point on the cone gives its
+        // own `v` (`h = v sin a`, `r = v cos a`) either way. Past the apex
+        // `v` is negative, `u` still the point's own angle, except where the
+        // nappes meet within rounding ([`Self::nappe_of`]).
         let sin_a = self.half_angle.sin();
-        let v = if sin_a.abs() > 1e-15 {
+        let v = if sin_a.abs() > Self::FOOT_SINE {
             h / sin_a
         } else {
-            let cos_a = self.half_angle.cos();
-            if cos_a.abs() > 1e-15 {
-                radial.length() / cos_a
-            } else {
-                0.0
-            }
+            self.foot_v(h, radial.length(), self.nappe_of(point))
         };
 
         (u, v)

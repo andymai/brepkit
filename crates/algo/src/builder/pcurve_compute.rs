@@ -11,6 +11,7 @@ use std::borrow::Cow;
 use std::f64::consts::TAU;
 
 use brepkit_math::curves2d::{Curve2D, Line2D, NurbsCurve2D};
+use brepkit_math::surfaces::ConicalSurface;
 use brepkit_math::traits::ParametricCurve;
 use brepkit_math::vec::{Point2, Point3, Vec2, Vec3};
 use brepkit_topology::edge::EdgeCurve;
@@ -688,6 +689,20 @@ fn wall_ellipse_pcurve(
     if !span.is_finite() || span.abs() < 1e-12 || !v_per_height.is_finite() {
         return None;
     }
+    // A nearly flat cone's projection reads `v` from the radius too. The far
+    // nappe is taken only where the projection reads the whole arc on it, so
+    // heights that are rounding alone read one way.
+    let foot = match surface {
+        FaceSurface::Cone(c) if c.half_angle().sin() <= ConicalSurface::FOOT_SINE => {
+            let past = (0..=PCURVE_SAMPLES).all(|k| {
+                #[allow(clippy::cast_precision_loss)]
+                let t = span.madd(k as f64 / PCURVE_SAMPLES as f64, ta);
+                c.nappe_of(ellipse.evaluate(t)) < 0.0
+            });
+            Some((c, if past { -1.0 } else { 1.0 }))
+        }
+        _ => None,
+    };
     let way = sense * span.signum();
     // The angle about the axis, its value in `v`, both rates in `s`, and
     // the distance from the axis.
@@ -697,13 +712,15 @@ fn wall_ellipse_pcurve(
         let d = ellipse.tangent(t) * span;
         let (px, py, dx, dy) = (x.dot(p), y.dot(p), x.dot(d), y.dot(d));
         let r2 = px.madd(px, py * py);
-        (
-            py.atan2(px),
-            axis.dot(p) * v_per_height,
-            px.madd(dy, -(py * dx)) / r2,
-            axis.dot(d) * v_per_height,
-            r2.sqrt(),
-        )
+        let radius = r2.sqrt();
+        let (v, dv) = match foot {
+            Some((cone, side)) => (
+                cone.foot_v(axis.dot(p), radius, side),
+                cone.foot_v(axis.dot(d), px.madd(dx, py * dy) / radius, side),
+            ),
+            None => (axis.dot(p) * v_per_height, axis.dot(d) * v_per_height),
+        };
+        (py.atan2(px), v, px.madd(dy, -(py * dx)) / r2, dv, radius)
     };
     // `u` runs one way along the ellipse: on from `prev` by the advance read
     // that way round, a step of no length read with rounding a hair back.
@@ -762,8 +779,8 @@ fn wall_ellipse_pcurve(
         })
     };
 
-    let (u0, v0) = surface.project_point(ellipse.evaluate(ta))?;
-    let (_, _, du0, dv0, radius0) = exact(0.0);
+    let u0 = surface.project_point(ellipse.evaluate(ta))?.0;
+    let (_, v0, du0, dv0, radius0) = exact(0.0);
     let first = WallSample {
         s: 0.0,
         uv: Point2::new(u0, v0),
@@ -3517,6 +3534,86 @@ mod tests {
                 "{what}: the pcurve stands {a} off with the origin at the centre, {b} with it \
                  1e6 away"
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod flat_cone_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+    use brepkit_math::curves::Ellipse3D;
+    use brepkit_math::mat::Mat4;
+    use brepkit_math::surfaces::ConicalSurface;
+    use brepkit_math::vec::Vec3;
+    use std::f64::consts::PI;
+
+    /// An ellipse in a plane through a cone `angle` from flat, its radius
+    /// from the axis running from 7 to 13, with the apex `above` the plane.
+    /// The pcurve's points, given back on the cone by the half turn that a
+    /// negative `v` takes ([`ConicalSurface::project_point`]), lie on the
+    /// ellipse, upright, turned and mirrored; and `v` is negative only on
+    /// the far nappe of a cone whose nappes lie apart.
+    #[test]
+    fn a_wall_ellipse_on_a_flat_cone_gives_back_its_ellipse() {
+        let turned = Mat4::translation(3.0, -2.0, 5.0)
+            * Mat4::rotation_x(0.4)
+            * Mat4::rotation_y(1.1)
+            * Mat4::rotation_z(0.3);
+        let mirror = Mat4::scale(1.0, -1.0, 1.0);
+        let origin = Point3::new(0.0, 0.0, 0.0);
+        for (angle, above, far) in [
+            (1e-8, 1e-7, true),
+            (1e-8, 0.0, false),
+            (1e-8, -1e-7, false),
+            (1e-16, 1e-7, false),
+        ] {
+            for pose in [Mat4::identity(), turned, mirror * turned] {
+                let at = |p: Point3| pose.mul_point(p);
+                let dir = |v: Vec3| pose.mul_point(origin + v) - pose.mul_point(origin);
+                let (u_axis, v_axis) =
+                    (dir(Vec3::new(1.0, 0.0, 0.0)), dir(Vec3::new(0.0, 1.0, 0.0)));
+                let ellipse = Ellipse3D::with_axes(
+                    at(Point3::new(3.0, 0.0, 5.0)),
+                    u_axis.cross(v_axis),
+                    10.0,
+                    8.0,
+                    u_axis,
+                    v_axis,
+                )
+                .unwrap();
+                let apex = at(Point3::new(0.0, 0.0, 5.0 + above));
+                let cone = ConicalSurface::new(apex, dir(Vec3::new(0.0, 0.0, 1.0)), angle).unwrap();
+                let start = ellipse.evaluate(0.0);
+                let pcurve = compute_pcurve_on_surface(
+                    &EdgeCurve::Ellipse(ellipse.clone()),
+                    start,
+                    start,
+                    &FaceSurface::Cone(cone.clone()),
+                    &[],
+                    None,
+                );
+                let Curve2D::Nurbs(pcurve) = pcurve else {
+                    unreachable!("an ellipse on a wall takes a B-spline pcurve");
+                };
+                let (a, b) = (pcurve.knots()[0], pcurve.knots()[pcurve.knots().len() - 1]);
+                for i in 0..=400 {
+                    let uv = pcurve.evaluate((b - a).madd(f64::from(i) / 400.0, a));
+                    assert_eq!(
+                        uv.y() < 0.0,
+                        far,
+                        "{angle:e}, {above:e}, at {i}: v {}",
+                        uv.y()
+                    );
+                    let turn = if uv.y() < 0.0 { PI } else { 0.0 };
+                    let back = cone.evaluate(uv.x() + turn, uv.y());
+                    let off = (ellipse.evaluate(ellipse.project(back)) - back).length();
+                    assert!(
+                        off < 2e-5,
+                        "{angle:e}, apex {above:e} above, at {i}: {off} off"
+                    );
+                }
+            }
         }
     }
 }
