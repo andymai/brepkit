@@ -243,7 +243,7 @@ fn mesh_volume(mesh: &TriangleMesh) -> f64 {
 fn the_mesh_of_a_solid_with_a_flat_cone_lid_is_closed() {
     each(|t, s, _, label| {
         let mesh = tessellate_solid(t, s, 0.01).unwrap();
-        assert!(is_watertight(&mesh), "{label}: the mesh has an open edge");
+        assert!(is_watertight(&mesh), "{label}: the mesh is not watertight");
         let want = true_volume(label.starts_with("bored"));
         let found = mesh_volume(&mesh);
         assert!(
