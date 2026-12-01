@@ -78,9 +78,9 @@ fn edge_near(topo: &Topology, solid: SolidId, p: Point3, within: f64) -> EdgeId 
     best
 }
 
-/// The mesh edges used by one triangle only, the mesh's points welded at
-/// 1e-5, as a consumer would.
-fn welded_open_edges(topo: &Topology, solid: SolidId, deflection: f64) -> usize {
+/// The mesh edges not shared by exactly two triangles, the mesh's points
+/// welded at 1e-5, as a consumer would.
+fn welded_bad_edges(topo: &Topology, solid: SolidId, deflection: f64) -> usize {
     let (mesh, _) = brepkit_operations::tessellate::tessellate_solid_grouped_with_tolerance(
         topo, solid, deflection, 0.5,
     )
@@ -111,7 +111,7 @@ fn welded_open_edges(topo: &Topology, solid: SolidId, deflection: f64) -> usize 
             }
         }
     }
-    uses.values().filter(|&&n| n == 1).count()
+    uses.values().filter(|&&n| n != 2).count()
 }
 
 /// How many times the plane face's wires cross themselves, each edge
@@ -385,10 +385,10 @@ fn rounds_the_lobe(r: f64, pose: usize, taken_volume: f64) {
     // The part's thirteen faces and the three rounds: no corner patches.
     assert_eq!(solid_faces(&topo, result.solid).unwrap().len(), 16);
     for deflection in [0.5, 0.05] {
-        let open = welded_open_edges(&topo, result.solid, deflection);
+        let bad = welded_bad_edges(&topo, result.solid, deflection);
         assert_eq!(
-            open, 0,
-            "r {r} pose {pose}: {open} open mesh edges at {deflection}"
+            bad, 0,
+            "r {r} pose {pose}: {bad} mesh edges not shared by two triangles at {deflection}"
         );
     }
     let after = brepkit_check::properties::exact_solid_volume(&topo, result.solid)
