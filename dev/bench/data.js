@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796080579298,
+  "lastUpdate": 1796090653083,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -81431,6 +81431,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 28654303,
             "range": "± 205696",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e1b8440983a9aa528bd94aecf4cd020afbaa2612",
+          "message": "fix(topology): a B-spline piece ending at a vertex off its curve's end ends there (#2765)\n\n## What\n\nAn edge reads its part of a shared B-spline curve from its two end\nvertices. On `main`, a piece can start inside an open curve and end at a\nvertex off the curve's end. When that gap is too large for the other\nrules, the piece reads as the whole curve. It then runs through the\nother pieces.\n\nIn a test, a box cuts across a spline wall whose corner vertices stand\n5e-3 off the arc's end. On `main`, the cut falls back to the mesh\nboolean with volume 61.48, where 62.93 is correct.\n\n## Fix\n\n`EdgeCurve::domain_with_endpoints` now ends such a piece at that curve\nend. It does this only when all these conditions are true:\n\n- The curve is open.\n- Exactly one vertex of the piece lies on the curve, within 1e-5.\n- The other vertex is less than 1% of the piece's chord from a curve\nend, or less than 1e-4 if that is larger.\n- That vertex is nearer this end than the other curve end by more than\n1e-5.\n- The point of the curve nearest to that vertex lies on the piece.\n- The other curve end is more than 1% of the chord from the vertex on\nthe curve.\n\nIn each other case, the piece reads as on `main`.\n\n## Tests\n\n- Four unit tests in `edge.rs` cover the new rule. They include the\nchoice between two near ends and the direction of a whole curve. They\nalso include a nearest point that is off the piece.\n- `spline_wall_cut_beside_its_curve_end` runs gaps of 5e-3 and 5e-4\nupright, turned, tilted and mirrored. It checks for no mesh fallback, a\nvalid result, and a volume within 10 times the gap. It fails on `main`\nwith a mesh fallback.\n- The volume bound is loose because the measured volume of a shape with\na gap changes with its pose. At a 5e-3 gap, it is 8e-3 high upright and\nmirrored, and exact turned and tilted.\n- `section_pieces_ending_at_a_file_s_vertices_fuse_exactly` fuses a rib\nonto a part from a STEP file. It passes on `main` since #2956, and it\nstays as a fuse of file parts through this rule.\n- The math, geometry, topology, heal, check, offset, blend, algo,\noperations and io tests: 6081 passed, 0 failed, 30 ignored.\n- The `pose_sweep` and `truth_audit` outputs are the same as with\n`main`'s `edge.rs`.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n---------\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>\nCo-authored-by: brepkit[bot] <265643962+brepkit[bot]@users.noreply.github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>",
+          "timestamp": "2026-11-30T17:59:30-08:00",
+          "tree_id": "2effed63a155c0841c8d603d1fd92f19ece137df",
+          "url": "https://github.com/andymai/brepkit/commit/e1b8440983a9aa528bd94aecf4cd020afbaa2612"
+        },
+        "date": 1796090641929,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1258726,
+            "range": "± 3711",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1337597,
+            "range": "± 105930",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 14496,
+            "range": "± 21",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 775563,
+            "range": "± 18407",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 28803167,
+            "range": "± 235750",
             "unit": "ns/iter"
           }
         ]
