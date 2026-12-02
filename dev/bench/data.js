@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796155454000,
+  "lastUpdate": 1796184173391,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -81863,6 +81863,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 22730715,
             "range": "± 142162",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hi@andymai.com",
+            "name": "Andy Aragon",
+            "username": "andymai"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d41d513905590281fb9332b9c6355f52bf9f4553",
+          "message": "chore: point the Sponsor button to Ko-fi (#2982)\n\nBefore: the repo had no `.github/FUNDING.yml`, so GitHub showed no Sponsor button.\n\nAfter: a Sponsor button links to Ko-fi (`andyaragon`), the same account `gridfinity-layout-tool` already uses.\n\nAdds one file, `.github/FUNDING.yml`. No code changes.",
+          "timestamp": "2026-12-02T03:58:03Z",
+          "tree_id": "f45e8b2058f41df170fa84e64da6638638fe4019",
+          "url": "https://github.com/andymai/brepkit/commit/d41d513905590281fb9332b9c6355f52bf9f4553"
+        },
+        "date": 1796184161597,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1265712,
+            "range": "± 2826",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1331910,
+            "range": "± 3156",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 14835,
+            "range": "± 479",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 766170,
+            "range": "± 3867",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 28577108,
+            "range": "± 490691",
             "unit": "ns/iter"
           }
         ]
