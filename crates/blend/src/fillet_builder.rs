@@ -142,6 +142,11 @@ impl<'a> FilletBuilder<'a> {
             edge_sets,
             ..
         } = self;
+        // A rim on a wall lower than the radius near its ends, where the
+        // ball rolls over the concave edge the wall ends on.
+        if let Some(result) = crate::rim_roll_over::round(topo, solid, &edge_sets)? {
+            return Ok(result);
+        }
         if let Some(stages) = concave_first::stages(topo, solid, &edge_sets)? {
             // A staged attempt that falls back leaves nothing in the arena.
             let staged = topo.transaction(|topo| {
