@@ -21,6 +21,7 @@ use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{Edge, EdgeCurve, EdgeId};
 use brepkit_topology::face::{Face, FaceId, FaceSurface};
+use brepkit_topology::pcurve::PCurve;
 use brepkit_topology::shell::Shell;
 use brepkit_topology::solid::{Solid, SolidId};
 use brepkit_topology::vertex::{Vertex, VertexId};
@@ -96,6 +97,12 @@ impl Frame {
     /// `p` on the wall: its angle, and the arc length and depth.
     fn on_wall(&self, p: Point3) -> (f64, f64) {
         (self.angle(p) * self.wall, self.depth(p))
+    }
+
+    /// How far `p` lies off the wall, in or out.
+    fn off_wall(&self, p: Point3) -> f64 {
+        let (x, y) = self.on_cap(p);
+        (x.hypot(y) - self.wall).abs()
     }
 }
 
@@ -349,7 +356,6 @@ impl Curve {
 
     /// The nearest point of the curve to `p`, as a fraction and a distance.
     fn nearest(&self, p: Point3) -> (f64, f64) {
-        let dist = |s: f64| (self.at(self.param(s)) - p).length();
         let best = self
             .samples
             .iter()
@@ -357,31 +363,7 @@ impl Curve {
             .enumerate()
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map_or(0, |(k, _)| k);
-        let (best, step) = (
-            f64::from(u32::try_from(best).unwrap_or(0)) / f64::from(SAMPLES),
-            1.0 / f64::from(SAMPLES),
-        );
-        let (mut lo, mut hi) = ((best - step).max(0.0), (best + step).min(1.0));
-        // Golden-section search: the distance has one minimum this close.
-        // Each step keeps one of its two points for the next.
-        let ratio = 0.5 * (5f64.sqrt() - 1.0);
-        let (mut a, mut b) = ((hi - lo).madd(-ratio, hi), (hi - lo).madd(ratio, lo));
-        let (mut da, mut db) = (dist(a), dist(b));
-        while a < b && lo < a && b < hi {
-            if da < db {
-                hi = b;
-                (b, db) = (a, da);
-                a = (hi - lo).madd(-ratio, hi);
-                da = dist(a);
-            } else {
-                lo = a;
-                (a, da) = (b, db);
-                b = (hi - lo).madd(ratio, lo);
-                db = dist(b);
-            }
-        }
-        let s = 0.5 * (lo + hi);
-        (s, dist(s))
+        golden(|s| (self.at(self.param(s)) - p).length(), best)
     }
 
     /// The curve between fractions `a` and `b`, start to end.
@@ -405,8 +387,44 @@ impl Curve {
         } else {
             curve_split(&tail, hi)?.0
         };
-        Ok(EdgeCurve::NurbsCurve(piece))
+        let piece = EdgeCurve::NurbsCurve(piece);
+        // An edge that runs against its curve gives pieces that do too.
+        if self.t1 < self.t0 {
+            Ok(piece.reversed()?)
+        } else {
+            Ok(piece)
+        }
     }
+}
+
+/// The minimum of `dist` over `[0, 1]` near the `best` of `SAMPLES` even
+/// spans, as a fraction and a value.
+fn golden(dist: impl Fn(f64) -> f64, best: usize) -> (f64, f64) {
+    let (best, step) = (
+        f64::from(u32::try_from(best).unwrap_or(0)) / f64::from(SAMPLES),
+        1.0 / f64::from(SAMPLES),
+    );
+    let (mut lo, mut hi) = ((best - step).max(0.0), (best + step).min(1.0));
+    // Golden-section search: the distance has one minimum this close.
+    // Each step keeps one of its two points for the next.
+    let ratio = 0.5 * (5f64.sqrt() - 1.0);
+    let (mut a, mut b) = ((hi - lo).madd(-ratio, hi), (hi - lo).madd(ratio, lo));
+    let (mut da, mut db) = (dist(a), dist(b));
+    while a < b && lo < a && b < hi {
+        if da < db {
+            hi = b;
+            (b, db) = (a, da);
+            a = (hi - lo).madd(-ratio, hi);
+            da = dist(a);
+        } else {
+            lo = a;
+            (a, da) = (b, db);
+            b = (hi - lo).madd(ratio, lo);
+            db = dist(b);
+        }
+    }
+    let s = 0.5 * (lo + hi);
+    (s, dist(s))
 }
 
 /// The plan of the round, or `None` where the pick is not this case.
@@ -900,6 +918,54 @@ fn carry_pcurves(topo: &mut Topology, from: FaceId, to: FaceId) -> Result<(), Bl
     Ok(())
 }
 
+/// How far a cut of a pcurve may lie off its edge, at least.
+const PCURVE_OFF: f64 = 1e-4;
+
+/// `pcurve` on `surface`, of an edge from `start`, cut at the points `cuts`
+/// along the edge into three pieces from its start to its end. `None` where a
+/// cut lies more than `off` from the pcurve.
+fn cut_pcurve(
+    surface: &FaceSurface,
+    pcurve: &PCurve,
+    start: Point3,
+    cuts: [Point3; 2],
+    off: f64,
+) -> Option<[PCurve; 3]> {
+    let (t_start, t_end) = (pcurve.t_start(), pcurve.t_end());
+    let at = |t0: f64, t1: f64, s: f64| {
+        let uv = pcurve.evaluate((t1 - t0).madd(s, t0));
+        surface.evaluate(uv.x(), uv.y())
+    };
+    let gap = |t0, t1, s, p: Point3| at(t0, t1, s).map_or(f64::INFINITY, |q| (q - p).length());
+    // The pcurve runs from the edge's start, or from its end.
+    let (t0, t1) = if gap(t_start, t_end, 0.0, start) <= gap(t_start, t_end, 1.0, start) {
+        (t_start, t_end)
+    } else {
+        (t_end, t_start)
+    };
+    let mut at_cut = [0.0; 2];
+    for (t, p) in at_cut.iter_mut().zip(cuts) {
+        let dist = |s: f64| gap(t0, t1, s, p);
+        let best = (0..=SAMPLES)
+            .map(|k| dist(f64::from(k) / f64::from(SAMPLES)))
+            .enumerate()
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map_or(0, |(k, _)| k);
+        let (s, d) = golden(dist, best);
+        if d.is_nan() || d > off {
+            return None;
+        }
+        *t = (t1 - t0).madd(s, t0);
+    }
+    let [ta, tb] = at_cut;
+    let curve = pcurve.curve();
+    Some([
+        PCurve::new(curve.clone(), t0, ta),
+        PCurve::new(curve.clone(), ta, tb),
+        PCurve::new(curve.clone(), tb, t1),
+    ])
+}
+
 /// The circular arc about `centre` from `from` to `to`, under a half turn.
 fn arc(centre: Point3, from: Point3, to: Point3) -> Result<EdgeCurve, BlendError> {
     let normal = (from - centre).cross(to - centre).normalize()?;
@@ -982,6 +1048,8 @@ struct Made {
     meridian: EdgeId,
     /// The concave edge in three, from its start to its end.
     pieces: [EdgeId; 3],
+    /// Where the pieces meet on the concave edge, from its start to its end.
+    cuts: [Point3; 2],
     band: FaceId,
     end_face: FaceId,
 }
@@ -1010,8 +1078,18 @@ fn make(topo: &mut Topology, solid: SolidId, plan: &Plan) -> Result<SolidId, Ble
             .last()
             .ok_or_else(|| failure("a band with no sections"))?;
         let meet = topo.add_vertex(Vertex::new(side.meet, ON.max(2.0 * side.meet_gap)));
-        let last_v = topo.add_vertex(Vertex::new(last.p2, ON));
-        let rim_cut = topo.add_vertex(Vertex::new(side.rim_cut, ON));
+        // The end section's contact lies on `E`, off the wall by `E`'s gap,
+        // and `rim_cut` lies the same way off the rim, so the ruling between
+        // them lies off the wall by that gap.
+        let off = frame.off_wall(last.p2).max(
+            (plan
+                .rim_circle
+                .evaluate(plan.rim_circle.project(side.rim_cut))
+                - side.rim_cut)
+                .length(),
+        );
+        let last_v = topo.add_vertex(Vertex::new(last.p2, ON.max(2.0 * off)));
+        let rim_cut = topo.add_vertex(Vertex::new(side.rim_cut, ON.max(2.0 * off)));
         let foot = topo.add_vertex(Vertex::new(last.p1, ON));
         let first_foot = topo.add_vertex(Vertex::new(first.p1, ON));
         let circle = EdgeCurve::Circle(plan.rim_circle.clone());
@@ -1054,6 +1132,7 @@ fn make(topo: &mut Topology, solid: SolidId, plan: &Plan) -> Result<SolidId, Ble
         } else {
             (side.last_t, side.meet_t, last_v, meet)
         };
+        let cuts = [curve.at(curve.param(a)), curve.at(curve.param(b))];
         let tolerance = edge.tolerance();
         let p0 = topo.add_edge(Edge::with_tolerance(
             edge.start(),
@@ -1137,6 +1216,7 @@ fn make(topo: &mut Topology, solid: SolidId, plan: &Plan) -> Result<SolidId, Ble
             cap_curve,
             meridian,
             pieces: [p0, p1, p2],
+            cuts,
             band,
             end_face,
         });
@@ -1308,8 +1388,32 @@ fn make(topo: &mut Topology, solid: SolidId, plan: &Plan) -> Result<SolidId, Ble
             .find(|side| side.beyond == face)
             .map_or(frame.centre, |side| side.meet);
         let out = outward(topo, face, at)?;
-        let new = add_face(topo, surface, &loops, (at, out), mirror)?;
-        carry_pcurves(topo, face, new)?;
+        let new = add_face(topo, surface.clone(), &loops, (at, out), mirror)?;
+        // A face's pcurves read as its whole trim where each of its edges has
+        // one, so the face keeps them only where it gets one for each piece.
+        let mut cut = Vec::new();
+        let mut whole = true;
+        for (side, m) in plan.sides.iter().zip([s, e]) {
+            if side.beyond != face {
+                continue;
+            }
+            let Some(pcurve) = topo.pcurves().get(side.edge, face) else {
+                continue;
+            };
+            let edge = topo.edge(side.edge)?;
+            let start = topo.vertex(edge.start())?.point();
+            let off = edge.tolerance().unwrap_or(0.0).max(PCURVE_OFF);
+            match cut_pcurve(&surface, pcurve, start, m.cuts, off) {
+                Some(pieces) => cut.extend(m.pieces.into_iter().zip(pieces)),
+                None => whole = false,
+            }
+        }
+        if whole {
+            carry_pcurves(topo, face, new)?;
+            for (piece, pcurve) in cut {
+                topo.pcurves_mut().set(piece, new, pcurve);
+            }
+        }
         beyond_faces.push(new);
     }
 
@@ -1344,4 +1448,92 @@ fn make(topo: &mut Topology, solid: SolidId, plan: &Plan) -> Result<SolidId, Ble
         return Err(failure("the shell does not close round the round"));
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use brepkit_math::curves2d::{Curve2D, Line2D};
+    use brepkit_math::surfaces::CylindricalSurface;
+    use brepkit_math::vec::{Point2, Vec2};
+
+    use super::*;
+
+    /// An edge stored against its curve gives pieces that run from the
+    /// edge's start to its end, each on from the end of the one before.
+    #[test]
+    fn the_pieces_of_an_edge_against_its_curve_run_with_the_edge() {
+        let mut topo = Topology::new();
+        let curve = NurbsCurve::new(
+            2,
+            vec![0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0],
+            vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(1.0, 1.0, 0.0),
+                Point3::new(2.0, -1.0, 0.0),
+                Point3::new(3.0, 0.0, 0.5),
+            ],
+            vec![1.0; 4],
+        )
+        .unwrap();
+        let start = topo.add_vertex(Vertex::new(curve.evaluate(1.0), ON));
+        let end = topo.add_vertex(Vertex::new(curve.evaluate(0.0), ON));
+        let edge = topo.add_edge(Edge::new(start, end, EdgeCurve::NurbsCurve(curve)));
+        let read = Curve::read(&topo, edge).unwrap();
+        assert!(read.t1 < read.t0, "the edge runs against its curve");
+        for pair in [0.0, 0.3, 0.7, 1.0].windows(2) {
+            let piece = match read.piece(pair[0], pair[1]).unwrap() {
+                EdgeCurve::NurbsCurve(piece) => Some(piece),
+                _ => None,
+            }
+            .expect("a piece of a NURBS edge is a NURBS curve");
+            let (d0, d1) = piece.domain();
+            for (d, s) in [(d0, pair[0]), (d1, pair[1])] {
+                let gap = (piece.evaluate(d) - read.at(read.param(s))).length();
+                assert!(
+                    gap < 1e-9,
+                    "the piece {pair:?} misses its end at {s} by {gap:e}"
+                );
+            }
+        }
+    }
+
+    /// A pcurve is cut where its edge is cut, whichever of its ends lies at
+    /// the edge's start, and a cut off the pcurve gives no pieces.
+    #[test]
+    fn a_pcurve_is_cut_where_its_edge_is_cut() {
+        let surface = FaceSurface::Cylinder(
+            CylindricalSurface::new(Point3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0), 2.0)
+                .unwrap(),
+        );
+        let line = Line2D::new(Point2::new(0.1, 0.0), Vec2::new(1.0, 0.5)).unwrap();
+        let length = 2.0;
+        let on = |t: f64| {
+            let uv = line.evaluate(t);
+            surface.evaluate(uv.x(), uv.y()).unwrap()
+        };
+        let cuts = [on(0.6), on(1.4)];
+        let ends = [on(0.0), cuts[0], cuts[1], on(length)];
+        for (t_start, t_end) in [(0.0, length), (length, 0.0)] {
+            let pcurve = PCurve::new(Curve2D::Line(line.clone()), t_start, t_end);
+            let pieces = cut_pcurve(&surface, &pcurve, on(0.0), cuts, PCURVE_OFF).unwrap();
+            for (k, piece) in pieces.iter().enumerate() {
+                for (t, want) in [(piece.t_start(), ends[k]), (piece.t_end(), ends[k + 1])] {
+                    let uv = piece.evaluate(t);
+                    let gap = (surface.evaluate(uv.x(), uv.y()).unwrap() - want).length();
+                    assert!(
+                        gap < 1e-9,
+                        "piece {k} of ({t_start}, {t_end}) misses by {gap:e}"
+                    );
+                }
+            }
+        }
+        let out = Vec3::new(cuts[0].x(), cuts[0].y(), 0.0)
+            .normalize()
+            .unwrap();
+        let pcurve = PCurve::new(Curve2D::Line(line.clone()), 0.0, length);
+        let off = [cuts[0] + out * 1e-3, cuts[1]];
+        assert!(cut_pcurve(&surface, &pcurve, on(0.0), off, PCURVE_OFF).is_none());
+    }
 }
