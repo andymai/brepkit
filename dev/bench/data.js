@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796184173391,
+  "lastUpdate": 1796272468463,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -81917,6 +81917,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 28577108,
             "range": "± 490691",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hi@andymai.com",
+            "name": "Andy Aragon",
+            "username": "andymai"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "17b29a5788a23d476d157ccbeec36d58f976b38b",
+          "message": "fix(blend): roll a rim's round over the edge where a low wall ends (#2983)\n\n## What\n\nA boss stands on the side of a tapered peg, with its axis square to the\npeg's. The boss has a plane cap and a cylinder wall of radius 5.05. Near\nthe peg's collar, the wall meets the peg less than 1 from the cap, on a\nconcave edge `E`. `main` refuses a round of r = 1 on the cap's rim: \"the\nfillet leaves an invalid solid: face 23: wire 27 crosses itself\". Its\nround is a torus all the way round. Near each end of the rim, the\ntorus's contact line on the wall runs into the peg.\n\nWith this change, the fillet rounds the rim. Where the wall is high\nenough, the round is a torus. Near each end, the round is a band of\nballs that touch the cap and roll over `E`. The result is a valid,\nclosed solid of 29 faces.\n\nThis change replaces the ledge commit of #2685 (43a3fcd2d). That commit\ncuts off the corner where a runout patch's line crosses the cap's\noutline. As I wrote on #2685, the check crate flags both new corner\nfaces as wound against their surfaces. Also, a ball of radius 1 does not\nfit on the wall there.\n\n## How the round is made\n\n`FilletBuilder::build` first offers the pick to `rim_roll_over::round`.\nThat function takes only one circular rim of a plane cap on a cylinder\nwall, at one constant radius. It finds the two places where the torus's\ncontact line on the wall meets the wall's other edges. From each of\nthem, toward the rim's end:\n\n- It solves balls that touch the cap and lie one radius from `E`. It\nfits the band through 49 sections of those balls, from the torus's\nsection on, with the fit that a walked round uses. `E` is the band's far\nside.\n- The band ends on the section plane of the ball whose centre is over\nthe rim's end. That ball touches `E` at an angle, so its plane meets the\nrim 0.07 short of the rim's end. That short piece of the rim stays\nsharp.\n- The wall splits in three, and `E` splits in three. Each piece of `E`\nkeeps the tolerance of `E`. Where the face beyond `E` holds a pcurve of\n`E`, the round cuts that pcurve with `E`.\n- The result's cavities are copies of the input's, with their own\nvertices and edges.\n\nWhere the torus meets the band, the file's `E` lies 3.4e-5 inside the\nwall. The band starts on the wall there, and the new vertex there takes\ntwice that gap as its tolerance. At the band's end, `E` lies 1.3e-6 off\nthe wall. The two new vertices there, on `E` and on the rim, take twice\nthat gap as their tolerance. Where any check fails, `round` returns\n`None`, and the builder goes on as on `main`.\n\n## Volume check\n\nThe test compares the volume that the fillet removes with a model of the\nballs. The model takes the torus's part by Pappus's rule. It takes each\nband's part from the band's sections, swept along the band out to the\nwall.\n\nTwo things in the file limit the comparison:\n\n- `E` lies up to 6.4e-4 inside the wall, and no face covers the strip\nbetween them. `solid_volume` sums each face about the centre of the\npart's box, so it also counts that strip's flux about that point. The\ntest adds that flux to the model. The raw removed volume differs by up\nto 8.1e-4 between poses, but its difference from the model is 1.80e-4 in\nall four poses.\n- Because `E` lies inside the wall where the torus meets the band, the\nband's first section turns 8.7e-4 rad off the torus's meridian. The\nwedge between the two sections bounds the difference there: 1.46e-4 for\neach band.\n\nIn the part as read, the fillet removes 6.0911, and the model gives\n6.0909. The test permits 3.5e-4: the two wedges and 1e-5 of the model's\nvolume.\n\n## Tests\n\n- `crates/io/tests/fillet_rim_over_a_low_wall.rs` rounds the rim at r =\n1, upright, turned, tilted and mirrored. In each pose:\n  - The result passes `validate_solid` and has 29 faces.\n- The check crate finds no error and no overlap. It flags no face as\nwound against its surface, apart from the peg's cone, which it also\nflags in the part as read.\n- No loop crosses itself, and the mesh closes once welded at deflections\n0.5 and 0.05.\n  - The removed volume is within 3.5e-4 of the model's.\n- The test fails on `main`, which refuses the fillet.\n- `a_rim_round_keeps_a_cavity_of_its_own` cuts a cavity 6 from the rim\nbefore the round. The result keeps the cavity and has 35 faces, and the\nremoved volume is within the same limit. When the result moves, the\ninput's cavity stays in place.\n- Three unit tests in `rim_roll_over.rs` cut an edge that runs against\nits curve, and cut pcurves on a cylinder. One pcurve wraps past a full\nturn, and the cuts keep the order of its edge.\n- The blend tests (241) pass, and so do the 936 operations and io tests\nfor fillets, blends, rounds and chamfers.\n\nThe part and its fixture `peg_boss_rim_tab.step` are from #2685 by Eric\nVaughan, who is co-author of the commit.\n\nCloses #2685.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n---------\n\nCo-authored-by: Eric Vaughan <eric.d.vaughan@gmail.com>",
+          "timestamp": "2026-12-03T04:30:50Z",
+          "tree_id": "c81e7621b97708024d38b58a7c81c88450ae1701",
+          "url": "https://github.com/andymai/brepkit/commit/17b29a5788a23d476d157ccbeec36d58f976b38b"
+        },
+        "date": 1796272452592,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 717883,
+            "range": "± 18497",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 784100,
+            "range": "± 14238",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 8833,
+            "range": "± 299",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 453389,
+            "range": "± 3503",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 16224684,
+            "range": "± 234692",
             "unit": "ns/iter"
           }
         ]
