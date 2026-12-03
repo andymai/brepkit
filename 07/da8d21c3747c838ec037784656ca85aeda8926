@@ -1,0 +1,20 @@
+crates/blend/src/rim_roll_over.rs
+  s_d79cad0ccd7195::t_c8cf524205e89d 1019-1024,1026-1031
+  s_d79cad0ccd7195::t_b9dc1845899f93 196-197,209-210,217-225,1057-1070
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "07da8d21c3747c838ec037784656ca85aeda8926",
+  "prompts": {},
+  "sessions": {
+    "s_d79cad0ccd7195": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "15cefdc7-5fa6-427c-834f-7b963b5b1d0d",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
