@@ -34,13 +34,15 @@ use brepkit_io::step::reader::read_step;
 use brepkit_math::mat::Mat4;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_operations::blend_ops::fillet_v2;
+use brepkit_operations::boolean::{BooleanOp, boolean};
 use brepkit_operations::measure::solid_volume;
 use brepkit_operations::mirror::mirror;
+use brepkit_operations::primitives::make_box;
 use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{EdgeCurve, EdgeId};
-use brepkit_topology::explorer::{solid_edges, solid_faces};
+use brepkit_topology::explorer::{face_vertices, solid_edges, solid_faces};
 use brepkit_topology::face::FaceSurface;
 use brepkit_topology::solid::SolidId;
 
@@ -623,5 +625,52 @@ fn a_rim_on_a_low_wall_rolls_over_the_edge_the_wall_ends_on() {
     let taken = volume_taken(&topo, peg);
     for pose in 0..4 {
         rounds_the_rim(pose, &taken);
+    }
+}
+
+/// A cavity 6 from the rim stays through the round, which takes off the
+/// volume it takes off the part without the cavity, and the result's cavity
+/// is its own: the input's cavity stays where it was as the result moves.
+#[test]
+fn a_rim_round_keeps_a_cavity_of_its_own() {
+    let mut topo = Topology::new();
+    let peg = load(&mut topo, "peg_boss_rim_tab.step");
+    let taken = volume_taken(&topo, peg);
+    let cube = make_box(&mut topo, 2.0, 2.0, 2.0).unwrap();
+    transform_solid(
+        &mut topo,
+        cube,
+        &Mat4::translation(-1.0, AXIS_Y - 1.0, -1.0),
+    )
+    .unwrap();
+    let hollow = boolean(&mut topo, BooleanOp::Cut, peg, cube).unwrap();
+    assert_eq!(topo.solid(hollow).unwrap().inner_shells().len(), 1);
+    let before = solid_volume(&topo, hollow, 0.01).unwrap();
+    let about = box_centre(&topo, hollow);
+    let rim = edge_near(&topo, hollow, pick(), 0.05);
+    let result = fillet_v2(&mut topo, hollow, &[rim], RADIUS).unwrap();
+    assert!(result.failed.is_empty(), "{:?}", result.failed);
+    assert_eq!(topo.solid(result.solid).unwrap().inner_shells().len(), 1);
+    // The 29 faces of the round part, and the cavity's 6.
+    assert_eq!(solid_faces(&topo, result.solid).unwrap().len(), 35);
+    let report = validate_solid(&topo, result.solid).unwrap();
+    assert!(report.is_valid(), "{:?}", report.issues);
+    let removed = before - solid_volume(&topo, result.solid, 0.01).unwrap();
+    let expected = taken.measured_about(about);
+    let slack = 1e-5f64.mul_add(taken.volume, taken.wedges);
+    assert!(
+        (removed - expected).abs() < slack,
+        "took off {removed}, the balls {expected}, within {slack}"
+    );
+    transform_solid(&mut topo, result.solid, &Mat4::translation(0.0, 0.0, 100.0)).unwrap();
+    let cavity = topo.solid(hollow).unwrap().inner_shells()[0];
+    for &face in topo.shell(cavity).unwrap().faces() {
+        for v in face_vertices(&topo, face).unwrap() {
+            let z = topo.vertex(v).unwrap().point().z();
+            assert!(
+                (-1.0 - 1e-9..=1.0 + 1e-9).contains(&z),
+                "the input's cavity moved to z {z}"
+            );
+        }
     }
 }

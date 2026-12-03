@@ -98,12 +98,6 @@ impl Frame {
     fn on_wall(&self, p: Point3) -> (f64, f64) {
         (self.angle(p) * self.wall, self.depth(p))
     }
-
-    /// How far `p` lies off the wall, in or out.
-    fn off_wall(&self, p: Point3) -> f64 {
-        let (x, y) = self.on_cap(p);
-        (x.hypot(y) - self.wall).abs()
-    }
 }
 
 /// A region of a plane bounded by loops, read by the even-odd rule.
@@ -363,7 +357,7 @@ impl Curve {
             .enumerate()
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map_or(0, |(k, _)| k);
-        golden(|s| (self.at(self.param(s)) - p).length(), best)
+        golden(|s| (self.at(self.param(s)) - p).length(), best, 0.0)
     }
 
     /// The curve between fractions `a` and `b`, start to end.
@@ -397,14 +391,14 @@ impl Curve {
     }
 }
 
-/// The minimum of `dist` over `[0, 1]` near the `best` of `SAMPLES` even
-/// spans, as a fraction and a value.
-fn golden(dist: impl Fn(f64) -> f64, best: usize) -> (f64, f64) {
+/// The minimum of `dist` over `[floor, 1]` near the `best` of `SAMPLES` even
+/// spans of `[0, 1]`, as a fraction and a value.
+fn golden(dist: impl Fn(f64) -> f64, best: usize, floor: f64) -> (f64, f64) {
     let (best, step) = (
         f64::from(u32::try_from(best).unwrap_or(0)) / f64::from(SAMPLES),
         1.0 / f64::from(SAMPLES),
     );
-    let (mut lo, mut hi) = ((best - step).max(0.0), (best + step).min(1.0));
+    let (mut lo, mut hi) = ((best - step).max(floor), (best + step).min(1.0));
     // Golden-section search: the distance has one minimum this close.
     // Each step keeps one of its two points for the next.
     let ratio = 0.5 * (5f64.sqrt() - 1.0);
@@ -943,18 +937,23 @@ fn cut_pcurve(
     } else {
         (t_end, t_start)
     };
+    // The second cut is looked for past the first, so that the pieces keep
+    // the edge's order where the pcurve passes near a cut twice.
     let mut at_cut = [0.0; 2];
+    let mut floor = 0.0;
     for (t, p) in at_cut.iter_mut().zip(cuts) {
         let dist = |s: f64| gap(t0, t1, s, p);
         let best = (0..=SAMPLES)
-            .map(|k| dist(f64::from(k) / f64::from(SAMPLES)))
+            .map(|k| f64::from(k) / f64::from(SAMPLES))
+            .map(|s| if s < floor { f64::INFINITY } else { dist(s) })
             .enumerate()
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map_or(0, |(k, _)| k);
-        let (s, d) = golden(dist, best);
+        let (s, d) = golden(dist, best, floor);
         if d.is_nan() || d > off {
             return None;
         }
+        floor = s;
         *t = (t1 - t0).madd(s, t0);
     }
     let [ta, tb] = at_cut;
@@ -964,6 +963,17 @@ fn cut_pcurve(
         PCurve::new(curve.clone(), ta, tb),
         PCurve::new(curve.clone(), tb, t1),
     ])
+}
+
+/// How far `p` lies off `surface`.
+fn off_surface(surface: &FaceSurface, p: Point3) -> Result<f64, BlendError> {
+    let (u, v) = surface
+        .project_point(p)
+        .ok_or_else(|| failure("a point off a face"))?;
+    let on = surface
+        .evaluate(u, v)
+        .ok_or_else(|| failure("a point off a face"))?;
+    Ok((on - p).length())
 }
 
 /// The circular arc about `centre` from `from` to `to`, under a half turn.
@@ -1058,6 +1068,7 @@ struct Made {
 #[allow(clippy::too_many_lines)]
 fn make(topo: &mut Topology, solid: SolidId, plan: &Plan) -> Result<SolidId, BlendError> {
     let frame = plan.frame;
+    let wall_surface = topo.face(plan.wall)?.surface().clone();
     let radius = frame.radius;
     let rim = topo.edge(plan.rim)?.clone();
     let (rim_start, rim_end) = (rim.start(), rim.end());
@@ -1079,15 +1090,17 @@ fn make(topo: &mut Topology, solid: SolidId, plan: &Plan) -> Result<SolidId, Ble
             .ok_or_else(|| failure("a band with no sections"))?;
         let meet = topo.add_vertex(Vertex::new(side.meet, ON.max(2.0 * side.meet_gap)));
         // The end section's contact lies on `E`, off the wall by `E`'s gap,
-        // and `rim_cut` lies the same way off the rim, so the ruling between
-        // them lies off the wall by that gap.
-        let off = frame.off_wall(last.p2).max(
-            (plan
-                .rim_circle
-                .evaluate(plan.rim_circle.project(side.rim_cut))
-                - side.rim_cut)
-                .length(),
-        );
+        // and `rim_cut` lies the same way off the wall and the rim, so the
+        // ruling between them lies off the wall by that gap.
+        let off = off_surface(&wall_surface, last.p2)?
+            .max(off_surface(&wall_surface, side.rim_cut)?)
+            .max(
+                (plan
+                    .rim_circle
+                    .evaluate(plan.rim_circle.project(side.rim_cut))
+                    - side.rim_cut)
+                    .length(),
+            );
         let last_v = topo.add_vertex(Vertex::new(last.p2, ON.max(2.0 * off)));
         let rim_cut = topo.add_vertex(Vertex::new(side.rim_cut, ON.max(2.0 * off)));
         let foot = topo.add_vertex(Vertex::new(last.p1, ON));
@@ -1435,14 +1448,7 @@ fn make(topo: &mut Topology, solid: SolidId, plan: &Plan) -> Result<SolidId, Ble
     faces.extend(beyond_faces);
     faces.extend([s.band, s.end_face, e.band, e.end_face]);
     let outer = topo.add_shell(Shell::new(faces)?);
-    let mut inner = Vec::new();
-    for shell in input.inner_shells().to_vec() {
-        let mut copies = Vec::new();
-        for face in topo.shell(shell)?.faces().to_vec() {
-            copies.push(copy_face(topo, face)?);
-        }
-        inner.push(topo.add_shell(Shell::new(copies)?));
-    }
+    let inner = crate::builder_utils::copy_shells(topo, input.inner_shells())?;
     let result = topo.add_solid(Solid::new(outer, inner));
     if !edges_paired(topo, result)? {
         return Err(failure("the shell does not close round the round"));
@@ -1535,5 +1541,37 @@ mod tests {
         let pcurve = PCurve::new(Curve2D::Line(line.clone()), 0.0, length);
         let off = [cuts[0] + out * 1e-3, cuts[1]];
         assert!(cut_pcurve(&surface, &pcurve, on(0.0), off, PCURVE_OFF).is_none());
+    }
+
+    /// A pcurve that wraps round the cylinder past a full turn passes the
+    /// second cut twice, once before the first cut and once after it. The
+    /// second cut is taken after the first, where the edge has it.
+    #[test]
+    fn a_pcurve_is_cut_in_the_order_of_its_edge() {
+        let surface = FaceSurface::Cylinder(
+            CylindricalSurface::new(Point3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0), 2.0)
+                .unwrap(),
+        );
+        let line = Line2D::new(Point2::new(0.0, 0.0), Vec2::new(1.0, 0.0)).unwrap();
+        let length = TAU + 0.6;
+        let on = |t: f64| {
+            let uv = line.evaluate(t);
+            surface.evaluate(uv.x(), uv.y()).unwrap()
+        };
+        // The second cut's first pass lies on a sample of the search, so a
+        // search over the whole pcurve takes it there.
+        let early = 20.0 * length / f64::from(SAMPLES);
+        let cuts = [on(1.0), on(early + TAU)];
+        let pcurve = PCurve::new(Curve2D::Line(line.clone()), 0.0, length);
+        let [first, middle, last] =
+            cut_pcurve(&surface, &pcurve, on(0.0), cuts, PCURVE_OFF).unwrap();
+        assert!((first.t_end() - 1.0).abs() < 1e-9, "{}", first.t_end());
+        assert!(
+            (middle.t_end() - (early + TAU)).abs() < 1e-9,
+            "the second cut at {}, not {}",
+            middle.t_end(),
+            early + TAU
+        );
+        assert!((last.t_start() - middle.t_end()).abs() < 1e-12);
     }
 }
