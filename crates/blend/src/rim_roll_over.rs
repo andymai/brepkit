@@ -193,8 +193,8 @@ pub fn round(
     let plan = match plan(topo, solid, *rim, *radius) {
         Ok(Some(plan)) => plan,
         Ok(None) => return Ok(None),
-        Err(BlendError::PlanningFailure { reason }) => {
-            log::debug!("{reason}");
+        Err(error) if declined(&error) => {
+            log::debug!("{error}");
             return Ok(None);
         }
         Err(error) => return Err(error),
@@ -206,12 +206,21 @@ pub fn round(
             failed: Vec::new(),
             is_partial: false,
         })),
-        Err(BlendError::PlanningFailure { reason }) => {
-            log::debug!("{reason}");
+        Err(error) if declined(&error) => {
+            log::debug!("{error}");
             Ok(None)
         }
         Err(error) => Err(error),
     }
+}
+
+/// Whether `error` means that the round does not fit, so that the builder
+/// goes on to its other paths. A topology lookup error is not one.
+const fn declined(error: &BlendError) -> bool {
+    matches!(
+        error,
+        BlendError::PlanningFailure { .. } | BlendError::Math(_)
+    )
 }
 
 /// The faces of `solid`'s outer shell that use `edge`.
@@ -1007,9 +1016,19 @@ fn make(topo: &mut Topology, solid: SolidId, plan: &Plan) -> Result<SolidId, Ble
         let first_foot = topo.add_vertex(Vertex::new(first.p1, ON));
         let circle = EdgeCurve::Circle(plan.rim_circle.clone());
         let rim_piece = if start_side {
-            topo.add_edge(Edge::new(rim_start, rim_cut, circle))
+            topo.add_edge(Edge::with_tolerance(
+                rim_start,
+                rim_cut,
+                circle,
+                rim.tolerance(),
+            ))
         } else {
-            topo.add_edge(Edge::new(rim_cut, rim_end, circle))
+            topo.add_edge(Edge::with_tolerance(
+                rim_cut,
+                rim_end,
+                circle,
+                rim.tolerance(),
+            ))
         };
         let ruling = topo.add_edge(Edge::new(rim_cut, last_v, EdgeCurve::Line));
         let cap_line = topo.add_edge(Edge::new(rim_cut, foot, EdgeCurve::Line));
@@ -1035,9 +1054,20 @@ fn make(topo: &mut Topology, solid: SolidId, plan: &Plan) -> Result<SolidId, Ble
         } else {
             (side.last_t, side.meet_t, last_v, meet)
         };
-        let p0 = topo.add_edge(Edge::new(edge.start(), va, curve.piece(0.0, a)?));
-        let p1 = topo.add_edge(Edge::new(va, vb, curve.piece(a, b)?));
-        let p2 = topo.add_edge(Edge::new(vb, edge.end(), curve.piece(b, 1.0)?));
+        let tolerance = edge.tolerance();
+        let p0 = topo.add_edge(Edge::with_tolerance(
+            edge.start(),
+            va,
+            curve.piece(0.0, a)?,
+            tolerance,
+        ));
+        let p1 = topo.add_edge(Edge::with_tolerance(va, vb, curve.piece(a, b)?, tolerance));
+        let p2 = topo.add_edge(Edge::with_tolerance(
+            vb,
+            edge.end(),
+            curve.piece(b, 1.0)?,
+            tolerance,
+        ));
         // The band, from the torus to the end.
         let middle = &side.sections[side.sections.len() / 2];
         let band_mid = middle.center
