@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.12.7](https://github.com/andymai/brepkit/compare/v4.12.6...v4.12.7) (2026-12-03)
+
+
+### Bug Fixes
+
+* **blend:** roll a rim's round over the edge where a low wall ends ([#2983](https://github.com/andymai/brepkit/issues/2983)) ([17b29a5](https://github.com/andymai/brepkit/commit/17b29a5788a23d476d157ccbeec36d58f976b38b))
+
 ## [4.12.6](https://github.com/andymai/brepkit/compare/v4.12.5...v4.12.6) (2026-12-01)
 
 
