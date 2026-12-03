@@ -1,0 +1,23 @@
+crates/blend/src/rim_roll_over.rs
+  s_d79cad0ccd7195::t_708dc2febae868 360,394-396,401,940-941,943,947-948,952,956,968-978,1071,1093-1103,1451
+  s_d79cad0ccd7195::t_fde907cc5a2e29 1545-1576
+crates/io/tests/fillet_rim_over_a_low_wall.rs
+  s_d79cad0ccd7195::t_fde907cc5a2e29 37,40,45,630-674
+  s_d79cad0ccd7195::t_f69beb47c6770e 675-676
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "74f58e9ef794351b81a9f603c61f60be7d468a5a",
+  "prompts": {},
+  "sessions": {
+    "s_d79cad0ccd7195": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "15cefdc7-5fa6-427c-834f-7b963b5b1d0d",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
