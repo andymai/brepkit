@@ -50,7 +50,7 @@ use crate::ds::{GfaArena, PaveBlockId, Rank};
 use super::SubFace;
 use super::face_class::FaceClass;
 use super::face_splitter::{split_face_2d, split_plane_into_cells};
-use super::split_types::{SectionEdge, SurfaceInfo};
+use super::split_types::{OrientedPCurveEdge, SectionEdge, SplitSubFace, SurfaceInfo};
 
 /// Build sub-faces for all faces that have intersection data.
 ///
@@ -485,6 +485,7 @@ pub fn fill_images_faces<S: BuildHasher, S2: BuildHasher>(
                 Some(&mut section_split_registry),
             )
         });
+        let split_results = split_pieces_at_rings(split_results, tol.linear);
 
         if std::env::var("BK_SPLITW").is_ok_and(|v| v == format!("{}", face_id.index())) {
             if let Ok(face) = topo.face(face_id)
@@ -11039,4 +11040,96 @@ mod side_point_tests {
             assert!(((x - Point3::new(0.0, 0.0, 0.0)).length() - 2.0).abs() < 1e-9);
         }
     }
+}
+
+/// Splits each piece whose outer wire runs a ring round a closed face as a
+/// detour, the ring kept again as a hole of the same piece, into the two
+/// bands the ring parts.
+///
+/// A closed section winding once round a periodic face and touching its seam
+/// at a vertex (where the surface of a socket's mouth crosses a pin's wall
+/// right round it) was walked into the outer wire from one copy of that
+/// vertex to the other, a period along, and left as a hole too: each of its
+/// edges used twice by one face. The band on one side of the ring takes the
+/// wire from the ring's end round to where it reaches the ring's start, then
+/// the ring; the band on the other side takes the rest of the wire and the
+/// hole, which runs the ring the other way.
+fn split_pieces_at_rings(pieces: Vec<SplitSubFace>, linear: f64) -> Vec<SplitSubFace> {
+    let mut out = Vec::with_capacity(pieces.len());
+    for piece in pieces {
+        match split_at_ring(&piece, linear) {
+            Some([one, two]) => out.extend([one, two]),
+            None => out.push(piece),
+        }
+    }
+    out
+}
+
+/// The two bands of [`split_pieces_at_rings`], or `None` when `piece` is
+/// not such a piece.
+fn split_at_ring(piece: &SplitSubFace, linear: f64) -> Option<[SplitSubFace; 2]> {
+    let same = |a: Point3, b: Point3| (a - b).length() <= linear;
+    let meets = |a: brepkit_math::vec::Point2, b: brepkit_math::vec::Point2| {
+        (a.x() - b.x()).abs() <= 1e-9 && (a.y() - b.y()).abs() <= 1e-9
+    };
+    let twin = |o: &OrientedPCurveEdge, e: &OrientedPCurveEdge| {
+        o.forward != e.forward
+            && same(o.start_3d, e.end_3d)
+            && same(o.end_3d, e.start_3d)
+            && match (o.pave_block_id, e.pave_block_id) {
+                (Some(a), Some(b)) => a == b,
+                _ => o.source_edge_idx.is_some() && o.source_edge_idx == e.source_edge_idx,
+            }
+    };
+    // A piece with other holes is left whole: they would need placing.
+    let [hole] = piece.inner_wires.as_slice() else {
+        return None;
+    };
+    let outer = &piece.outer_wire;
+    let n = outer.len();
+    if hole.is_empty() || hole.len() >= n {
+        return None;
+    }
+    // The run of the outer wire that is the hole run backwards: the
+    // hole's last edge first.
+    let start = (0..n)
+        .find(|&i| (0..hole.len()).all(|k| twin(&outer[(i + k) % n], &hole[hole.len() - 1 - k])))?;
+    let ring: Vec<_> = (0..hole.len())
+        .map(|k| outer[(start + k) % n].clone())
+        .collect();
+    let (ring_start, ring_end) = (ring[0].start_uv, ring[ring.len() - 1].end_uv);
+    // A ring round the face starts and ends a period apart in (u, v).
+    if meets(ring_start, ring_end) {
+        return None;
+    }
+    let after = (start + hole.len()) % n;
+    let rest: Vec<_> = (0..n - hole.len())
+        .map(|k| outer[(after + k) % n].clone())
+        .collect();
+    // The first band runs from the ring's end until it reaches the
+    // ring's start, then along the ring.
+    let reach = rest.iter().position(|e| meets(e.end_uv, ring_start))?;
+    if reach + 1 == rest.len() {
+        return None;
+    }
+    let mut first: Vec<_> = rest[..=reach].to_vec();
+    first.extend(ring);
+    let mut second: Vec<_> = rest[reach + 1..].to_vec();
+    second.extend(hole.iter().cloned());
+    let closes = |wire: &[OrientedPCurveEdge]| {
+        (0..wire.len()).all(|k| meets(wire[k].end_uv, wire[(k + 1) % wire.len()].start_uv))
+    };
+    if !closes(&first) || !closes(&second) {
+        return None;
+    }
+    let band = |wire: Vec<OrientedPCurveEdge>| SplitSubFace {
+        surface: piece.surface.clone(),
+        outer_wire: wire,
+        inner_wires: Vec::new(),
+        reversed: piece.reversed,
+        parent: piece.parent,
+        rank: piece.rank,
+        precomputed_interior: None,
+    };
+    Some([band(first), band(second)])
 }
