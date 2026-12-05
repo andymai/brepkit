@@ -707,7 +707,11 @@ pub fn perform(
                         // kept whole, so the band splitting is unchanged.
                         let misses =
                             |f| line_misses_plane_face(topo, f, raw.p_start, raw.p_end, tol.linear);
-                        return !(misses(fa) || misses(fb));
+                        // A B-spline wall's surface runs on past its trim (an
+                        // extruded outline notched by a slot), and a ruling
+                        // across the notch lies on no face.
+                        let off = |f, surf| line_off_nurbs_face(topo, f, surf, raw.p_start, raw.p_end);
+                        return !(misses(fa) || misses(fb) || off(fa, surf_a) || off(fb, surf_b));
                     }
                     // A disc or ellipse face (one closed conic bounding it) has
                     // an exact extent: a line missing that region misses the
@@ -11470,6 +11474,102 @@ fn line_misses_plane_face(
     tol: f64,
 ) -> bool {
     line_face_intervals(topo, face_id, p0, p1, tol).is_some_and(|runs| runs.is_empty())
+}
+
+/// Interior points a straight section is read at against a B-spline face's
+/// trim, at the fractions `k / LINE_SAMPLES` of its length.
+const LINE_SAMPLES: u32 = 8;
+
+/// Whether the segment `p0` to `p1`, lying on a B-spline face's surface,
+/// lies off the face along its whole interior: each of its interior points
+/// at [`LINE_SAMPLES`] even fractions lies outside the face's wires drawn in
+/// the surface's `(u, v)`, farther from them than twice their chords' sag.
+///
+/// A surface closed round `u` is read about each point's own `u`: each
+/// wire's samples are moved by whole periods to within half a period of it,
+/// and a step that then jumps across that window (a seam crossing half a
+/// period away) is left out. A point is inside where a ray from it along
+/// `+v` crosses the wires an odd number of times. `false` where the face is
+/// not a B-spline, its surface is closed round `v`, a wire or a point
+/// cannot be placed in `(u, v)`, a point lies off the surface, or a point
+/// lies within the sag margin of a wire.
+fn line_off_nurbs_face(
+    topo: &Topology,
+    face_id: FaceId,
+    surface: &FaceSurface,
+    p0: Point3,
+    p1: Point3,
+) -> bool {
+    use brepkit_math::vec::Point2;
+    let FaceSurface::Nurbs(n) = surface else {
+        return false;
+    };
+    if n.is_periodic_v() {
+        return false;
+    }
+    let Ok(face) = topo.face(face_id) else {
+        return false;
+    };
+    let mut wires = Vec::new();
+    let mut sag: f64 = 0.0;
+    for &w in std::iter::once(&face.outer_wire()).chain(face.inner_wires()) {
+        let Some((poly, s)) = wire_uv_polygon(topo, w, surface, None) else {
+            return false;
+        };
+        if poly.len() < 2 {
+            return false;
+        }
+        sag = sag.max(s);
+        wires.push(poly);
+    }
+    let (u0, u1) = n.domain_u();
+    let period = n.is_periodic_u().then_some(u1 - u0);
+    let margin = 2.0 * sag;
+    let scale = (p1 - p0).length().max(1.0);
+    let mut last = None;
+    for k in 1..LINE_SAMPLES {
+        let f = f64::from(k) / f64::from(LINE_SAMPLES);
+        let p = p0 + (p1 - p0) * f;
+        let Some((u, v)) = crate::classifier::project_following(surface, p, &mut last) else {
+            return false;
+        };
+        if !surface
+            .evaluate(u, v)
+            .is_some_and(|q| (q - p).length() <= 1e-6 * scale)
+        {
+            return false;
+        }
+        let near = |x: f64| match period {
+            Some(t) => u + (x - u + 0.5 * t).rem_euclid(t) - 0.5 * t,
+            None => x,
+        };
+        let q = Point2::new(u, v);
+        let mut crossings = 0_usize;
+        for poly in &wires {
+            for (a, b) in poly.iter().zip(poly.iter().cycle().skip(1)) {
+                let (a, b) = (
+                    Point2::new(near(a.x()), a.y()),
+                    Point2::new(near(b.x()), b.y()),
+                );
+                if period.is_some_and(|t| (a.x() - b.x()).abs() > 0.5 * t) {
+                    continue;
+                }
+                if crate::builder::classify_2d::distance_to_polygon_boundary(q, &[a, b]) <= margin {
+                    return false;
+                }
+                if (a.x() > u) != (b.x() > u) {
+                    let at = (u - a.x()) / (b.x() - a.x());
+                    if (b.y() - a.y()).madd(at, a.y()) > v {
+                        crossings += 1;
+                    }
+                }
+            }
+        }
+        if crossings % 2 == 1 {
+            return false;
+        }
+    }
+    true
 }
 
 /// Whether two plane faces, both read on their own lines and arcs, run along
