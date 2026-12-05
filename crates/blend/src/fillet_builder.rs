@@ -37,6 +37,7 @@ use crate::{BlendError, BlendResult};
 mod concave_first;
 mod junction_carry;
 mod one_sphere;
+mod tangent_hand_over;
 mod wall_run_up;
 
 type BlendCrossEdge = (EdgeId, VertexId, VertexId);
@@ -293,6 +294,7 @@ impl<'a> FilletBuilder<'a> {
                     }
                     Err(error) => {
                         let message = error.to_string();
+                        log::debug!("contour {:?}: stripe failed: {message}", contour.edges);
                         for &edge_id in &contour.edges {
                             failed.push((
                                 edge_id,
@@ -341,6 +343,9 @@ impl<'a> FilletBuilder<'a> {
                     Err(error) => failed.push((edge_id, error)),
                 }
             }
+        }
+        if let Some(plan) = plan.as_ref() {
+            tangent_hand_over::hand_over_at_tangent_walls(topo, plan, &mut stripe_results)?;
         }
         if stripe_results.is_empty() {
             return Ok(BlendResult {
@@ -8662,8 +8667,8 @@ fn check_stripe_residuals(topo: &Topology, stripe: &Stripe) -> Result<(), BlendE
     };
     let last = stripe.sections.len().saturating_sub(1);
     for (index, section) in stripe.sections.iter().enumerate() {
-        let uv1 = ps1.project_point(section.p1);
-        let uv2 = ps2.project_point(section.p2);
+        let uv1 = onto_extension(ps1, section.p1, ps1.project_point(section.p1));
+        let uv2 = onto_extension(ps2, section.p2, ps2.project_point(section.p2));
         let at_end = pivoted && (index == 0 || index == last);
         if tangent1 && !(at_end && past_spline(&surface1, uv1)) {
             max_contact = max_contact.max((ps1.evaluate(uv1.0, uv1.1) - section.p1).length());
@@ -8706,6 +8711,43 @@ fn check_stripe_residuals(topo: &Topology, stripe: &Stripe) -> Result<(), BlendE
         });
     }
     Ok(())
+}
+
+/// `uv`, a point's projection on `surface`, carried on by Gauss-Newton
+/// steps that are not held to the surface's domain. A projection stops at
+/// the domain's edge, but the walker rolls the ball on past it, a B-spline
+/// surface extrapolated there, so a contact past a face's end lies on that
+/// extension and is read against it.
+fn onto_extension(
+    surface: &dyn brepkit_math::traits::ParametricSurface,
+    p: Point3,
+    uv: (f64, f64),
+) -> (f64, f64) {
+    let (mut u, mut v) = uv;
+    for _ in 0..16 {
+        let r = surface.evaluate(u, v) - p;
+        let (su, sv) = surface.partials(u, v);
+        let (a, b, c) = (su.dot(su), su.dot(sv), sv.dot(sv));
+        let det = a * c - b * b;
+        if det.is_nan() || det.abs() <= 1e-300 {
+            break;
+        }
+        let (gu, gv) = (su.dot(r), sv.dot(r));
+        let (du, dv) = ((c * gu - b * gv) / det, (a * gv - b * gu) / det);
+        if !(du.is_finite() && dv.is_finite()) {
+            break;
+        }
+        u -= du;
+        v -= dv;
+        if du.abs() + dv.abs() < 1e-14 {
+            break;
+        }
+    }
+    if (surface.evaluate(u, v) - p).length() < (surface.evaluate(uv.0, uv.1) - p).length() {
+        (u, v)
+    } else {
+        uv
+    }
 }
 
 /// Decide whether a rim-fillet torus band must carry `reversed` so its outward
