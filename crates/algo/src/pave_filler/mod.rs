@@ -1563,7 +1563,7 @@ pub fn run_pave_filler(
     gfa_time!("link_existing", link_existing::perform(topo, tol, arena))?;
     gfa_time!("make_split_edges", make_split_edges::perform(topo, arena))?;
     gfa_time!("make_pcurves", make_pcurves::perform(topo, arena))?;
-    gfa_time!("fill_face_info", fill_face_info::perform(topo, arena))?;
+    gfa_time!("fill_face_info", fill_face_info::perform(topo, tol, arena))?;
 
     Ok(())
 }
@@ -1712,7 +1712,7 @@ fn run_pave_filler_over(
     link_existing::perform(topo, tol, arena)?;
     make_split_edges::perform(topo, arena)?;
     make_pcurves::perform(topo, arena)?;
-    fill_face_info::perform(topo, arena)?;
+    fill_face_info::perform(topo, tol, arena)?;
 
     Ok(())
 }
