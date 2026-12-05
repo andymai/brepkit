@@ -2487,6 +2487,9 @@ fn build_section_map(topo: &Topology, arena: &GfaArena) -> HashMap<FaceId, Vec<S
         if is_line {
             // Feed individual PaveBlocks — works correctly for Lines.
             for &pb_id in &curve.pave_blocks {
+                if arena.section_blocks_off_face.contains(&pb_id) {
+                    continue;
+                }
                 map.entry(curve.face_a)
                     .or_default()
                     .push(SectionSource::PaveBlock(pb_id, Some(curve.face_b)));
@@ -3901,17 +3904,20 @@ fn section_runs(
         let Some(pb) = arena.pave_blocks.get(leaf) else {
             return SectionRuns::Unread;
         };
-        let on = arena.pb_to_cb.get(&leaf).is_some_and(|&cb| {
-            taken.contains(&cb)
-                || arena.common_blocks.get(cb).is_some_and(|cb| {
-                    cb.pave_blocks.iter().any(|&other| {
-                        arena
-                            .pave_blocks
-                            .get(other)
-                            .is_some_and(|o| own.contains(&o.original_edge))
+        // A piece off one of the curve's faces splits neither, as a piece
+        // along the face's own edge does not.
+        let on = arena.section_blocks_off_face.contains(&leaf)
+            || arena.pb_to_cb.get(&leaf).is_some_and(|&cb| {
+                taken.contains(&cb)
+                    || arena.common_blocks.get(cb).is_some_and(|cb| {
+                        cb.pave_blocks.iter().any(|&other| {
+                            arena
+                                .pave_blocks
+                                .get(other)
+                                .is_some_and(|o| own.contains(&o.original_edge))
+                        })
                     })
-                })
-        });
+            });
         let (a, b) = (
             arena.resolve_vertex(pb.start.vertex),
             arena.resolve_vertex(pb.end.vertex),

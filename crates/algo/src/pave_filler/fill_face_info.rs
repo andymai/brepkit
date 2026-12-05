@@ -17,6 +17,7 @@ use brepkit_topology::vertex::VertexId;
 
 use crate::ds::{GfaArena, Interference, PaveBlockId};
 use crate::error::AlgoError;
+use brepkit_math::tolerance::Tolerance;
 
 /// Relative slack on a leaf pave block's parameter span when matching the
 /// EF crossing parameter. The crossing `t` and the block endpoints are
@@ -62,8 +63,9 @@ const IN_FACE_MAX_DEVIATION_ABS: f64 = 1e-2;
 /// # Errors
 ///
 /// Returns [`AlgoError`] if a topology lookup fails.
-pub fn perform(topo: &Topology, arena: &mut GfaArena) -> Result<(), AlgoError> {
+pub fn perform(topo: &Topology, tol: Tolerance, arena: &mut GfaArena) -> Result<(), AlgoError> {
     fill_boundary_on(topo, arena)?;
+    mark_section_blocks_off_faces(topo, tol, arena)?;
     fill_section_sc(arena);
     fill_ef_in(topo, arena);
     Ok(())
@@ -122,6 +124,88 @@ fn fill_boundary_on(topo: &Topology, arena: &mut GfaArena) -> Result<(), AlgoErr
     Ok(())
 }
 
+/// Marks the leaf blocks of section curves that lie off one of their
+/// curve's B-spline faces ([`GfaArena::section_blocks_off_face`]): a block
+/// whose middle the face's trim proves off the face
+/// ([`super::nurbs_trim::NurbsFaceTrim::holds`]). A B-spline face's surface
+/// runs on past its trim, and a section of it found against the whole
+/// surface does too: the bar's end against a tiny corner face cut from the
+/// same surface runs the whole end, though the corner face holds a tenth of
+/// it. A block of it past the trim splits neither face.
+///
+/// # Errors
+///
+/// Returns [`AlgoError`] if a topology lookup fails.
+fn mark_section_blocks_off_faces(
+    topo: &Topology,
+    tol: Tolerance,
+    arena: &mut GfaArena,
+) -> Result<(), AlgoError> {
+    use std::collections::HashMap;
+    let mut trims: HashMap<FaceId, Option<super::nurbs_trim::NurbsFaceTrim>> = HashMap::new();
+    let mut off = Vec::new();
+    let size = |p: brepkit_math::vec::Point3| p.x().abs().max(p.y().abs()).max(p.z().abs());
+    for curve in &arena.curves {
+        let faces = [curve.face_a, curve.face_b];
+        let nurbs: Vec<FaceId> = faces
+            .into_iter()
+            .filter(|&f| {
+                topo.face(f)
+                    .is_ok_and(|face| matches!(face.surface(), FaceSurface::Nurbs(_)))
+            })
+            .collect();
+        if nurbs.is_empty() {
+            continue;
+        }
+        for leaf in arena.collect_leaf_pave_blocks(&curve.pave_blocks) {
+            let Some(pb) = arena.pave_blocks.get(leaf) else {
+                continue;
+            };
+            let edge = topo.edge(pb.original_edge)?;
+            let ends = (
+                topo.vertex(edge.start())?.point(),
+                topo.vertex(edge.end())?.point(),
+            );
+            let middle = edge.curve().evaluate_with_endpoints(
+                0.5 * (pb.start.parameter + pb.end.parameter),
+                ends.0,
+                ends.1,
+            );
+            for &fid in &nurbs {
+                let trim = match trims.entry(fid) {
+                    std::collections::hash_map::Entry::Occupied(read) => read.into_mut(),
+                    std::collections::hash_map::Entry::Vacant(slot) => {
+                        let face = topo.face(fid)?;
+                        let trim = match face.surface() {
+                            FaceSurface::Nurbs(sheet) => {
+                                let reach = crate::nurbs_sides::face_reach(topo, face, tol)?;
+                                super::nurbs_trim::NurbsFaceTrim::new(topo, fid, sheet, tol, reach)?
+                            }
+                            _ => None,
+                        };
+                        slot.insert(trim)
+                    }
+                };
+                let Some(trim) = trim else {
+                    continue;
+                };
+                let clearance = (1e3 * tol.linear).max(1e-4 * size(middle));
+                if trim.lies_clear_of(
+                    middle,
+                    super::phase_ef::trim_reach(middle, tol),
+                    clearance,
+                    tol,
+                ) {
+                    off.push(leaf);
+                    break;
+                }
+            }
+        }
+    }
+    arena.section_blocks_off_face.extend(off);
+    Ok(())
+}
+
 /// Section edges from FF intersection curves go into `pave_blocks_sc`.
 fn fill_section_sc(arena: &mut GfaArena) {
     // Snapshot curve data to avoid aliasing
@@ -161,6 +245,9 @@ fn fill_section_sc(arena: &mut GfaArena) {
 
     for (face_a, face_b, pb_ids) in curve_data {
         for &pb_id in &pb_ids {
+            if arena.section_blocks_off_face.contains(&pb_id) {
+                continue;
+            }
             // Snapshot vertex IDs before borrowing face_info mutably
             let Some(pb) = arena.pave_blocks.get(pb_id) else {
                 continue;

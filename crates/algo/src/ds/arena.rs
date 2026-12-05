@@ -57,6 +57,11 @@ pub struct GfaArena {
     /// closed circle running along a face's inscribed boundary (a faceted
     /// sphere's equator in a plane through it) splits only the plane.
     pub curve_skip_faces: BTreeMap<usize, Vec<FaceId>>,
+    /// Leaf blocks of section curves that lie off one of their curve's
+    /// faces: a B-spline face's surface runs on past its trim (a face cut to
+    /// a corner of a larger sheet), and so does a section of that surface,
+    /// whose blocks past the trim section neither face.
+    pub section_blocks_off_face: BTreeSet<PaveBlockId>,
     /// Vertices paved at the middle of a curved edge that shares both ends
     /// with another edge (two half circles of one tube circle): every face
     /// keeps such an edge in its pieces, or the two would weld into one
@@ -82,6 +87,7 @@ impl GfaArena {
             curve_extra_faces: BTreeMap::new(),
             plane_section_edges: std::collections::BTreeSet::new(),
             curve_skip_faces: BTreeMap::new(),
+            section_blocks_off_face: BTreeSet::new(),
             co_endpoint_middles: BTreeSet::new(),
         }
     }
