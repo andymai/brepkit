@@ -75,6 +75,19 @@ pub(super) fn check_vertex_edge_pairs(
     tol: Tolerance,
     arena: &mut GfaArena,
 ) -> Result<(), AlgoError> {
+    check_vertex_edge_pairs_in(topo, vertices, edges, tol, arena, 20)
+}
+
+/// [`check_vertex_edge_pairs`], each vertex's foot on an edge found to
+/// within a part in `1.5^steps` of a 32nd of the edge's span.
+pub(super) fn check_vertex_edge_pairs_in(
+    topo: &Topology,
+    vertices: &[VertexId],
+    edges: &[EdgeId],
+    tol: Tolerance,
+    arena: &mut GfaArena,
+    steps: u32,
+) -> Result<(), AlgoError> {
     // Broad-phase: bound each edge once. A vertex lying on an edge is within
     // the edge's AABB, so vertices outside it are rejected before the costly
     // closest-point projection (32 samples + 20 ternary steps per pair).
@@ -113,7 +126,7 @@ pub(super) fn check_vertex_edge_pairs(
             let end_pos = topo.vertex(edge.end())?.point();
             let (t0, t1) = edge.curve().domain_with_endpoints(start_pos, end_pos);
 
-            let param = project_point_on_edge(topo, eid, pos)?;
+            let param = project_point_on_edge(topo, eid, pos, steps)?;
 
             if param < t0.min(t1) - 1e-10 || param > t0.max(t1) + 1e-10 {
                 continue;
@@ -156,10 +169,11 @@ pub(super) fn check_vertex_edge_pairs(
 ///
 /// Uses coarse sampling followed by ternary search refinement for
 /// robustness across all edge curve types.
-fn project_point_on_edge(
+pub(super) fn project_point_on_edge(
     topo: &Topology,
     edge_id: EdgeId,
     point: Point3,
+    steps: u32,
 ) -> Result<f64, AlgoError> {
     let edge = topo.edge(edge_id)?;
     let start_pos = topo.vertex(edge.start())?.point();
@@ -184,7 +198,7 @@ fn project_point_on_edge(
     let mut lo = (best_t - dt).max(t0.min(t1));
     let mut hi = (best_t + dt).min(t0.max(t1));
 
-    for _ in 0..20 {
+    for _ in 0..steps {
         let m1 = lo + (hi - lo) / 3.0;
         let m2 = hi - (hi - lo) / 3.0;
         let d1 =
