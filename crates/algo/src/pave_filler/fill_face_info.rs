@@ -186,7 +186,7 @@ fn fill_section_sc(arena: &mut GfaArena) {
 /// A B-spline surface's distance is read short by the slack of the proof
 /// of its nearest point, so that a leaf is dropped only where it is proved
 /// off the surface. `None` where the measurement is not proved.
-fn dist_to_surface(
+pub(super) fn dist_to_surface(
     surface: &brepkit_topology::face::FaceSurface,
     p: brepkit_math::vec::Point3,
 ) -> Option<f64> {

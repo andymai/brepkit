@@ -126,6 +126,7 @@ impl<'a> PaveFiller<'a> {
             phase_ff_coplanar::perform(self.topo, self.solid_a, self.solid_b, self.tol, arena)
         )?;
 
+        pave_edges_at_section_ends(self.topo, self.tol, arena)?;
         split_sections_at_boundary_crossings(self.topo, self.tol, arena)?;
         pave_co_endpoint_curves(self.topo, &[self.solid_a, self.solid_b], self.tol, arena)?;
         pave_chords_across_conics(self.topo, self.tol, arena)?;
@@ -1232,6 +1233,212 @@ fn split_sections_at_rim_vertices(
     Ok(())
 }
 
+/// Pave a boundary edge of one of a section's two faces where the section
+/// ends on it, when the edge lies on the other face's surface.
+///
+/// A section most often ends where an edge of one face crosses the other,
+/// and phase EF paves that edge there. Two faces that cross right on an
+/// edge their solids share (two lofts flush along one end cap, whose walls
+/// part there) give the edges no such crossing: each lies on the other's
+/// face. The section's end then had no vertex on either, and the face it
+/// cut stood whole.
+///
+/// Only an end of its own is paved: one that is no vertex an edge already
+/// ends or is paved at, and lies no nearer one than a weld. An end there
+/// belongs to that vertex, and paved beside it would leave a sliver.
+///
+/// # Errors
+///
+/// Returns [`AlgoError`] if a topology lookup fails.
+fn pave_edges_at_section_ends(
+    topo: &Topology,
+    tol: Tolerance,
+    arena: &mut GfaArena,
+) -> Result<(), AlgoError> {
+    use brepkit_math::vec::Point3;
+    use brepkit_topology::edge::EdgeId;
+    use brepkit_topology::face::FaceId;
+    use brepkit_topology::vertex::VertexId;
+    use std::collections::{HashMap, HashSet};
+
+    /// Interior points read along an edge to tell it lies on a surface.
+    const SAMPLES: u32 = 8;
+    /// An end this near an edge's vertex is that vertex.
+    const WELD: f64 = 1e-5;
+
+    let face_edges = |topo: &Topology, face: FaceId| -> Result<Vec<EdgeId>, AlgoError> {
+        let face = topo.face(face)?;
+        let mut edges = Vec::new();
+        for &wire in std::iter::once(&face.outer_wire()).chain(face.inner_wires()) {
+            for oe in topo.wire(wire)?.edges() {
+                if !edges.contains(&oe.edge()) {
+                    edges.push(oe.edge());
+                }
+            }
+        }
+        Ok(edges)
+    };
+    // Whether the whole edge lies on the face's surface, within the larger
+    // of its own and its ends' tolerances.
+    let lies_on = |topo: &Topology, edge: EdgeId, face: FaceId| -> Result<bool, AlgoError> {
+        let surface = topo.face(face)?.surface();
+        let edge = topo.edge(edge)?;
+        let (a, b) = (topo.vertex(edge.start())?, topo.vertex(edge.end())?);
+        let reach = edge
+            .tolerance()
+            .unwrap_or(0.0)
+            .max(a.tolerance())
+            .max(b.tolerance())
+            .max(tol.linear);
+        let (p, q) = (a.point(), b.point());
+        let (t0, t1) = edge.curve().domain_with_endpoints(p, q);
+        for k in 1..SAMPLES {
+            let t = (t1 - t0).madd(f64::from(k) / f64::from(SAMPLES), t0);
+            let at = edge.curve().evaluate_with_endpoints(t, p, q);
+            if !fill_face_info::dist_to_surface(surface, at).is_some_and(|gap| gap <= reach) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    };
+
+    // Every vertex an edge of the solids ends or is paved at.
+    let mut known: Vec<Point3> = Vec::new();
+    let mut seen = HashSet::new();
+    for blocks in arena.edge_pave_blocks.values() {
+        for leaf in arena.collect_leaf_pave_blocks(blocks) {
+            let Some(pb) = arena.pave_blocks.get(leaf) else {
+                continue;
+            };
+            for pave in [&pb.start, &pb.end].into_iter().chain(&pb.extra_paves) {
+                let v = arena.resolve_vertex(pave.vertex);
+                if seen.insert(v) {
+                    known.push(topo.vertex(v)?.point());
+                }
+            }
+        }
+    }
+
+    let ends: Vec<_> = arena
+        .curves
+        .iter()
+        .map(|c| {
+            // A section's ends are the vertices only one of its blocks
+            // ends at: the joints between its blocks are its own, and a
+            // closed section has none.
+            let mut count: HashMap<VertexId, usize> = HashMap::new();
+            let mut order = Vec::new();
+            for v in c
+                .pave_blocks
+                .iter()
+                .filter_map(|&pb| arena.pave_blocks.get(pb))
+                .flat_map(|pb| [pb.start.vertex, pb.end.vertex])
+                .map(|v| arena.resolve_vertex(v))
+            {
+                let n = count.entry(v).or_insert(0);
+                if *n == 0 {
+                    order.push(v);
+                }
+                *n += 1;
+            }
+            let ends = order
+                .into_iter()
+                .filter(|v| count[v] == 1)
+                .collect::<Vec<_>>();
+            // The middle of each block, to tell a section running along an
+            // edge of its faces.
+            let middles = c
+                .pave_blocks
+                .iter()
+                .filter_map(|&pb| arena.pave_blocks.get(pb))
+                .filter_map(|pb| {
+                    let p = topo
+                        .vertex(arena.resolve_vertex(pb.start.vertex))
+                        .ok()?
+                        .point();
+                    let q = topo
+                        .vertex(arena.resolve_vertex(pb.end.vertex))
+                        .ok()?
+                        .point();
+                    let t = f64::midpoint(pb.start.parameter, pb.end.parameter);
+                    Some(c.curve.evaluate_with_endpoints(t, p, q))
+                })
+                .collect::<Vec<_>>();
+            (c.face_a, c.face_b, ends, middles)
+        })
+        .collect();
+    let mut on: HashMap<(EdgeId, FaceId), bool> = HashMap::new();
+    for (fa, fb, ends, middles) in ends {
+        let mut vertices = Vec::new();
+        for v in ends {
+            if seen.contains(&v) {
+                continue;
+            }
+            let p = topo.vertex(v)?.point();
+            if known.iter().any(|&q| (q - p).length() <= WELD) {
+                continue;
+            }
+            vertices.push(v);
+        }
+        if vertices.is_empty() {
+            continue;
+        }
+        let mut edges = Vec::new();
+        for (own, other) in [(fa, fb), (fb, fa)] {
+            for edge in face_edges(topo, own)? {
+                let lying = if let Some(&lying) = on.get(&(edge, other)) {
+                    lying
+                } else {
+                    let lying = lies_on(topo, edge, other)?;
+                    on.insert((edge, other), lying);
+                    lying
+                };
+                if lying && !edges.contains(&edge) {
+                    edges.push(edge);
+                }
+            }
+        }
+        if edges.is_empty() {
+            continue;
+        }
+        // A section running along one of those edges is that edge, which
+        // the regular phases link it to: its ends cut nothing.
+        let mut along = false;
+        for &m in &middles {
+            for &edge in &edges {
+                let e = topo.edge(edge)?;
+                let (p, q) = (
+                    topo.vertex(e.start())?.point(),
+                    topo.vertex(e.end())?.point(),
+                );
+                let t = phase_ve::project_point_on_edge(topo, edge, m, 80)?;
+                if (e.curve().evaluate_with_endpoints(t, p, q) - m).length() <= WELD {
+                    along = true;
+                }
+            }
+        }
+        if along {
+            continue;
+        }
+        let before = arena.interference.ve.len();
+        phase_ve::check_vertex_edge_pairs_in(topo, &vertices, &edges, tol, arena, 80)?;
+        // A vertex paved here is an edge's vertex for the ends after it.
+        let paved: Vec<_> = arena.interference.ve[before..]
+            .iter()
+            .filter_map(|i| match i {
+                crate::ds::Interference::VE { vertex, .. } => Some(*vertex),
+                _ => None,
+            })
+            .collect();
+        for v in paved {
+            if seen.insert(v) {
+                known.push(topo.vertex(v)?.point());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Cut each line, circle or ellipse section between two curved faces at the
 /// vertices where a boundary edge of one of the two faces crosses the other
 /// face (the EF crossings of the pair), inside the section's span. The
@@ -1695,6 +1902,7 @@ fn run_pave_filler_over(
     for &(i, j) in &pairs {
         phase_ff_coplanar::perform(topo, sources[i], sources[j], tol, arena)?;
     }
+    pave_edges_at_section_ends(topo, tol, arena)?;
     if fuse {
         split_sections_at_triple_points(topo, sources, tol, arena)?;
         split_sections_at_boundary_crossings(topo, tol, arena)?;
