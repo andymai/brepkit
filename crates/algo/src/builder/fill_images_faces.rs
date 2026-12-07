@@ -1830,8 +1830,20 @@ fn seam_crossings_of_contractible_loop(
             .map(|(u, _)| wrap(u - seam_u))
     };
     let param = |k: u32| t0 + (t1 - t0) * f64::from(k) / f64::from(SAMPLES);
+    // A sample on the seam meridian reads zero. A loop that starts on the
+    // seam then reads alike at both ends of its domain: float noise of
+    // either sign there would drop the crossing at its start or count it
+    // twice.
+    let sample = |t: f64| {
+        let p = nurbs.evaluate(t);
+        let (_, v) = surface.project_point(p)?;
+        let on_seam = surface
+            .evaluate(seam_u, v)
+            .is_some_and(|q| (q - p).length() <= SEAM_ON_CIRCLE_TOL);
+        if on_seam { Some(0.0) } else { delta(t) }
+    };
     let Some(samples) = (0..=SAMPLES)
-        .map(|k| delta(param(k)))
+        .map(|k| sample(param(k)))
         .collect::<Option<Vec<f64>>>()
     else {
         return Vec::new();
