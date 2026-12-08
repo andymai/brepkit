@@ -2120,28 +2120,40 @@ impl<'a> StepBuilder<'a> {
     /// the same way round, `Some(false)` where they run opposite ways, and
     /// `None` where they differ or either is not a circle.
     fn same_circle(&self, a: u64, b: u64) -> Result<Option<bool>, IoError> {
-        let circle = |r: u64| -> Result<Option<(Point3, Vec3, f64)>, IoError> {
+        // A circle, or an ellipse.
+        // Its centre, normal, major axis and radii.
+        type Conic = (Point3, Vec3, Vec3, Vec<f64>);
+        let conic = |r: u64| -> Result<Option<Conic>, IoError> {
             let entity = self.get_entity(r)?;
-            if entity.entity_type != "CIRCLE" {
+            if entity.entity_type != "CIRCLE" && entity.entity_type != "ELLIPSE" {
                 return Ok(None);
             }
-            let (Some(&axis), Some(&radius)) = (
-                parse_refs(&entity.attrs).first(),
-                parse_floats(&entity.attrs).first(),
-            ) else {
+            let radii = parse_floats(&entity.attrs);
+            let (Some(&axis), false) = (parse_refs(&entity.attrs).first(), radii.is_empty()) else {
                 return Ok(None);
             };
-            let (center, normal, _) = self.build_axis2_placement(axis)?;
+            let (center, normal, major) = self.build_axis2_placement(axis)?;
             Ok(normal
                 .normalize()
                 .ok()
-                .map(|normal| (center, normal, radius)))
+                .zip(major.normalize().ok())
+                .map(|(normal, major)| (center, normal, major, radii)))
         };
-        let (Some((ca, na, ra)), Some((cb, nb, rb))) = (circle(a)?, circle(b)?) else {
+        let (Some((ca, na, ma, ra)), Some((cb, nb, mb, rb))) = (conic(a)?, conic(b)?) else {
             return Ok(None);
         };
-        let tol = 1e-9 * (1.0 + ra.abs() + (ca - Point3::new(0.0, 0.0, 0.0)).length());
-        if (ca - cb).length() > tol || (ra - rb).abs() > tol || na.cross(nb).length() > 1e-9 {
+        let size = ra.iter().fold(0.0f64, |m, r| m.max(r.abs()));
+        let tol = 1e-9 * (1.0 + size + (ca - Point3::new(0.0, 0.0, 0.0)).length());
+        if ra.len() != rb.len()
+            || ra.iter().zip(&rb).any(|(x, y)| (x - y).abs() > tol)
+            || (ca - cb).length() > tol
+            || na.cross(nb).length() > 1e-9
+        {
+            return Ok(None);
+        }
+        // An ellipse is the same one only along the same major axis, either
+        // way (its points are those of the other half a turn on).
+        if ra.len() > 1 && ma.cross(mb).length() > 1e-9 {
             return Ok(None);
         }
         Ok(Some(na.dot(nb) > 0.0))
