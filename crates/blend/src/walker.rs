@@ -188,6 +188,32 @@ impl<'a, F: BlendFunction> Walker<'a, F> {
         (f[0] * f[0] + f[1] * f[1] + f[2] * f[2] + f[3] * f[3]).sqrt()
     }
 
+    /// `params` moved by whole turns as [`Self::wrapped`] moves them, but
+    /// only where a parameter has left its closed range by more than a
+    /// thousandth of a turn. Newton steps across a wall's seam to a solution
+    /// just past it: wrapped at once, the step lands at the far end, whose
+    /// points a file's seam leaves a hair apart from the near end's, and the
+    /// next step crosses back, so the solve swings across the seam for good.
+    /// A B-spline surface carried on a hair past its end lies on the wall.
+    fn wrapped_past(&self, params: BlendParams) -> BlendParams {
+        let past = |surface: &dyn ParametricSurface, u: f64, v: f64| {
+            let out = |x: f64, range: Option<(f64, f64)>| {
+                range.is_some_and(|(a, b)| {
+                    let m = 1e-3 * (b - a);
+                    x < a - m || x > b + m
+                })
+            };
+            if out(u, surface.closed_u()) || out(v, surface.closed_v()) {
+                wrap_params(surface, u, v)
+            } else {
+                (u, v)
+            }
+        };
+        let (u1, v1) = past(self.surf1, params.u1, params.v1);
+        let (u2, v2) = past(self.surf2, params.u2, params.v2);
+        BlendParams { u1, v1, u2, v2 }
+    }
+
     /// `params` with each surface's parameters moved by whole turns into
     /// the range of a surface that closes on itself (a B-spline wall round
     /// a closed outline). Off that range a B-spline surface is extrapolated,
@@ -292,7 +318,7 @@ impl<'a, F: BlendFunction> Walker<'a, F> {
             params.v1 += delta[1];
             params.u2 += delta[2];
             params.v2 += delta[3];
-            params = self.wrapped(params);
+            params = self.wrapped_past(params);
         }
 
         let f = self.func.value(self.surf1, self.surf2, &params, ctx);
