@@ -17,7 +17,9 @@
 //! round reaching past it is cut back to it, and the other carried on to it
 //! through the sections it rolls through past its end ([`Stripe::beyond`]).
 //! Both then end on that one section, and the builder shares it between
-//! them as it does any two rounds meeting tangentially.
+//! them as it does any two rounds meeting tangentially. A round between two
+//! planes keeps its exact cylinder: its end section moves along the
+//! cylinder, and its contacts stay straight.
 
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
@@ -223,6 +225,81 @@ fn plane_side_uv(s: &Stripe, first: bool, point: Point3, uv: (f64, f64)) -> Opti
         .map(|c| if first { (c.p1, c.uv1) } else { (c.p2, c.uv2) })
         .collect();
     plane_uv(&known, point)
+}
+
+/// A round between two planes (an exact cylinder, two sections and straight
+/// contacts) whose end `which` moves to the section through `centre`, its
+/// contacts `on_f` on `f` and `q` on the other plane; the cylinder is kept.
+/// `None` where the new end would leave the round no length or turn it
+/// round, or either face is not a plane.
+fn straight_rebuilt(
+    topo: &Topology,
+    s: &Stripe,
+    which: usize,
+    centre: Point3,
+    on_f: Point3,
+    q: Point3,
+    f: FaceId,
+) -> Result<Option<Stripe>, BlendError> {
+    use brepkit_math::curves2d::{Curve2D, Line2D};
+    use brepkit_math::traits::ParametricSurface;
+    use brepkit_math::vec::{Point2, Vec2};
+
+    let (Some(start), Some(end)) = (s.sections.first(), s.sections.last()) else {
+        return Ok(None);
+    };
+    let (keep, moved) = if which == 0 {
+        (end, start)
+    } else {
+        (start, end)
+    };
+    // The new end lies on the same side of the kept one as the old, at a
+    // length the round can be built along.
+    let along = moved.center - keep.center;
+    let Ok(axis) = along.normalize() else {
+        return Ok(None);
+    };
+    if (centre - keep.center).dot(axis) <= 1e-6 * keep.radius.max(1.0) {
+        return Ok(None);
+    }
+    let (p1, p2) = if s.face1 == f { (on_f, q) } else { (q, on_f) };
+    let section = CircSection {
+        p1,
+        p2,
+        center: centre,
+        ..moved.clone()
+    };
+    let (first, last) = if which == 0 {
+        (section, keep.clone())
+    } else {
+        (keep.clone(), section)
+    };
+    let plane = |face: FaceId| -> Result<Option<Vec3>, BlendError> {
+        Ok(match topo.face(face)?.surface() {
+            FaceSurface::Plane { normal, .. } => Some(*normal),
+            _ => None,
+        })
+    };
+    let (Some(n1), Some(n2)) = (plane(s.face1)?, plane(s.face2)?) else {
+        return Ok(None);
+    };
+    // The contacts' pcurves, framed as the plane/plane round frames them.
+    let pcurve = |n: Vec3, a: Point3, b: Point3| -> Result<Curve2D, BlendError> {
+        let adapter = crate::builder_utils::PlaneAdapter::from_normal_and_d(n, 0.0);
+        let (u0, v0) = adapter.project_point(a);
+        let (u1, v1) = adapter.project_point(b);
+        Ok(Curve2D::Line(Line2D::new(
+            Point2::new(u0, v0),
+            Vec2::new(u1 - u0, v1 - v0),
+        )?))
+    };
+    let mut out = s.clone();
+    out.contact1 = crate::analytic::nurbs_line(first.p1, last.p1)?;
+    out.contact2 = crate::analytic::nurbs_line(first.p2, last.p2)?;
+    out.pcurve1 = pcurve(n1, first.p1, last.p1)?;
+    out.pcurve2 = pcurve(n2, first.p2, last.p2)?;
+    out.sections = vec![first, last];
+    Ok(Some(out))
 }
 
 /// The stripe's band, contacts and sections rebuilt through `sections`.
@@ -432,6 +509,21 @@ fn hand_over(
         };
     let mut out = Vec::with_capacity(2);
     for (s, e, wall, past) in [(a, &ea, wa, past_a), (b, &eb, wb, past_b)] {
+        if matches!(s.surface, FaceSurface::Cylinder(_)) && s.sections.len() == 2 {
+            // A round between two planes: its end section moves along its
+            // cylinder to the crossing, back or on alike.
+            let Some((on_w, _, _)) = foot(topo, wall, q)? else {
+                return Ok(None);
+            };
+            if (on_w - q).length() > 1e-3 * radius.max(1.0) {
+                return Ok(None);
+            }
+            let Some(stripe) = straight_rebuilt(topo, s, e.which, centre, on_f, q, f)? else {
+                return Ok(None);
+            };
+            out.push(stripe);
+            continue;
+        }
         let ahead = |c: &CircSection| (c.center - centre).dot(e.out);
         let mut sections = s.sections.clone();
         let mut beyond = s.beyond.clone();
