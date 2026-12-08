@@ -3862,10 +3862,22 @@ fn flat_length(a: Flat, b: Flat) -> f64 {
 }
 
 /// A curve sampled in space: its polyline, and how far the curve can stray
-/// from it, read as [`FlatPolyline`]'s is.
+/// from it, read as [`FlatPolyline`]'s is. A closed polyline runs on from
+/// its last point back to its first; an open one (a single edge) stops at
+/// its last point.
 struct SpacePolyline {
     points: Vec<Point3>,
     sag: f64,
+    closed: bool,
+}
+
+impl SpacePolyline {
+    /// The polyline's segments, the closing one included when it is closed.
+    fn segments(&self) -> impl Iterator<Item = (Point3, Point3)> + '_ {
+        let n = self.points.len();
+        let count = if self.closed { n } else { n.saturating_sub(1) };
+        (0..count).map(move |k| (self.points[k], self.points[(k + 1) % n]))
+    }
 }
 
 /// The distance between the segments `a0 a1` and `b0 b1` in space.
@@ -3907,8 +3919,6 @@ fn space_segment_distance(a0: Point3, a1: Point3, b0: Point3, b1: Point3) -> f64
 /// Whether two polylines (a closed one and any other) stay further than
 /// `margin` apart in space.
 fn space_polylines_clear_by(a: &SpacePolyline, b: &SpacePolyline, margin: f64) -> bool {
-    let span =
-        |line: &SpacePolyline, k: usize| (line.points[k], line.points[(k + 1) % line.points.len()]);
     let apart = |p0: Point3, p1: Point3, q0: Point3, q1: Point3| {
         p0.x().min(p1.x()) - margin > q0.x().max(q1.x())
             || q0.x().min(q1.x()) - margin > p0.x().max(p1.x())
@@ -3917,10 +3927,8 @@ fn space_polylines_clear_by(a: &SpacePolyline, b: &SpacePolyline, margin: f64) -
             || p0.z().min(p1.z()) - margin > q0.z().max(q1.z())
             || q0.z().min(q1.z()) - margin > p0.z().max(p1.z())
     };
-    for i in 0..a.points.len() {
-        let (a0, a1) = span(a, i);
-        for j in 0..b.points.len() {
-            let (b0, b1) = span(b, j);
+    for (a0, a1) in a.segments() {
+        for (b0, b1) in b.segments() {
             if !apart(a0, a1, b0, b1) && space_segment_distance(a0, a1, b0, b1) <= margin {
                 return false;
             }
@@ -4006,16 +4014,15 @@ fn same_side_on_wall(
 /// cross, or the hole would lie outside the outline. The curves are
 /// compared in space, each kept further apart than the two can stray from
 /// their polylines. Which side a hole lies on is read in the face's own
-/// parameters, on a cylinder or cone wall only.
+/// parameters, on a cylinder or cone wall only. The face's own outline is
+/// held clear of its closed contacts the same way, but for the rims they
+/// round, a seam the wire runs both ways, and an edge lying along a contact.
 fn check_holes_clear_in_space(
     topo: &Topology,
     face_id: FaceId,
     restrictions: &[ParametricRestriction],
 ) -> Result<(), BlendError> {
     let face = topo.face(face_id)?;
-    if face.inner_wires().is_empty() {
-        return Ok(());
-    }
     // Appends the curve from `a` to `b`, run forward or backward, without
     // its last point, which the next piece starts at.
     let sample = |curve: &EdgeCurve,
@@ -4052,6 +4059,7 @@ fn check_holes_clear_in_space(
         let mut line = SpacePolyline {
             points: Vec::new(),
             sag: 0.0,
+            closed: true,
         };
         sample(curve, (first, last), true, 16 * HOLE_SAMPLES, &mut line);
         let rounds: std::collections::HashSet<EdgeId> = r.source_edges.iter().copied().collect();
@@ -4064,6 +4072,7 @@ fn check_holes_clear_in_space(
         let mut line = SpacePolyline {
             points: Vec::new(),
             sag: 0.0,
+            closed: true,
         };
         let mut edges = std::collections::HashSet::new();
         for oe in topo.wire(hole)?.edges() {
@@ -4094,6 +4103,53 @@ fn check_holes_clear_in_space(
             if let TrimKeep::AwayFrom(rim) = *keep
                 && same_side_on_wall(face.surface(), &contact.points, probe, rim) == Some(true)
             {
+                return Err(BlendError::TrimmingFailure { face: face_id });
+            }
+        }
+    }
+    // The face's own outline. A closed contact that touches or crosses it
+    // runs off the face there (a round's contact on a wall dipping into an
+    // opening where another feature joins the wall), and the trim would cut
+    // the outline at the crossings and keep the stretch of contact beyond
+    // it, through the neighbour's material. Edges a contact of the face
+    // rounds are its own rims, and a seam the wire runs both ways is crossed
+    // by every contact round the wall.
+    let rounded: std::collections::HashSet<EdgeId> = restrictions
+        .iter()
+        .flat_map(|r| r.source_edges.iter().copied())
+        .collect();
+    let outline = topo.wire(face.outer_wire())?;
+    let mut uses: std::collections::HashMap<EdgeId, usize> = std::collections::HashMap::new();
+    for oe in outline.edges() {
+        *uses.entry(oe.edge()).or_default() += 1;
+    }
+    for oe in outline.edges() {
+        if rounded.contains(&oe.edge()) || uses.get(&oe.edge()).copied().unwrap_or(0) > 1 {
+            continue;
+        }
+        let edge = topo.edge(oe.edge())?;
+        let (a, b) = (
+            topo.vertex(edge.start())?.point(),
+            topo.vertex(edge.end())?.point(),
+        );
+        let mut line = SpacePolyline {
+            points: Vec::new(),
+            sag: 0.0,
+            closed: false,
+        };
+        sample(edge.curve(), (a, b), true, 16 * HOLE_SAMPLES, &mut line);
+        line.points.push(b);
+        for (contact, _, _) in &contacts {
+            let margin = line.sag + contact.sag + VERTEX_TOL;
+            // An edge lying along the contact (a full round's two contacts
+            // meeting on the line a wall is split along) is the contact's
+            // own path, not a crossing.
+            let along = line.points.iter().all(|&p| {
+                contact
+                    .segments()
+                    .any(|(q0, q1)| space_segment_distance(p, p, q0, q1) <= margin)
+            });
+            if !along && !space_polylines_clear_by(&line, contact, margin) {
                 return Err(BlendError::TrimmingFailure { face: face_id });
             }
         }
