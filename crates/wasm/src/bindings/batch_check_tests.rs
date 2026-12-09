@@ -656,6 +656,59 @@ fn a_fillet_spec_field_written_as_null_is_refused() {
     ]);
 }
 
+/// A varying radius may run to zero at one end of its edge: the walking
+/// engine rounds the edge down to a point there.
+#[test]
+fn a_varying_fillet_radius_may_run_to_zero_at_one_end() {
+    for (law, start, end) in [
+        ("linear", 0.5, 0.0),
+        ("linear", 0.0, 0.5),
+        ("scurve", 0.5, 0.0),
+    ] {
+        let (mut k, s, _, e, _) = fixture();
+        let out = run(
+            &mut k,
+            &format!(
+                r#"{{"op": "filletVariable", "args": {{"solid": {s}, "specs": [{{"edge": {e}, "law": "{law}", "start": {start}, "end": {end}}}]}}}}"#
+            ),
+        );
+        assert!(out["ok"].is_u64(), "{law} {start} to {end}: {out}");
+    }
+}
+
+/// A radius that is zero along the whole edge, or below zero at an end, is
+/// refused before the engine runs.
+#[test]
+fn a_fillet_radius_with_no_width_is_refused() {
+    let (_, s, _, e, _) = fixture();
+    refused(&[
+        (
+            "linear 0 to 0",
+            format!(
+                r#"{{"op": "filletVariable", "args": {{"solid": {s}, "specs": [{{"edge": {e}, "law": "linear", "start": 0, "end": 0}}]}}}}"#
+            ),
+        ),
+        (
+            "constant start 0",
+            format!(
+                r#"{{"op": "filletVariable", "args": {{"solid": {s}, "specs": [{{"edge": {e}, "law": "constant", "start": 0}}]}}}}"#
+            ),
+        ),
+        (
+            "radius 0",
+            format!(
+                r#"{{"op": "filletVariable", "args": {{"solid": {s}, "specs": [{{"edge": {e}, "radius": 0}}]}}}}"#
+            ),
+        ),
+        (
+            "linear 0.5 to -0.1",
+            format!(
+                r#"{{"op": "filletVariable", "args": {{"solid": {s}, "specs": [{{"edge": {e}, "law": "linear", "start": 0.5, "end": -0.1}}]}}}}"#
+            ),
+        ),
+    ]);
+}
+
 /// A unit patch of degree one, flat at z = 0 but for one control point at
 /// `(1/8, 1/8)` raised to 2e299: a bump no quarter of its parameters meets,
 /// inside a boundary that stays at z = 0. Its face, and a solid of it alone.
