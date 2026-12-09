@@ -253,16 +253,22 @@ pub fn chamfer_two_on(
                     .ok_or(error);
             }
             let reference = edges.iter().map(|&(e, f)| (e.index(), f)).collect();
-            match chamfer_planar(
+            if let Ok(result) = chamfer_planar(
                 topo,
                 solid,
                 &ids,
                 ChamferDistances::Referenced { d1, d2, reference },
             ) {
-                Ok(result) => Ok(result),
-                Err(_) => crate::chamfer_prism::chamfer_by_prisms(topo, solid, &picks, d1, d2)?
-                    .ok_or(error),
+                return Ok(result);
             }
+            // A hole's whole rim, its bevels meeting at its inside corners,
+            // is cut as the frustum they bound.
+            if let Some(result) =
+                crate::chamfer_prism::chamfer_hole_rim(topo, solid, &picks, d1, d2)?
+            {
+                return Ok(result);
+            }
+            crate::chamfer_prism::chamfer_by_prisms(topo, solid, &picks, d1, d2)?.ok_or(error)
         }
     }
 }
