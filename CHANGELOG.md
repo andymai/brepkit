@@ -1,5 +1,13 @@
 # Changelog
 
+## [4.12.8](https://github.com/andymai/brepkit/compare/v4.12.7...v4.12.8) (2026-12-09)
+
+
+### Bug Fixes
+
+* **algo:** count a closed section's start on a seam as one crossing ([#3000](https://github.com/andymai/brepkit/issues/3000)) ([4bde3ae](https://github.com/andymai/brepkit/commit/4bde3ae195938fb844a6fc2349fc6d7814880988))
+* **wasm:** let a varying fillet radius run to zero at one end ([#2999](https://github.com/andymai/brepkit/issues/2999)) ([84f43a8](https://github.com/andymai/brepkit/commit/84f43a8916bcd4add9db16c9c3d67a0464beea8b))
+
 ## [4.12.7](https://github.com/andymai/brepkit/compare/v4.12.6...v4.12.7) (2026-12-03)
 
 
