@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796853476466,
+  "lastUpdate": 1796854209852,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -82187,6 +82187,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 17163707,
             "range": "± 471109",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hi@andymai.com",
+            "name": "Andy Aragon",
+            "username": "andymai"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4bde3ae195938fb844a6fc2349fc6d7814880988",
+          "message": "fix(algo): count a closed section's start on a seam as one crossing (#3000)\n\n## What\n\nOn `main`, `fuse_all` refuses the rods of a slab's reinforcing mesh:\n\"cluster fuse degraded to mesh fallback\". The mesh has 4 rods of radius\n3 along `y` and 9 rods along `x`, 5 above them, so each pair overlaps by\n1. 4.11.25 fuses this mesh into a solid of 39 faces, and 4.12.7 refuses\nit.\n\nA rod along `x` is a cylinder along `z` turned on to `x`, so its seam\nruns along its bottom. Each rod below crosses that seam. The smallest\ncase is one rod along `x` across two rods along `y`. There, `fuse_n`\nfails with \"the fused solid has 1 edge(s) not shared by exactly two face\nsides\", and the pairwise fuse falls back to the mesh boolean. With the\nrod's seam turned 45, 90 or 180 degrees, every case fuses.\n\nWith this change, the whole mesh fuses in one exact pass.\n\n## Why it failed\n\nThe section of two crossing rods is a closed loop that starts on the\nseam. `seam_crossings_of_contractible_loop` samples the loop's angle\nfrom the seam at 65 points. The samples at the two ends of the loop's\ndomain read 0 or about -3.8e-14, with a sign from float noise. The rule\ntakes only an exact 0 as a point on the seam. So the search dropped the\ncrossing at the loop's start, or counted it twice:\n\n| Samples at the two ends | Crossings found |\n|---|---|\n| 0 and -3.8e-14 | 0.5 (the start is missed) |\n| -3.8e-14 and 0 | about 0, 0.5 and 1.0 |\n| 0 and 0 | 0.5 and 1.0 |\n\nThe loop's cut code welds a doubled crossing into one. A missed crossing\nleaves the rod's face split along only part of the loop.\n\n## The fix\n\nThe search now snaps a sample within `SEAM_ON_CIRCLE_TOL` of the seam\nmeridian to the seam. It reads the samples as a ring, because the loop's\nlast sample is its first. A run of snapped samples is one crossing when\nthe nearest real samples on each side have opposite signs. A run that\nreturns to the side it came from is no crossing. A loop that starts on\nthe seam has a run at its start, so the search counts a crossing there\nonce.\n\nThe bisection still uses the raw angle, so each crossing keeps its full\nprecision. It starts from the step where the raw angle changes sign.\nWhen that step starts before the loop's domain, the search folds the\nroot back into the domain.\n\n## How verified\n\nNew tests in `crates/operations/tests/rods_crossing_on_a_seam.rs` check\nvalidity, edges used twice, 3 faces for each rod, and the volume. The\nexpected volume is the rods' volume less each crossing's, which the test\nintegrates.\n\n- `a_rod_whose_seam_two_rods_cross_fuses_with_them`: the smallest case,\nat each of the 9 places of the mesh, with the seam at the bottom or\nturned 90 degrees. It fuses by `fuse_n` and by two exact pairwise fuses.\nOn `main` it fails: \"a rod at y = -800, seam turned 0 degrees, one pass:\nassembly failed: the fused solid has 1 edge(s) not shared by exactly two\nface sides\".\n- `a_slab_mesh_of_four_rods_by_nine_fuses_in_one`: the whole mesh by\n`fuse_all`, with no mesh fallback, gives 39 faces. On `main` it fails\nwith \"cluster fuse degraded to mesh fallback\".\n\nNew unit tests in the `seam_run_tests` module of\n`crates/algo/src/builder/fill_images_faces.rs` call\n`seam_crossings_of_contractible_loop` on a loop on a wall of radius 5\nand height 10.\n\n- `a_run_along_the_seam_is_one_crossing`: the loop lies along the seam\nfor a quarter of its length and leaves on the other side. The search\nfinds 2 crossings, one on the run and one at the loop's far end.\n- `a_run_along_the_seam_over_the_loops_start_is_one_crossing`: the same\nrun, but the loop's domain starts in the middle of it.\n- `a_run_along_the_seam_that_returns_is_no_crossing`: the loop lies\nalong the seam and returns to the side it came from.\n- `a_crossing_next_to_a_snapped_sample_is_found_where_it_is`: a side of\nthe loop crosses the seam half a micron from a sample. The search finds\nthe crossing on the seam, before or after that sample, in each direction\nof the loop.\n\nLocally I ran `rods_crossing_on_a_seam.rs` and the pre-commit clippy. CI\nran the full suites on `26914e20`, and the Test, Clippy, Format, and\nWASM Build & Validate checks pass.\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes `fuse_all` rejecting the rods of a slab's reinforcing mesh\n(\"cluster fuse degraded to mesh fallback\") by counting a closed\nsection's crossings of a cylinder's seam correctly, even when the loop\nruns along the seam.\n\nA closed section of two crossing rods starts on the seam. The\nseam-crossing search sampled the angle at both ends of the loop's\ndomain; float noise made those samples read zero or about -3.8e-14 with\na random sign, so the search dropped the start crossing or counted it\ntwice. The search now treats the samples as a ring: a sample within\n`SEAM_ON_CIRCLE_TOL` of the seam meridian is snapped to zero, and a run\nof snapped samples counts as one crossing when the nearest real samples\non each side have opposite signs. Bisection still uses the raw angle for\nfull precision, and roots that land outside the domain are folded back\nin.\n\n**Tests**\n- `rods_crossing_on_a_seam.rs` covers a rod wrapped by two crossing rods\nat 18 positions and the full 4×9 slab mesh, each checking validity, edge\nsharing, face count, and volume.\n- New unit tests cover a loop lying along the seam for several samples,\na run crossing the loop's start, a run that returns without crossing,\nand a crossing half a micron from a snapped sample.\n\n**Refactors**\n- `seam_crossings_of_contractible_loop` records each sample as an angle\nplus a snapped flag, counts runs of snapped samples, and folds roots\nback into the loop's domain.\n\n<sup>Written for commit 26914e20f856396333b93956e50f6b87e16ba23d.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3000?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n<a\nhref=\"https://www.cubic.dev/action/auto-fix/pr/andymai/brepkit/3000?returnTo=https%3A%2F%2Fgithub.com%2Fandymai%2Fbrepkit%2Fpull%2F3000&source=description\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/turn-on-auto-fix-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/turn-on-auto-fix-light.svg\"><img\nalt=\"Turn on auto-fix\"\nsrc=\"https://www.cubic.dev/buttons/turn-on-auto-fix-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->",
+          "timestamp": "2026-12-09T14:06:00-08:00",
+          "tree_id": "58e5e4a8908ef02b82a53a5af5e3fbd391b89c08",
+          "url": "https://github.com/andymai/brepkit/commit/4bde3ae195938fb844a6fc2349fc6d7814880988"
+        },
+        "date": 1796854193760,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1002211,
+            "range": "± 10145",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1066906,
+            "range": "± 3889",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 12580,
+            "range": "± 44",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 614674,
+            "range": "± 34211",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 22797244,
+            "range": "± 176647",
             "unit": "ns/iter"
           }
         ]
