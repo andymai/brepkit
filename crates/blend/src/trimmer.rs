@@ -946,12 +946,76 @@ fn edge_side_range(
 
 /// The range of `s0 + a cos t + b sin t` for `t` from `t0` to `t1`: its
 /// values at the ends and at the peak and trough angles inside the span.
+/// Whether the part of `curve` over `span` comes within `CONTACT_END_TOL` of
+/// a segment from `s`, read along the segment's `across` and `along`
+/// directions with `overlaps`: the part is split at its middle until each
+/// piece's control box (which holds it, its weights positive) clears the
+/// segment, or is too small to tell. A closed outline, whose whole box holds
+/// any segment on its face, is read so piece by piece.
+fn nurbs_meets_segment(
+    curve: &brepkit_math::nurbs::curve::NurbsCurve,
+    (t0, t1): (f64, f64),
+    s: Point3,
+    (across, along): (brepkit_math::vec::Vec3, brepkit_math::vec::Vec3),
+    overlaps: &dyn Fn((f64, f64), (f64, f64)) -> bool,
+) -> bool {
+    use brepkit_math::nurbs::knot_ops::curve_split;
+    use brepkit_math::traits::ParametricCurve;
+    if curve.weights().iter().any(|&w| !(w.is_finite() && w > 0.0)) {
+        return true;
+    }
+    let range = |piece: &brepkit_math::nurbs::curve::NurbsCurve, dir: brepkit_math::vec::Vec3| {
+        piece
+            .control_points()
+            .iter()
+            .map(|&p| dir.dot(p - s))
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| {
+                (lo.min(x), hi.max(x))
+            })
+    };
+    // The edge's own span of its curve.
+    let (lo, hi) = (t0.min(t1), t0.max(t1));
+    let (d0, d1) = ParametricCurve::domain(curve);
+    let slack = 1e-9 * (d1 - d0);
+    let mut span = curve.clone();
+    if lo > d0 + slack {
+        match curve_split(&span, lo) {
+            Ok((_, rest)) => span = rest,
+            Err(_) => return true,
+        }
+    }
+    if hi < d1 - slack {
+        match curve_split(&span, hi) {
+            Ok((kept, _)) => span = kept,
+            Err(_) => return true,
+        }
+    }
+    let mut pending = vec![span];
+    while let Some(piece) = pending.pop() {
+        let (a, b) = (range(&piece, across), range(&piece, along));
+        if !overlaps(a, b) {
+            continue;
+        }
+        if (a.1 - a.0).hypot(b.1 - b.0) <= CONTACT_END_TOL || pending.len() > 4096 {
+            return true;
+        }
+        let (p0, p1) = ParametricCurve::domain(&piece);
+        match curve_split(&piece, f64::midpoint(p0, p1)) {
+            Ok((first, second)) => {
+                pending.push(first);
+                pending.push(second);
+            }
+            Err(_) => return true,
+        }
+    }
+    false
+}
+
 /// Whether a boundary edge of a plane face comes within `CONTACT_END_TOL`
 /// of the segment `s`..`e` in that plane. A line is measured exactly. A
 /// circle or an ellipse is split along its span until each piece's box in
-/// the segment's frame clears the segment, or is too small to tell. Any
-/// other curve is read by the box of its control points, so a near miss
-/// reads as a meeting.
+/// the segment's frame clears the segment, or is too small to tell, and a
+/// B-spline likewise by its pieces' control boxes.
 fn edge_meets_segment(
     topo: &Topology,
     edge_id: EdgeId,
@@ -988,9 +1052,18 @@ fn edge_meets_segment(
         EdgeCurve::NurbsCurve(_) => None,
     };
     let Some((center, a_axis, b_axis)) = conic else {
-        return Ok(overlaps(
-            edge_side_range(topo, edge_id, s, across)?,
-            edge_side_range(topo, edge_id, s, along)?,
+        let EdgeCurve::NurbsCurve(curve) = edge.curve() else {
+            return Ok(overlaps(
+                edge_side_range(topo, edge_id, s, across)?,
+                edge_side_range(topo, edge_id, s, along)?,
+            ));
+        };
+        return Ok(nurbs_meets_segment(
+            curve,
+            edge.curve().domain_with_endpoints(sp, ep),
+            s,
+            (across, along),
+            &overlaps,
         ));
     };
     let range = |dir: brepkit_math::vec::Vec3, span: (f64, f64)| {
