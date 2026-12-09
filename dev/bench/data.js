@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796678572878,
+  "lastUpdate": 1796853476466,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -82133,6 +82133,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 22742859,
             "range": "± 172538",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hi@andymai.com",
+            "name": "Andy Aragon",
+            "username": "andymai"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "84f43a8916bcd4add9db16c9c3d67a0464beea8b",
+          "message": "fix(wasm): let a varying fillet radius run to zero at one end (#2999)\n\n## What\n\n`filletVariable` refuses a linear or S-curve radius law whose start or\nend is zero. The error is \"invalid input: end must be positive, got 0\".\n#2887 (c49350723, first in 4.11.57) added `validate_positive` to each\nradius key in `fillet_variable_impl`, so a zero end fails before the\nengine runs. 4.11.25 accepts these laws, and the walking fillet rounds\nthe edge down to a point at the zero end.\n\nWith this change, each radius key takes zero, and the binding still\nrefuses a value below zero. Then the binding checks the law as a whole:\n\n- For a linear or S-curve law, the larger of `start` and `end` must be\npositive.\n- A constant radius must be positive.\n\n## Why\n\nTwo brepjs tests use a radius that runs to zero at one end. They are\n'fillets a radius that runs to zero at one end' and 'rounds an edge\nwhose radius runs to zero'. Both pass on 4.11.25 and fail on 4.12.7 with\nthe error above.\n\n## How verified\n\n- New test `a_varying_fillet_radius_may_run_to_zero_at_one_end`: linear\n0.5 to 0, linear 0 to 0.5, and S-curve 0.5 to 0 each give a solid. It\nfails on `main` with \"end must be positive, got 0\".\n- New test `a_fillet_radius_with_no_width_is_refused`: the input check\nrefuses each of four specs. They are linear 0 to 0, a constant law with\n`start` 0, `radius` 0, and linear 0.5 to -0.1.\n- `cargo test -p brepkit-wasm`: 339 passed, 4 ignored. `cargo clippy -p\nbrepkit-wasm --all-targets -- -D warnings` is clean.\n- I built the Node wasm package from this branch and ran the two brepjs\ntests on it. Both pass, which includes the volume check in 'rounds an\nedge whose radius runs to zero'.\n\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nAllows `filletVariable` to accept a linear or S-curve fillet radius that\nruns to zero at one end of the edge, so the walker rounds the edge down\nto a point there. Previously any zero start or end value was refused\nwith \"end must be positive, got 0\", which broke two brepjs tests that\npass on earlier kernels.\n\nValidation now requires the larger of start and end to be positive for\nvarying laws, while constant radii must still be positive. Negative\nvalues remain refused.\n\n<sup>Written for commit 97a228a5532c9c9ee3423c223da21c47fe823247.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/2999?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n<a\nhref=\"https://www.cubic.dev/action/auto-fix/pr/andymai/brepkit/2999?returnTo=https%3A%2F%2Fgithub.com%2Fandymai%2Fbrepkit%2Fpull%2F2999&source=description\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/turn-on-auto-fix-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/turn-on-auto-fix-light.svg\"><img\nalt=\"Turn on auto-fix\"\nsrc=\"https://www.cubic.dev/buttons/turn-on-auto-fix-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->",
+          "timestamp": "2026-12-09T13:53:35-08:00",
+          "tree_id": "1b820cdd4272c09d639ac5b920631d459514d969",
+          "url": "https://github.com/andymai/brepkit/commit/84f43a8916bcd4add9db16c9c3d67a0464beea8b"
+        },
+        "date": 1796853463627,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 744095,
+            "range": "± 13456",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 791078,
+            "range": "± 7944",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 9091,
+            "range": "± 216",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 482185,
+            "range": "± 5757",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 17163707,
+            "range": "± 471109",
             "unit": "ns/iter"
           }
         ]
