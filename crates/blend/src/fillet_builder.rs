@@ -9335,13 +9335,57 @@ fn compute_stripe_for_spine(
     // far rim, its ends in the round's end sections (see
     // [`open_band_far_run`]); with no such face, its contacts are left as
     // walked.
-    let off_faces = check_contacts_on_faces(topo, face1, face2, &walk_result.sections).err();
+    // A closed round's contact on a plane face is held to the face's outline
+    // too (a narrow ledge round a shaft: the box round the ledge holds the
+    // shaft's foot, where the walked contact lands).
+    // Held to the outline alone, a contact also leaves its face where the
+    // round runs across a hole in it (a drilled plate's rim rounded over the
+    // hole), which no pivot mends: there only a face beyond rising past the
+    // plane is swallowed.
+    let mut outline_only = false;
+    let off_faces = match check_contacts_on_faces(topo, face1, face2, &walk_result.sections) {
+        Err(error) => Some(error),
+        Ok(())
+            if closed
+                && !contacts_inside_plane_faces(topo, face1, face2, &walk_result.sections)? =>
+        {
+            outline_only = true;
+            Some(BlendError::PlanningFailure {
+                reason: "the fillet's contact would land outside its plane face".into(),
+            })
+        }
+        Ok(()) => None,
+    };
     let candidates = match (&off_faces, adjacency) {
         (Some(_), Some(adjacency)) => {
-            swallow_narrow_face(topo, adjacency, face1, face2, &spine, &walk_result.sections)?
+            let mut found =
+                swallow_narrow_face(topo, adjacency, face1, face2, &spine, &walk_result.sections)?;
+            if outline_only {
+                let mut rising = Vec::with_capacity(found.len());
+                for candidate in found {
+                    let plane = if candidate.side == 0 { face1 } else { face2 };
+                    if let FaceSurface::Plane { normal, d } = *topo.face(plane)?.surface()
+                        && rises_past_plane(
+                            topo,
+                            candidate.beyond,
+                            &candidate.far,
+                            normal,
+                            d,
+                            &walk_result.sections,
+                        )?
+                    {
+                        rising.push(candidate);
+                    }
+                }
+                found = rising;
+            }
+            found
         }
         _ => Vec::new(),
     };
+    // With no such face, the contacts are left as walked, for the trim to
+    // read against the face's holes as before.
+    let off_faces = off_faces.filter(|_| !outline_only || !candidates.is_empty());
     let swallowed = if let Some(error) = off_faces
         && (spine.is_closed() || !candidates.is_empty())
     {
@@ -9611,6 +9655,22 @@ fn swallow_narrow_face(
             let n = surface.normal(u, v);
             Some((outward * (q - foot).dot(n), (u, v)))
         };
+        // A face beyond rising from the far loop on the other side of the
+        // narrow plane face from the ball (a shaft standing on a ledge round
+        // its foot) meets the band in a concave edge along the far loop,
+        // which the ball pivots on: its surface's run past the loop, through
+        // the solid, is no part of it, and the arc need not cross it.
+        if spine.is_closed()
+            && let FaceSurface::Plane { normal, d } = *face.surface()
+            && rises_past_plane(topo, beyond, far, normal, d, sections)?
+        {
+            found.push(SwallowedFace {
+                side,
+                beyond,
+                far: far.clone(),
+            });
+            continue;
+        }
         // Each section's arc must cross the face beyond, from inside the
         // solid out, for the face to be swallowed.
         for section in sections {
@@ -9678,6 +9738,55 @@ fn swallow_narrow_face(
         });
     }
     Ok(found)
+}
+
+/// Whether the face `beyond` stands wholly on the other side of the plane
+/// `normal · p = d` from the round's balls (`sections`' centres), save for
+/// its loop `far` on the plane: every other vertex of it lies past the
+/// plane, away from them.
+fn rises_past_plane(
+    topo: &Topology,
+    beyond: FaceId,
+    far: &[EdgeId],
+    normal: Vec3,
+    d: f64,
+    sections: &[crate::section::CircSection],
+) -> Result<bool, BlendError> {
+    let Ok(n) = normal.normalize() else {
+        return Ok(false);
+    };
+    let level = d / normal.length();
+    let height = |p: Point3| n.dot(Vec3::new(p.x(), p.y(), p.z())) - level;
+    let Some(ball) = sections.first().map(|s| height(s.center)) else {
+        return Ok(false);
+    };
+    let tol = 1e-6 * sections[0].radius.max(1.0);
+    if ball.abs() <= tol {
+        return Ok(false);
+    }
+    let mut on_loop = HashSet::new();
+    for &edge in far {
+        let edge = topo.edge(edge)?;
+        on_loop.extend([edge.start(), edge.end()]);
+    }
+    let face = topo.face(beyond)?;
+    let mut past = false;
+    for wire in std::iter::once(face.outer_wire()).chain(face.inner_wires().iter().copied()) {
+        for oriented in topo.wire(wire)?.edges() {
+            let edge = topo.edge(oriented.edge())?;
+            for vertex in [edge.start(), edge.end()] {
+                if on_loop.contains(&vertex) {
+                    continue;
+                }
+                let h = height(topo.vertex(vertex)?.point());
+                if h * ball >= 0.0 || h.abs() <= tol {
+                    return Ok(false);
+                }
+                past = true;
+            }
+        }
+    }
+    Ok(past)
 }
 
 /// The far run of a narrow band an open round's spine runs along: `wire`

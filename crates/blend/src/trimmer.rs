@@ -2237,8 +2237,11 @@ fn contact_crosses_own_seam(
                 continue;
             };
             let clear = 1e3 * VERTEX_TOL;
-            if (point - a).length() <= clear
-                || (point - b).length() <= clear
+            // A closed contact may run through the seam's foot (a round
+            // swallowing a ledge, its band meeting the wall beyond along the
+            // wall's rim): it is cut there all the same.
+            let closed = (cs - ce).length() <= VERTEX_TOL;
+            if (!closed && ((point - a).length() <= clear || (point - b).length() <= clear))
                 || (point - cs).length() <= clear
                 || (point - ce).length() <= clear
             {
@@ -2247,7 +2250,9 @@ fn contact_crosses_own_seam(
             if matches!(seam_curve, EdgeCurve::Line) {
                 // Past a line's ends its foot is off the seam.
                 let along = (point - a).dot(b - a);
-                if along <= 0.0 || along >= (b - a).length_squared() {
+                let at_end =
+                    closed && ((point - a).length() <= clear || (point - b).length() <= clear);
+                if !at_end && (along <= 0.0 || along >= (b - a).length_squared()) {
                     continue;
                 }
             }
