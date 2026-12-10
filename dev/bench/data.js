@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796854209852,
+  "lastUpdate": 1796865756375,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -82241,6 +82241,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 22797244,
             "range": "± 176647",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "265643962+brepkit[bot]@users.noreply.github.com",
+            "name": "brepkit[bot]",
+            "username": "brepkit[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "73613177291a36371bbeb3190ef7c87e835514b4",
+          "message": "chore(main): release 4.12.8 (#3012)\n\n:robot: I have created a release *beep* *boop*\n---\n\n\n##\n[4.12.8](https://github.com/andymai/brepkit/compare/v4.12.7...v4.12.8)\n(2026-12-09)\n\n\n### Bug Fixes\n\n* **algo:** count a closed section's start on a seam as one crossing\n([#3000](https://github.com/andymai/brepkit/issues/3000))\n([4bde3ae](https://github.com/andymai/brepkit/commit/4bde3ae195938fb844a6fc2349fc6d7814880988))\n* **wasm:** let a varying fillet radius run to zero at one end\n([#2999](https://github.com/andymai/brepkit/issues/2999))\n([84f43a8](https://github.com/andymai/brepkit/commit/84f43a8916bcd4add9db16c9c3d67a0464beea8b))\n\n---\nThis PR was generated with [Release\nPlease](https://github.com/googleapis/release-please). See\n[documentation](https://github.com/googleapis/release-please#release-please).\n\nCo-authored-by: brepkit[bot] <265643962+brepkit[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-10T01:18:35Z",
+          "tree_id": "a07128e6c0678c9fc06db0532ec591217016c4d6",
+          "url": "https://github.com/andymai/brepkit/commit/73613177291a36371bbeb3190ef7c87e835514b4"
+        },
+        "date": 1796865740589,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 885281,
+            "range": "± 14684",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 926713,
+            "range": "± 10157",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 9785,
+            "range": "± 25",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 559447,
+            "range": "± 31914",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 19167424,
+            "range": "± 1280302",
             "unit": "ns/iter"
           }
         ]
