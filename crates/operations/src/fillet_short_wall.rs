@@ -24,12 +24,20 @@
 //! in by `t` holds `A - P t + K t²`, where `P` is the rim's length and `K`
 //! sums `tan(τ/2)` over the corners and half the turn of each arc. The round
 //! takes off `P ∫ f - K ∫ f²` up the wall's height.
+//!
+//! Where an arc meets a neighbour at a corner (a disc with a flat along its
+//! side), the outline set in loses area at no such fixed rate: there each
+//! line is moved in and each arc's radius cut, the corners found where they
+//! meet, and the area kept read exactly at each height of a Gauss-Legendre
+//! rule up the wall.
 
 use std::collections::HashSet;
+use std::f64::consts::TAU;
 
 use brepkit_blend::BlendResult;
 use brepkit_blend::fillet_builder::FilletBuilder;
 use brepkit_math::frame::Frame3;
+use brepkit_math::madd::Madd;
 use brepkit_math::mat::Mat4;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
@@ -123,18 +131,30 @@ fn short_walled_cap(
     Ok(Some((cap, n, on_floor, height)))
 }
 
-/// The rim's length `P` and the sum `K` with which the cap's outline set in
-/// by `t` holds `A - P t + K t²`, while no edge of it vanishes: `tan(τ/2)`
-/// for each corner turning by `τ`, half the turn of each arc. `None` unless
-/// the rim is lines and arcs about `n`, convex, an arc meeting its neighbours
-/// tangent, and set in by `reach` it keeps every edge.
+/// How the cap's outline set in by `t` loses area while no edge of it
+/// vanishes.
+enum RimShape {
+    /// It holds `A - P t + K t²`: the rim's length `P`, and `K` summing
+    /// `tan(τ/2)` for each corner turning by `τ` and half the turn of each
+    /// arc. So it is while every arc meets its neighbours tangent.
+    Steiner(f64, f64),
+    /// An arc meets a neighbour at a corner, where the two set in meet at no
+    /// fixed turn: the area is read from the outline set in
+    /// ([`inset_area`]).
+    ArcCorner,
+}
+
+/// How the cap's outline loses area set in (see [`RimShape`]). `None`
+/// unless the rim is lines and arcs about `n`, convex, and set in by
+/// `reach` it keeps every edge (read here for the Steiner form, by
+/// [`inset_area`] otherwise).
 #[allow(clippy::too_many_lines)]
 fn rim_shape(
     topo: &Topology,
     cap: FaceId,
     n: Vec3,
     reach: f64,
-) -> Result<Option<(f64, f64)>, OperationsError> {
+) -> Result<Option<RimShape>, OperationsError> {
     struct Piece {
         start: Vec3,
         end: Vec3,
@@ -202,6 +222,7 @@ fn rim_shape(
     }
     let sign = total.signum();
     let (mut length, mut k) = (0.0, 0.0);
+    let mut arc_corner = false;
     for (i, piece) in pieces.iter().enumerate() {
         length += piece.length;
         let turn = sign * piece.turn;
@@ -217,10 +238,13 @@ fn rim_shape(
         }
         if corner > ANGLE {
             if piece.radius.is_some() || pieces[(i + 1) % count].radius.is_some() {
-                return Ok(None);
+                arc_corner = true;
             }
             k += (0.5 * corner).tan();
         }
+    }
+    if arc_corner {
+        return Ok(Some(RimShape::ArcCorner));
     }
     for (i, piece) in pieces.iter().enumerate() {
         if piece.radius.is_none() {
@@ -232,7 +256,246 @@ fn rim_shape(
             }
         }
     }
-    Ok(Some((length, k)))
+    Ok(Some(RimShape::Steiner(length, k)))
+}
+
+/// A piece of the cap's rim drawn in its plane.
+#[derive(Debug, Clone, Copy)]
+enum Flat {
+    /// A line from `a` to `b`.
+    Line { a: [f64; 2], b: [f64; 2] },
+    /// An arc about `c` of radius `rho` from `a` to `b`, counterclockwise.
+    Arc {
+        c: [f64; 2],
+        rho: f64,
+        a: [f64; 2],
+        b: [f64; 2],
+    },
+}
+
+/// The rim of `cap` drawn in its plane and run counterclockwise (the plane
+/// mirrored where it runs the other way about `n`). `None` unless it is
+/// lines and arcs, or where its area does not read.
+fn flat_rim(topo: &Topology, cap: FaceId, n: Vec3) -> Result<Option<Vec<Flat>>, OperationsError> {
+    let face = topo.face(cap)?;
+    let wire = topo.wire(face.outer_wire())?;
+    let Some(first) = wire.edges().first() else {
+        return Ok(None);
+    };
+    let origin = topo.vertex(topo.edge(first.edge())?.start())?.point();
+    let frame = Frame3::from_normal(origin, n)?;
+    let draw = |pieces: &mut Vec<Flat>, mirror: f64| -> Result<bool, OperationsError> {
+        let flat = |p: Point3| {
+            let v = p - origin;
+            [v.dot(frame.x), mirror * v.dot(frame.y)]
+        };
+        pieces.clear();
+        for oe in wire.edges() {
+            let edge = topo.edge(oe.edge())?;
+            let (sp, ep) = (
+                topo.vertex(edge.start())?.point(),
+                topo.vertex(edge.end())?.point(),
+            );
+            let (from, to) = if oe.is_forward() { (sp, ep) } else { (ep, sp) };
+            match edge.curve() {
+                EdgeCurve::Line => pieces.push(Flat::Line {
+                    a: flat(from),
+                    b: flat(to),
+                }),
+                EdgeCurve::Circle(c) => {
+                    let (t0, t1) = edge.curve().domain_with_endpoints(sp, ep);
+                    let mid = edge
+                        .curve()
+                        .evaluate_with_endpoints(0.5 * (t0 + t1), sp, ep);
+                    let (c, a, m, b) = (flat(c.center()), flat(from), flat(mid), flat(to));
+                    // Counterclockwise from `a`, the arc reaches its middle
+                    // before its end; drawn the other way, it is not.
+                    let angle = |p: [f64; 2]| (p[1] - c[1]).atan2(p[0] - c[0]);
+                    let sweep = |p: [f64; 2], q: [f64; 2]| (angle(q) - angle(p)).rem_euclid(TAU);
+                    if sweep(a, m) > sweep(a, b) {
+                        return Ok(false);
+                    }
+                    pieces.push(Flat::Arc {
+                        c,
+                        rho: (a[0] - c[0]).hypot(a[1] - c[1]),
+                        a,
+                        b,
+                    });
+                }
+                EdgeCurve::Ellipse(_) | EdgeCurve::NurbsCurve(_) => return Ok(false),
+            }
+        }
+        Ok(true)
+    };
+    // A convex rim's arcs all run counterclockwise when the rim does: drawn
+    // with one running the other way, the plane is mirrored.
+    let mut pieces = Vec::new();
+    if draw(&mut pieces, 1.0)? || draw(&mut pieces, -1.0)? {
+        return Ok(Some(pieces));
+    }
+    Ok(None)
+}
+
+/// The area the outline `pieces` (run counterclockwise, convex) holds set
+/// in by `t`: each line moved in by `t`, each arc's radius cut by `t`, and
+/// each corner where the two set in meet nearest it. `None` where an edge
+/// vanishes or turns back, or two pieces set in do not meet.
+fn inset_area(pieces: &[Flat], t: f64) -> Option<f64> {
+    let cross = |p: [f64; 2], q: [f64; 2]| p[0] * q[1] - p[1] * q[0];
+    let count = pieces.len();
+    if count < 2 {
+        return None;
+    }
+    // Each piece's carrier set in: a line through `p` along `d`, or a circle.
+    let carriers: Vec<([f64; 2], [f64; 2], Option<f64>)> = pieces
+        .iter()
+        .map(|piece| match *piece {
+            Flat::Line { a, b } => {
+                let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                let len = dx.hypot(dy);
+                let d = [dx / len, dy / len];
+                ([a[0] - d[1] * t, a[1] + d[0] * t], d, None)
+            }
+            Flat::Arc { c, rho, .. } => (c, [0.0, 0.0], Some(rho - t)),
+        })
+        .collect();
+    if carriers.iter().any(|&(_, d, rho)| {
+        rho.is_some_and(|rho| rho <= 0.0) || !(d[0].is_finite() && d[1].is_finite())
+    }) {
+        return None;
+    }
+    let nearest = |q: [f64; 2], options: [[f64; 2]; 2]| {
+        let dist = |p: [f64; 2]| (p[0] - q[0]).hypot(p[1] - q[1]);
+        if dist(options[0]) <= dist(options[1]) {
+            options[0]
+        } else {
+            options[1]
+        }
+    };
+    let mut corners = Vec::with_capacity(count);
+    for i in 0..count {
+        let q = match pieces[i] {
+            Flat::Line { b, .. } | Flat::Arc { b, .. } => b,
+        };
+        let (one, two) = (carriers[i], carriers[(i + 1) % count]);
+        let corner = match (one.2, two.2) {
+            (None, None) => {
+                let denom = cross(one.1, two.1);
+                if denom.abs() < 1e-12 {
+                    return None;
+                }
+                let w = [two.0[0] - one.0[0], two.0[1] - one.0[1]];
+                let s = cross(w, two.1) / denom;
+                [one.0[0] + one.1[0] * s, one.0[1] + one.1[1] * s]
+            }
+            (None, Some(rho)) | (Some(rho), None) => {
+                let ((p, d), c) = if one.2.is_none() {
+                    ((one.0, one.1), two.0)
+                } else {
+                    ((two.0, two.1), one.0)
+                };
+                let w = [p[0] - c[0], p[1] - c[1]];
+                let along = w[0] * d[0] + w[1] * d[1];
+                let off = cross(d, w);
+                // Tangent where the line stands `rho` off the centre: the
+                // two roots meet, and rounding may leave a hair below zero.
+                let gap = rho * rho - off * off;
+                if gap < -1e-9 * rho * rho {
+                    return None;
+                }
+                let root = gap.max(0.0).sqrt();
+                let at = |s: f64| [p[0] + d[0] * s, p[1] + d[1] * s];
+                nearest(q, [at(-along - root), at(-along + root)])
+            }
+            (Some(r0), Some(r1)) => {
+                let (c0, c1) = (one.0, two.0);
+                let (dx, dy) = (c1[0] - c0[0], c1[1] - c0[1]);
+                let dist = dx.hypot(dy);
+                if dist <= 1e-9 * r0 {
+                    // Two pieces of one circle: the corner moves in along
+                    // its radius.
+                    let (qx, qy) = (q[0] - c0[0], q[1] - c0[1]);
+                    let out = qx.hypot(qy);
+                    if (r0 - r1).abs() > 1e-9 * r0 || out <= 0.0 {
+                        return None;
+                    }
+                    corners.push([c0[0] + qx * r0 / out, c0[1] + qy * r0 / out]);
+                    continue;
+                }
+                let along = (r0 * r0 - r1 * r1 + dist * dist) / (2.0 * dist);
+                let gap = r0 * r0 - along * along;
+                if gap < -1e-9 * r0 * r0 {
+                    return None;
+                }
+                let h = gap.max(0.0).sqrt();
+                let base = [c0[0] + dx * along / dist, c0[1] + dy * along / dist];
+                let (ox, oy) = (-dy * h / dist, dx * h / dist);
+                nearest(
+                    q,
+                    [[base[0] + ox, base[1] + oy], [base[0] - ox, base[1] - oy]],
+                )
+            }
+        };
+        corners.push(corner);
+    }
+    let mut area = 0.0;
+    for (i, piece) in pieces.iter().enumerate() {
+        let (from, to) = (corners[(i + count - 1) % count], corners[i]);
+        match *piece {
+            Flat::Line { a, b } => {
+                if (to[0] - from[0]) * (b[0] - a[0]) + (to[1] - from[1]) * (b[1] - a[1]) <= 0.0 {
+                    return None;
+                }
+                area += 0.5 * cross(from, to);
+            }
+            Flat::Arc { c, rho, a, b } => {
+                let angle = |p: [f64; 2]| (p[1] - c[1]).atan2(p[0] - c[0]);
+                let sweep = |p: [f64; 2], q: [f64; 2]| (angle(q) - angle(p)).rem_euclid(TAU);
+                let (whole, kept) = (sweep(a, b), sweep(from, to));
+                if kept <= 0.0 || kept > whole + 1e-9 {
+                    return None;
+                }
+                let rho = rho - t;
+                let (t0, t1) = (angle(from), angle(from) + kept);
+                area += 0.5
+                    * rho.madd(
+                        rho * kept,
+                        rho * (c[0] * (t1.sin() - t0.sin()) - c[1] * (t1.cos() - t0.cos())),
+                    );
+            }
+        }
+    }
+    Some(area)
+}
+
+/// The volume a round of `radius` takes off the outline `pieces` up a wall
+/// `height` tall, its ball reaching `reach` in at the cap: at a height `z`
+/// above the floor the ball reaches `f(z) = reach - sqrt(r² - u²)` in, `u`
+/// running from `r - h` at the floor to `r` at the cap, and the outline set
+/// in by `f` keeps `inset_area(f)`. Read as `u = r cos φ`, which keeps the
+/// integrand smooth at the cap, by Gauss-Legendre in panels. `None` where
+/// the outline set in by `reach` loses an edge.
+fn inset_removal(pieces: &[Flat], radius: f64, height: f64, reach: f64) -> Option<f64> {
+    const PANELS: u32 = 16;
+    let whole = inset_area(pieces, 0.0)?;
+    if whole <= 0.0 {
+        return None;
+    }
+    inset_area(pieces, reach)?;
+    let top = ((radius - height) / radius).clamp(-1.0, 1.0).acos();
+    let points = brepkit_math::quadrature::gauss_legendre_points(20);
+    let mut total = 0.0;
+    for panel in 0..PANELS {
+        let lo = top * f64::from(panel) / f64::from(PANELS);
+        let half = 0.5 * top / f64::from(PANELS);
+        for point in points {
+            let phi = point.x.madd(half, lo + half);
+            let rise = radius * phi.sin();
+            let kept = inset_area(pieces, (reach - rise).max(0.0))?;
+            total += point.w * half * (whole - kept) * rise;
+        }
+    }
+    Some(total)
 }
 
 /// `∫ f` and `∫ f²` up a wall `height` tall, where a ball of `radius`
@@ -330,11 +593,22 @@ pub fn fillet_over_short_walls(
     };
     let reach = (radius * radius - (radius - height).powi(2)).sqrt();
     let set_out = radius - reach;
-    let Some((length, k)) = rim_shape(topo, cap, n, reach)? else {
-        return Ok(None);
+    let removal = match rim_shape(topo, cap, n, reach)? {
+        Some(RimShape::Steiner(length, k)) => {
+            let (first, second) = round_section(radius, height);
+            length * first - k * second
+        }
+        Some(RimShape::ArcCorner) => {
+            let Some(pieces) = flat_rim(topo, cap, n)? else {
+                return Ok(None);
+            };
+            let Some(removal) = inset_removal(&pieces, radius, height, reach) else {
+                return Ok(None);
+            };
+            removal
+        }
+        None => return Ok(None),
     };
-    let (first, second) = round_section(radius, height);
-    let removal = length * first - k * second;
     let bbox = crate::measure::solid_bounding_box(topo, solid)?;
     let diagonal = bbox.max - bbox.min;
     let anchors = [
