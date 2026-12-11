@@ -362,12 +362,113 @@ impl<'a> StepBuilder<'a> {
             face_ids.push(face_id);
         }
         brepkit_operations::heal::close_seams(self.topo, &face_ids, &self.vertex_loops)?;
+        self.wind_seamed_loops_with_neighbours(&face_ids)?;
 
         let shell = Shell::new(face_ids).map_err(|e| IoError::ParseError {
             reason: format!("failed to build shell from STEP: {e}"),
         })?;
         let shell_id = self.topo.add_shell(shell);
         Ok(shell_id)
+    }
+
+    /// Turns the loops of a curved face whose outline runs a seam both ways
+    /// where every edge it shares with another face runs the same way in
+    /// both: such a loop closes either way round, and some writers flag its
+    /// bound reversed where the loop already runs as the face needs (a fan's
+    /// torus round between a disc and a wall, its bound `.F.`, read with the
+    /// disc's rim and the wall's rim each used the same way by both faces).
+    /// A face that agrees with any neighbour is left as it is, and so is a
+    /// plane, whose loops read their way round from the plane.
+    fn wind_seamed_loops_with_neighbours(
+        &mut self,
+        faces: &[brepkit_topology::face::FaceId],
+    ) -> Result<(), IoError> {
+        use brepkit_topology::edge::EdgeId;
+        use brepkit_topology::face::FaceId;
+        // Each edge's uses: the face and the way it runs there, read with
+        // the face's own reversal.
+        let mut uses: HashMap<EdgeId, Vec<(FaceId, bool)>> = HashMap::new();
+        for &face in faces {
+            let f = self.topo.face(face)?;
+            let reversed = f.is_reversed();
+            let wires: Vec<_> = std::iter::once(f.outer_wire())
+                .chain(f.inner_wires().iter().copied())
+                .collect();
+            for wire in wires {
+                for oe in self.topo.wire(wire)?.edges() {
+                    uses.entry(oe.edge())
+                        .or_default()
+                        .push((face, oe.is_forward() != reversed));
+                }
+            }
+        }
+        for &face in faces {
+            let f = self.topo.face(face)?;
+            if matches!(f.surface(), FaceSurface::Plane { .. }) {
+                continue;
+            }
+            let outline = self.topo.wire(f.outer_wire())?.edges().to_vec();
+            let seamed = outline.iter().enumerate().any(|(i, a)| {
+                outline[i + 1..]
+                    .iter()
+                    .any(|b| a.edge() == b.edge() && a.is_forward() != b.is_forward())
+            });
+            if !seamed {
+                continue;
+            }
+            let wires: Vec<_> = std::iter::once(f.outer_wire())
+                .chain(f.inner_wires().iter().copied())
+                .collect();
+            let (mut same, mut opposite) = (0_usize, 0_usize);
+            for &wire in &wires {
+                for oe in self.topo.wire(wire)?.edges() {
+                    let Some(list) = uses.get(&oe.edge()) else {
+                        continue;
+                    };
+                    let [(fa, sa), (fb, sb)] = list[..] else {
+                        continue;
+                    };
+                    if fa == fb {
+                        continue;
+                    }
+                    if sa == sb {
+                        same += 1;
+                    } else {
+                        opposite += 1;
+                    }
+                }
+            }
+            if same == 0 || opposite > 0 {
+                continue;
+            }
+            let mut turned = Vec::with_capacity(wires.len());
+            for &wire in &wires {
+                let edges: Vec<OrientedEdge> = self
+                    .topo
+                    .wire(wire)?
+                    .edges()
+                    .iter()
+                    .rev()
+                    .map(|oe| OrientedEdge::new(oe.edge(), !oe.is_forward()))
+                    .collect();
+                let rewound = Wire::new(edges, true).map_err(|e| IoError::ParseError {
+                    reason: format!("rewinding a seamed loop: {e}"),
+                })?;
+                turned.push(self.topo.add_wire(rewound));
+            }
+            let face_mut = self.topo.face_mut(face)?;
+            face_mut.set_outer_wire(turned[0]);
+            *face_mut.inner_wires_mut() = turned[1..].to_vec();
+            // The turned face's uses now oppose its neighbours'.
+            for list in uses.values_mut() {
+                for (f, sense) in list.iter_mut() {
+                    if *f == face {
+                        *sense = !*sense;
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// A whole sphere written as one face bounded only by a VERTEX_LOOP (a
