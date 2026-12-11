@@ -7642,11 +7642,12 @@ fn edge_off_surface(
 /// across the band. An edge wholly beyond that hull along the axis cannot
 /// meet the end curve, and on a valid face no edge crosses the corner's own
 /// edges. So a wire whose every edge is beyond the hull or clear of the
-/// triangle lies wholly inside the notch or wholly outside it. The corner's
+/// triangle lies wholly inside the notch or wholly outside it, and the same
+/// holds piece by piece along an edge. The corner's
 /// own wire runs on outside the notch past the near ends, and any other
 /// wire is outside once one of its vertices is seen outside the triangle.
-/// Its edges beyond the hull are then passed over, however they lie when
-/// seen along the axis.
+/// Its edges' pieces beyond the hull are then passed over, however they
+/// lie when seen along the axis.
 fn notch_stays_clear(
     topo: &Topology,
     face: &Face,
@@ -7749,13 +7750,20 @@ fn notch_stays_clear(
             if edge.start() == corner || edge.end() == corner {
                 continue;
             }
-            if outside_notch && slab.is_some_and(|slab| cap_edge_beyond_slab(edge, a, b, slab)) {
-                continue;
-            }
-            if regions
-                .iter()
-                .any(|region| cap_edge_reaches_region(edge, a, b, &flat, region))
-            {
+            // Past the near ends an edge meets the notch only by crossing
+            // the end curve, which lies in the slab: so only its pieces in
+            // the slab are looked at (a cap's long ellipse leaves the slab
+            // near the corner and comes back across the triangle, seen along
+            // the axis, ten times the notch's size farther on).
+            let pieces = match slab.filter(|_| outside_notch) {
+                Some(slab) => cap_edge_pieces_in_slab(edge, a, b, slab),
+                None => vec![edge.curve().domain_with_endpoints(a, b)],
+            };
+            if pieces.into_iter().any(|piece| {
+                regions
+                    .iter()
+                    .any(|region| cap_piece_reaches_region(edge, a, b, piece, &flat, region))
+            }) {
                 return Err(BlendError::PlanningFailure {
                     reason: format!(
                         "the fillet's end at {corner:?} would cross another boundary of its cap"
@@ -7929,42 +7937,125 @@ fn spline_bow(
     Ok((hull.len() >= 3).then_some(hull))
 }
 
-/// Whether a cap edge lies wholly to one side of the slab `lo..=hi` along
-/// `axis` from `origin`, certified: a line by its ends, a circle or an
-/// ellipse by samples clear of it by their sag, a B-spline by its control
-/// hull (only while every weight is positive).
-fn cap_edge_beyond_slab(
+/// The stretches of a cap edge's domain that may lie in the slab `lo..=hi`
+/// along `axis` from `origin`, certified piece by piece: a line clipped to it, a circle or an ellipse by the
+/// steps between samples not clear of it by their sag, a B-spline (with
+/// every weight positive) by its Bezier pieces' hulls, halved where they
+/// reach the slab. Empty for an edge wholly beyond it.
+fn cap_edge_pieces_in_slab(
     edge: &brepkit_topology::edge::Edge,
     a: Point3,
     b: Point3,
     (axis, origin, lo, hi): (Vec3, Point3, f64, f64),
-) -> bool {
+) -> Vec<(f64, f64)> {
     use brepkit_topology::edge::EdgeCurve;
     const SAMPLES: u32 = 64;
+    const DEPTH: u32 = 8;
     let along = |p: Point3| (p - origin).dot(axis);
-    let beyond = |values: &mut dyn Iterator<Item = f64>, margin: f64| {
-        let (mut below, mut above) = (true, true);
-        for t in values {
-            below &= t < lo - margin;
-            above &= t > hi + margin;
-        }
-        below || above
+    let beyond = |values: &[f64], margin: f64| {
+        values.iter().all(|&t| t < lo - margin) || values.iter().all(|&t| t > hi + margin)
     };
-    let (t0, t1) = edge.curve().domain_with_endpoints(a, b);
-    let step = (t1 - t0).abs() / f64::from(SAMPLES);
-    let mut samples = (0..=SAMPLES).map(|k| {
-        let t = t0 + (t1 - t0) * f64::from(k) / f64::from(SAMPLES);
-        along(edge.curve().evaluate_with_endpoints(t, a, b))
-    });
-    match edge.curve() {
-        EdgeCurve::Line => beyond(&mut [along(a), along(b)].into_iter(), 0.0),
-        EdgeCurve::Circle(circle) => {
-            beyond(&mut samples, circle.radius() * step * step / 8.0 * 1.01)
+    let whole = edge.curve().domain_with_endpoints(a, b);
+    let (t0, t1) = whole;
+    // Steps `cuts[k]..cuts[k + 1]` flagged in the slab, joined where they
+    // run on from one to the next.
+    let join = |steps: Vec<(f64, f64)>| {
+        let mut pieces: Vec<(f64, f64)> = Vec::new();
+        for (s0, s1) in steps {
+            match pieces.last_mut() {
+                // Steps that run on share the very value at their join.
+                Some(last) if last.1.total_cmp(&s0).is_eq() => last.1 = s1,
+                _ => pieces.push((s0, s1)),
+            }
         }
-        EdgeCurve::Ellipse(ellipse) => beyond(&mut samples, ellipse_sag(ellipse, step) * 1.01),
+        pieces
+    };
+    let sampled = |sag: f64| {
+        let at = |k: u32| t0 + (t1 - t0) * f64::from(k) / f64::from(SAMPLES);
+        let values: Vec<f64> = (0..=SAMPLES)
+            .map(|k| along(edge.curve().evaluate_with_endpoints(at(k), a, b)))
+            .collect();
+        join(
+            (0..SAMPLES)
+                .filter(|&k| !beyond(&values[k as usize..=k as usize + 1], sag))
+                .map(|k| (at(k), at(k + 1)))
+                .collect(),
+        )
+    };
+    let step = (t1 - t0).abs() / f64::from(SAMPLES);
+    match edge.curve() {
+        EdgeCurve::Line => {
+            let (p, q) = (
+                along(edge.curve().evaluate_with_endpoints(t0, a, b)),
+                along(edge.curve().evaluate_with_endpoints(t1, a, b)),
+            );
+            if beyond(&[p, q], 0.0) {
+                return Vec::new();
+            }
+            // `along` runs linearly in `t` along a line.
+            let at = |value: f64| {
+                if (q - p).abs() <= f64::EPSILON {
+                    t0
+                } else {
+                    (t1 - t0).madd(((value - p) / (q - p)).clamp(0.0, 1.0), t0)
+                }
+            };
+            let (from, to) = (
+                at(lo.clamp(p.min(q), p.max(q))),
+                at(hi.clamp(p.min(q), p.max(q))),
+            );
+            vec![(from.min(to), from.max(to))]
+        }
+        EdgeCurve::Circle(circle) => sampled(circle.radius() * step * step / 8.0 * 1.01),
+        EdgeCurve::Ellipse(ellipse) => sampled(ellipse_sag(ellipse, step) * 1.01),
         EdgeCurve::NurbsCurve(curve) => {
-            curve.weights().iter().all(|w| w.is_finite() && *w > 0.0)
-                && beyond(&mut curve.control_points().iter().map(|&p| along(p)), 0.0)
+            if !curve.weights().iter().all(|w| w.is_finite() && *w > 0.0) {
+                return vec![whole];
+            }
+            let (d0, d1) = curve.domain();
+            let (start, end) = (t0.min(t1).max(d0), t0.max(t1).min(d1));
+            if start.partial_cmp(&end) != Some(std::cmp::Ordering::Less) {
+                return vec![whole];
+            }
+            let mut cuts: Vec<f64> = std::iter::once(start)
+                .chain(
+                    curve
+                        .knots()
+                        .iter()
+                        .copied()
+                        .filter(|&k| k > start && k < end),
+                )
+                .chain(std::iter::once(end))
+                .collect();
+            cuts.dedup();
+            let mut pending: Vec<(f64, f64, u32)> =
+                cuts.windows(2).rev().map(|w| (w[0], w[1], 0)).collect();
+            let mut steps = Vec::new();
+            while let Some((s0, s1, depth)) = pending.pop() {
+                let Ok(points) =
+                    brepkit_math::nurbs::decompose::curve_bezier_between(curve, s0, s1)
+                else {
+                    return vec![whole];
+                };
+                let mut values = Vec::with_capacity(points.len());
+                for [x, y, z, w] in points {
+                    if !(w.is_finite() && w > 0.0) {
+                        return vec![whole];
+                    }
+                    values.push(along(Point3::new(x / w, y / w, z / w)));
+                }
+                if beyond(&values, 0.0) {
+                    continue;
+                }
+                if depth >= DEPTH {
+                    steps.push((s0, s1));
+                    continue;
+                }
+                let mid = f64::midpoint(s0, s1);
+                pending.push((mid, s1, depth + 1));
+                pending.push((s0, mid, depth + 1));
+            }
+            join(steps)
         }
     }
 }
@@ -7983,6 +8074,7 @@ fn ellipse_sag(ellipse: &brepkit_math::curves::Ellipse3D, step: f64) -> f64 {
 /// region widened by its chords' sag, and a NURBS curve by the hull of its
 /// control points, which holds the whole curve however narrow a knot span
 /// is.
+#[cfg(test)]
 fn cap_edge_reaches_region(
     edge: &brepkit_topology::edge::Edge,
     a: Point3,
@@ -7990,9 +8082,21 @@ fn cap_edge_reaches_region(
     flat: &impl Fn(Point3) -> (f64, f64),
     region: &[(f64, f64)],
 ) -> bool {
+    let whole = edge.curve().domain_with_endpoints(a, b);
+    cap_piece_reaches_region(edge, a, b, whole, flat, region)
+}
+
+/// [`cap_edge_reaches_region`] for the edge's stretch `t0..t1` alone.
+fn cap_piece_reaches_region(
+    edge: &brepkit_topology::edge::Edge,
+    a: Point3,
+    b: Point3,
+    (t0, t1): (f64, f64),
+    flat: &impl Fn(Point3) -> (f64, f64),
+    region: &[(f64, f64)],
+) -> bool {
     use brepkit_topology::edge::EdgeCurve;
     const SAMPLES: u32 = 64;
-    let (t0, t1) = edge.curve().domain_with_endpoints(a, b);
     let polyline = || -> Vec<(f64, f64)> {
         (0..=SAMPLES)
             .map(|k| {
@@ -8004,7 +8108,13 @@ fn cap_edge_reaches_region(
     let step = (t1 - t0).abs() / f64::from(SAMPLES);
     match edge.curve() {
         // A line whose ends lie on two sides of the region crosses neither.
-        EdgeCurve::Line => hull_overlaps_region(&[flat(a), flat(b)], region),
+        EdgeCurve::Line => hull_overlaps_region(
+            &[
+                flat(edge.curve().evaluate_with_endpoints(t0, a, b)),
+                flat(edge.curve().evaluate_with_endpoints(t1, a, b)),
+            ],
+            region,
+        ),
         EdgeCurve::Circle(circle) => {
             let sag = circle.radius() * step * step / 8.0;
             path_within_of_region(&polyline(), region, sag * 1.01)
@@ -13154,18 +13264,99 @@ mod tests {
         let low = ellipse.evaluate(1.5 * std::f64::consts::PI).x();
         assert!(low < -0.002);
         let edge = Edge::new(vertex, vertex, EdgeCurve::Ellipse(ellipse));
-        assert!(!cap_edge_beyond_slab(
-            &edge,
-            at,
-            at,
-            (axis, Point3::new(0.0, 0.0, 0.0), -0.002, 0.002),
-        ));
+        assert!(
+            !cap_edge_pieces_in_slab(
+                &edge,
+                at,
+                at,
+                (axis, Point3::new(0.0, 0.0, 0.0), -0.002, 0.002),
+            )
+            .is_empty()
+        );
     }
 
     #[test]
     fn a_hole_past_the_end_curve_reaching_outside_the_triangle_is_passed_over() {
         let hole = [(5.0, -0.2, -0.2), (5.5, -1.6, -0.2), (6.0, -0.2, -1.6)];
         assert!(notch_clear_of_hole(hole).unwrap());
+    }
+
+    /// The cap of [`notch_clear_of_hole`] with no hole, its outline running
+    /// from the corner's edge along -y out to `far` and back to the corner's
+    /// edge along -z: as two lines, or as one B-spline of degree 1.
+    fn notch_clear_of_outline(far: Point3, spline: bool) -> Result<bool, BlendError> {
+        let mut topo = Topology::new();
+        let points = [
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(0.0, -2.0, 0.0),
+            far,
+            Point3::new(0.0, 0.0, -2.0),
+        ];
+        let [corner, side, tip, other] = points.map(|p| topo.add_vertex(Vertex::new(p, 1e-7)));
+        let mut edge =
+            |from, to, curve| OrientedEdge::new(topo.add_edge(Edge::new(from, to, curve)), true);
+        let mut edges = vec![edge(corner, side, EdgeCurve::Line)];
+        if spline {
+            let curve = polyline(points[1..].to_vec(), &[0.5]);
+            edges.push(edge(side, other, EdgeCurve::NurbsCurve(curve)));
+        } else {
+            edges.push(edge(side, tip, EdgeCurve::Line));
+            edges.push(edge(tip, other, EdgeCurve::Line));
+        }
+        edges.push(edge(other, corner, EdgeCurve::Line));
+        let outer = topo.add_wire(Wire::new(edges, true).unwrap());
+        let face = Face::new(
+            outer,
+            Vec::new(),
+            FaceSurface::Plane {
+                normal: Vec3::new(1.0, 0.0, 0.0),
+                d: 0.0,
+            },
+        );
+        let near_ends = [Point3::new(0.0, -1.0, 0.0), Point3::new(0.0, 0.0, -1.0)];
+        let end_hull = [
+            near_ends[0],
+            Point3::new(3.0, -0.6, -0.3),
+            Point3::new(3.0, -0.3, -0.6),
+            near_ends[1],
+        ];
+        notch_stays_clear(
+            &topo,
+            &face,
+            corner,
+            Vec3::new(1.0, 0.0, 0.0),
+            near_ends,
+            Some(&end_hull),
+        )
+    }
+
+    /// The cap's outline leaves the slab beside the notch and comes back
+    /// across the triangle, seen along the axis, far past the end curve (a
+    /// cap's long ellipse on a model plane's wing): only its pieces in the
+    /// slab can meet the end curve, and they stay clear of the triangle.
+    #[test]
+    fn an_outline_crossing_the_triangle_only_far_past_the_end_curve_is_passed_over() {
+        for spline in [false, true] {
+            let far = Point3::new(10.0, -0.3, -0.3);
+            assert!(
+                notch_clear_of_outline(far, spline).unwrap(),
+                "spline {spline}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_outline_crossing_the_triangle_within_the_end_curves_span_is_refused() {
+        for spline in [false, true] {
+            let far = Point3::new(2.0, -0.3, -0.3);
+            assert!(
+                matches!(
+                    notch_clear_of_outline(far, spline),
+                    Err(BlendError::PlanningFailure { .. })
+                ),
+                "spline {spline}"
+            );
+        }
     }
 
     /// `count` points round the circle about `z` of radius `radius` at
