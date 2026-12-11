@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.12.9](https://github.com/andymai/brepkit/compare/v4.12.8...v4.12.9) (2026-12-11)
+
+
+### Bug Fixes
+
+* **algo:** fuse two opposite rods at one ball exactly ([#3019](https://github.com/andymai/brepkit/issues/3019)) ([8521a64](https://github.com/andymai/brepkit/commit/8521a647e3ca2d83fa628a8eed8382735fcbee36))
+
 ## [4.12.8](https://github.com/andymai/brepkit/compare/v4.12.7...v4.12.8) (2026-12-09)
 
 
