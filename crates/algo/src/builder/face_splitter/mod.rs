@@ -7495,6 +7495,17 @@ fn pole_clear_chart(
         })
 }
 
+/// `count` unit directions spread evenly over the ball.
+pub(super) fn ball_spread(count: u32) -> impl Iterator<Item = Vec3> {
+    let golden = std::f64::consts::PI * (3.0 - 5.0_f64.sqrt());
+    (0..count).map(move |i| {
+        let z = 1.0 - (2.0 * f64::from(i) + 1.0) / f64::from(count);
+        let r = (1.0 - z * z).max(0.0).sqrt();
+        let (s, c) = (golden * f64::from(i)).sin_cos();
+        Vec3::new(r * c, r * s, z)
+    })
+}
+
 /// Of a spread of axes through `center`, the one whose poles keep farthest
 /// from the unit directions `dirs` (a face's wires and sections seen from
 /// its ball's centre), each pole off the face that `trim` reads. `None`
@@ -7514,14 +7525,7 @@ fn clear_ball_axis(
             .iter()
             .all(|&a| !trim.holds(center + a * radius, 1e-6 * radius))
     };
-    let golden = std::f64::consts::PI * (3.0 - 5.0_f64.sqrt());
-    (0..CANDIDATES)
-        .map(|i| {
-            let z = 1.0 - (2.0 * f64::from(i) + 1.0) / f64::from(CANDIDATES);
-            let r = (1.0 - z * z).max(0.0).sqrt();
-            let (s, c) = (golden * f64::from(i)).sin_cos();
-            Vec3::new(r * c, r * s, z)
-        })
+    ball_spread(CANDIDATES)
         .filter(|&axis| off_face(axis))
         .map(|axis| (nearest(axis), axis))
         .min_by(|a, b| a.0.total_cmp(&b.0))
@@ -7570,14 +7574,7 @@ fn pole_off_ball_axis(
     let score = |axis: Vec3| {
         sides(axis).map(|(held, off)| (gap(held) / HELD_CLEAR).min(gap(off) / OFF_CLEAR))
     };
-    let golden = std::f64::consts::PI * (3.0 - 5.0_f64.sqrt());
-    let (mut best, mut axis) = (0..CANDIDATES)
-        .map(|i| {
-            let z = 1.0 - (2.0 * f64::from(i) + 1.0) / f64::from(CANDIDATES);
-            let r = (1.0 - z * z).max(0.0).sqrt();
-            let (s, c) = (golden * f64::from(i)).sin_cos();
-            Vec3::new(r * c, r * s, z)
-        })
+    let (mut best, mut axis) = ball_spread(CANDIDATES)
         .filter_map(|axis| score(axis).map(|s| (s, axis)))
         .max_by(|a, b| a.0.total_cmp(&b.0))?;
     // The spread's axes lie about 0.16 rad apart: step about the best one,

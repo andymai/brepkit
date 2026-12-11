@@ -1081,10 +1081,14 @@ fn nurbs_endpoint(
     // rotation mis-orders every walker at that junction. When the
     // pcurve's own endpoint sits measurably off the stored UV,
     // fall through to the chord, which follows the welded points.
+    // An end off by a millionth of the edge's run turns its heading by
+    // as little, and an arc's chord lies half the arc's turn off it: a
+    // weld that small (two circles of a ball meeting 1.6e-8 apart) leaves
+    // the pcurve read.
     let anchor = if at_start { edge.start_uv } else { edge.end_uv };
     let t_anchor = if at_start { t_start } else { t_end };
     let pe = nurbs.evaluate(t_anchor);
-    let stale_eps_sq: f64 = 1e-9 * 1e-9;
+    let stale_eps_sq = (1e-12 * stored.dot(stored)).max(1e-9 * 1e-9);
     if (pe.x() - anchor.x()).powi(2) + (pe.y() - anchor.y()).powi(2) > stale_eps_sq {
         return None;
     }
@@ -1336,6 +1340,26 @@ mod tests {
         let mut e = make_line_edge(points[0], points[2]);
         e.pcurve = pcurve;
         e
+    }
+
+    /// An arc whose end was welded to a vertex 1.6e-8 off it leaves by its own
+    /// tangent, 45 degrees off its chord. An end moved a thousandth of its run
+    /// leaves by the chord, which follows the vertex.
+    #[test]
+    fn an_arc_welded_a_hair_off_its_end_leaves_by_its_tangent() {
+        let arc = make_bezier_edge([
+            Point2::new(0.0, 0.0),
+            Point2::new(0.0, 1.0),
+            Point2::new(1.0, 1.0),
+        ]);
+        let angle = |off: f64| {
+            let mut e = arc.clone();
+            e.start_uv = Point2::new(-off, 0.0);
+            edge_angle_at_vertex(&e, true)
+        };
+        assert!((angle(0.0) - angle(1.6e-8)).abs() < 1e-12);
+        assert!(angle(1.6e-8) > 1.5, "{}", angle(1.6e-8));
+        assert!(angle(1e-3) < 0.8, "{}", angle(1e-3));
     }
 
     /// A boundary curving away from a section that leaves its split point

@@ -606,7 +606,7 @@ fn pave_vertex_within_tolerance_scan(
 
 /// The gap below which two computations of one junction read as the same
 /// point.
-const WELD_BAND: f64 = 1e-5;
+pub(super) const WELD_BAND: f64 = 1e-5;
 
 /// The vertex where a boundary edge of one face crosses the other face,
 /// nearest `p` within ten times its tolerance or the weld band. A section of
@@ -661,6 +661,12 @@ pub(super) fn ef_crossing_vertex(
         }
     }
     let (d, v) = best?;
+    grow_to_hold(topo, arena, v, d);
+    Some(v)
+}
+
+/// Grow the tolerance ball of `v` to a point `d` from it.
+pub(super) fn grow_to_hold(topo: &mut Topology, arena: &GfaArena, v: VertexId, d: f64) {
     if let Ok(vertex) = topo.vertex_mut(v)
         && vertex.tolerance() < d
     {
@@ -669,7 +675,6 @@ pub(super) fn ef_crossing_vertex(
             balls.note_tolerance(v, d);
         }
     }
-    Some(v)
 }
 
 /// Widened variant of [`find_nearby_pave_vertex`] for tangential contacts.

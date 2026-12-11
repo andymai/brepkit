@@ -714,7 +714,9 @@ fn is_parallel_ring(edge: &OrientedPCurveEdge) -> bool {
 /// True when a circle boundary edge is an open iso-v rim on a cylinder/cone —
 /// the gate under which `find_splits_on_circle` parameterizes splits in the
 /// edge's own UV span (and the split consumer must interpolate UV the same
-/// way to stay phase-coherent).
+/// way to stay phase-coherent). The rim's two vertices each stand off its
+/// height by up to their tolerance: one where a ball touches the wall along
+/// the rim is 1.5e-8 off it.
 pub(super) fn circle_edge_is_iso_v_rim(
     edge: &OrientedPCurveEdge,
     surface: &FaceSurface,
@@ -723,7 +725,7 @@ pub(super) fn circle_edge_is_iso_v_rim(
     let u_span = edge.end_uv.x() - edge.start_uv.x();
     (edge.start_3d - edge.end_3d).length() >= tol
         && matches!(surface, FaceSurface::Cylinder(_) | FaceSurface::Cone(_))
-        && (edge.start_uv.y() - edge.end_uv.y()).abs() < 1e-9
+        && (edge.start_uv.y() - edge.end_uv.y()).abs() < 10.0 * tol
         && u_span.abs() > 1e-9
         && u_span.abs() < std::f64::consts::TAU - 1e-9
 }
@@ -1452,6 +1454,36 @@ mod tests {
             source_edge_idx: None,
             pave_block_id: None,
         }
+    }
+
+    /// A wall's rim whose two vertices read heights 1.5e-8 apart runs along a
+    /// ruling's crossings all the same, and its split reads its run in `u`:
+    /// read as no rim, its split points fell on the principal copy of `u`.
+    #[test]
+    fn a_rim_whose_ends_stand_a_hair_off_its_height_is_a_rim() {
+        let wall = FaceSurface::Cylinder(
+            brepkit_math::surfaces::CylindricalSurface::new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vec3::new(0.0, 0.0, 1.0),
+                0.9,
+            )
+            .unwrap(),
+        );
+        let rim = |off: f64| {
+            let circle = brepkit_math::curves::Circle3D::new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vec3::new(0.0, 0.0, 1.0),
+                0.9,
+            )
+            .unwrap();
+            let mut e = parabola_section_edge(false);
+            e.start_uv = Point2::new(-4.7, off);
+            e.end_uv = Point2::new(-2.8, 0.0);
+            e.curve_3d = EdgeCurve::Circle(circle);
+            circle_edge_is_iso_v_rim(&e, &wall, 1e-7)
+        };
+        assert!(rim(0.0) && rim(1.5e-8));
+        assert!(!rim(1e-3));
     }
 
     /// A pave vertex between an edge's samples splits only an open edge of
