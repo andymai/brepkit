@@ -1,0 +1,19 @@
+crates/operations/tests/rolled_cylinders_end_to_end.rs
+  s_3d03db3585086c::t_3976a0549d392c 4,17,22-29,31-33,35-38,40,43,50
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "9bfdaf1386b16ade93ac9a7f59955af68139186c",
+  "prompts": {},
+  "sessions": {
+    "s_3d03db3585086c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "f8dab598-2f17-428e-b8cf-6ad3a06f4d6e",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
