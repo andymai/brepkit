@@ -4663,6 +4663,9 @@ fn trim_ellipse_to_boundary_crossings(
     // Holes count as well: the arcs are kept or dropped by where their
     // midpoints fall on the face, holes included, so an arc must end where
     // it enters one.
+    // Stretches of the section, as (start, length) in its parameter, that
+    // run along a rim of the analytic face the coplanar pair imprints.
+    let mut imprinted: Vec<(f64, f64)> = Vec::new();
     let analytic_wires: Vec<_> = topo.face(analytic_face).map_or_else(
         |_| Vec::new(),
         |aface| {
@@ -4709,9 +4712,48 @@ fn trim_ellipse_to_boundary_crossings(
                 curve @ EdgeCurve::NurbsCurve(_) => {
                     let (sp, ep) = (sv.point(), ev.point());
                     let (t0, t1) = curve.domain_with_endpoints(sp, ep);
-                    for (_, p) in super::phase_ef::find_edge_plane_crossings(
+                    // A rim lying in the plane (its control net within the
+                    // tolerance of it, so the whole curve is) meets the
+                    // section all along its length, and a search for sign
+                    // changes reads noise as crossings all along it: it ends
+                    // the arcs at its two ends only. Where another face of
+                    // the rim shares the plane, the coplanar pair imprints
+                    // the rim on the plane face, and the arcs along it are
+                    // that edge again: they are dropped.
+                    if let EdgeCurve::NurbsCurve(spline) = curve
+                        && spline.weights().iter().all(|&w| w > 0.0)
+                        && spline.control_points().iter().all(|q| {
+                            (plane_n.dot(Vec3::new(q.x(), q.y(), q.z())) - *plane_d).abs()
+                                <= tol.linear
+                        })
+                    {
+                        push_crossing(sp, None, &mut crossings);
+                        push_crossing(ep, None, &mut crossings);
+                        let coplanar = topo.faces_of_edge(oe.edge()).into_iter().any(|f| {
+                            f != analytic_face
+                                && topo.face(f).is_ok_and(|f| match f.surface() {
+                                    FaceSurface::Plane { normal, d } => {
+                                        let along = normal.dot(*plane_n);
+                                        along.abs() > 1.0 - 1e-9
+                                            && (d * along.signum() - *plane_d).abs() <= tol.linear
+                                    }
+                                    _ => false,
+                                })
+                        });
+                        if coplanar {
+                            let mid = curve.evaluate_with_endpoints(0.5 * (t0 + t1), sp, ep);
+                            imprinted.push(along_section(
+                                sec.project(sp),
+                                sec.project(mid),
+                                sec.project(ep),
+                            ));
+                        }
+                        continue;
+                    }
+                    let found = super::phase_ef::find_edge_plane_crossings(
                         curve, sp, ep, t0, t1, *plane_n, *plane_d, tol,
-                    ) {
+                    );
+                    for (_, p) in found {
                         push_crossing(p, None, &mut crossings);
                     }
                 }
@@ -4953,6 +4995,7 @@ fn trim_ellipse_to_boundary_crossings(
     // Emit an arc for each interval whose midpoint lies inside BOTH faces.
     let mut arcs = Vec::new();
     let mut every_arc_off_the_plane = true;
+    let mut along_imprint = false;
     let m = t_pts.len();
     for i in 0..m {
         let (t0, p0, ref src0) = t_pts[i];
@@ -4962,6 +5005,13 @@ fn trim_ellipse_to_boundary_crossings(
             t1 += std::f64::consts::TAU;
         }
         let t_mid = 0.5 * (t0 + t1);
+        if imprinted
+            .iter()
+            .any(|&(start, length)| (t_mid - start).rem_euclid(std::f64::consts::TAU) < length)
+        {
+            along_imprint = true;
+            continue;
+        }
         let mid = sec.evaluate(t_mid);
         every_arc_off_the_plane &= !plane_contains(mid);
         if !(ext_a.contains(mid)
@@ -5021,10 +5071,23 @@ fn trim_ellipse_to_boundary_crossings(
     // the face's box holds the near miss, and it keeps the whole closed
     // curve. A face of lines alone is read on its corners only, and a
     // section with no arc on it goes to the sampled restriction.
-    if arcs.is_empty() && !(exact_region.is_some() && every_arc_off_the_plane) {
+    if arcs.is_empty() && !along_imprint && !(exact_region.is_some() && every_arc_off_the_plane) {
         return None;
     }
     Some(arcs)
+}
+
+/// The stretch of a closed section from parameter `start` through `mid` to
+/// `end`, as its start and its length along the section's parameter, both in
+/// one turn.
+fn along_section(start: f64, mid: f64, end: f64) -> (f64, f64) {
+    let tau = std::f64::consts::TAU;
+    let forward = (end - start).rem_euclid(tau);
+    if (mid - start).rem_euclid(tau) < forward {
+        (start.rem_euclid(tau), forward)
+    } else {
+        (end.rem_euclid(tau), tau - forward)
+    }
 }
 
 /// Whether the arc of `ellipse` from `t0` to `t1` is shorter than a
