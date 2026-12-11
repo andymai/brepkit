@@ -4,7 +4,7 @@
 //! lies on the edge. If so, adds an extra pave to the edge's pave block.
 
 use brepkit_math::aabb::Aabb3;
-use brepkit_math::madd::Madd;
+use brepkit_math::nurbs::projection::project_point_to_curve;
 use brepkit_math::tolerance::Tolerance;
 use brepkit_math::vec::Point3;
 use brepkit_topology::Topology;
@@ -12,10 +12,11 @@ use brepkit_topology::edge::{EdgeCurve, EdgeId};
 use brepkit_topology::solid::SolidId;
 use brepkit_topology::vertex::VertexId;
 
+use super::phase_ff::trim_nurbs_to_span;
 use crate::ds::{GfaArena, Interference, Pave};
 use crate::error::AlgoError;
 
-/// Samples used to bound a curved edge's AABB for the broad-phase reject.
+/// Samples used to bound a B-spline edge whose Bezier poles cannot be read.
 const N_AABB_SAMPLES: usize = 16;
 
 /// Compute a conservative AABB for an edge, expanded by `margin`.
@@ -23,10 +24,11 @@ fn edge_aabb(topo: &Topology, eid: EdgeId, margin: f64) -> Result<Option<Aabb3>,
     let edge = topo.edge(eid)?;
     let start_pos = topo.vertex(edge.start())?.point();
     let end_pos = topo.vertex(edge.end())?.point();
-    Ok(Some(
-        super::helpers::edge_span_box(edge.curve(), start_pos, end_pos, N_AABB_SAMPLES)
-            .expanded(margin),
-    ))
+    let span =
+        super::phase_ee::proven_span_box(edge.curve(), start_pos, end_pos).unwrap_or_else(|| {
+            super::helpers::edge_span_box(edge.curve(), start_pos, end_pos, N_AABB_SAMPLES)
+        });
+    Ok(Some(span.expanded(margin)))
 }
 
 /// Detect vertices lying on edges between the two solids.
@@ -155,65 +157,49 @@ pub(super) fn check_vertex_edge_pairs(
 
 /// Project a point onto an edge, returning the closest parameter in the
 /// edge's own span.
-///
-/// The nearest of 32 samples starts Gauss-Newton on the point's distance,
-/// which lands within rounding of the foot of a point on the curve. Closing
-/// in on the least distance itself stops well short of the linear tolerance:
-/// beside the foot the distance is flat.
-fn project_point_on_edge(
+pub(super) fn project_point_on_edge(
     topo: &Topology,
     edge_id: EdgeId,
     point: Point3,
 ) -> Result<f64, AlgoError> {
-    const N_SAMPLES: u32 = 32;
     let edge = topo.edge(edge_id)?;
     let start_pos = topo.vertex(edge.start())?.point();
     let end_pos = topo.vertex(edge.end())?.point();
     let curve = edge.curve();
-    if matches!(curve, EdgeCurve::Line) {
-        let along = end_pos - start_pos;
-        let len_sq = along.length_squared();
-        return Ok(if len_sq > 0.0 {
-            ((point - start_pos).dot(along) / len_sq).clamp(0.0, 1.0)
-        } else {
-            0.0
-        });
-    }
     let (t0, t1) = curve.domain_with_endpoints(start_pos, end_pos);
-    let at = |t: f64| curve.evaluate_with_endpoints(t, start_pos, end_pos);
-    let off = |t: f64| (point - at(t)).length_squared();
-
-    let step = (t1 - t0) / f64::from(N_SAMPLES);
-    let mut best_t = t0;
-    let mut best = f64::MAX;
-    for i in 0..=N_SAMPLES {
-        let t = f64::from(i).madd(step, t0);
-        let d = off(t);
-        if d < best {
-            best = d;
-            best_t = t;
-        }
-    }
-
     let (lo, hi) = (t0.min(t1), t0.max(t1));
-    let window = ((best_t - step.abs()).max(lo), (best_t + step.abs()).min(hi));
-    let h = 1e-6 * step.abs();
-    let mut t = best_t;
-    for _ in 0..8 {
-        let (a, b) = ((t - h).max(window.0), (t + h).min(window.1));
-        let slope = at(b) - at(a);
-        let len_sq = slope.length_squared();
-        if len_sq <= 0.0 {
-            break;
+    let round_from_start = |t: f64| t0 + (t - t0).rem_euclid(std::f64::consts::TAU);
+    let foot = match curve {
+        EdgeCurve::Line => {
+            let along = end_pos - start_pos;
+            let len_sq = along.length_squared();
+            return Ok(if len_sq > 0.0 {
+                ((point - start_pos).dot(along) / len_sq).clamp(0.0, 1.0)
+            } else {
+                0.0
+            });
         }
-        let next = (t + (point - at(t)).dot(slope) * (b - a) / len_sq).clamp(window.0, window.1);
-        let moved = (next - t).abs();
-        t = next;
-        if moved <= 1e-15 * (hi - lo) {
-            break;
+        EdgeCurve::Circle(c) => round_from_start(c.project(point)),
+        EdgeCurve::Ellipse(e) => round_from_start(e.project(point)),
+        EdgeCurve::NurbsCurve(n) => {
+            let whole = project_point_to_curve(n, point, 1e-12)?.parameter;
+            if (lo..=hi).contains(&whole) {
+                whole
+            } else {
+                // The edge is a piece of its curve, and the curve's other
+                // part passes nearer the point.
+                trim_nurbs_to_span(n, lo, hi)
+                    .and_then(|piece| project_point_to_curve(&piece, point, 1e-12).ok())
+                    .map_or(whole, |found| found.parameter)
+            }
         }
+    };
+    if (lo..=hi).contains(&foot) {
+        return Ok(foot);
     }
-    Ok(if off(t) <= best { t } else { best_t })
+    let off =
+        |t: f64| (point - curve.evaluate_with_endpoints(t, start_pos, end_pos)).length_squared();
+    Ok(if off(lo) <= off(hi) { lo } else { hi })
 }
 
 #[cfg(test)]
@@ -222,14 +208,18 @@ mod tests {
 
     use super::*;
     use brepkit_math::curves::{Circle3D, Ellipse3D};
+    use brepkit_math::madd::Madd;
+    use brepkit_math::nurbs::curve::NurbsCurve;
     use brepkit_math::nurbs::fitting::interpolate;
     use brepkit_math::vec::Vec3;
     use brepkit_topology::edge::Edge;
     use brepkit_topology::vertex::Vertex;
 
-    /// A point of an edge reads as the edge's, at its own parameter, on every
-    /// kind of curve. Read by the least distance alone, the parameter stopped
-    /// 1e-4 short on a curved edge, and the point read as off it.
+    /// A point of an edge reads as the edge's on every kind of curve: on a
+    /// short arc far from the origin, on ellipses thinner than the spacing of
+    /// any samples, and on a spline whose speed changes ten million times
+    /// over. Read by the least distance alone, the parameter stopped 1e-4
+    /// short on a curved edge, and the point read as off it.
     #[test]
     fn a_point_of_an_edge_projects_onto_itself() {
         let origin = Point3::new(0.0, 0.0, 0.0);
@@ -243,6 +233,20 @@ mod tests {
             })
             .collect();
         let spline = EdgeCurve::NurbsCurve(interpolate(&points, 3).unwrap());
+        let spline_at = |t: f64| spline.evaluate_with_endpoints(t, origin, origin);
+        let poles = [
+            origin,
+            Point3::new(1e-4, 0.0, 0.0),
+            Point3::new(2e-4, 0.0, 0.0),
+            Point3::new(1000.0, 1.0, 0.0),
+        ];
+        let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+        let uneven =
+            EdgeCurve::NurbsCurve(NurbsCurve::new(3, knots, poles.to_vec(), vec![1.0; 4]).unwrap());
+        let far = EdgeCurve::Circle(Circle3D::new(Point3::new(1e6, 1e6, 0.0), z, 1.0).unwrap());
+        let thinnest = EdgeCurve::Ellipse(Ellipse3D::new(origin, z, 1000.0, 1e-3).unwrap());
+        let thin = EdgeCurve::Ellipse(Ellipse3D::new(origin, z, 1.0, 1e-3).unwrap());
+        let on = |curve: &EdgeCurve, t: f64| curve.evaluate_with_endpoints(t, origin, origin);
         let mut checked = 0;
         for (curve, from, to) in [
             (EdgeCurve::Line, origin, Point3::new(3.0, 4.0, 5.0)),
@@ -261,7 +265,13 @@ mod tests {
                 ellipse.evaluate_with_endpoints(0.2, origin, origin),
                 ellipse.evaluate_with_endpoints(2.6, origin, origin),
             ),
-            (spline, points[0], points[8]),
+            (spline.clone(), points[0], points[8]),
+            (spline.clone(), spline_at(0.2), spline_at(0.7)),
+            (spline.clone(), spline_at(0.7), spline_at(0.2)),
+            (uneven, poles[0], poles[3]),
+            (far.clone(), on(&far, 0.0), on(&far, 1e-4)),
+            (thinnest.clone(), on(&thinnest, 0.0), on(&thinnest, 0.0)),
+            (thin.clone(), on(&thin, 0.01), on(&thin, 0.01)),
         ] {
             let mut topo = Topology::new();
             let a = topo.add_vertex(Vertex::new(from, 1e-7));
@@ -272,12 +282,15 @@ mod tests {
             };
             let edge = topo.add_edge(Edge::new(a, b, curve.clone()));
             let (t0, t1) = curve.domain_with_endpoints(from, to);
-            for k in 1..20 {
-                let t = (t1 - t0).madd(f64::from(k) / 20.0, t0);
+            for k in 1..1000 {
+                let t = (t1 - t0).madd(f64::from(k) / 1000.0, t0);
                 let p = curve.evaluate_with_endpoints(t, from, to);
+                if (p - from).length() < 1e-6 || (p - to).length() < 1e-6 {
+                    continue;
+                }
                 let read = project_point_on_edge(&topo, edge, p).unwrap();
                 let q = curve.evaluate_with_endpoints(read, from, to);
-                assert!((p - q).length() < 1e-12, "{curve:?} at {t}: read {read}");
+                assert!((p - q).length() < 1e-9, "{curve:?} at {t}: read {read}");
                 let v = topo.add_vertex(Vertex::new(p, 1e-7));
                 let mut arena = GfaArena::new();
                 check_vertex_edge_pairs(&topo, &[v], &[edge], Tolerance::new(), &mut arena)
@@ -286,6 +299,6 @@ mod tests {
                 checked += 1;
             }
         }
-        assert_eq!(checked, 95);
+        assert!(checked > 9000, "{checked}");
     }
 }

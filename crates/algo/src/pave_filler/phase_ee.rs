@@ -118,8 +118,10 @@ pub(super) fn check_edge_edge_pairs(
 
 /// The end of one of two edges that lies on the other (phase VE put it
 /// there, or both end at it) nearest to their crossing at `point`, within
-/// [`WELD_BAND`]. The vertex's tolerance grows to hold the ball a vertex at
-/// `point` would have: phase FF computes the crossing again, a rounding off.
+/// [`WELD_BAND`], where the edges run together from that end to the crossing:
+/// two edges that part between the two cross twice. The vertex's tolerance
+/// grows to hold the ball a vertex at `point` would have: phase FF computes
+/// the crossing again, a rounding off.
 ///
 /// An end off the other edge by less than the tolerance is farther than that
 /// from the crossing itself where the edges cross at a small angle: two great
@@ -145,6 +147,25 @@ fn end_on_both(
                 if *edge == e && arena.resolve_vertex(*vertex) == v)
         })
     };
+    let run_together = |v: VertexId| -> Result<bool, AlgoError> {
+        let vertex = topo.vertex(v)?;
+        let (from, band) = (vertex.point(), vertex.tolerance() + tol.linear);
+        for s in [0.25, 0.5, 0.75] {
+            let p = from + (point - from) * s;
+            for e in [ea, eb] {
+                let t = super::phase_ve::project_point_on_edge(topo, e, p)?;
+                let edge = topo.edge(e)?;
+                let ends = (
+                    topo.vertex(edge.start())?.point(),
+                    topo.vertex(edge.end())?.point(),
+                );
+                if (edge.curve().evaluate_with_endpoints(t, ends.0, ends.1) - p).length() > band {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    };
     let mut best: Option<(f64, VertexId)> = None;
     for (v, on, others) in ends_a
         .map(|v| (v, eb, ends_b))
@@ -154,6 +175,7 @@ fn end_on_both(
         let d = (topo.vertex(v)?.point() - point).length();
         if d <= best.map_or(WELD_BAND, |(nearest, _)| nearest)
             && (others.contains(&v) || laid_on(v, on))
+            && run_together(v)?
         {
             best = Some((d, v));
         }
@@ -2523,6 +2545,48 @@ mod tests {
         let va = topo.add_vertex(Vertex::new(start, tol));
         let vb = topo.add_vertex(Vertex::new(end, tol));
         topo.add_edge(brepkit_topology::edge::Edge::new(va, vb, curve))
+    }
+
+    /// A line that starts on a circle and crosses it again 4e-6 on has a vertex
+    /// of its own there: the two leave each other between the two places.
+    #[test]
+    fn a_crossing_across_a_tiny_circle_is_not_the_lines_start() {
+        let radius = 2e-6;
+        let circle = Circle3D::with_axes(
+            Point3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+            radius,
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+        )
+        .unwrap();
+        let mut topo = Topology::new();
+        let seam = topo.add_vertex(Vertex::new(circle.evaluate(1.5), 1e-7));
+        let rim = topo.add_edge(brepkit_topology::edge::Edge::new(
+            seam,
+            seam,
+            EdgeCurve::Circle(circle),
+        ));
+        let line = add_edge(
+            &mut topo,
+            Point3::new(radius, 0.0, 0.0),
+            Point3::new(-8e-6, 0.0, 0.0),
+            EdgeCurve::Line,
+        );
+        let start = topo.edge(line).unwrap().start();
+        let tol = Tolerance::new();
+        let mut arena = GfaArena::new();
+        super::super::phase_ve::check_vertex_edge_pairs(&topo, &[start], &[rim], tol, &mut arena)
+            .unwrap();
+        assert_eq!(arena.interference.ve.len(), 1);
+        check_edge_edge_pairs(&mut topo, &[line], &[rim], tol, &mut arena).unwrap();
+        let far = Point3::new(-radius, 0.0, 0.0);
+        let met = arena.interference.ee.iter().any(|i| {
+            matches!(i, Interference::EE { new_vertex: Some(v), .. }
+                if *v != start && (topo.vertex(*v).unwrap().point() - far).length() < 1e-7)
+        });
+        assert!(met, "{:?}", arena.interference.ee);
+        assert!(topo.vertex(start).unwrap().tolerance() < 2e-7 + 1e-12);
     }
 
     /// Two great circles of a ball at `angle`, the first an arc that ends `off`

@@ -6692,7 +6692,7 @@ fn rebase_u(u: f64, base: Option<f64>) -> f64 {
 
 /// Extract the `[t0, t1]` sub-curve of a NURBS curve, preserving the original
 /// parameterization (the result's knot domain is exactly `[t0, t1]`).
-fn trim_nurbs_to_span(
+pub(super) fn trim_nurbs_to_span(
     n: &brepkit_math::nurbs::curve::NurbsCurve,
     t0: f64,
     t1: f64,
