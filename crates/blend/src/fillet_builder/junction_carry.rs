@@ -260,7 +260,7 @@ type Foot = ((f64, f64), Point3);
 
 /// The parameters at `point` of the affine frame that carries each of
 /// `known`'s three points to its parameters, in the plane they span.
-fn plane_uv(known: &[(Point3, (f64, f64))], point: Point3) -> Option<(f64, f64)> {
+pub(super) fn plane_uv(known: &[(Point3, (f64, f64))], point: Point3) -> Option<(f64, f64)> {
     let [(p0, a0), (p1, a1), (p2, a2)] = known else {
         return None;
     };
