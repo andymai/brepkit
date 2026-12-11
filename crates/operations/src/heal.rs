@@ -417,6 +417,36 @@ fn strip_wire_spurs(
     removed
 }
 
+/// The poles of a B-spline patch: each side of its control net that
+/// collapses to one point.
+fn nurbs_poles(surface: &brepkit_math::nurbs::surface::NurbsSurface) -> Vec<Point3> {
+    let rows = surface.control_points();
+    let scale = rows.iter().flatten().fold(1.0_f64, |m, p| {
+        m.max(p.x().abs()).max(p.y().abs()).max(p.z().abs())
+    });
+    let pole = |side: Vec<Point3>| {
+        let first = *side.first()?;
+        side.iter()
+            .all(|&p| (p - first).length() <= 1e-9 * scale)
+            .then_some(first)
+    };
+    let side = |last: bool| -> Vec<Point3> {
+        rows.iter()
+            .filter_map(|row| if last { row.last() } else { row.first() })
+            .copied()
+            .collect()
+    };
+    [
+        rows.first().cloned().unwrap_or_default(),
+        rows.last().cloned().unwrap_or_default(),
+        side(false),
+        side(true),
+    ]
+    .into_iter()
+    .filter_map(pole)
+    .collect()
+}
+
 /// A pointed cone face's seam: a line of its outer wire ending at the apex.
 fn pointed_cone_seam(
     topo: &Topology,
@@ -433,11 +463,16 @@ fn pointed_cone_seam(
             let pole = sphere.z_axis() * sphere.radius();
             vec![sphere.center() + pole, sphere.center() - pole]
         }
+        // A B-spline patch closing to a pole along one of its sides (a dome
+        // read from a file: its rim, and its seam run up to the pole and
+        // back), whatever curve the seam is.
+        FaceSurface::Nurbs(surface) => nurbs_poles(surface),
         _ => return Ok(None),
     };
+    let nurbs = matches!(face.surface(), FaceSurface::Nurbs(_));
     for oe in topo.wire(face.outer_wire())?.edges() {
         let edge = topo.edge(oe.edge())?;
-        if !matches!(edge.curve(), EdgeCurve::Line | EdgeCurve::Circle(_))
+        if !(nurbs || matches!(edge.curve(), EdgeCurve::Line | EdgeCurve::Circle(_)))
             || edge.start() == edge.end()
         {
             continue;
