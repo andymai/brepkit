@@ -65,3 +65,33 @@ fn a_disc_through_a_ball_dome_s_wall_takes_off_part_of_itself() {
         "took off {removed} for a disc of {disc} through the dome's wall"
     );
 }
+
+const PEG: &str = include_str!("data/peg_dome.step");
+const PIN: &str = include_str!("data/peg_axis_pin.step");
+
+/// A peg whose head is a B-spline dome, its seam run up to its pole, cut by
+/// a pin down its axis through the pole. The face no longer reaches the
+/// pole, and its seam, left running out across the pin's hole and back, is
+/// a spur, which goes: kept, the hole's wire crossed it and the result was
+/// invalid.
+#[test]
+fn a_pin_down_a_dome_s_axis_leaves_a_valid_bore() {
+    use brepkit_operations::validate::validate_solid;
+    let mut topo = Topology::new();
+    let peg = read_step(PEG, &mut topo).unwrap()[0];
+    let pin = read_step(PIN, &mut topo).unwrap()[0];
+    let before = solid_volume(&topo, peg, 0.001).unwrap();
+    let opts = BooleanOptions {
+        mesh_fallback: false,
+        ..BooleanOptions::default()
+    };
+    let result = boolean_with_options(&mut topo, BooleanOp::Cut, peg, pin, opts).unwrap();
+    let report = validate_solid(&topo, result).unwrap();
+    assert!(report.is_valid(), "{:?}", report.issues);
+    let removed = before - solid_volume(&topo, result, 0.001).unwrap();
+    let pin_volume = solid_volume(&topo, pin, 0.001).unwrap();
+    assert!(
+        removed > 0.0 && removed < pin_volume,
+        "took off {removed} for a pin of {pin_volume}"
+    );
+}
