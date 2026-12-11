@@ -114,16 +114,143 @@ pub(super) fn revolution(
     axis: Axis,
     boundary: &Boundary,
 ) -> Result<(FaceSurface, bool), MathError> {
-    match analytic(profile, axis, boundary)? {
-        Some(surface) => {
-            let inverted = inverted(&surface, profile, axis, boundary)?;
-            Ok((surface, inverted))
-        }
-        // The B-spline surface turns about the axis in u and runs along the
-        // profile in v, as the STEP surface does: its Su x Sv is the STEP
-        // normal.
-        None => Ok((FaceSurface::Nurbs(spline(profile, axis)?), false)),
+    if let Some(surface) = analytic(profile, axis, boundary)? {
+        let inverted = inverted(&surface, profile, axis, boundary)?;
+        return Ok((surface, inverted));
     }
+    // The B-spline surface turns about the axis in u and runs along the
+    // profile in v, as the STEP surface does: its Su x Sv is the STEP
+    // normal.
+    let half;
+    let profile = match one_sheet(profile, axis, boundary)? {
+        Some(curve) => {
+            half = Profile::Spline(curve);
+            &half
+        }
+        None => profile,
+    };
+    Ok((FaceSurface::Nurbs(spline(profile, axis)?), false))
+}
+
+/// A spline profile that crosses the axis twice (a closed curve round it,
+/// an ellipse turned about one of its own axes) sweeps its surface twice,
+/// once from each side of the axis, with opposite normals: each point of
+/// the surface lies on both sheets, and the face's boundary can be read
+/// on either. The face lies on one: the side its edges along the profile
+/// run on. Returns the profile's piece between its two crossings on that
+/// side, which keeps the profile's own parameters; `None` where the profile
+/// does not cross the axis twice, the face has no edge along it, or the
+/// piece runs across the ends of the profile's domain.
+fn one_sheet(
+    profile: &Profile,
+    axis: Axis,
+    boundary: &Boundary,
+) -> Result<Option<NurbsCurve>, MathError> {
+    use brepkit_math::nurbs::knot_ops::curve_split;
+    const SAMPLES: usize = 256;
+
+    let Profile::Spline(curve) = profile else {
+        return Ok(None);
+    };
+    let (d0, d1) = curve.domain();
+    let ts: Vec<f64> = (0..=SAMPLES)
+        .map(|k| (d1 - d0).madd(k as f64 / SAMPLES as f64, d0))
+        .collect();
+    // The radial direction in the profile's plane: from the axis to the
+    // profile point farthest from it.
+    let (_, far) = ts
+        .iter()
+        .map(|&t| axis.foot(curve.evaluate(t)))
+        .max_by(|a, b| a.1.length().total_cmp(&b.1.length()))
+        .ok_or(MathError::EmptyInput)?;
+    let Ok(radial) = far.normalize() else {
+        return Ok(None);
+    };
+    let scale = far.length();
+    let side = |p: Point3| axis.foot(p).1.dot(radial);
+    // The side the face's edges along the profile run on.
+    let near = tolerance(scale);
+    let Some(face_side) = boundary
+        .on_profile
+        .iter()
+        .flat_map(|&(a, b)| [a, b, a + (b - a) * 0.5])
+        .map(side)
+        .find(|s| s.abs() > near)
+        .map(|s| s > 0.0)
+    else {
+        return Ok(None);
+    };
+    // The profile's crossings of the axis, each refined by bisection.
+    let values: Vec<f64> = ts.iter().map(|&t| side(curve.evaluate(t))).collect();
+    let mut crossings = Vec::new();
+    for k in 0..SAMPLES {
+        let (a, b) = (values[k], values[k + 1]);
+        if a == 0.0 || a.signum() == b.signum() {
+            continue;
+        }
+        let (mut lo, mut hi) = (ts[k], ts[k + 1]);
+        for _ in 0..200 {
+            let mid = 0.5 * (lo + hi);
+            if side(curve.evaluate(mid)).signum() == a.signum() {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+            if hi - lo <= 1e-15 * (d1 - d0).abs().max(1.0) {
+                break;
+            }
+        }
+        let mut t = 0.5 * (lo + hi);
+        // A crossing a hair off a knot (an ellipse's quarter arcs meet on
+        // the axis) is that knot: split beside it, the curve would keep a
+        // span of no length.
+        if let Some(&knot) = curve
+            .knots()
+            .iter()
+            .min_by(|a, b| (*a - t).abs().total_cmp(&(*b - t).abs()))
+            && (knot - t).abs() <= 1e-7 * (d1 - d0).abs()
+        {
+            t = knot;
+        }
+        // A crossing at an end of the domain is that end's.
+        let end = 1e-6 * (d1 - d0).abs();
+        if (t - d0).abs() > end && (d1 - t).abs() > end {
+            crossings.push(t);
+        }
+    }
+    // A profile crossing exactly at its domain's ends (an ellipse starting
+    // on the axis) counts those ends.
+    let ends_on_axis = values[0].abs() <= near && values[SAMPLES].abs() <= near;
+    let piece = match (crossings.as_slice(), ends_on_axis) {
+        // Crosses inside once, starts and ends on the axis: two pieces.
+        ([t], true) => {
+            let first = side(curve.evaluate(0.5 * (d0 + t)));
+            if (first > 0.0) == face_side {
+                (d0, *t)
+            } else {
+                (*t, d1)
+            }
+        }
+        // Crosses inside twice, off the axis at the ends: the middle piece
+        // or the one round the ends.
+        ([a, b], false) => {
+            let middle = side(curve.evaluate(0.5 * (a + b)));
+            if (middle > 0.0) != face_side {
+                return Ok(None);
+            }
+            (*a, *b)
+        }
+        _ => return Ok(None),
+    };
+    let (lo, hi) = piece;
+    let mut part = curve.clone();
+    if lo > d0 + 1e-12 * (d1 - d0) {
+        part = curve_split(&part, lo)?.1;
+    }
+    if hi < d1 - 1e-12 * (d1 - d0) {
+        part = curve_split(&part, hi)?.0;
+    }
+    Ok(Some(part))
 }
 
 /// Below this a length is noise in coordinates of the part's size.
