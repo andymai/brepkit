@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796865756375,
+  "lastUpdate": 1796972660342,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -82295,6 +82295,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 19167424,
             "range": "± 1280302",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hi@andymai.com",
+            "name": "Andy Aragon",
+            "username": "andymai"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8521a647e3ca2d83fa628a8eed8382735fcbee36",
+          "message": "fix(algo): fuse two opposite rods at one ball exactly (#3019)\n\n## What\n\nOn `main`, a fuse of a ball and two opposite rods that end at its centre\nfalls back to the mesh boolean. Each rod has the ball's radius. In some\nposes, rods that are not opposite fall back too. `gfa::fuse_n` also\nrefuses two cylinders end to end when one has a turn of 0.3 rad about\nits axis.\n\nWith this change, these fuses are exact. Two opposite rods and their\nball become one solid with two walls and two caps.\n\nI ran each pose pairwise, pairwise with `unify_faces`, and through\n`gfa::fuse_n`. Each ran at the origin, moved, mirrored, and mirrored and\nmoved, with the mesh fallback off.\n\n| Poses | Fuses | Exact on `main` | Exact with this change |\n|---|---|---|---|\n| 256 poses of #2520 | 3,072 | 3,008 | 3,072 |\n| 648 poses with the rods 0.1 to 14 degrees from opposite | 7,776 |\n6,476 | 6,567 |\n\nEach fuse that is exact on `main` is exact with this change.\n\nCloses #2520\n\n## Why it failed\n\nSix faults caused the refusals:\n\n- **Vertices on curved edges.** Phase VE finds the vertices that lie on\nan edge. On a curved edge, its search for the nearest point stopped\nabout 1e-4 short, and its tolerance is 1e-7. So it missed vertices that\nlie on the edge.\n- **Crossings at a small angle.** Two edges can cross at a small angle\nnext to a vertex that ends one of them. Phase EE then made a second\nvertex at the crossing, which left edges with no length.\n- **Points inside a ball's face.** The outline of a ball's face can run\nthrough a pole of its `(u, v)` chart. The point that the engine took as\ninside the face could then lie on the far side of the ball.\n- **Rims of a wall.** The two ends of a rim can differ in height by\n1.5e-8. The splitter did not read such an edge as a rim, and put the\nsplit points one turn off in `u`.\n- **Headings at a vertex.** When a weld moved an arc's end by 1.6e-8,\nthe face trace read the arc's direction from its chord. That direction\nis 30 degrees off the arc's own.\n- **Rims that coincide.** Two cylinders end to end share one circle,\nwith a seam vertex of each on it. Assembly did not split a closed rim at\nonly one vertex, so the two rims did not match.\n\n## The fix\n\n- `project_point_on_edge` in `phase_ve.rs` uses the projection that each\nkind of curve already has. Phase VE also bounds a B-spline edge by its\nBezier poles, because a box of sampled points can miss a part of the\ncurve.\n- `end_on_both` in `phase_ee.rs` gives the crossing to a vertex that\nends one edge and lies on the other, within the weld band of 1e-5. The\ntwo edges must also run together from that vertex to the crossing. It\ngrows that vertex's tolerance to hold the crossing.\n- `face_interior_candidates` keeps a point of a ball's face only when\nthe face's own wires hold it.\n- `circle_edge_is_iso_v_rim` accepts ends that differ in height by less\nthan ten times the tolerance.\n- `nurbs_endpoint` in `wire_builder.rs` reads the arc's own direction\nwhen its end moved by less than a millionth of the edge's run.\n- `split_arc_edges_at_collinear_vertices` splits a closed rim at one\nvertex when that vertex is the seam of another closed rim on the same\ncurve.\n\n## How verified\n\nOn `main`, these tests fail:\n\n- `two_opposite_rods_at_a_ball_fuse_to_one_rod` (new) fuses opposite\nrods in both orders, from either end, at two turns. It checks the faces,\nthe edges, the mesh and the volume.\n- `cylinders_end_to_end_fuse_at_once_however_they_are_turned` (new)\nfuses two and three cylinders at four turns.\n- `two_nearly_opposite_rods_with_their_caps_at_a_ball_fuse_exactly`,\n`two_rods_and_a_ball_fuse_at_once` and\n`two_rods_ending_at_one_balls_centre_fuse_onto_it` have new poses.\n\nFive new unit tests cover the changes in phase VE, phase EE, the rim\ntest and the face trace.\n\nThe algo crate's tests and both test files pass locally. The\n`truth_audit` output does not change. The `pose_sweep` output changes in\none line, where a volume error of 0 becomes 1.2e-16.\n\n## Not in this change\n\nOf the 7,776 fuses near opposite, 1,180 still refuse, so they fall back\nto the mesh boolean by default. 835 of those are within 0.1 degrees of\nopposite. The other 29 return a valid solid with no ball face, where the\nwalls cover the thin wedge of the ball, 3e-7 off it.\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFuses a ball with two opposite rods ending at its center exactly, where\n`main` fell back to the mesh boolean, and lets `gfa::fuse_n` fuse\ncylinders end to end however they're turned about their axis. Closes\n#2520.\n\nSix faults in the engine caused the refusals:\n\n- Phase VE read a vertex's foot on a curved edge from the curve's own\nprojection (sampling and stepping missed thin ellipses, uneven\nB-splines, and short arcs far from the origin), so it missed vertices\nthat lie on an edge\n- Phase EE created a second vertex at shallow crossings beside an edge's\nend, leaving edges with no length; it now keeps that vertex only where\nthe two edges run together from it to the crossing\n- Ball face interior candidates could land on the far side of the ball\n- Wall rims whose ends differ in height by 1.5e-8 were not read as rims\n- The face trace read an arc's direction from its chord (30 degrees off)\nwhen a weld moved its end by 1.6e-8\n- Assembly didn't split a closed rim at a single vertex, so two\ncoincident rims didn't match\n\n**Verification**\n\n- All 3,072 fuses across 256 poses of #2520 are exact (3,008 on main)\n- 6,567 of 7,776 fuses for rods 0.1–14 degrees from opposite are exact\n(6,476 on main); 1,180 still refuse and fall back by default\n- New tests cover the fused rods, end-to-end cylinders, and each of the\nsix fixes; the `truth_audit` output is unchanged\n\n<sup>Written for commit 9bfdaf1386b16ade93ac9a7f59955af68139186c.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3019?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n<a\nhref=\"https://www.cubic.dev/action/auto-fix/pr/andymai/brepkit/3019?returnTo=https%3A%2F%2Fgithub.com%2Fandymai%2Fbrepkit%2Fpull%2F3019&source=description\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/turn-on-auto-fix-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/turn-on-auto-fix-light.svg\"><img\nalt=\"Turn on auto-fix\"\nsrc=\"https://www.cubic.dev/buttons/turn-on-auto-fix-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->",
+          "timestamp": "2026-12-11T06:59:55Z",
+          "tree_id": "0244fa2de2b7b674d9d73ecac9f43254790cb9f5",
+          "url": "https://github.com/andymai/brepkit/commit/8521a647e3ca2d83fa628a8eed8382735fcbee36"
+        },
+        "date": 1796972644558,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 950173,
+            "range": "± 29086",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1004252,
+            "range": "± 23850",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 11001,
+            "range": "± 74",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 592979,
+            "range": "± 13081",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 22806223,
+            "range": "± 173484",
             "unit": "ns/iter"
           }
         ]
