@@ -79,6 +79,10 @@ pub struct FilletBuilder<'a> {
     /// Whether walked rounds are carried on to the plane walls of the rounds
     /// they meet (`junction_carry`), set when any is.
     wall_carry: Option<std::rc::Rc<std::cell::Cell<bool>>>,
+    /// Whether rounds meeting along walls at a slight kink hand over on one
+    /// section through the walls' edge (`tangent_hand_over`): tried only when
+    /// the fillet is not made whole without it.
+    kink_hand_over: bool,
 }
 
 impl<'a> FilletBuilder<'a> {
@@ -90,6 +94,7 @@ impl<'a> FilletBuilder<'a> {
             solid,
             edge_sets: Vec::new(),
             wall_carry: None,
+            kink_hand_over: false,
         }
     }
 
@@ -99,6 +104,16 @@ impl<'a> FilletBuilder<'a> {
     pub fn add_edges(&mut self, edges: &[EdgeId], radius: f64) -> &mut Self {
         self.edge_sets
             .push((distinct_edges(edges), RadiusLaw::Constant(radius)));
+        self
+    }
+
+    /// Have rounds meeting along walls at a slight kink (up to 2 degrees,
+    /// as a drawn outline's pieces meet) end on one section through the
+    /// walls' edge, as rounds along tangent walls do. The builder tries this
+    /// by itself where the fillet is not made whole without it; a caller
+    /// that finds the result faulty otherwise can ask for it outright.
+    pub fn hand_over_at_kinks(&mut self) -> &mut Self {
+        self.kink_hand_over = true;
         self
     }
 
@@ -141,6 +156,7 @@ impl<'a> FilletBuilder<'a> {
             topo,
             solid,
             edge_sets,
+            kink_hand_over,
             ..
         } = self;
         // A rim on a wall lower than the radius near its ends, where the
@@ -170,7 +186,7 @@ impl<'a> FilletBuilder<'a> {
             .into_iter()
             .map(|(edges, law)| (edges, std::sync::Arc::new(law)))
             .collect();
-        let first = build_after_joins(topo, solid, &snapshot, &shared, |topo| {
+        let first = build_after_joins(topo, solid, &snapshot, &shared, kink_hand_over, |topo| {
             one_sphere::join_sphere_faces_the_rim_crosses(topo, solid, &picked).map(Some)
         })
         .and_then(|built| {
@@ -185,15 +201,17 @@ impl<'a> FilletBuilder<'a> {
         // the band's far loop in part is made again with the band and the
         // face beyond joined. It is kept only where it rounds every edge.
         let joined = topo.transaction(|topo| {
-            let built = build_after_joins(topo, solid, &snapshot, &shared, |topo| {
-                let bands = one_sphere::join_sphere_bands_at_picked_rims(topo, solid, &picked)?;
-                if bands.is_empty() {
-                    return Ok(None);
-                }
-                let mut gone = one_sphere::join_sphere_faces_the_rim_crosses(topo, solid, &picked)?;
-                gone.extend(bands);
-                Ok(Some(gone))
-            });
+            let built =
+                build_after_joins(topo, solid, &snapshot, &shared, kink_hand_over, |topo| {
+                    let bands = one_sphere::join_sphere_bands_at_picked_rims(topo, solid, &picked)?;
+                    if bands.is_empty() {
+                        return Ok(None);
+                    }
+                    let mut gone =
+                        one_sphere::join_sphere_faces_the_rim_crosses(topo, solid, &picked)?;
+                    gone.extend(bands);
+                    Ok(Some(gone))
+                });
             match built {
                 Ok(Some(result)) if result.failed.is_empty() => Ok(result),
                 _ => Err(()),
@@ -345,7 +363,12 @@ impl<'a> FilletBuilder<'a> {
             }
         }
         if let Some(plan) = plan.as_ref() {
-            tangent_hand_over::hand_over_at_tangent_walls(topo, plan, &mut stripe_results)?;
+            tangent_hand_over::hand_over_at_tangent_walls(
+                topo,
+                plan,
+                &mut stripe_results,
+                self.kink_hand_over,
+            )?;
         }
         if stripe_results.is_empty() {
             return Ok(BlendResult {
@@ -4433,6 +4456,7 @@ fn build_in_place(
     topo: &mut Topology,
     solid: SolidId,
     mut edge_sets: Vec<(Vec<EdgeId>, RadiusLaw)>,
+    kinks: bool,
 ) -> Result<BlendResult, BlendError> {
     let scope = trimmer::SplitScope::of_solid(topo, solid)?;
     let pieces = crate::kinked_rim::split_kinked_rims(topo, &scope, solid, &mut edge_sets)?;
@@ -4459,6 +4483,7 @@ fn build_in_place(
             solid,
             edge_sets: edge_sets_again(),
             wall_carry: Some(std::rc::Rc::clone(&flag)),
+            kink_hand_over: kinks,
         }
         .build_in_place();
         if flag.get() && !result.as_ref().is_ok_and(|made| made.failed.is_empty()) {
@@ -4473,8 +4498,30 @@ fn build_in_place(
             solid,
             edge_sets: edge_sets_again(),
             wall_carry: None,
+            kink_hand_over: kinks,
         }
         .build_in_place(),
+    };
+    // Rounds along walls meeting at a slight kink, where the fillet is not
+    // made whole as it is: made again with them handed over on one section
+    // through the walls' edge, kept only where that rounds every edge.
+    let whole =
+        |r: &Result<BlendResult, BlendError>| r.as_ref().is_ok_and(|made| made.failed.is_empty());
+    let result = if kinks || whole(&result) {
+        result
+    } else {
+        let again = topo.transaction(|topo| {
+            let made = FilletBuilder {
+                topo,
+                solid,
+                edge_sets: edge_sets_again(),
+                wall_carry: None,
+                kink_hand_over: true,
+            }
+            .build_in_place();
+            if whole(&made) { Ok(made) } else { Err(()) }
+        });
+        again.unwrap_or(result)
     }
     .map_err(by_pick)?;
     let mut left_sharp = None;
@@ -4508,6 +4555,7 @@ fn build_after_joins(
     solid: SolidId,
     snapshot: &SolidSnapshot,
     shared: &[(Vec<EdgeId>, std::sync::Arc<RadiusLaw>)],
+    kinks: bool,
     join: impl FnOnce(&mut Topology) -> Result<Option<HashSet<EdgeId>>, BlendError>,
 ) -> Result<Option<BlendResult>, BlendError> {
     let built = join(topo).and_then(|gone| {
@@ -4525,7 +4573,7 @@ fn build_after_joins(
                 (edges, read_law(law))
             })
             .collect();
-        build_in_place(topo, solid, edge_sets).map(Some)
+        build_in_place(topo, solid, edge_sets, kinks).map(Some)
     });
     match built {
         Ok(Some(result)) => {

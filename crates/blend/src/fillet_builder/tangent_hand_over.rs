@@ -20,6 +20,13 @@
 //! them as it does any two rounds meeting tangentially. A round between two
 //! planes keeps its exact cylinder: its end section moves along the
 //! cylinder, and its contacts stay straight.
+//!
+//! Walls meeting at a slight kink (a drawn outline's pieces turning up to 2
+//! degrees, the spines turning with them) are handed over the same way when
+//! the builder asks (`FilletBuilder::hand_over_at_kinks`, or its own second
+//! try where the fillet is not made whole otherwise): the common section's
+//! ball touches the edge with its centre along the walls' mean normal, and
+//! both rounds may run past it, each then cut back to it.
 
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
@@ -37,8 +44,12 @@ use super::junction_carry::plane_uv;
 use super::{band_side, outward_plane, spine_ends_at};
 
 /// Walls whose normals differ by less than this along their common edge
-/// meet tangentially there.
-const TANGENT_COS: f64 = 1.0 - 1e-6;
+/// meet tangentially there, or nearly: at a slight kink (up to 2 degrees,
+/// as a drawn outline's pieces meet), where the rounds' common section takes
+/// its ball's centre along the walls' mean normal, the ball standing off
+/// each wall by `r (1 - cos(kink / 2))` (3e-3 at a 0.85 degree kink and
+/// r = 100) and touching both on the edge.
+const TANGENT_COS: f64 = 0.999_390_827;
 
 /// The steps the search for the crossing takes out along the edge.
 const MARCH_STEPS: usize = 64;
@@ -129,6 +140,7 @@ fn ball_on_edge(
     topo: &Topology,
     f: FaceId,
     wall: FaceId,
+    other_wall: FaceId,
     edge_id: EdgeId,
     vertex: Point3,
     radius: f64,
@@ -152,7 +164,12 @@ fn ball_on_edge(
     // centre stands off `f` past the radius.
     let ball = |t: f64| -> Result<Option<(f64, EdgeBall)>, BlendError> {
         let q = at(t);
-        let Some((_, _, n)) = foot(topo, wall, q)? else {
+        let (Some((_, _, n)), Some((_, _, m))) = (foot(topo, wall, q)?, foot(topo, other_wall, q)?)
+        else {
+            return Ok(None);
+        };
+        // The walls' mean normal: the wall's own where they are tangent.
+        let Ok(n) = (n + m).normalize() else {
             return Ok(None);
         };
         let centre = q + n * (side_wall * radius);
@@ -331,6 +348,7 @@ pub(super) fn hand_over_at_tangent_walls(
     topo: &Topology,
     plan: &FilletPlan,
     stripe_results: &mut [StripeResult],
+    kinks: bool,
 ) -> Result<usize, BlendError> {
     let mut moved = 0;
     for junction in &plan.junctions {
@@ -361,6 +379,7 @@ pub(super) fn hand_over_at_tangent_walls(
             vertex,
             &stripe_results[i].stripe,
             &stripe_results[j].stripe,
+            kinks,
         )? {
             log::debug!(
                 "junction {:?}: rounds hand over where their walls meet tangentially",
@@ -417,6 +436,7 @@ fn hand_over(
     vertex: Point3,
     a: &Stripe,
     b: &Stripe,
+    kinks: bool,
 ) -> Result<Option<[Stripe; 2]>, BlendError> {
     let Some((f, wa, wb)) = shared_and_walls(a, b) else {
         return Ok(None);
@@ -433,6 +453,15 @@ fn hand_over(
     }
     let radius = ea.section.radius;
     if (eb.section.radius - radius).abs() > 1e-9 * radius.max(1.0) {
+        return Ok(None);
+    }
+    // At a slight kink the rounds hand over only when asked to (a second
+    // try, where the fillet is not made whole without it).
+    let kinked = match (foot(topo, wa, vertex)?, foot(topo, wb, vertex)?) {
+        (Some((_, _, na)), Some((_, _, nb))) => na.dot(nb) < 1.0 - 1e-6,
+        _ => return Ok(None),
+    };
+    if kinked && !kinks {
         return Ok(None);
     }
     let sides = |s: &Stripe,
@@ -461,7 +490,7 @@ fn hand_over(
         return Ok(None);
     }
     let Some((q, centre, on_f, uv_f)) =
-        ball_on_edge(topo, f, wa, edge, vertex, radius, side_w, side_f)?
+        ball_on_edge(topo, f, wa, wb, edge, vertex, radius, side_w, side_f)?
     else {
         return Ok(None);
     };
@@ -475,7 +504,11 @@ fn hand_over(
     if past_a.abs() <= on_section || past_b.abs() <= on_section {
         return Ok(None);
     }
-    if (past_a > 0.0) == (past_b > 0.0) {
+    // Rounds along walls meeting at a slight kink may both end past the
+    // crossing (their section planes, square to spines climbing alike, lean
+    // the same way): each is cut back to it. Along tangent walls the
+    // crossing lies between the ends.
+    if (past_a > 0.0) == (past_b > 0.0) && !(kinked && past_a < 0.0) {
         return Ok(None);
     }
     let section_for =
