@@ -4544,7 +4544,18 @@ fn curve_endpoints(
                 )
             })
         };
-        let within = |gap: f64, v| gap <= 1e-4 || (gap <= 1e-3 && crossing(v));
+        // Phase FF ends a section at a crossing as far off as ten times the
+        // crossing vertex's tolerance and grows the tolerance to hold the
+        // end: within that tolerance, the vertex is the end.
+        let within = |gap: f64, v: brepkit_topology::vertex::VertexId| {
+            gap <= 1e-4
+                || (gap
+                    <= topo
+                        .vertex(v)
+                        .map_or(0.0, brepkit_topology::vertex::Vertex::tolerance)
+                        .max(1e-3)
+                    && crossing(v))
+        };
         let (svp, evp) = (sv.point(), ev.point());
         if within((svp - start_3d).length(), pb.start.vertex)
             && within((evp - end_3d).length(), pb.end.vertex)
