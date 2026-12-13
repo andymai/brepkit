@@ -191,10 +191,12 @@ pub fn fillet_v2(
     // Rounds along walls meeting at a slight kink, each ended on its own
     // section, can leave a face whose outline crosses itself; made again
     // ending on one section through the walls' edge, kept where it is whole.
-    if let Ok(result) = fillet_built(topo, solid, edges, radius, true)
-        && result.failed.is_empty()
-    {
-        return Ok(result);
+    for &degrees in &brepkit_blend::fillet_builder::KINK_STEPS {
+        if let Ok(result) = fillet_built(topo, solid, edges, radius, degrees)
+            && result.failed.is_empty()
+        {
+            return Ok(result);
+        }
     }
     direct
 }
@@ -206,7 +208,7 @@ fn fillet_directly(
     edges: &[EdgeId],
     radius: f64,
 ) -> Result<BlendResult, OperationsError> {
-    fillet_built(topo, solid, edges, radius, false)
+    fillet_built(topo, solid, edges, radius, 0.0)
 }
 
 /// [`fillet_directly`], with rounds meeting along walls at a slight kink
@@ -217,12 +219,12 @@ fn fillet_built(
     solid: SolidId,
     edges: &[EdgeId],
     radius: f64,
-    kinks: bool,
+    kinks: f64,
 ) -> Result<BlendResult, OperationsError> {
     let mut builder = FilletBuilder::new(topo, solid);
     builder.add_edges(edges, radius);
-    if kinks {
-        builder.hand_over_at_kinks();
+    if kinks > 0.0 {
+        builder.hand_over_at_kinks(kinks);
     }
     let built = match builder.build() {
         Ok(built) => built,

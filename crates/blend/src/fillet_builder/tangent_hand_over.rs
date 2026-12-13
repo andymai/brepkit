@@ -44,12 +44,21 @@ use super::junction_carry::plane_uv;
 use super::{band_side, outward_plane, spine_ends_at};
 
 /// Walls whose normals differ by less than this along their common edge
-/// meet tangentially there, or nearly: at a slight kink (up to 2 degrees,
-/// as a drawn outline's pieces meet), where the rounds' common section takes
-/// its ball's centre along the walls' mean normal, the ball standing off
-/// each wall by `r (1 - cos(kink / 2))` (3e-3 at a 0.85 degree kink and
-/// r = 100) and touching both on the edge.
-const TANGENT_COS: f64 = 0.999_390_827;
+/// meet tangentially there.
+const TANGENT_COS: f64 = 1.0 - 1e-6;
+
+/// The cosine of the largest kink between two walls the rounds along them
+/// hand over at when asked (`kink_degrees`): at a kink the rounds' common
+/// section takes its ball's centre along the walls' mean normal, the ball
+/// standing off each wall by `r (1 - cos(kink / 2))` (3e-3 at a 0.85 degree
+/// kink and r = 100) and touching both on the edge.
+fn kink_cos(kink_degrees: f64) -> f64 {
+    if kink_degrees > 0.0 {
+        kink_degrees.to_radians().cos()
+    } else {
+        TANGENT_COS
+    }
+}
 
 /// The steps the search for the crossing takes out along the edge.
 const MARCH_STEPS: usize = 64;
@@ -99,6 +108,7 @@ fn tangent_edge(
     wa: FaceId,
     wb: FaceId,
     vertex: Point3,
+    limit: f64,
 ) -> Result<Option<EdgeId>, BlendError> {
     let face = topo.face(wa)?;
     let wires: Vec<_> = std::iter::once(face.outer_wire())
@@ -122,7 +132,7 @@ fn tangent_edge(
             else {
                 continue;
             };
-            if na.dot(nb) >= TANGENT_COS {
+            if na.dot(nb) >= limit {
                 return Ok(Some(oe.edge()));
             }
         }
@@ -348,7 +358,7 @@ pub(super) fn hand_over_at_tangent_walls(
     topo: &Topology,
     plan: &FilletPlan,
     stripe_results: &mut [StripeResult],
-    kinks: bool,
+    kink_degrees: f64,
 ) -> Result<usize, BlendError> {
     let mut moved = 0;
     for junction in &plan.junctions {
@@ -379,7 +389,7 @@ pub(super) fn hand_over_at_tangent_walls(
             vertex,
             &stripe_results[i].stripe,
             &stripe_results[j].stripe,
-            kinks,
+            kink_degrees,
         )? {
             log::debug!(
                 "junction {:?}: rounds hand over where their walls meet tangentially",
@@ -436,19 +446,20 @@ fn hand_over(
     vertex: Point3,
     a: &Stripe,
     b: &Stripe,
-    kinks: bool,
+    kink_degrees: f64,
 ) -> Result<Option<[Stripe; 2]>, BlendError> {
+    let limit = kink_cos(kink_degrees);
     let Some((f, wa, wb)) = shared_and_walls(a, b) else {
         return Ok(None);
     };
-    let Some(edge) = tangent_edge(topo, wa, wb, vertex)? else {
+    let Some(edge) = tangent_edge(topo, wa, wb, vertex, limit)? else {
         return Ok(None);
     };
     let (Some(ea), Some(eb)) = (end_of(topo, a, vertex)?, end_of(topo, b, vertex)?) else {
         return Ok(None);
     };
     // The spines run on into each other.
-    if ea.out.dot(eb.out) > -TANGENT_COS {
+    if ea.out.dot(eb.out) > -limit {
         return Ok(None);
     }
     let radius = ea.section.radius;
@@ -461,7 +472,7 @@ fn hand_over(
         (Some((_, _, na)), Some((_, _, nb))) => na.dot(nb) < 1.0 - 1e-6,
         _ => return Ok(None),
     };
-    if kinked && !kinks {
+    if kinked && kink_degrees <= 0.0 {
         return Ok(None);
     }
     let sides = |s: &Stripe,
@@ -540,6 +551,50 @@ fn hand_over(
                 t,
             }))
         };
+    // At a kink the common section leans off each round's own: sections
+    // between a round's last kept one and it, their centres along the way
+    // and their contacts on the faces, keep the rebuilt band on the faces.
+    let bridge = |s: &Stripe,
+                  wall: FaceId,
+                  from: &CircSection,
+                  to: &CircSection|
+     -> Result<Option<Vec<CircSection>>, BlendError> {
+        const STEPS: u32 = 8;
+        if !kinked {
+            return Ok(Some(Vec::new()));
+        }
+        let mut between = Vec::with_capacity(STEPS as usize);
+        for k in 1..STEPS {
+            let x = f64::from(k) / f64::from(STEPS);
+            let centre = from.center + (to.center - from.center) * x;
+            let (Some((on_f, uv_f, _)), Some((on_w, uv_w, _))) =
+                (foot(topo, f, centre)?, foot(topo, wall, centre)?)
+            else {
+                return Ok(None);
+            };
+            let (Some(uv_f), Some(uv_w)) = (
+                plane_side_uv(s, s.face1 == f, on_f, uv_f),
+                plane_side_uv(s, s.face1 != f, on_w, uv_w),
+            ) else {
+                return Ok(None);
+            };
+            let (p1, p2, uv1, uv2) = if s.face1 == f {
+                (on_f, on_w, uv_f, uv_w)
+            } else {
+                (on_w, on_f, uv_w, uv_f)
+            };
+            between.push(CircSection {
+                p1,
+                p2,
+                center: centre,
+                radius,
+                uv1,
+                uv2,
+                t: from.t + (to.t - from.t) * x,
+            });
+        }
+        Ok(Some(between))
+    };
     let mut out = Vec::with_capacity(2);
     for (s, e, wall, past) in [(a, &ea, wa, past_a), (b, &eb, wb, past_b)] {
         if matches!(s.surface, FaceSurface::Cylinder(_)) && s.sections.len() == 2 {
@@ -578,6 +633,10 @@ fn hand_over(
             let Some(last) = section_for(s, wall, t)? else {
                 return Ok(None);
             };
+            let Some(between) = bridge(s, wall, &sections[keep], &last)? else {
+                return Ok(None);
+            };
+            sections.extend(between);
             sections.push(last);
             let mut run_on: Vec<CircSection> =
                 dropped.into_iter().filter(|c| ahead(c) > tol).collect();
@@ -591,6 +650,13 @@ fn hand_over(
             let Some(last) = section_for(s, wall, e.section.t)? else {
                 return Ok(None);
             };
+            let Some(from) = sections.last().cloned() else {
+                return Ok(None);
+            };
+            let Some(between) = bridge(s, wall, &from, &last)? else {
+                return Ok(None);
+            };
+            sections.extend(between);
             sections.push(last);
             beyond[e.which] = rest;
         }
