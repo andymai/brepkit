@@ -153,6 +153,7 @@ mod chamfer_arcs;
 pub mod chamfer_chain;
 mod chamfer_prism;
 pub mod fillet;
+mod fillet_prism;
 mod fillet_short_wall;
 
 pub mod offset_face;
