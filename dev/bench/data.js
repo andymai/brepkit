@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796978414151,
+  "lastUpdate": 1797275048039,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -82403,6 +82403,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 28524815,
             "range": "± 118985",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "68187f8fb7afcdd23880c21c615e4b1deb996e29",
+          "message": "build(deps-dev): bump prettier from 3.10.1 to 3.10.2 in the npm group (#3034)\n\nBumps the npm group with 1 update:\n[prettier](https://github.com/prettier/prettier).\n\nUpdates `prettier` from 3.10.1 to 3.10.2\n<details>\n<summary>Release notes</summary>\n<p><em>Sourced from <a\nhref=\"https://github.com/prettier/prettier/releases\">prettier's\nreleases</a>.</em></p>\n<blockquote>\n<h2>3.10.2</h2>\n<ul>\n<li>Flow: Support definite assignment assertions in Flow (<a\nhref=\"https://redirect.github.com/prettier/prettier/pull/20657\">prettier/prettier#20657</a>\nby <a\nhref=\"https://github.com/noschiff\"><code>@​noschiff</code></a>)</li>\n<li>JavaScript: Fix missing semicolon after prettier-ignored class\nproperty (<a\nhref=\"https://redirect.github.com/prettier/prettier/pull/20557\">prettier/prettier#20557</a>\nby <a href=\"https://github.com/kovsu\"><code>@​kovsu</code></a>)</li>\n<li>Miscellaneous: Do not infer .eslintrc as YAML (<a\nhref=\"https://redirect.github.com/prettier/prettier/pull/20596\">prettier/prettier#20596</a>\nby <a\nhref=\"https://github.com/aloneangel45\"><code>@​aloneangel45</code></a>)</li>\n</ul>\n<p>🔗 <a\nhref=\"https://github.com/prettier/prettier/blob/3.10.2/CHANGELOG.md#3102\">Changelog</a></p>\n</blockquote>\n</details>\n<details>\n<summary>Changelog</summary>\n<p><em>Sourced from <a\nhref=\"https://github.com/prettier/prettier/blob/main/CHANGELOG.md\">prettier's\nchangelog</a>.</em></p>\n<blockquote>\n<h1>3.10.2</h1>\n<p><a\nhref=\"https://github.com/prettier/prettier/compare/3.10.1...3.10.2\">diff</a></p>\n<h4>JavaScript: Fix missing semicolon after\n<code>prettier-ignore</code>d class property (<a\nhref=\"https://redirect.github.com/prettier/prettier/pull/20557\">#20557</a>\nby <a href=\"https://github.com/kovsu\"><code>@​kovsu</code></a>)</h4>\n<!-- raw HTML omitted -->\n<pre lang=\"jsx\"><code>// Input\nclass C {\n  // prettier-ignore\n  property\n}\n<p>// Prettier 3.10.1<br />\nclass C {<br />\n// prettier-ignore<br />\nproperty<br />\n}</p>\n<p>// Prettier 3.10.2<br />\nclass C {<br />\n// prettier-ignore<br />\nproperty;<br />\n}<br />\n</code></pre></p>\n<h4>Miscellaneous: Do not infer <code>.eslintrc</code> as YAML (<a\nhref=\"https://redirect.github.com/prettier/prettier/pull/20596\">#20596</a>\nby <a\nhref=\"https://github.com/aloneangel45\"><code>@​aloneangel45</code></a>)</h4>\n<pre lang=\"console\"><code>prettier --file-info .eslintrc\n<h1>Prettier 3.10</h1>\n<p>{ &quot;ignored&quot;: false, &quot;inferredParser&quot;:\n&quot;yaml&quot; }</p>\n<p>// Prettier 3.10.2<br />\n{ &quot;ignored&quot;: false, &quot;inferredParser&quot;: null }<br />\n</code></pre></p>\n<h4>Flow: Support definite assignment assertions in Flow (<a\nhref=\"https://redirect.github.com/prettier/prettier/pull/20657\">#20657</a>\nby <a\nhref=\"https://github.com/noschiff\"><code>@​noschiff</code></a>)</h4>\n<!-- raw HTML omitted -->\n<pre lang=\"flow\"><code>// Input\nlet count  !:number;\nclass Box { value !: number }\n<p>// Prettier 3.10.1<br />\nSyntaxError: Unexpected token <code>!</code>, expected the token\n<code>;</code> (1:12)</p>\n<p>&lt;/tr&gt;&lt;/table&gt;<br />\n</code></pre></p>\n</blockquote>\n<p>... (truncated)</p>\n</details>\n<details>\n<summary>Commits</summary>\n<ul>\n<li><a\nhref=\"https://github.com/prettier/prettier/commit/8a71c996df67a1d16d0471c5c0c94f70fb55fdc6\"><code>8a71c99</code></a>\nRelease 3.10.2</li>\n<li><a\nhref=\"https://github.com/prettier/prettier/commit/2b7a511fbc3b378bfb06beb069f7ada410324bfe\"><code>2b7a511</code></a>\nUpdate flow-parser to v0.343.0</li>\n<li><a\nhref=\"https://github.com/prettier/prettier/commit/ebd1bb1fd21d7ffa45e48ccf95027e487cebed03\"><code>ebd1bb1</code></a>\nAdd tests for Flow definite assignment assertions (<a\nhref=\"https://redirect.github.com/prettier/prettier/issues/20657\">#20657</a>)</li>\n<li><a\nhref=\"https://github.com/prettier/prettier/commit/61b7f0d7166a4f70081d368674bc240a40dcc5e1\"><code>61b7f0d</code></a>\nDo not infer <code>.eslintrc</code> as YAML (<a\nhref=\"https://redirect.github.com/prettier/prettier/issues/20596\">#20596</a>)</li>\n<li><a\nhref=\"https://github.com/prettier/prettier/commit/e517811aeb8e2ac63f3b53362f94ee9be5dfa2de\"><code>e517811</code></a>\nPrint semicolon after Flow abstract methods (<a\nhref=\"https://redirect.github.com/prettier/prettier/issues/20553\">#20553</a>)</li>\n<li><a\nhref=\"https://github.com/prettier/prettier/commit/bd76bd339946ed8f08c61b125adfddfab9443fd4\"><code>bd76bd3</code></a>\nFix missing semicolon after <code>prettier-ignore</code>d class property\n(<a\nhref=\"https://redirect.github.com/prettier/prettier/issues/20557\">#20557</a>)</li>\n<li><a\nhref=\"https://github.com/prettier/prettier/commit/adb0fb561410105779bcecf17e4515f9fbc2af22\"><code>adb0fb5</code></a>\nRemove <code>@prettier/plugin-hermes</code> (<a\nhref=\"https://redirect.github.com/prettier/prettier/issues/20506\">#20506</a>)</li>\n<li><a\nhref=\"https://github.com/prettier/prettier/commit/e49ef73c556f11ccaec5fe68abc7502553e345dc\"><code>e49ef73</code></a>\nBump Prettier dependency to 3.10.1</li>\n<li><a\nhref=\"https://github.com/prettier/prettier/commit/c263dba9d58aa2bc9000b8537cd84b4859d1ebe9\"><code>c263dba</code></a>\nClean changelog_unreleased</li>\n<li>See full diff in <a\nhref=\"https://github.com/prettier/prettier/compare/3.10.1...3.10.2\">compare\nview</a></li>\n</ul>\n</details>\n<br />\n\n\n[![Dependabot compatibility\nscore](https://dependabot-badges.githubapp.com/badges/compatibility_score?dependency-name=prettier&package-manager=npm_and_yarn&previous-version=3.10.1&new-version=3.10.2)](https://docs.github.com/en/github/managing-security-vulnerabilities/about-dependabot-security-updates#about-compatibility-scores)\n\nDependabot will resolve any conflicts with this PR as long as you don't\nalter it yourself. You can also trigger a rebase manually by commenting\n`@dependabot rebase`.\n\n[//]: # (dependabot-automerge-start)\n[//]: # (dependabot-automerge-end)\n\n---\n\n<details>\n<summary>Dependabot commands and options</summary>\n<br />\n\nYou can trigger Dependabot actions by commenting on this PR:\n- `@dependabot rebase` will rebase this PR\n- `@dependabot recreate` will recreate this PR, overwriting any edits\nthat have been made to it\n- `@dependabot show <dependency name> ignore conditions` will show all\nof the ignore conditions of the specified dependency\n- `@dependabot ignore <dependency name> major version` will close this\ngroup update PR and stop Dependabot creating any more for the specific\ndependency's major version (unless you unignore this specific\ndependency's major version or upgrade to it yourself)\n- `@dependabot ignore <dependency name> minor version` will close this\ngroup update PR and stop Dependabot creating any more for the specific\ndependency's minor version (unless you unignore this specific\ndependency's minor version or upgrade to it yourself)\n- `@dependabot ignore <dependency name>` will close this group update PR\nand stop Dependabot creating any more for the specific dependency\n(unless you unignore this specific dependency or upgrade to it yourself)\n- `@dependabot unignore <dependency name>` will remove all of the ignore\nconditions of the specified dependency\n- `@dependabot unignore <dependency name> <ignore condition>` will\nremove the ignore condition of the specified dependency and ignore\nconditions\n\n\n</details>\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nBumps `prettier` from 3.10.1 to 3.10.2 in the npm dev dependency group.\nThe patch fixes a missing semicolon after prettier-ignored class\nproperties, adds support for Flow definite assignment assertions, and\nstops inferring `.eslintrc` as YAML.\n\n<sup>Written for commit 943dc1b61623bb3c8f67b4c719d5598e783f8ecd.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3034?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n<a\nhref=\"https://www.cubic.dev/action/auto-fix/pr/andymai/brepkit/3034?returnTo=https%3A%2F%2Fgithub.com%2Fandymai%2Fbrepkit%2Fpull%2F3034&source=description\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/turn-on-auto-fix-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/turn-on-auto-fix-light.svg\"><img\nalt=\"Turn on auto-fix\"\nsrc=\"https://www.cubic.dev/buttons/turn-on-auto-fix-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-14T11:00:03-08:00",
+          "tree_id": "edee93c1f9f0eb063980eef07a088c8f7aed76ad",
+          "url": "https://github.com/andymai/brepkit/commit/68187f8fb7afcdd23880c21c615e4b1deb996e29"
+        },
+        "date": 1797275037053,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 903435,
+            "range": "± 12504",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 987254,
+            "range": "± 61852",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 10617,
+            "range": "± 643",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 567582,
+            "range": "± 40217",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 19731671,
+            "range": "± 130478",
             "unit": "ns/iter"
           }
         ]
