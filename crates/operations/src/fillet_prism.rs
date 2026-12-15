@@ -390,10 +390,13 @@ fn prism(
         }
     }
     // A hole in a plane face between the edge and the round's contact lies
-    // under the round's band: the round would cut through whatever stands
-    // in it, so it is refused, as the walking engine refuses it.
+    // under the round's band: where it runs down into the part, the round
+    // would cut through whatever lies in it (a pin in a slot), so that is
+    // refused, as the walking engine refuses it. A boss's foot is left be.
     for (face, t, p) in [(f1, t1, p1), (f2, t2, p2)] {
-        if matches!(t, Trace::Line { .. }) && hole_under_band(topo, face, [a, p], along, length)? {
+        if let Trace::Line { normal } = t
+            && hole_under_band(topo, adjacency, face, normal, [a, p], along, length)?
+        {
             return Ok(None);
         }
     }
@@ -615,11 +618,17 @@ fn clip_ring(ring: &[Point3], normal: Vec3, point: Point3) -> Vec<Point3> {
     kept
 }
 
-/// Whether a hole of the plane `face` reaches into the strip between the
-/// edge (through `a`, along `along`, `length` long) and its contact `p`.
+/// Whether a hole of the plane `face` (outward `normal`) reaches into the
+/// strip between the edge (through `a`, along `along`, `length` long) and
+/// its contact `p`, the hole running down into the part under the round
+/// (a slot, perhaps with a pin standing in it), where the cut would meet
+/// whatever lies in it. A hole whose faces all stand out of the part (the
+/// foot of a boss) is passed over: the cut runs under the boss's foot.
 fn hole_under_band(
     topo: &Topology,
+    adjacency: &brepkit_topology::adjacency::AdjacencyIndex,
     face: FaceId,
+    normal: Vec3,
     [a, p]: [Point3; 2],
     along: Vec3,
     length: f64,
@@ -631,6 +640,9 @@ fn hole_under_band(
     };
     let data = topo.face(face)?;
     for &wire in data.inner_wires() {
+        if !runs_down(topo, adjacency, face, wire, normal, a, reach)? {
+            continue;
+        }
         for oe in topo.wire(wire)?.edges() {
             let edge = topo.edge(oe.edge())?;
             let (s, e) = (
@@ -644,6 +656,48 @@ fn hole_under_band(
                 let (across, run) = ((q - a).dot(towards), (q - a).dot(along));
                 if across < reach && run > 0.0 && run < length {
                     return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Whether any face round the hole `wire` of `face` reaches into the part
+/// past the face's plane (through `a`, outward `normal`), past a small
+/// fraction of `reach`.
+fn runs_down(
+    topo: &Topology,
+    adjacency: &brepkit_topology::adjacency::AdjacencyIndex,
+    face: FaceId,
+    wire: brepkit_topology::wire::WireId,
+    normal: Vec3,
+    a: Point3,
+    reach: f64,
+) -> Result<bool, crate::OperationsError> {
+    const SAMPLES: u32 = 8;
+    let below = 1e-6 * reach.max(1.0);
+    for oe in topo.wire(wire)?.edges() {
+        for &wall in adjacency.faces_for_edge(oe.edge()) {
+            if wall == face {
+                continue;
+            }
+            let data = topo.face(wall)?;
+            for &w in std::iter::once(&data.outer_wire()).chain(data.inner_wires()) {
+                for we in topo.wire(w)?.edges() {
+                    let edge = topo.edge(we.edge())?;
+                    let (s, e) = (
+                        topo.vertex(edge.start())?.point(),
+                        topo.vertex(edge.end())?.point(),
+                    );
+                    let (t0, t1) = edge.curve().domain_with_endpoints(s, e);
+                    for k in 0..=SAMPLES {
+                        let t = t0 + (t1 - t0) * f64::from(k) / f64::from(SAMPLES);
+                        let q = edge.curve().evaluate_with_endpoints(t, s, e);
+                        if (q - a).dot(normal) < -below {
+                            return Ok(true);
+                        }
+                    }
                 }
             }
         }
