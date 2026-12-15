@@ -4,7 +4,7 @@ use crate::MathError;
 use crate::madd::Madd;
 use crate::nurbs::curve::NurbsCurve;
 use crate::nurbs::fitting::{chord_length_params, interpolate};
-use crate::vec::Point3;
+use crate::vec::{Point3, Vec3};
 
 use super::surface_marching::near_existing_segment;
 use super::{IntersectionCurve, IntersectionPoint};
@@ -80,6 +80,32 @@ pub(super) fn chain_traced_segments(
             }
         }
         break;
+    }
+    // A loop cut at a patch's seam is marched to just short of it from
+    // either side, and joined it is a chain whose ends face each other
+    // across the cut, the gap running on along both ends' steps (up to a
+    // step wide, where the second piece's end beside the first's start was
+    // trimmed as a re-trace). It is closed there; a hairpin's ends lie side
+    // by side, the gap across them.
+    for chain in &mut chains {
+        let n = chain.len();
+        if n < 4 {
+            continue;
+        }
+        let (first, second) = (chain[0].point, chain[1].point);
+        let (before, last) = (chain[n - 2].point, chain[n - 1].point);
+        let gap = first - last;
+        let length = gap.length();
+        if length < 1e-12 || length >= join {
+            continue;
+        }
+        let along = |a: Vec3, b: Vec3| {
+            let (la, lb) = (a.length(), b.length());
+            la > 0.0 && lb > 0.0 && a.dot(b) > 0.9 * la * lb
+        };
+        if along(last - before, gap) && along(gap, second - first) {
+            chain.push(chain[0]);
+        }
     }
     chains
 }
