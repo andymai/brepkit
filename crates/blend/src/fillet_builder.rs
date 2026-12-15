@@ -11653,6 +11653,35 @@ fn rebuild_closed_rim_loop_faces(
     Ok((out, notches))
 }
 
+/// Whether the plane face `face` stops at the vertex whose ordered fan is
+/// `fan`: the face next to it round the fan, on the side away from `other`,
+/// is a plane turned from it. Any face not a plane reads as carrying on.
+fn turns_at_vertex(topo: &Topology, fan: &[FaceId], face: FaceId, other: FaceId) -> bool {
+    let n = fan.len();
+    let (Some(at), Some(other_at)) = (
+        fan.iter().position(|&f| f == face),
+        fan.iter().position(|&f| f == other),
+    ) else {
+        return false;
+    };
+    let beyond = if (at + 1) % n == other_at {
+        fan[(at + n - 1) % n]
+    } else if (other_at + 1) % n == at {
+        fan[(at + 1) % n]
+    } else {
+        return false;
+    };
+    let normal = |f: FaceId| {
+        topo.face(f)
+            .ok()
+            .and_then(brepkit_topology::face::Face::effective_plane_normal)
+    };
+    match (normal(face), normal(beyond)) {
+        (Some(a), Some(b)) => a.dot(b) < 1.0 - 1e-9,
+        _ => false,
+    }
+}
+
 /// Two rounds meeting at a vertex across a sharp edge between them, each
 /// ending there on its own: the end ball of each lies beyond the other's end,
 /// outside the span the other round takes off, and the two share no face (a
@@ -11716,6 +11745,19 @@ fn part_junctions_of_rounds_that_never_meet(
             continue;
         };
         if faces_a.iter().any(|face| faces_b.contains(face)) {
+            continue;
+        }
+        // Neither round's faces carry on past the vertex: round the fan, the
+        // face beyond each of a round's two faces (away from its other one)
+        // turns from it. A face carried on in its own plane (a top cut by a
+        // flat seam at an L's inside corner) leaves the corner beyond both
+        // ends open, and there the rounds meet.
+        if !faces_a
+            .iter()
+            .chain(faces_b.iter())
+            .zip([faces_a[1], faces_a[0], faces_b[1], faces_b[0]])
+            .all(|(&face, other)| turns_at_vertex(topo, &junction.face_fan, face, other))
+        {
             continue;
         }
         let behind =
