@@ -9,6 +9,14 @@
 //! reaches the other round's side of the corner. Each round ends there on
 //! its own, as a lone round of that edge does, and the part takes off its
 //! section's corner along the whole of each edge.
+//!
+//! Each round's end patch lies in the plane of the other round's wall and
+//! the block's foot, and is one face with the foot; the two patches at a
+//! corner share the spoke between them, and the walls end at the contacts.
+//! At a corner where only one round ends, the unrounded side's wall, the
+//! patch and the foot are one face. So rounding all four sides adds four
+//! faces, and two meeting at one corner add none (each of their far ends
+//! takes one away).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::f64::consts::FRAC_PI_4;
@@ -24,7 +32,7 @@ use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
 use brepkit_topology::edge::EdgeId;
-use brepkit_topology::explorer::solid_edges;
+use brepkit_topology::explorer::{solid_edges, solid_faces};
 use brepkit_topology::solid::SolidId;
 
 /// The frame's outer and inner half widths, its height, and the blocks'.
@@ -111,6 +119,7 @@ fn rounds_meeting_at_the_opening_s_corners_end_there_alone() {
                 rim
             };
             let case = format!("r = {radius}, {sides} sides");
+            let faces_before = solid_faces(&topo, part).unwrap().len();
             let result = fillet_v2(&mut topo, part, &picks, radius)
                 .unwrap_or_else(|e| panic!("{case}: {e}"))
                 .solid;
@@ -118,6 +127,9 @@ fn rounds_meeting_at_the_opening_s_corners_end_there_alone() {
             assert!(report.is_valid(), "{case}: {:?}", report.issues);
             let mesh = tessellate_solid(&topo, result, 0.05).unwrap();
             assert!(is_watertight(&mesh), "{case}: open mesh");
+            let faces_after = solid_faces(&topo, result).unwrap().len();
+            let added = if sides == 4 { 4 } else { 0 };
+            assert_eq!(faces_after, faces_before + added, "{case}: faces");
             let taken = picks.len() as f64 * 2.0 * INNER * (1.0 - FRAC_PI_4) * radius * radius;
             let volume = solid_volume(&topo, result, 0.001).unwrap();
             assert!(
