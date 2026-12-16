@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797439636988,
+  "lastUpdate": 1797445295639,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -82727,6 +82727,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 26893066,
             "range": "± 168155",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "265643962+brepkit[bot]@users.noreply.github.com",
+            "name": "brepkit[bot]",
+            "username": "brepkit[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "21c05dbc348d79e6850efda44cd72226431e4903",
+          "message": "chore(main): release 4.12.11 (#3055)\n\n:robot: I have created a release *beep* *boop*\n---\n\n\n##\n[4.12.11](https://github.com/andymai/brepkit/compare/v4.12.10...v4.12.11)\n(2026-12-16)\n\n\n### Bug Fixes\n\n* **algo:** drop section pieces that repeat each other after a split\n([#3048](https://github.com/andymai/brepkit/issues/3048))\n([109170a](https://github.com/andymai/brepkit/commit/109170a8ae760334550e2bb6232c68d9e6a3da50)),\ncloses [#2964](https://github.com/andymai/brepkit/issues/2964)\n\n---\nThis PR was generated with [Release\nPlease](https://github.com/googleapis/release-please). See\n[documentation](https://github.com/googleapis/release-please#release-please).\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nReleases version 4.12.11, updating the workspace and all crate versions\nplus the changelog.\n\n- Includes the bug fix that drops section pieces repeating each other\nafter a split.\n\n<sup>Written for commit 695e20ea56076c93655d79dcc04cd81f67bc481d.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3055?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n<a\nhref=\"https://www.cubic.dev/action/auto-fix/pr/andymai/brepkit/3055?returnTo=https%3A%2F%2Fgithub.com%2Fandymai%2Fbrepkit%2Fpull%2F3055&source=description\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/turn-on-auto-fix-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/turn-on-auto-fix-light.svg\"><img\nalt=\"Turn on auto-fix\"\nsrc=\"https://www.cubic.dev/buttons/turn-on-auto-fix-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\nCo-authored-by: brepkit[bot] <265643962+brepkit[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-16T18:16:16Z",
+          "tree_id": "4518fc901ec58ce5ec1fa2d5ff9f556f66c4348b",
+          "url": "https://github.com/andymai/brepkit/commit/21c05dbc348d79e6850efda44cd72226431e4903"
+        },
+        "date": 1797445280768,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1071082,
+            "range": "± 20042",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1133082,
+            "range": "± 15043",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 12953,
+            "range": "± 215",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 654016,
+            "range": "± 13767",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 24340082,
+            "range": "± 413675",
             "unit": "ns/iter"
           }
         ]
