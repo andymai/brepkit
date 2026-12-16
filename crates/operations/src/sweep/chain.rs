@@ -349,7 +349,11 @@ fn ring(
                 edges.push(ring.loops[li][i]);
                 continue;
             }
-            let curve = crate::transform::curve_image(topo.edge(le.edge)?.curve(), map)?.0;
+            let curve = if is_flattened(&le.span, map)? {
+                EdgeCurve::Line
+            } else {
+                crate::transform::curve_image(topo.edge(le.edge)?.curve(), map)?.0
+            };
             let (start, end) = (vertices[&le.start], vertices[&le.end]);
             let ends = if le.forward {
                 (start, end)
@@ -362,6 +366,45 @@ fn ring(
         loops.push(edges);
     }
     Ok(Ring { vertices, loops })
+}
+
+/// Whether `map` carries a curve that bends onto the straight segment between
+/// its ends, as a mitre does an edge whose plane holds the path.
+///
+/// # Errors
+///
+/// Returns an error where it runs back along the segment: its walls would
+/// cover part of their plane twice.
+fn is_flattened(span: &NurbsCurve, map: &Mat4) -> Result<bool, OperationsError> {
+    let tol = Tolerance::new().linear;
+    let along = |points: &[Point3]| -> Option<Vec<f64>> {
+        let chord = points[points.len() - 1] - points[0];
+        let unit = chord.normalize().ok()?;
+        points
+            .iter()
+            .map(|&p| {
+                let v = p - points[0];
+                let t = v.dot(unit);
+                ((v - unit * t).length() <= tol).then_some(t)
+            })
+            .collect()
+    };
+    let points = span.control_points();
+    if along(points).is_some() {
+        return Ok(false);
+    }
+    let image: Vec<Point3> = points.iter().map(|&p| map.mul_point(p)).collect();
+    let Some(at) = along(&image) else {
+        return Ok(false);
+    };
+    if at.windows(2).any(|w| w[1] < w[0] - tol) {
+        return Err(OperationsError::InvalidInput {
+            reason: "a profile edge runs back over itself seen along the sweep path, so its \
+                     walls cannot be mitred at a corner"
+                .into(),
+        });
+    }
+    Ok(true)
 }
 
 /// The face closing a chain at one end: a plane for a boundary in one, else
@@ -451,8 +494,8 @@ fn curved_cap(
 }
 
 /// The unit normal of the plane `map` carries the profile's own plane to, on
-/// the side the path leaves it by. A mitre shears the section along the path,
-/// which can carry the normal itself to nothing.
+/// the side the path leaves it by. A mitre slides the section along the path
+/// into one plane, which can carry the normal itself to nothing.
 fn section_normal(map: &Mat4, normal: Vec3) -> Result<Vec3, OperationsError> {
     let a = orthogonalize(pick_reference_axis(normal), normal);
     let b = normal.cross(a);

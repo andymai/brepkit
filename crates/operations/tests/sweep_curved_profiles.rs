@@ -10,6 +10,7 @@ mod tests {
     use brepkit_math::curves::{Circle3D, Ellipse3D};
     use brepkit_math::mat::Mat4;
     use brepkit_math::nurbs::curve::NurbsCurve;
+    use brepkit_math::surfaces::CylindricalSurface;
     use brepkit_math::vec::{Point3, Vec3};
     use brepkit_operations::measure::{oriented_mesh_volume, solid_volume};
     use brepkit_operations::pipe::pipe;
@@ -309,6 +310,106 @@ mod tests {
             |area, moment| 160.0f64.mul_add(area, -8.0 * moment),
         );
     }
+
+    /// A profile on a cylinder of radius 5 about a line across the path, with
+    /// six edges and a hole, is closed at both ends by that cylinder. Each
+    /// end stands the same way off its section's plane, so the solid holds
+    /// the path's length times the profile's area seen along the path.
+    #[test]
+    fn a_profile_on_a_cylinder_is_closed_by_its_own_surface() {
+        let (radius, half) = (5.0, 0.4_f64);
+        for pose in Pose::all() {
+            let build = |topo: &mut Topology| {
+                let mut outline = |corners: &[(f64, f64)]| {
+                    let on = |(turn, y): (f64, f64)| {
+                        pose.at(radius * turn.sin(), y, radius * (turn.cos() - 1.0))
+                    };
+                    let v: Vec<_> = corners
+                        .iter()
+                        .map(|&c| topo.add_vertex(Vertex::new(on(c), 1e-7)))
+                        .collect();
+                    let edges = (0..corners.len())
+                        .map(|i| {
+                            let j = (i + 1) % corners.len();
+                            let (a, b) = (corners[i], corners[j]);
+                            let curve = if (a.0 - b.0).abs() < 1e-12 {
+                                EdgeCurve::Line
+                            } else {
+                                let way = (b.0 - a.0).signum();
+                                let centre = pose.at(0.0, a.1, -radius);
+                                let axis = pose.along(0.0, way, 0.0);
+                                EdgeCurve::Circle(Circle3D::new(centre, axis, radius).unwrap())
+                            };
+                            OrientedEdge::new(topo.add_edge(Edge::new(v[i], v[j], curve)), true)
+                        })
+                        .collect();
+                    topo.add_wire(Wire::new(edges, true).unwrap())
+                };
+                let rim = [
+                    (-half, -2.0),
+                    (0.0, -2.0),
+                    (half, -2.0),
+                    (half, 2.0),
+                    (0.0, 2.0),
+                    (-half, 2.0),
+                ];
+                let hole = [(-0.1, -1.0), (-0.1, 1.0), (0.1, 1.0), (0.1, -1.0)];
+                let wires = (outline(&rim), outline(&hole));
+                let cylinder = CylindricalSurface::new(
+                    pose.at(0.0, 0.0, -radius),
+                    pose.along(0.0, 1.0, 0.0),
+                    radius,
+                )
+                .unwrap();
+                topo.add_face(Face::new(
+                    wires.0,
+                    vec![wires.1],
+                    FaceSurface::Cylinder(cylinder),
+                ))
+            };
+            let seen = 2.0 * radius * (4.0 * half.sin() - 2.0 * 0.1_f64.sin());
+            let bent = pose.polyline(&[(0.0, 0.0), (0.0, 20.0), (20.0, 20.0)]);
+            let paths = [
+                ("straight", pose.polyline(&[(0.0, 0.0), (0.0, 10.0)]), 10.0),
+                ("ring", pose.ring(1), 10.0 * PI),
+                ("bent", bent, 40.0),
+            ];
+            for (way, path, length) in paths {
+                for (name, operation) in OPERATIONS {
+                    if way == "bent" && name != "mitred" {
+                        continue;
+                    }
+                    let mut topo = Topology::new();
+                    let profile = build(&mut topo);
+                    let solid = operation(&mut topo, profile, &path);
+                    let cylinders = solid_faces(&topo, solid)
+                        .unwrap()
+                        .into_iter()
+                        .filter(|&f| {
+                            matches!(topo.face(f).unwrap().surface(), FaceSurface::Cylinder(_))
+                        })
+                        .count();
+                    assert!(cylinders >= 2, "{name} {way}: {cylinders} cylinders");
+                    check(&topo, solid, seen * length, &format!("{name} {way}"));
+                }
+            }
+
+            // Scaled across the path from 1 to 2 and not along it: a point x
+            // from the path's plane keeps its height h(x) on the cylinder, and
+            // the taper adds 3/2 the integral of -x h'(x) over the area seen.
+            let path = pose.polyline(&[(0.0, 0.0), (0.0, 10.0)]);
+            let guide = pose.polyline(&[(10.0, 0.0), (20.0, 10.0)]);
+            let mut topo = Topology::new();
+            let profile = build(&mut topo);
+            let solid = pipe(&mut topo, profile, &path, Some(&guide)).unwrap();
+            let strip =
+                |width: f64, turn: f64| width * radius * radius * (turn - (2.0 * turn).sin() / 2.0);
+            let leaning = strip(4.0, half) - strip(2.0, 0.1);
+            let want = (seen * 10.0).mul_add(7.0 / 3.0, 1.5 * leaning);
+            check(&topo, solid, want, "guided");
+        }
+    }
+
     /// A guide that leaves the path at a constant rate tapers the profile to
     /// twice its size.
     #[test]

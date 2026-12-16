@@ -2,7 +2,7 @@
 //!
 //! Each section along the path is the profile carried by an affine map: the
 //! frame's rotation, the scale law's factor, a translation and, next to a
-//! mitre, a shear along the path. An affine map takes a rational curve to the
+//! mitre, a slide along the path. An affine map takes a rational curve to the
 //! rational curve on its control points' images with the same weights, so a
 //! side surface whose u rows are a profile edge's control points, each
 //! running along its own interpolated trajectory, has the moved profile edge
@@ -428,7 +428,7 @@ impl<'a> Track<'a> {
     }
 
     /// The map from the profile to its section at each stand, the sections
-    /// next to a mitre sheared along the path so that each leg's walls end in
+    /// next to a mitre slid along the path so that each leg's walls end in
     /// the corner's plane. `None` where the path turns too sharply to mitre.
     fn leg_maps(&self, legs: &[Vec<Stand>]) -> Result<Option<Vec<Vec<Mat4>>>, OperationsError> {
         let mut maps: Vec<Vec<Mat4>> = Vec::with_capacity(legs.len());

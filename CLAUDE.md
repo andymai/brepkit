@@ -305,6 +305,8 @@ Quick reference — find the right file for any task:
 | Mesh boolean (co-refinement) | `mesh_boolean.rs` |
 | Extrude, Revolve, Sweep, Loft, Pipe | `extrude.rs`, `revolve.rs`, `sweep.rs`, `loft.rs`, `pipe.rs` |
 | Loft along guide rails and under end conditions | `loft/network.rs` |
+| The sections and walls of a sweep or pipe along any path, each profile edge on its own curve | `sweep/exact.rs` (frames, scale laws, corners, fitted trajectories), `sweep/chain.rs` (rings, walls, caps) |
+| Sweep along a closed planar chain of lines and arcs | `sweep/spine.rs` |
 | Helical sweep | `helix.rs` |
 | Chamfer, Fillet | `chamfer.rs`, `fillet/` (mod, rolling_ball, g1_chain, geometry, radius_law, helpers, tests) |
 | Chamfer along chains of lines and arcs (tangent joins, corners, cylinder rulings, ends on a plane), one or two distances | `chamfer_chain.rs` |
@@ -343,7 +345,7 @@ Quick reference — find the right file for any task:
 | Offset v2 (delegates to brepkit-offset) | `offset_v2.rs` |
 | Shared winding utilities | `winding.rs` |
 | Edge projection with hidden-line removal | `projection.rs` |
-| Shared loft/sweep/pipe/revolve end caps | `cap.rs` |
+| Loft end caps | `cap.rs` |
 | Open shells from open wires (extrude, revolve, loft, sweep) | `sheet.rs` |
 | Keep a solid's cavities through an outer-shell rebuild | `cavities.rs` |
 
