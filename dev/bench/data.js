@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797390033051,
+  "lastUpdate": 1797429823377,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -82565,6 +82565,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 20720798,
             "range": "± 108163",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hi@andymai.com",
+            "name": "Andy Aragon",
+            "username": "andymai"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "312bc91f1c2d23af4bbc234818190dfb3519cd86",
+          "message": "fix(operations): read a spline's whole shape when a profile is swept (#3045)\n\n## What\n\nOn `main`, a profile with a spline edge can sweep the wrong solid when\nthe spline's shape lies in narrow knot spans. `revolve` can take such a\nspline for a circle and build a torus. It can also return a solid that\nis inside out. `validate_solid` accepts both of these solids.\n\nWith this change, `revolve`, `extrude`, and `sweep` along an open,\nsmooth path follow the whole spline.\n\n| Profile and operation | Volume on `main` | Volume with this change |\nCorrect volume |\n|---|---|---|---|\n| Polygon of 15 legs on a half circle, full revolve | 349.3376 |\n346.6676 | 346.6676 |\n| Narrow spans, extruded 10 | 5.7173 | 190.0000 | 190.0000 |\n| Narrow spans, swept along a quarter circle | 312.4763 | 591.1430 |\n591.1430 |\n| A spline that turns back against its chord, extruded 10 | 50.0000 |\n150.0000 | 150.0000 |\n\n`getEdgeCurveType` had the same fault: it returned `\"LINE\"` for each\ndegree-1 spline, also for one with corners. It now returns\n`\"BSPLINE_CURVE\"` for a spline with corners.\n\nCloses #2968\nCloses #2969\n\n## Why it failed\n\nThe code read a spline at a few even steps of its parameter. Where a\nspline runs most of its length in a small part of its parameter range,\nthose samples miss most of the shape. This occurred in six places:\n\n- **Recognition.** `recognize_curve` fitted a line or a conic to 16\nsamples and tested only those samples.\n- **Winding.** `revolve` read three points of each curved edge to find\nwhich way the profile runs. `extrude` and the exact sweep also read a\nfew even points. For the walls of a hole, `extrude` read only the\nvertices.\n- **Walls of an extrusion.** The code compared one normal, at the middle\nof the wall, with the chord of the edge. A spline can run against its\nown chord there.\n- **Walls of a sweep.** A reversed wall also had its wire reversed, so\nthe shared edges did not agree.\n- **Area.** `face_area` of a plane face read 256 even samples of each\nspline.\n- **Triangulation.** The solid mesher scales a B-spline face's\nparameters by its mean speed at five even rows. A much faster span then\nshrinks to almost nothing, and the triangles join across it.\n\n## The fix\n\n- `recognize_curve` still fits each form to 16 samples. It then proves\nthe form on the Bezier points of each knot span. A match holds along the\nwhole curve, within the tolerance as a distance. `detect_curve_kind`\nuses the same proof.\n- The winding of a profile comes from eight points in each knot span. A\nrational span gets more where its weights crowd its shape to one end.\n- `ruled_wall_reversed` in `extrude.rs` takes a wall's direction from\nthe way its wire runs along the curve. It reads no normal.\n- `face_area` also samples each narrow knot span, with more samples\nwhere weights crowd its shape.\n- `SpanPace` in `nonplanar.rs` lays out a B-spline face by the length of\neach knot span, so a straight trim stays straight. Where each trim runs\nalong the grid, it gives each grid cell the same width instead. It\napplies only where the five rows misread a span or the mean by more than\neight times. All other faces keep the layout they have on `main`.\n- A face that stands still over a knot span has no normal there, and the\nmesher read rounding as a turn. `iso_breaks_over` in `nurbs.rs` no\nlonger counts that turn.\n\n## How verified\n\nThese tests fail on `main`:\n\n- `revolve_spline_edge_faces.rs` turns both profiles of #2968 and the\nprofile of #2969 by 0.4π, 0.7π, 1.5π and 2π. It checks the validity, the\nmesh, the oriented volume, and the area of each end cap.\n- `narrow_span_profiles.rs` (new) extrudes two profiles both ways,\nextrudes a plate with each profile as its hole, and sweeps them along a\nquarter circle. Each profile runs in both directions. It also extrudes,\nsweeps and revolves a profile whose weights grow 225 times along it.\n- `a_hole_aslant_across_a_fast_knot_span_is_cut_out_whole` meshes an\narch with a slanted hole. The mesh on `main` covers 3.39 of 96.36.\n- `a_wall_that_stands_still_past_its_shape_meshes_whole` meshes the wall\nthat stands still.\n\nTwo more tests pass on `main` and failed on earlier versions of this\nchange: `a_round_wall_along_a_fast_knot_span_is_meshed_on_its_curve` and\n`slots_at_every_turn_across_fast_knot_spans_are_cut_out_whole`.\n\nThe new unit tests in `recognize_curve.rs` cover curves that leave their\nfitted form between two samples.\n\n`a_nurbs_face_edge_on_at_its_quarters_extrudes_with_caps_facing_out`\nread each wall's normal at the one point where it has none. On `main`,\nthe oriented volume of its solid is 0.333, not 1. The test now reads the\nnormal at another point and also checks the volume.\n\nThe output of `pose_sweep` and `truth_audit` is the same as on `main`.\nEight captured parts mesh to the same triangles in the same time. I also\ncompared 2,400 random sweeps with `main`: four meshes differ, and none\nof them has an open edge. Of 3,000 random faces with slanted slots\nacross fast knot spans, 10 have the wrong area on `main` and none with\nthis change.\n\n## Not in this change\n\n- `pipe` joins the vertices of a profile with straight lines and ignores\nits curves (#3042).\n- `sweep` along a closed or kinked path, and `sweep_smooth` along each\npath, replace an arc of the profile with its chord (#3044).\n- The mesher refuses some extruded degree-1 spline walls at a fine\ndeflection (#3043).\n- The mesh of a turned wall strays past the deflection when the weights\ngrow 64 times or more along the profile (#2937).\n- An edge that starts or ends within 1e-12 of its curve's domain is read\nto the end of the curve. An edge that runs its curve backward loses a\nknot span narrower than the rounding of its domain's ends.\n- A strip 0.001 wide and 1e9 from the origin gets too few divisions for\nits bend at a coarse deflection. The test for a row with no width reads\nso small a motion as rounding.",
+          "timestamp": "2026-12-16T13:59:48Z",
+          "tree_id": "e5e0906df2b5f5c981997f6e000c4f0837f32315",
+          "url": "https://github.com/andymai/brepkit/commit/312bc91f1c2d23af4bbc234818190dfb3519cd86"
+        },
+        "date": 1797429808967,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1000198,
+            "range": "± 8235",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1064359,
+            "range": "± 14587",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 12089,
+            "range": "± 7",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 613958,
+            "range": "± 1885",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 22641573,
+            "range": "± 35769",
             "unit": "ns/iter"
           }
         ]
