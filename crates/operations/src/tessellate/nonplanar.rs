@@ -6119,8 +6119,9 @@ impl SpanPace {
         let (mut knots, mut paced) = (vec![lo], vec![lo]);
         for (j, cell) in ends.windows(2).enumerate() {
             let (from, to) = (self.to_paced(cell[0]), self.to_paced(cell[1]));
-            let within = |&&k: &&f64| k > cell[0] && k < cell[1];
-            for &k in self.knots.iter().filter(within).chain([&cell[1]]) {
+            let first = self.knots.partition_point(|&k| k <= cell[0]);
+            let last = self.knots.partition_point(|&k| k < cell[1]).max(first);
+            for &k in self.knots[first..last].iter().chain([&cell[1]]) {
                 let f = (self.to_paced(k) - from) / (to - from);
                 knots.push(k);
                 paced.push(width.madd(j as f64 + f, lo));
