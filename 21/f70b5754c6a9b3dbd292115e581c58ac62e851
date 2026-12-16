@@ -1,0 +1,19 @@
+crates/operations/src/tessellate/nonplanar.rs
+  s_b43852124a02ad::t_64bd7ee70f31d0 6122-6124
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "21f70b5754c6a9b3dbd292115e581c58ac62e851",
+  "prompts": {},
+  "sessions": {
+    "s_b43852124a02ad": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d156165e-49ea-4b99-b846-42a2670d9ff9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
