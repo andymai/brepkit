@@ -8628,3 +8628,73 @@ fn flat_patches_with_crowded_weights_hold_on_their_first_lines() {
         }
     }
 }
+
+/// An arch 10 square, nine tenths of it over the first 1e-5 of its `u`,
+/// with a hole whose sides run aslant from that span into the next. Seen
+/// from above each side is straight, so the mesh covers the square less the
+/// hole exactly.
+#[test]
+fn a_hole_aslant_across_a_fast_knot_span_is_cut_out_whole() {
+    use brepkit_math::nurbs::curve::NurbsCurve;
+    use brepkit_topology::shell::Shell;
+    use brepkit_topology::solid::Solid;
+
+    let at = |x: f64, y: f64| Point3::new(x, y, 0.08 * y * (10.0 - y));
+    let net: Vec<Vec<Point3>> = [0.0, 9.0, 10.0]
+        .map(|x| [(0.0, 0.0), (5.0, 4.0), (10.0, 0.0)].map(|(y, z)| Point3::new(x, y, z)))
+        .map(Vec::from)
+        .to_vec();
+    let arch = NurbsSurface::new(
+        1,
+        2,
+        vec![0.0, 0.0, 1e-5, 1.0, 1.0],
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        net,
+        vec![vec![1.0; 3]; 3],
+    )
+    .unwrap();
+    let square = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)];
+    let slot = [(7.5, 2.0), (6.9, 2.6), (9.4, 7.0), (9.8, 6.4)];
+    let mut topo = Topology::new();
+    let [outer, hole] = [square, slot].map(|corners| {
+        let vertices = corners.map(|(x, y)| topo.add_vertex(Vertex::new(at(x, y), 1e-7)));
+        let edges = (0..4)
+            .map(|i| {
+                let (a, b) = (corners[i], corners[(i + 1) % 4]);
+                let middle = at(f64::midpoint(a.0, b.0), f64::midpoint(a.1, b.1));
+                let (a, b) = (at(a.0, a.1), at(b.0, b.1));
+                let apex = middle + (middle - a) * 0.5 + (middle - b) * 0.5;
+                let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+                let side = NurbsCurve::new(2, knots, vec![a, apex, b], vec![1.0; 3]).unwrap();
+                let ends = (vertices[i], vertices[(i + 1) % 4]);
+                let edge = Edge::new(ends.0, ends.1, EdgeCurve::NurbsCurve(side));
+                OrientedEdge::new(topo.add_edge(edge), true)
+            })
+            .collect();
+        topo.add_wire(Wire::new(edges, true).unwrap())
+    });
+    let face = topo.add_face(Face::new(outer, vec![hole], FaceSurface::Nurbs(arch)));
+    let shell = topo.add_shell(Shell::new(vec![face]).unwrap());
+    let solid = topo.add_solid(Solid::new(shell, vec![]));
+
+    for deflection in [0.1, 0.01] {
+        let mesh = tessellate_solid(&topo, solid, deflection).unwrap();
+        let covered: f64 = mesh
+            .indices
+            .chunks(3)
+            .map(|t| {
+                let [a, b, c] = [t[0], t[1], t[2]].map(|i| mesh.positions[i as usize]);
+                (b - a).cross(c - a).z() / 2.0
+            })
+            .sum();
+        let hole = (0..4).map(|i| {
+            let (a, b) = (slot[i], slot[(i + 1) % 4]);
+            (a.0 * b.1 - b.0 * a.1) / 2.0
+        });
+        let want = 100.0 - hole.sum::<f64>().abs();
+        assert!(
+            (covered - want).abs() < 1e-6,
+            "deflection {deflection}: {covered} against {want}"
+        );
+    }
+}

@@ -251,16 +251,16 @@ fn nurbs_span(curve: &NurbsCurve, t0: f64, t1: f64) -> Result<NurbsCurve, brepki
 ///
 /// An end whose knot repeats `p` times or more is clamped without a cut: the
 /// knots and control points past the last `p` of that run do not shape the
-/// curve over its domain. Any other end is cut there.
+/// curve over its domain. Any other end is cut there. A knot inside the
+/// domain is none of that run, however near its end.
 fn clamped(curve: &NurbsCurve) -> Result<NurbsCurve, brepkit_math::MathError> {
-    // Knots count as one only where `curve_split` counts them so: a wider
-    // band would merge a narrow span next to an end into it.
+    // As `curve_split` counts knots as one.
     const SAME_KNOT: f64 = 1e-15;
     let p = curve.degree();
     let (d0, d1) = curve.domain();
     let mut curve = curve.clone();
 
-    let at_start = |k: &f64| (k - d0).abs() < SAME_KNOT;
+    let at_start = |k: &f64| *k <= d0 && d0 - k < SAME_KNOT;
     curve = match curve.knots().iter().rposition(at_start) {
         Some(last) if curve.knots().iter().filter(|k| at_start(k)).count() >= p => {
             let mut knots = vec![d0; p + 1];
@@ -275,7 +275,7 @@ fn clamped(curve: &NurbsCurve) -> Result<NurbsCurve, brepkit_math::MathError> {
         _ => brepkit_math::nurbs::knot_ops::curve_split(&curve, d0)?.1,
     };
 
-    let at_end = |k: &f64| (k - d1).abs() < SAME_KNOT;
+    let at_end = |k: &f64| *k >= d1 && k - d1 < SAME_KNOT;
     curve = match curve.knots().iter().position(at_end) {
         Some(first) if curve.knots().iter().filter(|k| at_end(k)).count() >= p => {
             let mut knots = curve.knots()[..first].to_vec();
@@ -5178,6 +5178,25 @@ mod tests {
             let band =
                 revolution_sphere_band(centre, r, chord, origin, axis, PI / 2.0, mid).unwrap();
             assert_eq!(band.is_some(), sphere, "{off} off the axis");
+        }
+    }
+
+    /// A knot span at an end of the domain is the curve's own however narrow.
+    #[test]
+    fn clamping_keeps_the_narrowest_end_spans() {
+        let corners = [(0.0, 0.0), (4.0, 0.0), (1.0, 1.0), (0.0, 4.0)];
+        let points: Vec<Point3> = corners
+            .iter()
+            .map(|&(x, y)| Point3::new(x, y, 0.0))
+            .collect();
+        for inner in [[5e-16, 0.5], [0.5, 1.0 - 5e-16]] {
+            let mut knots = vec![0.0, 0.0];
+            knots.extend(inner);
+            knots.extend([1.0, 1.0]);
+            let curve = NurbsCurve::new(1, knots, points.clone(), vec![1.0; 4]).unwrap();
+            let got = clamped(&curve).unwrap();
+            assert_eq!(got.knots(), curve.knots());
+            assert_eq!(got.control_points().len(), 4);
         }
     }
 }

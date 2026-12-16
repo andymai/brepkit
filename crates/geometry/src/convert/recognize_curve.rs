@@ -131,7 +131,7 @@ pub fn recognize_curve(curve: &NurbsCurve, tolerance: f64) -> RecognizedCurve {
                 yy: 1.0 / (semi_minor * semi_minor),
                 y: 0.0,
                 constant: -1.0,
-                slack: tolerance * (2.0 - tolerance),
+                slack: conic_slack(semi_major, tolerance),
             },
             tolerance,
         )
@@ -155,7 +155,7 @@ pub fn recognize_curve(curve: &NurbsCurve, tolerance: f64) -> RecognizedCurve {
                 yy: -1.0 / (semi_minor * semi_minor),
                 y: 0.0,
                 constant: -1.0,
-                slack: tolerance,
+                slack: conic_slack(semi_major, tolerance),
             },
             tolerance,
         )
@@ -210,9 +210,17 @@ struct Conic {
     slack: f64,
 }
 
+/// The most `(x/a)² ± (y/b)² − 1` may read for a point to be within
+/// `tolerance` of the curve where it is zero, an ellipse of major semiaxis
+/// `a` or a hyperbola that meets its x axis at `a`: its change over the
+/// tolerance inward from the point `(a, 0)`, where it is least.
+fn conic_slack(a: f64, tolerance: f64) -> f64 {
+    tolerance * (2.0 * a - tolerance) / (a * a)
+}
+
 /// Whether the whole of `curve` passes `holds`, a test on a piece's rational
-/// Bezier points in homogeneous form that is true only where every point of
-/// the piece passes it.
+/// Bezier points in homogeneous form, their greatest weight 1, that is true
+/// only where every point of the piece passes it.
 ///
 /// A piece that fails while its ends pass is halved: a Bezier form closes on
 /// its curve with the square of the piece's length.
@@ -225,9 +233,15 @@ fn follows(curve: &NurbsCurve, holds: impl Fn(&[[f64; 4]]) -> bool) -> bool {
     for span in cuts.windows(2).filter(|w| w[0] < w[1]) {
         let mut pieces = vec![(span[0], span[1], 0)];
         while let Some((a, b, halvings)) = pieces.pop() {
-            let Ok(points) = curve_bezier_between(curve, a, b) else {
+            let Ok(mut points) = curve_bezier_between(curve, a, b) else {
                 return false;
             };
+            // The curve is the same whatever its weights are scaled by, and
+            // their products must neither vanish nor overflow.
+            let most = points.iter().fold(0.0_f64, |most, q| most.max(q[3].abs()));
+            for c in points.iter_mut().flatten() {
+                *c /= most;
+            }
             let one_sign = points.iter().all(|q| q[3] > 0.0) || points.iter().all(|q| q[3] < 0.0);
             if one_sign && holds(&points) {
                 continue;
@@ -299,7 +313,7 @@ fn follows_conic(curve: &NurbsCurve, conic: &Conic, tolerance: f64) -> bool {
                         + conic.constant * wi * wj);
                 weight += share * wi * wj;
             }
-            equation.abs() <= conic.slack * weight
+            weight > 0.0 && equation.abs() <= conic.slack * weight
         })
     })
 }
@@ -1630,5 +1644,72 @@ mod tests {
         };
         assert!(circle(3e-4));
         assert!(!circle(5e-5));
+    }
+
+    /// `curve` with knots crowded about the middle of its domain, between two
+    /// of the samples, and the control point they hold moved by `by`.
+    fn bumped(curve: &NurbsCurve, by: Vec3) -> NurbsCurve {
+        let (d0, d1) = curve.domain();
+        let mut fine = curve.clone();
+        for k in [0.48, 0.49, 0.5, 0.51, 0.52] {
+            fine = brepkit_math::nurbs::knot_ops::curve_knot_insert(&fine, d0 + (d1 - d0) * k, 1)
+                .unwrap();
+        }
+        let mut points = fine.control_points().to_vec();
+        points[3] = points[3] + by;
+        NurbsCurve::new(2, fine.knots().to_vec(), points, fine.weights().to_vec()).unwrap()
+    }
+
+    #[test]
+    fn a_conic_is_followed_within_a_distance() {
+        let axes = (30.0, 20.0);
+        let ellipse = Ellipse3D::new(origin(), z_axis(), axes.0, axes.1).unwrap();
+        let hyperbola = Hyperbola3D::new(origin(), z_axis(), axes.0, axes.1).unwrap();
+        for arc in [
+            ellipse_to_nurbs(&ellipse, 0.2, 1.5).unwrap(),
+            hyperbola_to_nurbs_inline(&hyperbola, -0.5, 0.5),
+        ] {
+            assert_ne!(recognize_curve(&arc, 1e-5), RecognizedCurve::NotRecognized);
+            let bumped = bumped(&arc, Vec3::new(1e-4, 1e-4, 0.0));
+            assert_eq!(
+                recognize_curve(&bumped, 1e-5),
+                RecognizedCurve::NotRecognized
+            );
+        }
+    }
+
+    #[test]
+    fn a_curve_is_recognized_whatever_its_weights_are_scaled_by() {
+        let circle = Circle3D::new(origin(), z_axis(), 2.0).unwrap();
+        let quarter = circle_to_nurbs(&circle, 0.0, TAU / 4.0).unwrap();
+        let legs: Vec<f64> = (1..15).map(|k| f64::from(k) / 15.0).collect();
+        let points: Vec<(f64, f64)> = (0..=15)
+            .map(|k| (f64::from(k) * TAU / 30.0).sin_cos())
+            .map(|(sin, cos)| (2.0 * cos, 2.0 * sin))
+            .collect();
+        let polygon = polyline(&points, &legs);
+        for scale in [1e-200, 1e-160, 1.0, 1e150] {
+            let scaled = |curve: &NurbsCurve| {
+                NurbsCurve::new(
+                    curve.degree(),
+                    curve.knots().to_vec(),
+                    curve.control_points().to_vec(),
+                    curve.weights().iter().map(|w| w * scale).collect(),
+                )
+                .unwrap()
+            };
+            assert!(
+                matches!(
+                    recognize_curve(&scaled(&quarter), 1e-5),
+                    RecognizedCurve::Circle { .. }
+                ),
+                "{scale:e}"
+            );
+            assert_eq!(
+                recognize_curve(&scaled(&polygon), 1e-5),
+                RecognizedCurve::NotRecognized,
+                "{scale:e}"
+            );
+        }
     }
 }
