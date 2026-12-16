@@ -1,0 +1,25 @@
+crates/operations/src/tessellate/tests.rs
+  s_b43852124a02ad::t_ba589a5245ea97 8631-8700
+crates/geometry/src/convert/recognize_curve.rs
+  s_b43852124a02ad::t_6d224cbfcab16c 134,158,213-220,222-223,236,239-244,316,1664-1665,1673
+  s_b43852124a02ad::t_18cd3b7a86cd90 1648-1663,1666-1672,1674-1714
+crates/operations/src/revolve.rs
+  s_b43852124a02ad::t_18cd3b7a86cd90 5183-5201
+  s_b43852124a02ad::t_6d224cbfcab16c 254-255,257,263,278
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "09ed10b87bc653a6fe98826f1b347d85612ee7b9",
+  "prompts": {},
+  "sessions": {
+    "s_b43852124a02ad": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d156165e-49ea-4b99-b846-42a2670d9ff9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
