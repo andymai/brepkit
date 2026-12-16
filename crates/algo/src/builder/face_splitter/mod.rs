@@ -504,12 +504,29 @@ fn drop_repeated_pieces(sections: &mut Vec<OrientedPCurveEdge>, first_piece: usi
             && (a.end_uv - b.end_uv).length() <= SAME_PLACE_UV
             && edges_one_curve(a, b, band)
     };
+    // Sorted by where they start along a direction askew to the axes, on which
+    // a row of starts along an axis keeps apart, a piece reads only the
+    // sections that start beside it.
+    let askew = Vec3::new(0.41, 0.57, 0.71);
+    let place = |e: &OrientedPCurveEdge| (e.start_3d - Point3::new(0.0, 0.0, 0.0)).dot(askew);
+    let mut by_start: Vec<(f64, usize)> = sections
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (place(e), i))
+        .collect();
+    by_start.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut keep = vec![true; sections.len()];
     for i in 0..sections.len() {
         if !is_piece(&sections[i]) {
             continue;
         }
-        keep[i] = !sections.iter().enumerate().any(|(j, other)| {
+        let at = place(&sections[i]);
+        let first = by_start.partition_point(|&(other, _)| other < at - band);
+        let beside = by_start[first..]
+            .iter()
+            .take_while(|&&(other, _)| other <= at + band);
+        keep[i] = !beside.into_iter().any(|&(_, j)| {
+            let other = &sections[j];
             let stands = if is_piece(other) {
                 j < i && keep[j]
             } else {
