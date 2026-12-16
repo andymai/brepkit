@@ -1,0 +1,22 @@
+crates/operations/src/tessellate/nonplanar.rs
+  s_b43852124a02ad::t_7c19dfbf73238f 3699-3705,3732,5920-5936,6061-6063,6065,6081-6107,6149-6151,6157,6168-6169,6222,6226-6228,6231-6232
+crates/operations/tests/narrow_span_profiles.rs
+  s_b43852124a02ad::t_b5ebec948116f8 11,314-359
+  s_b43852124a02ad::t_26d175e2d11719 360
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2f62f98086829391bfe30ffa39fb3ebada91aa7d",
+  "prompts": {},
+  "sessions": {
+    "s_b43852124a02ad": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d156165e-49ea-4b99-b846-42a2670d9ff9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
