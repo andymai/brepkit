@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.12.10](https://github.com/andymai/brepkit/compare/v4.12.9...v4.12.10) (2026-12-16)
+
+
+### Bug Fixes
+
+* **operations:** read a spline's whole shape when a profile is swept ([#3045](https://github.com/andymai/brepkit/issues/3045)) ([312bc91](https://github.com/andymai/brepkit/commit/312bc91f1c2d23af4bbc234818190dfb3519cd86))
+
 ## [4.12.9](https://github.com/andymai/brepkit/compare/v4.12.8...v4.12.9) (2026-12-11)
 
 
