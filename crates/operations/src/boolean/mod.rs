@@ -5730,8 +5730,8 @@ fn with_closed_walls_split(
 
 /// The answer where the exact `result` came out invalid on a closed B-spline
 /// wall: the boolean on the wall split in two, else the mesh fallback's result
-/// if that one is valid, else `result` itself, whose surfaces are at least
-/// exact.
+/// if that one is valid and not empty (a mesh can miss a thin overlap), else
+/// `result` itself, whose surfaces are at least exact.
 fn closed_wall_answer(
     topo: &mut Topology,
     op: BooleanOp,
@@ -5750,6 +5750,7 @@ fn closed_wall_answer(
         });
     }
     if let Ok(meshed) = mesh_answer(topo, op, a, b, tol)
+        && !topo.is_empty_solid(meshed)
         && crate::validate::validate_solid(topo, meshed)?.is_valid()
     {
         report_mesh_fallback(op);
@@ -5788,13 +5789,12 @@ fn has_closed_spline_wall(topo: &Topology, solid: SolidId) -> Result<bool, crate
         if !matches!(face.surface(), FaceSurface::Nurbs(_)) {
             continue;
         }
-        let edges = topo.wire(face.outer_wire())?.edges();
-        if edges.iter().filter(|oe| oe.is_forward()).any(|oe| {
-            edges
-                .iter()
-                .any(|o| o.edge() == oe.edge() && !o.is_forward())
-        }) {
-            return Ok(true);
+        let mut ways = std::collections::HashMap::new();
+        for oe in topo.wire(face.outer_wire())?.edges() {
+            let forward = oe.is_forward();
+            if *ways.entry(oe.edge()).or_insert(forward) != forward {
+                return Ok(true);
+            }
         }
     }
     Ok(false)
@@ -6771,7 +6771,7 @@ pub fn face_polygon(
 /// # Errors
 ///
 /// Returns an error if any face or wire cannot be resolved.
-/// Snapshot each outer-shell face as `(index, face normal, centroid)` — the
+/// Snapshot each face, the cavities' too, as `(index, face normal, centroid)` — the
 /// signature [`crate::evolution::build_evolution_by_geometry`] matches on. The
 /// normal is the stored plane normal (or a polygon-derived normal for
 /// non-planar faces), not re-oriented by the face's `reversed` flag; matching
@@ -6780,11 +6780,10 @@ pub fn collect_face_signatures(
     topo: &Topology,
     solid_id: SolidId,
 ) -> Result<Vec<(usize, Vec3, Point3)>, crate::OperationsError> {
-    let solid = topo.solid(solid_id)?;
-    let shell = topo.shell(solid.outer_shell())?;
-    let mut result = Vec::with_capacity(shell.faces().len());
+    let faces = brepkit_topology::explorer::solid_faces(topo, solid_id)?;
+    let mut result = Vec::with_capacity(faces.len());
 
-    for &fid in shell.faces() {
+    for fid in faces {
         let face = topo.face(fid)?;
         let verts = face_polygon(topo, fid)?;
         let normal = if let FaceSurface::Plane { normal, .. } = face.surface() {
