@@ -2197,6 +2197,31 @@ fn seam_crossings(s: &SectionEdge, surface: &FaceSurface, seam_u: f64, tol: f64)
     found
 }
 
+/// `surface` with its parameters swapped: the same surface, its `u` the
+/// other's `v`.
+fn transposed(
+    surface: &brepkit_math::nurbs::surface::NurbsSurface,
+) -> Option<brepkit_math::nurbs::surface::NurbsSurface> {
+    let rows = surface.control_points();
+    let weights = surface.weights();
+    let cols = rows.first()?.len();
+    let control_points: Vec<Vec<Point3>> = (0..cols)
+        .map(|j| rows.iter().map(|row| row[j]).collect())
+        .collect();
+    let swapped_weights: Vec<Vec<f64>> = (0..cols)
+        .map(|j| weights.iter().map(|row| row[j]).collect())
+        .collect();
+    brepkit_math::nurbs::surface::NurbsSurface::new(
+        surface.degree_v(),
+        surface.degree_u(),
+        surface.knots_v().to_vec(),
+        surface.knots_u().to_vec(),
+        control_points,
+        swapped_weights,
+    )
+    .ok()
+}
+
 /// Split a u-periodic cylinder/cone lateral into stacked bands along
 /// seam-anchored section chains that each wind the periodic direction once:
 /// the chain generalization of [`split_periodic_face_into_bands`], whose
@@ -2455,19 +2480,21 @@ fn bands_from_winding_chains(
     // that passes above it, read at each of its samples.
     let n = separators.len();
     let end_path = |end: &special_cases::BandEnd<'_>, v: f64| -> Option<Vec<(f64, f64)>> {
-        let special_cases::BandEnd::Rim(rim) = end else {
+        let special_cases::BandEnd::Rim(chain) = end else {
             return Some(vec![(-half, v), (half, v)]);
         };
-        let (t0, t1) = rim.curve_3d.domain_with_endpoints(rim.start_3d, rim.end_3d);
-        let uv_at = |f: f64| {
-            surface.project_point(rim.curve_3d.evaluate_with_endpoints(
-                (t1 - t0).madd(f, t0),
-                rim.start_3d,
-                rim.end_3d,
-            ))
-        };
         let mut path: Vec<(f64, f64)> = Vec::new();
-        push_uv_path(&mut path, seam_u, period, 0.5 * close_tol, &uv_at)?;
+        for rim in chain {
+            let (t0, t1) = rim.curve_3d.domain_with_endpoints(rim.start_3d, rim.end_3d);
+            let uv_at = |f: f64| {
+                surface.project_point(rim.curve_3d.evaluate_with_endpoints(
+                    (t1 - t0).madd(f, t0),
+                    rim.start_3d,
+                    rim.end_3d,
+                ))
+            };
+            push_uv_path(&mut path, seam_u, period, 0.5 * close_tol, &uv_at)?;
+        }
         Some(path)
     };
     let mut levels: Vec<Vec<(f64, f64)>> = Vec::with_capacity(n + 2);
@@ -8714,7 +8741,12 @@ fn distribute_cap_circles(
     result
 }
 
-#[allow(clippy::too_many_lines)]
+/// [`split_face_2d_chart`]. A B-spline wall closed round `v`, not `u`, cut
+/// by sections is first read with its parameters swapped (closed round `u`,
+/// as the band splitters take a wall), its pieces kept only when it splits
+/// into bands; else it is split in its own chart. Swapping the parameters
+/// turns the surface's normal round, so the bands flip their flag, and their
+/// wires run backwards to keep each edge's sense against its other face.
 #[allow(clippy::too_many_arguments)]
 fn split_face_2d_impl(
     topo: &Topology,
@@ -8732,6 +8764,76 @@ fn split_face_2d_impl(
     kept_splits: &std::collections::BTreeSet<brepkit_topology::vertex::VertexId>,
     mut split_registry: Option<&mut std::collections::HashMap<usize, Vec<Point3>>>,
     pole_off: Option<&mut bool>,
+) -> Vec<SplitSubFace> {
+    let closed_round_v = !sections.is_empty()
+        && topo.face(face_id).is_ok_and(|f| {
+            matches!(f.surface(), FaceSurface::Nurbs(n) if n.is_periodic_v() && !n.is_periodic_u())
+        });
+    if closed_round_v {
+        let mut breaks = split_registry.as_deref().cloned();
+        let banded = std::cell::Cell::new(false);
+        let mut bands = split_face_2d_chart(
+            topo,
+            face_id,
+            sections,
+            rank,
+            tol,
+            frame,
+            info,
+            edge_images,
+            kept_splits,
+            breaks.as_mut(),
+            None,
+            Some(&banded),
+        );
+        if banded.get() && !bands.is_empty() {
+            if let (Some(registry), Some(breaks)) = (split_registry.as_deref_mut(), breaks) {
+                *registry = breaks;
+            }
+            for band in &mut bands {
+                band.outer_wire = special_cases::reverse_loop(&band.outer_wire);
+                for hole in &mut band.inner_wires {
+                    *hole = special_cases::reverse_loop(hole);
+                }
+            }
+            return bands;
+        }
+    }
+    split_face_2d_chart(
+        topo,
+        face_id,
+        sections,
+        rank,
+        tol,
+        frame,
+        info,
+        edge_images,
+        kept_splits,
+        split_registry,
+        pole_off,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_arguments)]
+fn split_face_2d_chart(
+    topo: &Topology,
+    face_id: FaceId,
+    sections: &[SectionEdge],
+    rank: Rank,
+    tol: &brepkit_math::tolerance::Tolerance,
+    frame: Option<&PlaneFrame>,
+    info: Option<&SurfaceInfo>,
+    edge_images: &std::collections::HashMap<
+        brepkit_topology::edge::EdgeId,
+        Vec<brepkit_topology::edge::EdgeId>,
+        impl std::hash::BuildHasher,
+    >,
+    kept_splits: &std::collections::BTreeSet<brepkit_topology::vertex::VertexId>,
+    mut split_registry: Option<&mut std::collections::HashMap<usize, Vec<Point3>>>,
+    pole_off: Option<&mut bool>,
+    swap: Option<&std::cell::Cell<bool>>,
 ) -> Vec<SplitSubFace> {
     let face = match topo.face(face_id) {
         Ok(f) => f,
@@ -8796,6 +8898,23 @@ fn split_face_2d_impl(
         BallChart::Own => (None, true),
         BallChart::Turned { chart, clear } => (Some(chart), clear),
     };
+    // With `swap`, a B-spline wall closed round its `v` (a mandrel's
+    // side swept round its axis) and not its `u` is read with its parameters
+    // swapped: the band splitters take a wall closed round `u`, and the same
+    // surface swapped is one. `swap` is set when they split it.
+    let swapped = match (&rechart, face.surface()) {
+        (None, FaceSurface::Nurbs(n))
+            if swap.is_some() && n.is_periodic_v() && !n.is_periodic_u() =>
+        {
+            transposed(n).map(FaceSurface::Nurbs)
+        }
+        _ => None,
+    };
+    // Swapping the parameters turns the surface's normal round: the face
+    // keeps its side by flipping its flag (and [`split_face_2d_impl`] turns
+    // its pieces' wires round).
+    let flipped = swapped.is_some();
+    let rechart = rechart.or(swapped);
     // The sections' pcurves and end hints read the face's own chart.
     let recharted_sections: Vec<SectionEdge>;
     let sections: &[SectionEdge] = match &rechart {
@@ -8827,7 +8946,7 @@ fn split_face_2d_impl(
         None => sections,
     };
     let surface = rechart.unwrap_or_else(|| face.surface().clone());
-    let reversed = face.is_reversed();
+    let reversed = face.is_reversed() != flipped;
     let is_plane = matches!(surface, FaceSurface::Plane { .. });
     if trace_split {
         log::debug!(
@@ -9429,6 +9548,9 @@ fn split_face_2d_impl(
             tol.linear,
         )
     {
+        if let Some(banded) = swap {
+            banded.set(true);
+        }
         return bands;
     }
 
@@ -9451,6 +9573,9 @@ fn split_face_2d_impl(
             tol.linear,
         )
     {
+        if let Some(banded) = swap {
+            banded.set(true);
+        }
         return bands;
     }
 
