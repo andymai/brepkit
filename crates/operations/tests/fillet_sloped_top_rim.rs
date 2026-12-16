@@ -8,9 +8,11 @@
 //! edge runs on to that round's arc, and the two rounds' end sections there
 //! do not meet: the round along the line ends past the line where the side
 //! wall meets the corner's cylinder, and the round along the arc starts
-//! past it. The corner solver does not build that joint, and the patch it
-//! puts there has an outline that crosses itself: the fillet is refused,
-//! and the box comes back as it was.
+//! past it. The rounds hand the ball over on the section where the ball's
+//! contact crosses that line, and the rim rounds. Where the rim's round is
+//! as wide as the corner's, the corner solver still does not build the
+//! joint, and the patch it puts there has an outline that crosses itself:
+//! the fillet is refused, and the box comes back as it was.
 
 #[cfg(test)]
 mod tests {
@@ -94,9 +96,39 @@ mod tests {
         ]
     }
 
+    /// With the corner rounded wider than the rim, the rim rounds, valid
+    /// and watertight, every edge blended, in each pose, to a reference
+    /// kernel's volume.
     #[test]
-    fn the_sloped_rim_is_refused() {
-        for (corner, r) in [(2.0, 2.0), (2.0, 1.0), (3.0, 1.5)] {
+    fn the_sloped_rim_rounds_past_a_wider_corner() {
+        for (corner, r, want) in [(2.0, 1.0, 3_375.616_9), (3.0, 1.5, 3_345.777_3)] {
+            for (name, pose) in poses() {
+                let label = format!("{name}, corner {corner}, r {r}");
+                let mut topo = Topology::new();
+                let (solid, rim) = sloped_box(&mut topo, corner);
+                transform_solid(&mut topo, solid, &pose).unwrap();
+                let result = fillet_v2(&mut topo, solid, &rim, r)
+                    .and_then(all_blended)
+                    .unwrap_or_else(|e| panic!("{label}: {e}"));
+                let report = validate_solid(&topo, result).unwrap();
+                assert!(report.is_valid(), "{label}: {report:?}");
+                let mesh = tessellate_solid(&topo, result, 0.02).unwrap();
+                assert!(is_watertight(&mesh), "{label}: the mesh is open");
+                assert_eq!(solid_faces(&topo, result).unwrap().len(), 12, "{label}");
+                let got = solid_volume(&topo, result, 0.001).unwrap();
+                assert!(
+                    (got - want).abs() <= 1e-5 * want,
+                    "{label}: volume {got} against {want}"
+                );
+            }
+        }
+    }
+
+    /// With the rim's round as wide as the corner's, the fillet is refused
+    /// and the box comes back as it was.
+    #[test]
+    fn the_sloped_rim_as_wide_as_its_corner_is_refused() {
+        for (corner, r) in [(2.0, 2.0)] {
             for (name, pose) in poses() {
                 let label = format!("{name}, corner {corner}, r {r}");
                 let mut topo = Topology::new();
