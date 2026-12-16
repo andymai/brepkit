@@ -1,0 +1,19 @@
+crates/operations/src/extrude/tests.rs
+  s_b43852124a02ad::t_78fccacba1b03b 1576-1578,1589,1591,1747-1748
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "45b1eff3c01dc238dab29414bca33e3fd2d2c02c",
+  "prompts": {},
+  "sessions": {
+    "s_b43852124a02ad": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d156165e-49ea-4b99-b846-42a2670d9ff9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
