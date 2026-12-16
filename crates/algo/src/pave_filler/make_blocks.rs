@@ -12,13 +12,17 @@ use crate::ds::{GfaArena, Pave};
 use crate::error::AlgoError;
 
 /// Two paves of one edge mark the same point: equal parameters, one
-/// vertex, or two vertices within the linear tolerance.
+/// vertex, or two vertices within their tolerances of each other (or the
+/// linear tolerance, if that is more).
 ///
 /// Separate interferences put their own vertices on an edge where it crosses
 /// two faces' shared boundary, and their parameters agree only to the curve
 /// projection's rounding (5e-14 natively, 1.3e-10 in wasm on a fillet
 /// material's corner): a parameter test alone leaves a zero-length block
-/// between them on one platform and not the other.
+/// between them on one platform and not the other. Where an edge of one
+/// solid crosses a B-spline edge of the other, the edge-edge crossing and
+/// the edge's crossings with the faces meeting along the other edge land
+/// up to 1.5e-7 apart: each within its vertex's tolerance of the crossing.
 fn same_pave(topo: &Topology, arena: &GfaArena, a: Pave, b: Pave) -> bool {
     if (a.parameter - b.parameter).abs() < 1e-10 {
         return true;
@@ -31,7 +35,8 @@ fn same_pave(topo: &Topology, arena: &GfaArena, a: Pave, b: Pave) -> bool {
         || matches!(
             (topo.vertex(va), topo.vertex(vb)),
             (Ok(p), Ok(q)) if (p.point() - q.point()).length()
-                <= brepkit_math::tolerance::Tolerance::new().linear
+                <= (p.tolerance() + q.tolerance())
+                    .max(brepkit_math::tolerance::Tolerance::new().linear)
         )
 }
 
