@@ -8,6 +8,8 @@ use std::f64::consts::FRAC_PI_4;
 
 use brepkit_math::curves::Circle3D;
 use brepkit_math::mat::Mat4;
+use brepkit_math::nurbs::curve::NurbsCurve;
+use brepkit_math::surfaces::CylindricalSurface;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_operations::boolean::{BooleanOp, BooleanOptions, boolean_with_options};
 use brepkit_operations::extrude::extrude;
@@ -21,7 +23,8 @@ use brepkit_operations::transform::transform_solid;
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{Edge, EdgeCurve};
 use brepkit_topology::face::{Face, FaceId, FaceSurface};
-use brepkit_topology::solid::SolidId;
+use brepkit_topology::shell::Shell;
+use brepkit_topology::solid::{Solid, SolidId};
 use brepkit_topology::vertex::Vertex;
 use brepkit_topology::wire::{OrientedEdge, Wire, WireId};
 
@@ -80,6 +83,17 @@ fn assert_meshes_closed_touching(
     case: &str,
 ) {
     let volume = solid_volume(topo, solid, 1e-3).unwrap();
+    assert_meshes_hold(topo, solid, (volume, within), touches, case);
+}
+
+/// As [`assert_meshes_closed_touching`], for a solid of a known volume.
+fn assert_meshes_hold(
+    topo: &Topology,
+    solid: SolidId,
+    (volume, within): (f64, f64),
+    touches: usize,
+    case: &str,
+) {
     for deflection in [0.1, 0.01, 0.001] {
         let mesh = tessellate_solid(topo, solid, deflection).unwrap();
         let mut meshed = 0.0;
@@ -220,7 +234,8 @@ fn plate_pinched_by_a_notch(topo: &mut Topology, turn: Mat4, x: f64, gap: f64) -
 }
 
 /// The extrusion's wall on the notched plate's bottom side is whole, so it has
-/// a mesh vertex at the notch's point only where the side shares it.
+/// a mesh vertex under the notch's point only where the side shares it. The
+/// side stays straight there, so the mesh holds the gap too.
 #[test]
 fn a_plate_whose_notch_reaches_its_far_side_meshes_closed() {
     for turn in turns() {
@@ -248,7 +263,7 @@ fn a_plate_whose_notch_reaches_its_far_side_meshes_closed() {
                 let area = face_area(&topo, plate, 1e-3).unwrap();
                 assert!((area - want).abs() < 1e-9, "{case}: {area}");
                 let solid = extrude(&mut topo, plate, turned_plane(turn).1, 5.0).unwrap();
-                assert_meshes_closed(&topo, solid, 1e-5, &case);
+                assert_meshes_closed(&topo, solid, 1e-9, &case);
             }
         }
     }
@@ -333,10 +348,10 @@ fn a_disc_whose_hole_touches_its_rim_meshes() {
 }
 
 /// The hole's nearest point to the rim lies 9e-7 round it from the rim's
-/// vertex. The splice gives the rim no point that near its end, so the rim is
-/// refined until its chords clear the hole.
+/// vertex, and 4e-7 off it. The splice gives the rim no point that near its
+/// end, and refined to pass it, the rim takes 15,000 samples.
 #[test]
-fn a_rim_clears_a_hole_beside_its_vertex() {
+fn a_rim_takes_a_hole_s_point_beside_its_vertex() {
     let mut topo = Topology::new();
     let turn = Mat4::identity();
     let rim = round_wire(&mut topo, turn, (0.0, 10.0, 9e-8));
@@ -348,10 +363,147 @@ fn a_rim_clears_a_hole_beside_its_vertex() {
     for (edge, (up, down)) in edge_uses(&mesh) {
         assert_eq!((up, down), (1, 1), "{edge:?}");
     }
-    let rim_points = mesh
-        .positions
-        .iter()
-        .filter(|p| (p.x().hypot(p.y()) - 10.0).abs() < 1e-9)
-        .count();
-    assert!(rim_points > 10_000, "{rim_points} points on the rim");
+    let points = mesh.positions.len();
+    assert!(points < 100, "{points} points");
+}
+
+/// A disc of radius 10 with a round hole, 5 high, under `turn`. Each wall is
+/// bounded by its two rims alone, with no seam, and each rim's circle starts
+/// `frame` round from the rim's vertex, where no sample falls.
+fn seamless_ring(
+    topo: &mut Topology,
+    turn: Mat4,
+    (hole_x, hole_radius): (f64, f64),
+    vertices: (f64, f64),
+    frames: (f64, f64),
+) -> SolidId {
+    let at = |x: f64, y: f64, z: f64| turn.mul_point(Point3::new(x, y, z));
+    let o = at(0.0, 0.0, 0.0);
+    let along = |x: f64, y: f64, z: f64| at(x, y, z) - o;
+    let up = along(0.0, 0.0, 1.0);
+    let mut rim = |x: f64, radius: f64, vertex: f64, frame: f64, z: f64| {
+        let start = vertex + frame;
+        let circle = Circle3D::with_axes(
+            at(x, 0.0, z),
+            up,
+            radius,
+            along(start.cos(), start.sin(), 0.0),
+            along(-start.sin(), start.cos(), 0.0),
+        )
+        .unwrap();
+        let on = Vertex::new(circle.evaluate(-frame), 1e-7);
+        let on = topo.add_vertex(on);
+        topo.add_edge(Edge::new(on, on, EdgeCurve::Circle(circle)))
+    };
+    let outer = [0.0, 5.0].map(|z| rim(0.0, 10.0, vertices.0, frames.0, z));
+    let inner = [0.0, 5.0].map(|z| rim(hole_x, hole_radius, vertices.1, frames.1, z));
+    let mut wire = |edge, forward| {
+        let edge = OrientedEdge::new(edge, forward);
+        topo.add_wire(Wire::new(vec![edge], true).unwrap())
+    };
+    let walls = [
+        (wire(outer[0], true), wire(outer[1], false), 0.0, 10.0),
+        (
+            wire(inner[0], true),
+            wire(inner[1], false),
+            hole_x,
+            hole_radius,
+        ),
+    ];
+    let caps = [
+        (wire(outer[0], false), wire(inner[0], true), -1.0, 0.0),
+        (wire(outer[1], true), wire(inner[1], false), 1.0, 5.0),
+    ];
+    let mut faces = Vec::new();
+    for (k, (low, high, x, radius)) in walls.into_iter().enumerate() {
+        let wall = CylindricalSurface::new(at(x, 0.0, 0.0), up, radius).unwrap();
+        let wall = FaceSurface::Cylinder(wall);
+        faces.push(topo.add_face(if k == 0 {
+            Face::new(low, vec![high], wall)
+        } else {
+            Face::new_reversed(low, vec![high], wall)
+        }));
+    }
+    for (rim, hole, way, z) in caps {
+        let normal = up * way;
+        let d = normal.dot(at(0.0, 0.0, z) - Point3::new(0.0, 0.0, 0.0));
+        faces.push(topo.add_face(Face::new(rim, vec![hole], FaceSurface::Plane { normal, d })));
+    }
+    let shell = topo.add_shell(Shell::new(faces).unwrap());
+    topo.add_solid(Solid::new(shell, Vec::new()))
+}
+
+/// The rim's own samples can miss its vertex, so a hole's sample that welds to
+/// the vertex, or lies a hair from it, is no sample of the rim's. Read as a
+/// clearance, the hair asked for 2e8 samples.
+#[test]
+fn a_hole_touching_a_rim_beside_its_vertex_meshes_closed() {
+    for k in 0..12 {
+        let turn = Mat4::rotation_x(0.3 * f64::from(k)) * Mat4::rotation_z(0.7 * f64::from(k));
+        for gap in [0.0, 1e-6, 1e-5] {
+            for vertex in [0.0, 5e-8] {
+                for frames in [(0.0, 0.0), (1.0, 0.0), (1.0, 0.7)] {
+                    let mut topo = Topology::new();
+                    let hole = (7.0 - gap, 3.0);
+                    let solid = seamless_ring(&mut topo, turn, hole, (vertex, 0.0), frames);
+                    let case = format!("turn {k}, gap {gap}, vertex {vertex}, frames {frames:?}");
+                    let volume = 5.0 * 91.0 * std::f64::consts::PI;
+                    assert_meshes_hold(&topo, solid, (volume, 0.02), 3, &case);
+                }
+            }
+        }
+    }
+}
+
+/// A side broken at the corner it passes folded the thin end on to itself, and
+/// the prism's two ends were left out.
+#[test]
+fn a_prism_on_a_thin_outline_keeps_its_ends() {
+    for turn in turns() {
+        for corners in [
+            [(0.0, 0.0), (20.0, 0.0), (11.0, 1e-5), (9.0, 1e-5)],
+            // A triangle with a fourth point on its long side.
+            [(0.0, 0.0), (7.0, 0.0), (20.0, 0.0), (10.0, 1e-5)],
+        ] {
+            let mut topo = Topology::new();
+            let end = polygon(&mut topo, turn, &corners);
+            let prism = extrude(&mut topo, end, turned_plane(turn).1, 5.0).unwrap();
+            assert_meshes_closed(&topo, prism, 1e-5, &format!("{corners:?}"));
+        }
+    }
+}
+
+/// One spline runs both the side and the notch over it, so the notch's point
+/// is a sample of the edge whose chord it lies beside.
+#[test]
+fn a_spline_outline_that_passes_its_own_notch_meshes_closed() {
+    for turn in turns() {
+        for gap in [1e-6, 1e-5] {
+            let mut topo = Topology::new();
+            let corners = [
+                (0.0, 10.0),
+                (0.0, 5.0),
+                (0.0, 0.0),
+                (20.0, 0.0),
+                (20.0, 5.0),
+                (20.0, 10.0),
+                (13.0, 10.0),
+                (10.0, gap),
+                (7.0, 10.0),
+            ]
+            .map(|(x, y)| turn.mul_point(Point3::new(x, y, 0.0)));
+            let knots = [0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 8.0];
+            let spline =
+                NurbsCurve::new(1, knots.to_vec(), corners.to_vec(), vec![1.0; 9]).unwrap();
+            let [first, last] =
+                [corners[0], corners[8]].map(|corner| topo.add_vertex(Vertex::new(corner, 1e-7)));
+            let round = topo.add_edge(Edge::new(first, last, EdgeCurve::NurbsCurve(spline)));
+            let back = topo.add_edge(Edge::new(last, first, EdgeCurve::Line));
+            let edges = [round, back].map(|edge| OrientedEdge::new(edge, true));
+            let wire = topo.add_wire(Wire::new(edges.to_vec(), true).unwrap());
+            let plate = topo.add_face(Face::new(wire, Vec::new(), turned_plane(turn).0));
+            let solid = extrude(&mut topo, plate, turned_plane(turn).1, 5.0).unwrap();
+            assert_meshes_closed(&topo, solid, 1e-9, &format!("gap {gap}"));
+        }
+    }
 }

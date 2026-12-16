@@ -1121,6 +1121,32 @@ pub(super) fn sample_seam_vertices_on_rims(
     Ok(())
 }
 
+/// Puts `touch`, a point on the arc of `circle` over `range`, in its place
+/// among the arc's samples, unless it welds to one of them or lies past the
+/// arc's ends.
+fn take_touch_on_arc(
+    circle: &brepkit_math::curves::Circle3D,
+    range: (f64, f64),
+    points: &mut Vec<Point3>,
+    touch: Point3,
+) {
+    let key = point_merge_key(touch, MERGE_GRID);
+    if points
+        .iter()
+        .any(|&p| point_merge_key(p, MERGE_GRID) == key)
+    {
+        return;
+    }
+    let along = |p: Point3| (circle.project(p) - range.0).rem_euclid(std::f64::consts::TAU);
+    let at = along(touch);
+    if at >= range.1 - range.0 {
+        return;
+    }
+    let inner = 1..points.len().saturating_sub(1);
+    let before = points[inner].iter().filter(|&&p| along(p) < at).count();
+    points.insert((before + 1).min(points.len()), touch);
+}
+
 /// Drops each edge's inner samples that lie nearer than `reach` to one of
 /// its own end vertices, where no other edge has a sample at that point.
 ///
@@ -1439,9 +1465,9 @@ pub(super) fn tessellate_solid_core(
     // samples, whose farthest points from the centre are its vertices:
     // the samples alone give the clearance, a straight edge's included. A
     // sample on the arc is where the hole touches it: the T-junction splice
-    // below gives it to the arc, or it welds to the arc's end, and no chord
-    // need pass it. The splice leaves out a sample beside an end, so that one
-    // has to clear the chords.
+    // below gives it to the arc, and no chord need pass it. The splice leaves
+    // out a sample beside the arc's vertex, so the arc takes that one here.
+    let mut touches: Vec<(brepkit_topology::edge::EdgeId, Point3)> = Vec::new();
     for &face_id in &all_faces {
         let face_data = topo.face(face_id)?;
         if !face_data.surface().is_planar() || face_data.inner_wires().is_empty() {
@@ -1472,22 +1498,21 @@ pub(super) fn tessellate_solid_core(
                 topo.vertex(edge_data.start())?.point(),
                 topo.vertex(edge_data.end())?.point(),
             ];
-            let on_the_arc = |p: Point3, off: f64| {
-                let beside = ends.iter().any(|&end| (p - end).length() < refine_tol);
-                let welded = || {
-                    let key = point_merge_key(p, MERGE_GRID);
-                    ends.iter()
-                        .any(|&end| point_merge_key(end, MERGE_GRID) == key)
-                };
-                off < refine_tol && (!beside || welded())
-            };
-            let clearance = hole_points
-                .iter()
-                .map(|&p| (p, ((p - circle.center()).length() - circle.radius()).abs()))
-                .filter(|&(p, off)| !on_the_arc(p, off))
-                .map(|(_, off)| off)
-                .fold(f64::INFINITY, f64::min);
-            if clearance >= 2.0 * sag || clearance <= 0.0 {
+            let mut clearance = f64::INFINITY;
+            for &p in &hole_points {
+                let off = ((p - circle.center()).length() - circle.radius()).abs();
+                // Rounding can put a sample at the splice's own limit on
+                // either side of it: it counts for both.
+                if off >= 0.999 * refine_tol {
+                    clearance = clearance.min(off);
+                } else if ends
+                    .iter()
+                    .any(|&end| (p - end).length() < 1.001 * refine_tol)
+                {
+                    touches.push((oe.edge(), p));
+                }
+            }
+            if clearance >= 2.0 * sag {
                 continue;
             }
             let half_step = (1.0 - 0.5 * clearance / circle.radius())
@@ -1500,6 +1525,15 @@ pub(super) fn tessellate_solid_core(
                 let finer =
                     brepkit_geometry::sampling::sample_uniform(circle, t_start, t_end, needed + 1);
                 edge_points.insert(oe.edge().index(), finer);
+            }
+        }
+    }
+    for (edge, touch) in touches {
+        if let Some(points) = edge_points.get_mut(&edge.index()) {
+            let edge = topo.edge(edge)?;
+            if let EdgeCurve::Circle(circle) = edge.curve() {
+                let range = circle_param_range(topo, edge, circle)?;
+                take_touch_on_arc(circle, range, points, touch);
             }
         }
     }
@@ -1780,7 +1814,8 @@ pub(super) fn tessellate_solid_core(
                 .map_or(&[], |faces| faces.as_slice())
         },
         &mut edge_global_indices,
-        &merged.positions,
+        &mut merged,
+        &mut point_to_global,
     )?;
     phase("circle_refine_scan", &mut phase_t);
     // When tracking, `tri_faces` runs parallel to the mesh triangles:
