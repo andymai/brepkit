@@ -428,7 +428,10 @@ pub fn planar_wire_signed_area2(
                 let nat_start = topo.vertex(edge.start())?.point();
                 let nat_end = topo.vertex(edge.end())?.point();
                 let radii = (e.semi_major(), e.semi_minor());
-                let sweep = turn_between(nat_start, nat_end, e.center(), radii, |p| e.project(p));
+                let disc = (e.center(), e.normal(), radii);
+                let Some(sweep) = turn_between(nat_start, nat_end, disc, |p| e.project(p)) else {
+                    return Ok(None);
+                };
                 let facing = e.normal().normalize()?.dot(ex.cross(ey));
                 let turn = if oe.is_forward() { facing } else { -facing };
                 area2 += turn * e.semi_major() * e.semi_minor() * (sweep - sweep.sin());
@@ -496,9 +499,12 @@ pub fn planar_wire_signed_area2(
                             swept
                         }
                         brepkit_topology::edge::EdgeCurve::Circle(c) => {
-                            turn_between(nat_start, nat_end, center, (radius, radius), |p| {
-                                c.project(p)
-                            })
+                            let disc = (center, c.normal(), (radius, radius));
+                            let project = |p| c.project(p);
+                            let Some(turn) = turn_between(nat_start, nat_end, disc, project) else {
+                                return Ok(None);
+                            };
+                            turn
                         }
                         brepkit_topology::edge::EdgeCurve::Line
                         | brepkit_topology::edge::EdgeCurve::Ellipse(_) => 0.0,
@@ -520,28 +526,42 @@ pub fn planar_wire_signed_area2(
 
 /// How far the circle or ellipse of `radii` (the longer first) about `center`
 /// turns from `start` on to `end`, a whole turn where they are one point or lie
-/// at one angle.
+/// at one angle. `None` where rounding leaves no telling.
 ///
 /// `domain_with_endpoints` reads a turn below 1e-12 as a whole one, which two
 /// points apart on a wide circle can have. Two ends off the curve at one angle
 /// project to it within rounding, and the turn left between them is too short
-/// for the distance from one to the other.
+/// for the distance from one to the other. Where that rounding is longer than
+/// the tolerance, a short arc can read so too.
 fn turn_between(
     start: Point3,
     end: Point3,
-    center: Point3,
-    radii: (f64, f64),
+    (center, normal, radii): (Point3, Vec3, (f64, f64)),
     project: impl Fn(Point3) -> f64,
-) -> f64 {
+) -> Option<f64> {
     use std::f64::consts::TAU;
     let apart = (start - end).length();
+    if apart < 1e-9 {
+        return Some(TAU);
+    }
     let turn = (project(end) - project(start)).rem_euclid(TAU);
-    let reach = (center - Point3::new(0.0, 0.0, 0.0)).length() + radii.0;
+    // A coordinate counts by the part of its axis that lies in the plane.
+    let normal = normal.normalize().ok()?;
+    let reach = [
+        (center.x(), normal.x()),
+        (center.y(), normal.y()),
+        (center.z(), normal.z()),
+    ]
+    .map(|(at, n)| (at.abs() + radii.0) * n.madd(-n, 1.0).max(0.0).sqrt())
+    .iter()
+    .sum::<f64>();
     let rounding = 16.0 * f64::EPSILON * reach / radii.1;
-    if apart < 1e-9 || (turn <= rounding && radii.0 * turn < 0.5 * apart) {
-        TAU
+    if turn > rounding || radii.0 * turn >= 0.5 * apart {
+        Some(turn)
+    } else if radii.0 * rounding < brepkit_math::tolerance::Tolerance::default().linear {
+        Some(TAU)
     } else {
-        turn
+        None
     }
 }
 
@@ -1030,26 +1050,38 @@ mod tests {
         }
     }
 
-    /// An arc shorter than its vertices stand off the curve stays an arc.
+    /// An arc shorter than its vertices stand off the curve stays an arc,
+    /// however far its plane lies from the origin. Far along its plane, where
+    /// rounding moves its ends by more than the tolerance, it reads as an arc
+    /// or not at all.
     #[test]
     fn a_sliver_of_an_arc_is_no_whole_turn() {
-        let circle = Circle3D::with_axes(ORIGIN, X.cross(Y), 3.0, X, Y).unwrap();
-        let curve = EdgeCurve::Circle(circle);
-        for start in [0.0, 0.2, 2.5] {
-            let at = |t: f64, off: f64| {
-                ORIGIN + (curve.evaluate_with_endpoints(t, ORIGIN, ORIGIN) - ORIGIN) * (1.0 + off)
-            };
-            let mut topo = Topology::new();
-            let a = topo.add_vertex(Vertex::new(at(start, 0.0), 1e-6));
-            let b = topo.add_vertex(Vertex::new(at(start + 3e-8, 3e-7), 1e-6));
-            let arc = topo.add_edge(Edge::new(a, b, curve.clone()));
-            let chord = topo.add_edge(Edge::new(b, a, EdgeCurve::Line));
-            let edges = [arc, chord].map(|e| OrientedEdge::new(e, true));
-            let wire = topo.add_wire(Wire::new(edges.to_vec(), true).unwrap());
-            let (read, _) = planar_wire_signed_area2(&topo, wire, X, Y)
-                .unwrap()
-                .unwrap();
-            assert!(read.abs() < 1e-5, "from {start}: {read}");
+        for (center, told) in [
+            (ORIGIN, true),
+            (Point3::new(0.0, 0.0, 1e8), true),
+            (Point3::new(1e8, 0.0, 0.0), false),
+            (Point3::new(0.0, -1e9, 0.0), false),
+        ] {
+            let circle = Circle3D::with_axes(center, X.cross(Y), 3.0, X, Y).unwrap();
+            let curve = EdgeCurve::Circle(circle);
+            for start in [0.0, 0.2, 2.5] {
+                let at = |t: f64, off: f64| {
+                    let on = curve.evaluate_with_endpoints(t, ORIGIN, ORIGIN);
+                    center + (on - center) * (1.0 + off)
+                };
+                let mut topo = Topology::new();
+                let a = topo.add_vertex(Vertex::new(at(start, 0.0), 1e-6));
+                let b = topo.add_vertex(Vertex::new(at(start + 3e-8, 3e-7), 1e-6));
+                let arc = topo.add_edge(Edge::new(a, b, curve.clone()));
+                let chord = topo.add_edge(Edge::new(b, a, EdgeCurve::Line));
+                let edges = [arc, chord].map(|e| OrientedEdge::new(e, true));
+                let wire = topo.add_wire(Wire::new(edges.to_vec(), true).unwrap());
+                let read = planar_wire_signed_area2(&topo, wire, X, Y).unwrap();
+                let case = format!("about {center:?} from {start}: {read:?}");
+                assert!(read.is_some() || !told, "{case}");
+                let most = if told { 1e-5 } else { 1.0 };
+                assert!(read.is_none_or(|(area2, _)| area2.abs() < most), "{case}");
+            }
         }
     }
 
