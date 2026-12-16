@@ -1,4 +1,6 @@
-//! A blind hole whose rim touches the side of the block it is cut from.
+//! A blind hole whose rim touches the side of the block it is cut from, and
+//! tools whose end lies on the wall they cut through: the face there gets the
+//! tool's rim twice.
 
 #![allow(missing_docs, clippy::unwrap_used, clippy::panic)]
 
@@ -89,6 +91,52 @@ fn a_blind_hole_touching_a_side_is_cut_wherever_its_seam_faces() {
                 };
                 let found = classify_point(&topo, out, within, 0.01, 1e-7).unwrap();
                 assert_eq!(found, expected, "{case}");
+            }
+        }
+    }
+}
+
+/// A pad and a pin whose outer ends lie on the rod's wall, so the wall gets
+/// their rims twice, each cut where its own seam faces. The wall's seam runs
+/// through the rim, beside it, or at its corner, and both sides of it must
+/// keep their part of the rim.
+#[test]
+fn a_tool_whose_end_lies_on_a_rods_wall_cuts_across_its_seam() {
+    for seam in [0.0, 0.1, 0.2, 2.0] {
+        for own in [0.0, 0.1] {
+            for pad in [true, false] {
+                let mut topo = Topology::new();
+                let rod = make_cylinder(&mut topo, 5.0, 20.0).unwrap();
+                transform_solid(&mut topo, rod, &Mat4::rotation_z(seam)).unwrap();
+                let around = make_cylinder(&mut topo, 5.0, 20.0).unwrap();
+                transform_solid(&mut topo, around, &Mat4::rotation_z(own)).unwrap();
+                let (long, place) = if pad {
+                    let long = make_box(&mut topo, 10.0, 3.0, 10.0).unwrap();
+                    (long, Mat4::translation(2.0, -1.3, 5.0))
+                } else {
+                    let long = make_cylinder(&mut topo, 1.0, 10.0).unwrap();
+                    let lie = Mat4::rotation_y(std::f64::consts::FRAC_PI_2);
+                    (long, Mat4::translation(0.0, 0.0, 10.0) * lie)
+                };
+                transform_solid(&mut topo, long, &place).unwrap();
+                let tool =
+                    boolean_with_options(&mut topo, BooleanOp::Intersect, long, around, exact())
+                        .unwrap();
+                let taken = solid_volume(&topo, tool, 1e-3).unwrap();
+                for (op, want) in [
+                    (BooleanOp::Cut, 500.0 * PI - taken),
+                    (BooleanOp::Intersect, taken),
+                ] {
+                    let case = format!("seam {seam}, own {own}, pad {pad}, {op:?}");
+                    let out = boolean_with_options(&mut topo, op, rod, tool, exact())
+                        .unwrap_or_else(|e| panic!("{case}: {e}"));
+                    assert!(validate_solid(&topo, out).unwrap().is_valid(), "{case}");
+                    let mesh = tessellate_solid(&topo, out, 0.01).unwrap();
+                    assert_eq!(boundary_edge_count(&mesh), 0, "{case}");
+                    assert_eq!(non_manifold_edge_count(&mesh), 0, "{case}");
+                    let volume = solid_volume(&topo, out, 1e-3).unwrap();
+                    assert!((volume - want).abs() < 1e-7 * want, "{case}: {volume}");
+                }
             }
         }
     }

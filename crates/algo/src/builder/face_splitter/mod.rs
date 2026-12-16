@@ -512,8 +512,9 @@ enum SectionOrigin {
 ///
 /// `origins` holds the origin of each edge from `section_start` up. The ends
 /// are read as the graph reads them, so the sections' ends must be snapped to
-/// each other first. A seam's two copies of an edge keep their own parameters,
-/// and both stay.
+/// each other first. On a wide cylinder two rulings apart in space can share
+/// the graph's vertices, so the ends must be one in space too. A seam's two
+/// copies of an edge keep their own parameters, and both stay.
 fn drop_repeated_pieces(
     all_edges: &mut Vec<OrientedPCurveEdge>,
     section_start: usize,
@@ -543,10 +544,13 @@ fn drop_repeated_pieces(
             continue;
         }
         let between = standing.entry(ends(e)).or_default();
-        if between
-            .iter()
-            .any(|&j| edges_one_curve(e, &sections[j], 10.0 * tol))
-        {
+        let reach = 10.0 * tol;
+        if between.iter().any(|&j| {
+            let s = &sections[j];
+            (s.start_3d - e.start_3d).length() <= reach
+                && (s.end_3d - e.end_3d).length() <= reach
+                && edges_one_curve(e, s, reach)
+        }) {
             keep[section_start + i] = false;
         } else {
             between.push(i);
@@ -21162,6 +21166,38 @@ mod tests {
             let short = pair(both(2.0, 2.0 + 8e-7, 0), both(2.0 + 4e-7, 4.0, 1));
             let edges = left(short, 0);
             assert_eq!(edges.len(), 6, "{pose}, short: {edges:?}");
+        }
+    }
+
+    /// Two rulings of a cylinder of radius 1e5, 2e-8 radians apart, so that
+    /// their ends are one vertex each of the wire graph and 0.002 apart in
+    /// space. A piece that runs the one does not repeat the other, though both
+    /// are lines, and a piece a nanometre off its ruling does.
+    #[test]
+    fn a_piece_beside_a_ruling_of_a_wide_cylinder_stays() {
+        use brepkit_math::surfaces::CylindricalSurface;
+
+        let cylinder =
+            CylindricalSurface::new(Point3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0), 1e5)
+                .unwrap();
+        let ruling = |u: f64, src: usize| OrientedPCurveEdge {
+            start_uv: Point2::new(u, 0.0),
+            end_uv: Point2::new(u, 5.0),
+            source_edge_idx: Some(src),
+            ..meeting_edge(
+                EdgeCurve::Line,
+                cylinder.evaluate(u, 0.0),
+                cylinder.evaluate(u, 5.0),
+                0,
+            )
+        };
+        let quantized = |u: f64| super::super::wire_builder::quantize_uv(Point2::new(u, 0.0), 1e-7);
+        for (apart, left) in [(2e-8, 2), (1e-14, 1)] {
+            assert_eq!(quantized(0.3), quantized(0.3 + apart));
+            let mut edges = vec![ruling(0.3, 0), ruling(0.3 + apart, 1)];
+            let origins = [SectionOrigin::Whole, SectionOrigin::Piece];
+            drop_repeated_pieces(&mut edges, 0, &origins, 1e-7);
+            assert_eq!(edges.len(), left, "{apart} radians apart");
         }
     }
 
