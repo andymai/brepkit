@@ -1,0 +1,23 @@
+crates/render/src/compute_mesh.rs
+  s_aa35c74427145b::t_0e297c64394391 871,882,893
+crates/render/src/pipeline.rs
+  s_aa35c74427145b::t_0e297c64394391 598,609,620
+crates/render/src/viewer.rs
+  s_aa35c74427145b::t_0e297c64394391 272,283,294,748
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9454bfec90a27764f8434f632d36336291c6c596",
+  "prompts": {},
+  "sessions": {
+    "s_aa35c74427145b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "67c41ef1-eb4f-4e7e-a2b7-d33621f280e1",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
