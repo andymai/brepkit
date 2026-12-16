@@ -1,0 +1,22 @@
+crates/geometry/src/convert/recognize_curve.rs
+  s_b43852124a02ad::t_a972d32eddac42 1697-1699,1701-1707
+  s_b43852124a02ad::t_a0c857b085e78c 1700
+  s_b43852124a02ad::t_99e1214b057533 279-282,298,300-302,305-309,324
+  s_b43852124a02ad::t_aef42b8a652a62 1196,1696
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "016bb97da1a739640b5aac72c26994b1685d6e33",
+  "prompts": {},
+  "sessions": {
+    "s_b43852124a02ad": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d156165e-49ea-4b99-b846-42a2670d9ff9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
