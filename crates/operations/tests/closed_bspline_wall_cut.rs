@@ -757,7 +757,11 @@ fn a_mesh_that_misses_a_thin_overlap_does_not_stand_for_the_exact_result() {
         };
         let result = boolean_with_options(&mut topo, op, prism, tool, options).unwrap();
         let expected = solid_volume(&topo, result, 0.001).unwrap();
-        assert!((whole - expected).abs() > 0.2, "{op:?}");
+        let overlap = match op {
+            BooleanOp::Fuse => whole + cut.length * WIDTH * cut.height - expected,
+            _ => whole - expected,
+        };
+        assert!(overlap > 0.2, "{op:?}: {overlap}");
         assert!(
             (volume - expected).abs() < 1e-5,
             "{op:?}: {volume} against {expected}"

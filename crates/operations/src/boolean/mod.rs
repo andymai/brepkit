@@ -5792,8 +5792,8 @@ fn closed_wall_answer(
     }
     if let Ok(meshed) = mesh_answer(topo, op, a, b, tol)
         && !topo.is_empty_solid(meshed)
-        && crate::validate::validate_solid(topo, meshed)?.is_valid()
-        && mesh_keeps_the_overlap(topo, op, a, b, result, meshed)?
+        && crate::validate::validate_solid(topo, meshed).is_ok_and(|report| report.is_valid())
+        && mesh_keeps_the_overlap(topo, op, a, b, result, meshed).unwrap_or(false)
     {
         report_mesh_fallback(op);
         return Ok(meshed);
@@ -5820,16 +5820,22 @@ fn mesh_keeps_the_overlap(
         crate::tessellate::tessellate_solid_for_boolean(topo, solid, deflection, 0.0)
             .map(|mesh| crate::measure::oriented_mesh_volume(&mesh))
     };
-    let shared = |in_a: f64, in_b: f64, kept: f64| match op {
-        BooleanOp::Cut => in_a - kept,
-        BooleanOp::Fuse => in_a + in_b - kept,
+    // The overlap is what `kept` lacks of `whole`, which a cut reads without
+    // the tool, however large the tool is.
+    let shared = |whole: f64, kept: f64| match op {
+        BooleanOp::Cut | BooleanOp::Fuse => whole - kept,
         BooleanOp::Intersect => kept,
     };
-    let (in_a, in_b) = (chords(a)?, chords(b)?);
-    let seen = shared(in_a, in_b, chords(meshed)?);
-    let there = shared(exact(a)?, exact(b)?, exact(result)?);
+    let whole = |read: &dyn Fn(SolidId) -> Result<f64, crate::OperationsError>| match op {
+        BooleanOp::Cut => read(a),
+        BooleanOp::Fuse => Ok(read(a)? + read(b)?),
+        BooleanOp::Intersect => Ok(read(a)?.min(read(b)?)),
+    };
+    let in_chords = whole(&chords)?;
+    let seen = shared(in_chords, chords(meshed)?);
+    let there = shared(whole(&exact)?, exact(result)?);
     log::debug!("boolean {op:?}: the meshes share {seen:e} of {there:e}");
-    Ok(seen > 1e-9 * (in_a + in_b) && seen >= 0.5 * there)
+    Ok(seen > 1e-9 * in_chords && seen >= 0.5 * there)
 }
 
 /// Whether `result` is no less valid than its operands where one of them has a
@@ -6862,6 +6868,8 @@ pub fn collect_face_signatures(
         let verts = face_polygon(topo, fid)?;
         let normal = if let FaceSurface::Plane { normal, .. } = face.surface() {
             *normal
+        } else if let Some(normal) = mean_normal(face.surface(), &verts) {
+            normal
         } else if verts.len() >= 3 {
             let e1 = verts[1] - verts[0];
             let e2 = verts[2] - verts[0];
@@ -6880,6 +6888,27 @@ pub fn collect_face_signatures(
     }
 
     Ok(result)
+}
+
+/// The mean of an analytic surface's normals at a face's outline `points`, or
+/// where they cancel, as they do round a whole wall, the normal at the
+/// surface's own origin. The first points of a wall's outline run along its
+/// rim, whose plane is the cap's.
+fn mean_normal(surface: &FaceSurface, points: &[Point3]) -> Option<Vec3> {
+    if !surface.is_analytic() {
+        return None;
+    }
+    let mut sum = Vec3::new(0.0, 0.0, 0.0);
+    for &point in points {
+        let (u, v) = surface.project_point(point)?;
+        sum += surface.normal(u, v);
+    }
+    #[allow(clippy::cast_precision_loss)]
+    if sum.length() > 0.1 * points.len() as f64 {
+        sum.normalize().ok()
+    } else {
+        Some(surface.normal(0.0, 0.0))
+    }
 }
 
 #[cfg(test)]

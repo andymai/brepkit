@@ -10596,6 +10596,56 @@ fn an_empty_operand_does_not_hide_an_invalid_one() {
     }
 }
 
+/// A cut that only hollows a body goes round the engine, so its evolution is
+/// matched by geometry: each of the tool's faces, turned round by the cut,
+/// becomes the cavity's face on its plane, and the body's faces keep theirs.
+#[test]
+fn a_contained_cut_s_evolution_names_the_cavity_after_the_tool() {
+    use brepkit_topology::explorer::solid_faces;
+
+    let plane = |topo: &Topology, face: FaceId| {
+        let face = topo.face(face).unwrap();
+        let FaceSurface::Plane { normal, d } = *face.surface() else {
+            return None;
+        };
+        Some(if face.is_reversed() {
+            (normal * -1.0, -d)
+        } else {
+            (normal, d)
+        })
+    };
+    for round in [false, true] {
+        let mut topo = Topology::new();
+        let body = crate::primitives::make_box(&mut topo, 10.0, 10.0, 10.0).unwrap();
+        let tool = if round {
+            crate::primitives::make_cylinder(&mut topo, 2.0, 3.0).unwrap()
+        } else {
+            crate::primitives::make_box(&mut topo, 4.0, 4.0, 4.0).unwrap()
+        };
+        let place = brepkit_math::mat::Mat4::translation(4.0, 4.0, 2.5);
+        crate::transform::transform_solid(&mut topo, tool, &place).unwrap();
+        let (result, evolution) =
+            boolean_with_evolution(&mut topo, BooleanOp::Cut, body, tool).unwrap();
+        assert!(evolution.generated.is_empty(), "round {round}");
+        assert!(evolution.deleted.is_empty(), "round {round}");
+        let outputs = solid_faces(&topo, result).unwrap();
+        for (solid, way) in [(body, 1.0), (tool, -1.0)] {
+            for input in solid_faces(&topo, solid).unwrap() {
+                let images = &evolution.modified[&input.index()];
+                assert_eq!(images.len(), 1, "round {round}: {input:?}");
+                let image = outputs.iter().find(|f| f.index() == images[0]).unwrap();
+                match (plane(&topo, input), plane(&topo, *image)) {
+                    (Some((n, d)), Some((m, e))) => {
+                        assert!((n * way - m).length() < 1e-9 && (way * d - e).abs() < 1e-9);
+                    }
+                    (None, None) => {}
+                    _ => panic!("round {round}: {input:?} became {image:?}"),
+                }
+            }
+        }
+    }
+}
+
 /// A boolean with an empty operand and a box with a cavity reports each
 /// face of the box, the cavity's too, as kept in the face copied from it
 /// when the result is a copy of the box, and as deleted when it is empty.
