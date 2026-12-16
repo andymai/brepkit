@@ -1,0 +1,20 @@
+crates/operations/tests/faces_pinched_off_vertices_mesh.rs
+  s_b43852124a02ad::t_7d2b79a902fef9 441
+  s_b43852124a02ad::t_a93cc50bdaa1c0 443,481
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "52f29af786192fb8310023b68bde837b2608132e",
+  "prompts": {},
+  "sessions": {
+    "s_b43852124a02ad": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d156165e-49ea-4b99-b846-42a2670d9ff9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
