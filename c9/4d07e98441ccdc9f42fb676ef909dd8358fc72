@@ -1,0 +1,27 @@
+crates/operations/tests/faces_pinched_off_vertices_mesh.rs
+  s_b43852124a02ad::t_7287a769ac998d 66-67,79-82
+  s_b43852124a02ad::t_0ed4197f698718 243-245,252
+  s_b43852124a02ad::t_f5fb269e1f4833 1-65,68-78,83-242,246-251,253-255
+crates/operations/src/tessellate/solid.rs
+  s_b43852124a02ad::t_01d8c335c11f1b 1441-1443,1552-1554,1584,1586
+  s_b43852124a02ad::t_74fc354e62cd65 1138-1139,1141-1143
+  s_b43852124a02ad::t_3301f4a3eb79a0 1124-1137,1140,1146-1150,1152-1156,1160-1162,1180-1185,1191-1195,1197-1198,1204-1205,1207-1208,1215-1235,1870-1875
+  s_b43852124a02ad::t_5ee9ce6da3ed74 1199-1203,1206,1209-1214
+  s_b43852124a02ad::t_786c89c43e1eb8 1144-1145,1151,1157-1159,1163-1179,1186-1190,1196
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c94d07e98441ccdc9f42fb676ef909dd8358fc72",
+  "prompts": {},
+  "sessions": {
+    "s_b43852124a02ad": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d156165e-49ea-4b99-b846-42a2670d9ff9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
