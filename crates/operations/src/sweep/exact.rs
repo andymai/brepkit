@@ -46,6 +46,13 @@ const CLOSED_WALLS: usize = 4;
 /// path all but doubles back and its walls meet ten widths away.
 const MITRE_MIN_COS: f64 = 0.1;
 
+/// The least length a mitre fades over, against the farthest it moves a point
+/// of the profile: a third of the path's pace is the most it takes back.
+const MITRE_RUN: f64 = 3.0;
+
+/// Two directions this close are one straight run.
+const STRAIGHT_RAD: f64 = 1e-9;
+
 /// How a sweep takes the sharp corners of its path.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Corners {
@@ -124,11 +131,13 @@ pub fn sweep_sections(
     } else if kinks.is_empty() && !whole.turns_home {
         Some(whole.fitted(&profile, breaks)?)
     } else if manner.corners == Corners::Mitred {
-        let track = whole.mitred(&kinks)?;
-        if track.mitres_fit(&breaks, &profile)? {
-            Some(track.fitted(&profile, breaks)?)
-        } else {
-            None
+        let spread = whole.mitred(&kinks)?;
+        match spread.kept_near(&breaks, &profile)? {
+            Some((near, breaks)) if near.mitres_fit(&breaks, &profile)? => {
+                Some(near.fitted(&profile, breaks)?)
+            }
+            _ if spread.mitres_fit(&breaks, &profile)? => Some(spread.fitted(&profile, breaks)?),
+            _ => None,
         }
     } else {
         None
@@ -216,6 +225,9 @@ struct Track<'a> {
     /// Whether the walls meet in the plane halving the corner between each
     /// leg and the next.
     mitred: bool,
+    /// The lengths each leg's first and last mitres fade over: the whole leg
+    /// where empty.
+    fades: Vec<(f64, f64)>,
     /// Whether a closed path turns a corner where it closes.
     turns_home: bool,
     /// The point and axes the profile is read in.
@@ -245,6 +257,7 @@ impl<'a> Track<'a> {
             tangent,
             gap,
             mitred: false,
+            fades: Vec::new(),
             turns_home: gap.is_some() && angle_between(path.tangent(d1)?, tangent) > KINK_ANGLE_RAD,
             reference: profile.anchor,
             basis: [tangent; 3],
@@ -427,10 +440,9 @@ impl<'a> Track<'a> {
         Ok(legs)
     }
 
-    /// The map from the profile to its section at each stand, the sections
-    /// next to a mitre slid along the path so that each leg's walls end in
-    /// the corner's plane. `None` where the path turns too sharply to mitre.
-    fn leg_maps(&self, legs: &[Vec<Stand>]) -> Result<Option<Vec<Vec<Mat4>>>, OperationsError> {
+    /// The map from the profile to its section at each stand, square to its
+    /// frame.
+    fn square_maps(&self, legs: &[Vec<Stand>]) -> Result<Vec<Vec<Mat4>>, OperationsError> {
         let mut maps: Vec<Vec<Mat4>> = Vec::with_capacity(legs.len());
         for stands in legs {
             let mut on = Vec::with_capacity(stands.len());
@@ -457,15 +469,22 @@ impl<'a> Track<'a> {
             }
             maps.push(on);
         }
+        Ok(maps)
+    }
+
+    /// How far along the path each leg's first and last sections slide to land
+    /// in the corners' planes. `None` where the path turns too sharply to
+    /// mitre.
+    fn slides(&self, legs: &[Vec<Stand>], square: &[Vec<Mat4>]) -> Option<Vec<(Slide, Slide)>> {
+        let n = legs.len();
+        let mut slides = vec![([0.0; 4], [0.0; 4]); n];
         // A profile that keeps its orientation needs no mitre: the sections
         // either side of a corner are one.
         let turns = !matches!(self.manner.options.contact_mode, SweepContactMode::Fixed)
             || self.manner.options.aux_spine.is_some();
         if !self.mitred || !turns {
-            return Ok(Some(maps));
+            return Some(slides);
         }
-        let n = legs.len();
-        let mut slides = vec![([0.0; 4], [0.0; 4]); n];
         for i in 0..n {
             let next = (i + 1) % n;
             if next == 0 && !self.turns_home {
@@ -474,32 +493,139 @@ impl<'a> Track<'a> {
             let (Some(before), Some(after)) = (legs[i].last(), legs[next].first()) else {
                 continue;
             };
-            let Ok(halving) = (before.frame.tangent + after.frame.tangent).normalize() else {
-                return Ok(None);
-            };
+            let halving = (before.frame.tangent + after.frame.tangent)
+                .normalize()
+                .ok()?;
             let cos = halving.dot(before.frame.tangent);
             if cos < MITRE_MIN_COS {
-                return Ok(None);
+                return None;
             }
             let slide = |map: &Mat4| slide_onto(map, before.frame.origin, halving, cos);
-            slides[i].1 = slide(&maps[i][legs[i].len() - 1]);
-            slides[next].0 = slide(&maps[next][0]);
+            slides[i].1 = slide(&square[i][legs[i].len() - 1]);
+            slides[next].0 = slide(&square[next][0]);
         }
-        for ((stands, maps), (enter, leave)) in legs.iter().zip(&mut maps).zip(&slides) {
+        Some(slides)
+    }
+
+    /// The map from the profile to its section at each stand, the sections
+    /// next to a mitre slid along the path so that each leg's walls end in
+    /// the corner's plane. `None` where the path turns too sharply to mitre.
+    ///
+    /// Where a slide has faded to nothing its rate still jumps, but along the
+    /// path, the way each point already runs: the wall has no crease there.
+    fn leg_maps(&self, legs: &[Vec<Stand>]) -> Result<Option<Vec<Vec<Mat4>>>, OperationsError> {
+        let mut maps = self.square_maps(legs)?;
+        let Some(slides) = self.slides(legs, &maps) else {
+            return Ok(None);
+        };
+        for (i, ((stands, maps), (enter, leave))) in
+            legs.iter().zip(&mut maps).zip(&slides).enumerate()
+        {
             let (Some(first), Some(last)) = (stands.first(), stands.last()) else {
                 continue;
             };
+            let length = last.along - first.along;
+            let (fade_in, fade_out) = self.fades.get(i).copied().unwrap_or((length, length));
             for (stand, map) in stands.iter().zip(maps) {
-                let f = (stand.along - first.along) / (last.along - first.along);
+                let entering = (1.0 - (stand.along - first.along) / fade_in).max(0.0);
+                let leaving = (1.0 - (last.along - stand.along) / fade_out).max(0.0);
                 let tangent = components(stand.frame.tangent);
                 for (row, along) in map.0.iter_mut().zip(tangent) {
                     for (cell, (a, b)) in row.iter_mut().zip(enter.iter().zip(leave)) {
-                        *cell += along * ((1.0 - f) * a + f * b);
+                        *cell += along * (entering * a + leaving * b);
                     }
                 }
             }
         }
         Ok(Some(maps))
+    }
+
+    /// The same track with each mitre faded out by the end of the straight run
+    /// beside its corner, or over [`MITRE_RUN`] where that run is shorter, so
+    /// that the path's curved parts carry square sections. `breaks` comes back
+    /// with the parameters the mitres end at. `None` where the path turns too
+    /// sharply to mitre.
+    fn kept_near(
+        &self,
+        breaks: &[f64],
+        profile: &Profile,
+    ) -> Result<Option<(Self, Vec<f64>)>, OperationsError> {
+        let legs = self.stands(&between(breaks))?;
+        let Some(slides) = self.slides(&legs, &self.square_maps(&legs)?) else {
+            return Ok(None);
+        };
+        let points = profile.control_points();
+        let mut breaks = breaks.to_vec();
+        let mut ends = Vec::with_capacity(legs.len());
+        for (stands, (enter, leave)) in legs.iter().zip(&slides) {
+            let (Some(first), Some(last)) = (stands.first(), stands.last()) else {
+                ends.push((None, None));
+                continue;
+            };
+            let length = last.along - first.along;
+            let need = |slide: &Slide| {
+                let moved = |p: &Point3| {
+                    let [x, y, z, w] = *slide;
+                    (x * p.x() + y * p.y() + z * p.z() + w).abs()
+                };
+                MITRE_RUN * points.iter().map(moved).fold(0.0, f64::max)
+            };
+            let (enter, leave) = (need(enter), need(leave));
+            let straight = |a: &&Stand, b: &Stand| {
+                angle_between(a.frame.tangent, b.frame.tangent) <= STRAIGHT_RAD
+            };
+            let run_in = stands
+                .iter()
+                .take_while(|s| straight(s, first))
+                .last()
+                .map_or(0.0, |s| s.along - first.along);
+            let run_out = stands
+                .iter()
+                .rev()
+                .take_while(|s| straight(s, last))
+                .last()
+                .map_or(0.0, |s| last.along - s.along);
+            if run_in >= length || enter + leave >= length {
+                ends.push((None, None));
+                continue;
+            }
+            let over_in = run_in.min(length - leave).max(enter);
+            let over_out = run_out.min(length - over_in).max(leave);
+            let ends_at = |needed: f64, along: f64| {
+                (needed > 0.0)
+                    .then(|| parameter_at(stands, along, &breaks))
+                    .flatten()
+            };
+            ends.push((
+                ends_at(enter, first.along + over_in),
+                ends_at(leave, last.along - over_out),
+            ));
+        }
+        breaks.extend(ends.iter().flat_map(|&(a, b)| [a, b]).flatten());
+        sort_distinct(&mut breaks);
+
+        // The lengths up to the parameters found, which lie a little off the
+        // lengths asked for.
+        let legs = self.stands(&between(&breaks))?;
+        let mut fades = Vec::with_capacity(legs.len());
+        for (stands, (fade_in, fade_out)) in legs.iter().zip(ends) {
+            let (Some(first), Some(last)) = (stands.first(), stands.last()) else {
+                return Ok(None);
+            };
+            let length = last.along - first.along;
+            let over = |end: Option<f64>, from: f64| {
+                end.and_then(|t| stands.iter().find(|s| s.t.to_bits() == t.to_bits()))
+                    .map(|s| (s.along - from).abs())
+                    .filter(|&over| over > 0.0)
+                    .unwrap_or(length)
+            };
+            fades.push((over(fade_in, first.along), over(fade_out, last.along)));
+        }
+        let near = Self {
+            fades,
+            ..self.clone()
+        };
+        Ok(Some((near, breaks)))
     }
 
     /// The map from the profile to its section at each of `ts`, the legs'
@@ -527,13 +653,10 @@ impl<'a> Track<'a> {
     /// and no leg is so short that its two mitres cross.
     fn mitres_fit(&self, breaks: &[f64], profile: &Profile) -> Result<bool, OperationsError> {
         let stands = self.stands(&between(breaks))?;
-        let plain = Self {
-            mitred: false,
-            ..self.clone()
-        };
-        let (Some(maps), Some(square)) = (self.leg_maps(&stands)?, plain.leg_maps(&stands)?) else {
+        let Some(maps) = self.leg_maps(&stands)? else {
             return Ok(false);
         };
+        let square = self.square_maps(&stands)?;
         let points = profile.control_points();
         let reach = one_section(profile.extent);
         for i in usize::from(!self.turns_home)..maps.len() {
@@ -546,6 +669,8 @@ impl<'a> Track<'a> {
             }
         }
         let least = 10.0 * Tolerance::new().linear;
+        // One leg round a closed path ends on the section it starts from.
+        let round = maps.len() == 1 && self.turns_home;
         Ok(stands
             .iter()
             .zip(maps.iter().zip(&square))
@@ -555,7 +680,7 @@ impl<'a> Track<'a> {
                 };
                 let last = maps.len() - 1;
                 points.iter().all(|&p| {
-                    (maps[last].mul_point(p) - maps[0].mul_point(p)).length() > least
+                    (round || (maps[last].mul_point(p) - maps[0].mul_point(p)).length() > least)
                         && (0..last).all(|k| ahead(maps, k, p) > 0.0 || ahead(square, k, p) <= 0.0)
                 })
             }))
@@ -651,8 +776,6 @@ impl<'a> Track<'a> {
 
     /// Parameters cutting each leg into `each` parts of one length.
     fn even_cuts(&self, breaks: &[f64], each: usize) -> Result<Vec<f64>, OperationsError> {
-        /// A cut this near a knot falls on it, leaving no sliver to fit.
-        const SNAP: f64 = 1e-6;
         let mut cuts = Vec::new();
         for stands in self.stands(&between(breaks))? {
             let (Some(first), Some(last)) = (stands.first(), stands.last()) else {
@@ -661,22 +784,32 @@ impl<'a> Track<'a> {
             for k in 1..each {
                 #[allow(clippy::cast_precision_loss)]
                 let target = (last.along - first.along).madd(k as f64 / each as f64, first.along);
-                let Some(w) = stands.windows(2).find(|w| w[1].along >= target) else {
-                    continue;
-                };
-                let step = w[1].along - w[0].along;
-                let f = if step > 0.0 {
-                    (target - w[0].along) / step
-                } else {
-                    0.0
-                };
-                let t = (w[1].t - w[0].t).madd(f, w[0].t);
-                let near = breaks.iter().copied().find(|b| (b - t).abs() < SNAP);
-                cuts.push(near.unwrap_or(t));
+                cuts.extend(parameter_at(&stands, target, breaks));
             }
         }
         Ok(cuts)
     }
+}
+
+/// The parameter a leg's path has run the length `along` by, its stands a few
+/// steps apart. One next to a knot falls on it, leaving no sliver to fit.
+fn parameter_at(stands: &[Stand], along: f64, knots: &[f64]) -> Option<f64> {
+    const SNAP: f64 = 1e-6;
+    let w = stands.windows(2).find(|w| w[1].along >= along)?;
+    let step = w[1].along - w[0].along;
+    let f = if step > 0.0 {
+        (along - w[0].along) / step
+    } else {
+        0.0
+    };
+    let t = (w[1].t - w[0].t).madd(f, w[0].t);
+    Some(
+        knots
+            .iter()
+            .copied()
+            .find(|k| (k - t).abs() < SNAP)
+            .unwrap_or(t),
+    )
 }
 
 /// A curve's interior knots, on `[0, 1]`: it may bend in its parameter there.
@@ -744,11 +877,13 @@ fn turned(v: Vec3, from: Vec3, to: Vec3) -> Vec3 {
     })
 }
 
+/// A length along the path as an affine function of the profile's point.
+type Slide = [f64; 4];
+
 /// How far each point that `map` places moves along the path to land on the
-/// plane through `on` with normal `halving`, as the coefficients of an affine
-/// function of the profile's point. `cos` is between the plane's normal and
-/// the path.
-fn slide_onto(map: &Mat4, on: Point3, halving: Vec3, cos: f64) -> [f64; 4] {
+/// plane through `on` with normal `halving`. `cos` is between the plane's
+/// normal and the path.
+fn slide_onto(map: &Mat4, on: Point3, halving: Vec3, cos: f64) -> Slide {
     let n = components(halving);
     let mut slide = [0.0; 4];
     for (j, cell) in slide.iter_mut().enumerate() {

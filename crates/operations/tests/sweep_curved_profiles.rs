@@ -311,6 +311,49 @@ mod tests {
         );
     }
 
+    /// Two lines 20 long that meet square at the origin, closed by three
+    /// quarters of a circle of radius 20. The corner's mitre stays on the
+    /// lines: along the arc the profile sweeps a true ring.
+    #[test]
+    fn a_mitre_leaves_the_curved_part_of_a_leg_alone() {
+        let teardrop = |pose: Pose| {
+            let corners = [
+                (0.0, 0.0),
+                (0.0, 10.0),
+                (0.0, 20.0),
+                (0.0, 40.0),
+                (20.0, 40.0),
+                (40.0, 40.0),
+                (40.0, 20.0),
+                (40.0, 0.0),
+                (20.0, 0.0),
+                (10.0, 0.0),
+                (0.0, 0.0),
+            ];
+            let mut knots = vec![0.0];
+            for k in 0..=5 {
+                knots.extend([f64::from(k) / 5.0; 2]);
+            }
+            knots.push(1.0);
+            let points = corners.iter().map(|&(x, z)| pose.at(x, 0.0, z)).collect();
+            let mut weights = vec![1.0; corners.len()];
+            for k in [3, 5, 7] {
+                weights[k] = FRAC_1_SQRT_2;
+            }
+            NurbsCurve::new(2, knots, points, weights).unwrap()
+        };
+        check_all(
+            teardrop,
+            &[("mitred", mitred)],
+            [16, 8, 32],
+            |area, moment| {
+                30.0f64
+                    .mul_add(PI, 40.0)
+                    .mul_add(area, -moment * 1.5f64.mul_add(PI, 2.0))
+            },
+        );
+    }
+
     /// A profile on a cylinder of radius 5 about a line across the path, with
     /// six edges and a hole, is closed at both ends by that cylinder. Each
     /// end stands the same way off its section's plane, so the solid holds
