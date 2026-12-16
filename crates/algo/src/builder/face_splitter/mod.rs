@@ -514,7 +514,8 @@ enum SectionOrigin {
 /// are read as the graph reads them, so the sections' ends must be snapped to
 /// each other first. On a wide cylinder two rulings apart in space can share
 /// the graph's vertices, so the ends must be one in space too. A seam's two
-/// copies of an edge keep their own parameters, and both stay.
+/// copies of an edge keep their own parameters, and both stay. So does a piece
+/// with both ends on one vertex, where its two ways read alike.
 fn drop_repeated_pieces(
     all_edges: &mut Vec<OrientedPCurveEdge>,
     section_start: usize,
@@ -543,7 +544,11 @@ fn drop_repeated_pieces(
         if origins[i] != SectionOrigin::Piece {
             continue;
         }
-        let between = standing.entry(ends(e)).or_default();
+        let (from, to) = ends(e);
+        if from == to {
+            continue;
+        }
+        let between = standing.entry((from, to)).or_default();
         let reach = 10.0 * tol;
         if between.iter().any(|&j| {
             let s = &sections[j];
@@ -21199,6 +21204,23 @@ mod tests {
             drop_repeated_pieces(&mut edges, 0, &origins, 1e-7);
             assert_eq!(edges.len(), left, "{apart} radians apart");
         }
+    }
+
+    /// A piece too short for the wire graph to tell its ends apart runs from a
+    /// vertex back to it both ways. Neither way repeats the other.
+    #[test]
+    fn a_piece_within_one_vertex_keeps_both_its_ways() {
+        let (a, b) = (Point3::new(0.0, 0.0, 0.0), Point3::new(4e-8, 4e-8, 0.0));
+        let way = |start_3d: Point3, end_3d: Point3, forward: bool| OrientedPCurveEdge {
+            start_uv: Point2::new(start_3d.x(), start_3d.y()),
+            end_uv: Point2::new(end_3d.x(), end_3d.y()),
+            source_edge_idx: Some(0),
+            forward,
+            ..meeting_edge(EdgeCurve::Line, start_3d, end_3d, 0)
+        };
+        let mut edges = vec![way(a, b, true), way(b, a, false)];
+        drop_repeated_pieces(&mut edges, 0, &[SectionOrigin::Piece; 2], 1e-7);
+        assert_eq!(edges.len(), 2);
     }
 
     /// An arc in the plane square to the plate along the chord from (3, 5)
