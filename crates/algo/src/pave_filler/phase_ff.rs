@@ -2109,6 +2109,26 @@ impl FaceExtent {
             };
             let periodic_v = torus_window.is_some();
             let (v0, v1) = torus_window.unwrap_or((v0, v1));
+            let ball = crate::classifier::SphereFaceTrim::new(topo, face_id)
+                .ok()
+                .flatten()
+                .map(Box::new);
+            // A sphere face's boundary bounds its latitudes only where the
+            // face stops short of the poles. A ball less a cap off its axis is
+            // bounded by one circle that does not wind the axis, whose
+            // latitudes are a narrow band, and the face holds both poles: the
+            // window runs to each pole the face's own trim holds.
+            let (v0, v1) = match (surface, &ball) {
+                (FaceSurface::Sphere(sphere), Some(trim)) => {
+                    use std::f64::consts::FRAC_PI_2;
+                    let holds = |v: f64| trim.holds(sphere.evaluate(0.0, v), 10.0 * tol.linear);
+                    (
+                        if holds(-FRAC_PI_2) { -FRAC_PI_2 } else { v0 },
+                        if holds(FRAC_PI_2) { FRAC_PI_2 } else { v1 },
+                    )
+                }
+                _ => (v0, v1),
+            };
             // A sphere range reaching a pole spans from the face's boundary
             // latitude, where the margin keeps sections on the boundary; a
             // hundredth of a hemisphere's span would admit latitudes past it.
@@ -2189,10 +2209,6 @@ impl FaceExtent {
             };
             let uv_poly = uv_poly.map(|(poly, sag)| (poly, 2.0f64.madd(sag, 1e-7)));
             let nurbs = crate::classifier::SpanTrim::of_face(topo, face_id)
-                .ok()
-                .flatten()
-                .map(Box::new);
-            let ball = crate::classifier::SphereFaceTrim::new(topo, face_id)
                 .ok()
                 .flatten()
                 .map(Box::new);
