@@ -339,9 +339,11 @@ pub(crate) fn span_cuts(curve: &NurbsCurve, (d0, d1): (f64, f64)) -> Vec<f64> {
 }
 
 /// Whether the weights of `curve` shape it: ones all alike cancel out.
-#[allow(clippy::float_cmp)]
 pub(crate) fn has_uneven_weights(curve: &NurbsCurve) -> bool {
-    curve.weights().windows(2).any(|w| w[0] != w[1])
+    let ends = (f64::INFINITY, f64::NEG_INFINITY);
+    let spread = |(lo, hi): (f64, f64), &w: &f64| (lo.min(w), hi.max(w));
+    let (lo, hi) = curve.weights().iter().fold(ends, spread);
+    hi - lo > Tolerance::new().angular * lo.abs().max(hi.abs())
 }
 
 /// The most pieces [`span_cuts`] cuts one knot span into.
