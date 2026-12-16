@@ -10,7 +10,9 @@ use brepkit_operations::boolean::{BooleanOp, BooleanOptions, boolean_with_option
 use brepkit_operations::measure::{face_area, solid_volume};
 use brepkit_operations::mirror::mirror;
 use brepkit_operations::primitives::{make_box, make_cylinder};
-use brepkit_operations::tessellate::{boundary_edge_count, tessellate_solid};
+use brepkit_operations::tessellate::{
+    boundary_edge_count, non_manifold_edge_count, tessellate_solid,
+};
 use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
@@ -56,6 +58,7 @@ fn a_sliver_cut_off_a_rod_across_its_seam_measures_right() {
                 assert!(validate_solid(&topo, cut).unwrap().is_valid(), "{case}");
                 let mesh = tessellate_solid(&topo, cut, 0.01).unwrap();
                 assert_eq!(boundary_edge_count(&mesh), 0, "{case}");
+                assert_eq!(non_manifold_edge_count(&mesh), 0, "{case}");
                 let volume = solid_volume(&topo, cut, 1e-3).unwrap();
                 assert!((volume - want).abs() < 1e-9 * want, "{case}: {volume}");
                 let flats: Vec<f64> = solid_faces(&topo, cut)
