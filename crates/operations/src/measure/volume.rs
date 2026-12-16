@@ -545,12 +545,11 @@ fn ruled_wall_is_rectangle(
     face_id: FaceId,
     beside_side_face: bool,
 ) -> Option<bool> {
-    use brepkit_geometry::convert::{RecognizedCurve, recognize_curve};
     use brepkit_topology::edge::EdgeCurve;
     let face = topo.face(face_id).ok()?;
-    let (axis, apex) = match face.surface() {
-        FaceSurface::Cylinder(cyl) => (cyl.axis(), None),
-        FaceSurface::Cone(cone) => (cone.axis(), Some(cone.apex())),
+    let (foot, axis, apex) = match face.surface() {
+        FaceSurface::Cylinder(cyl) => (cyl.origin(), cyl.axis(), None),
+        FaceSurface::Cone(cone) => (cone.apex(), cone.axis(), Some(cone.apex())),
         _ => return Some(false),
     };
     let surface = face.surface();
@@ -562,12 +561,11 @@ fn ruled_wall_is_rectangle(
             topo.vertex(edge.start()).ok()?.point(),
             topo.vertex(edge.end()).ok()?.point(),
         );
-        let (t0, t1) = edge.curve().domain_with_endpoints(start, end);
-        if beside_side_face
-            && matches!(edge.curve(), EdgeCurve::Circle(_))
-            && (t1 - t0).abs() > std::f64::consts::PI + 1e-9
-        {
-            return Some(false);
+        if beside_side_face && matches!(edge.curve(), EdgeCurve::Circle(_)) {
+            let (t0, t1) = edge.curve().domain_with_endpoints(start, end);
+            if (t1 - t0).abs() > std::f64::consts::PI + 1e-9 {
+                return Some(false);
+            }
         }
         if matches!(edge.curve(), EdgeCurve::Line) {
             let along = match apex {
@@ -606,14 +604,45 @@ fn ruled_wall_is_rectangle(
         // A revolution writes its rims as rational arcs.
         EdgeCurve::NurbsCurve(n) => {
             !beside_side_face
-                && matches!(
-                    recognize_curve(n, brepkit_math::tolerance::Tolerance::default().linear),
-                    RecognizedCurve::Circle { normal, .. } if normal.cross(axis).length() <= 1e-9
-                )
+                && keeps_to_a_rim(n, foot, axis)
                 && ((at(*a, v_min) && at(*b, v_min)) || (at(*a, v_max) && at(*b, v_max)))
         }
         EdgeCurve::Ellipse(_) => false,
     }))
+}
+
+/// Whether the whole of a spline runs along one circle about the axis through
+/// `foot`, however short a part of it.
+///
+/// Its points lie at one height where its control points do. The square of its
+/// distance from the axis, less the square of a radius, is over each knot span
+/// a polynomial of twice its degree over a square, so a radius it keeps at one
+/// point more than that it keeps over the span.
+fn keeps_to_a_rim(
+    curve: &brepkit_math::nurbs::curve::NurbsCurve,
+    foot: Point3,
+    axis: Vec3,
+) -> bool {
+    let tol = brepkit_math::tolerance::Tolerance::default().linear;
+    let height = |p: Point3| (p - foot).dot(axis);
+    let radius = |p: Point3| ((p - foot) - axis * height(p)).length();
+    let first = curve.evaluate(curve.domain().0);
+    let points = curve.control_points();
+    if points
+        .iter()
+        .any(|&p| (height(p) - height(first)).abs() > tol)
+    {
+        return false;
+    }
+    let reads = 2 * curve.degree();
+    let inner = &curve.knots()[curve.degree()..=points.len()];
+    inner.windows(2).filter(|w| w[1] > w[0]).all(|w| {
+        (0..=reads).all(|k| {
+            #[allow(clippy::cast_precision_loss)]
+            let t = (w[1] - w[0]).madd(k as f64 / reads as f64, w[0]);
+            (radius(curve.evaluate(t)) - radius(first)).abs() <= tol
+        })
+    })
 }
 
 /// Whether a NURBS face is a degenerate revolution band on the axis — all its
@@ -4320,6 +4349,131 @@ mod tests {
     use brepkit_topology::face::Face;
     use brepkit_topology::vertex::Vertex;
     use brepkit_topology::wire::{OrientedEdge, Wire};
+
+    /// A rod of radius 5 and height 20 whose rims are rational arcs between
+    /// vertices at each of `angles`, and its wall.
+    fn rod_with_spline_rims(topo: &mut Topology, angles: &[f64]) -> (SolidId, FaceId) {
+        use std::f64::consts::TAU;
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        let mut rim = |z: f64| {
+            let circle = Circle3D::with_axes(
+                Point3::new(0.0, 0.0, z),
+                up,
+                5.0,
+                Vec3::new(1.0, 0.0, 0.0),
+                Vec3::new(0.0, 1.0, 0.0),
+            )
+            .unwrap();
+            let corners: Vec<_> = angles
+                .iter()
+                .map(|&t| topo.add_vertex(Vertex::new(circle.evaluate(t), 1e-7)))
+                .collect();
+            let arcs: Vec<_> = (0..angles.len())
+                .map(|k| {
+                    let next = (k + 1) % angles.len();
+                    let to = if next == 0 {
+                        angles[0] + TAU
+                    } else {
+                        angles[next]
+                    };
+                    let arc =
+                        brepkit_geometry::convert::circle_to_nurbs(&circle, angles[k], to).unwrap();
+                    let arc = Edge::new(corners[k], corners[next], EdgeCurve::NurbsCurve(arc));
+                    topo.add_edge(arc)
+                })
+                .collect();
+            (corners[0], arcs)
+        };
+        let ((low, foot), (high, head)) = (rim(0.0), rim(20.0));
+        let seam = topo.add_edge(Edge::new(low, high, EdgeCurve::Line));
+        let along = |arcs: &[brepkit_topology::edge::EdgeId]| -> Vec<OrientedEdge> {
+            arcs.iter().map(|&e| OrientedEdge::new(e, true)).collect()
+        };
+        let back = |arcs: &[brepkit_topology::edge::EdgeId]| -> Vec<OrientedEdge> {
+            let turned = arcs.iter().rev();
+            turned.map(|&e| OrientedEdge::new(e, false)).collect()
+        };
+        let mut round = along(&foot);
+        round.push(OrientedEdge::new(seam, true));
+        round.extend(back(&head));
+        round.push(OrientedEdge::new(seam, false));
+        let wall = FaceSurface::Cylinder(
+            brepkit_math::surfaces::CylindricalSurface::new(Point3::new(0.0, 0.0, 0.0), up, 5.0)
+                .unwrap(),
+        );
+        let cap = |normal: Vec3, d: f64| FaceSurface::Plane { normal, d };
+        let faces: Vec<FaceId> = [
+            (round, wall),
+            (back(&foot), cap(-up, 0.0)),
+            (along(&head), cap(up, 20.0)),
+        ]
+        .into_iter()
+        .map(|(edges, surface)| {
+            let wire = topo.add_wire(Wire::new(edges, true).unwrap());
+            topo.add_face(Face::new(wire, Vec::new(), surface))
+        })
+        .collect();
+        let wall = faces[0];
+        let shell = topo.add_shell(brepkit_topology::shell::Shell::new(faces).unwrap());
+        let rod = brepkit_topology::solid::Solid::new(shell, Vec::new());
+        (topo.add_solid(rod), wall)
+    }
+
+    /// A rod with rational rims reads by the closed form for a revolution,
+    /// also where one piece of a rim is short enough to pass for a line.
+    #[test]
+    fn a_rod_with_spline_rims_takes_the_closed_form() {
+        let want = 500.0 * std::f64::consts::PI;
+        for angles in [
+            &[0.0, 2.5][..],
+            &[0.0, 2e-4, 2.5],
+            &[1.0, 1.0 + 2e-6, 1.0 + 2e-4, 4.0],
+        ] {
+            let mut topo = Topology::new();
+            let (rod, _) = rod_with_spline_rims(&mut topo, angles);
+            let read = analytic_revolution_solid_volume(&topo, rod).unwrap();
+            assert!((read - want).abs() < 1e-9, "{angles:?}: {read} not {want}");
+        }
+    }
+
+    /// A rim whose ends lie level but which bows up between them, along a
+    /// plane leaning on the rod, bounds no rectangle.
+    #[test]
+    fn a_wall_under_a_bowed_spline_rim_is_no_rectangle() {
+        use std::f64::consts::{FRAC_PI_2, PI};
+        for (lean, level) in [(0.0, true), (1e-5, false), (0.3, false)] {
+            let mut topo = Topology::new();
+            let (_, wall) = rod_with_spline_rims(&mut topo, &[0.0, PI]);
+            let wire = topo.face(wall).unwrap().outer_wire();
+            // The head's first half turn, from (5, 0) through (0, 5).
+            let bowed = topo.wire(wire).unwrap().edges()[4].edge();
+            let rise = Vec3::new(0.0, 1.0, lean);
+            let (along, across) = (rise.normalize().unwrap(), Vec3::new(-1.0, 0.0, 0.0));
+            let section = Ellipse3D::with_axes(
+                Point3::new(0.0, 0.0, 20.0),
+                along.cross(across),
+                5.0 * rise.length(),
+                5.0,
+                along,
+                across,
+            )
+            .unwrap();
+            let curve =
+                brepkit_geometry::convert::ellipse_to_nurbs(&section, -FRAC_PI_2, FRAC_PI_2)
+                    .unwrap();
+            let edge = topo.edge(bowed).unwrap();
+            let at = |v| topo.vertex(v).unwrap().point();
+            assert!((at(edge.start()) - curve.evaluate(curve.domain().0)).length() < 1e-9);
+            assert!((at(edge.end()) - curve.evaluate(curve.domain().1)).length() < 1e-9);
+            *topo.edge_mut(bowed).unwrap() =
+                Edge::new(edge.start(), edge.end(), EdgeCurve::NurbsCurve(curve));
+            assert_eq!(
+                ruled_wall_is_rectangle(&topo, wall, false),
+                Some(level),
+                "leaning {lean}"
+            );
+        }
+    }
 
     /// The patch `(0.01 u + 0.99 u², v, u²)` over the unit square, whose
     /// speed along `u` is 0.01 at `u = 0` though its rows run √2 long, read
