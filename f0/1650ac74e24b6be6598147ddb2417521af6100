@@ -1,0 +1,54 @@
+crates/operations/tests/narrow_span_profiles.rs
+  s_b43852124a02ad::t_9ae8ce439a717e 1-54,57-67,69-196
+  s_b43852124a02ad::t_464bfcad4fcde4 55-56,68
+crates/operations/src/revolve.rs
+  s_b43852124a02ad::t_df553b560f6983 1847-1850,1860-1868,1870-1882
+  s_b43852124a02ad::t_bbeb147ee27f58 298
+.claude/skills/roadmap/SKILL.md
+  s_b43852124a02ad::t_ec0dcbe60102b8 203
+crates/operations/src/extrude.rs
+  s_b43852124a02ad::t_e5af9022eabf74 657-658,737-738,757-758,764-775
+  s_b43852124a02ad::t_bbeb147ee27f58 364-365,376-387
+crates/operations/src/tessellate/nonplanar.rs
+  s_b43852124a02ad::t_d176368b3d1d59 3726-3737,5849
+  s_b43852124a02ad::t_c4521f92484929 6097
+  s_b43852124a02ad::t_cdc37a8a173464 6064-6066,6068-6095,6125-6126,6177
+  s_b43852124a02ad::t_27078dbbf3d586 3693-3694,3696,3698-3700,3718-3723,6067,6101
+  s_b43852124a02ad::t_5e5b7ba4fface3 3751-3752,6059
+  s_b43852124a02ad::t_1775541e47dfd1 6141-6150
+  s_b43852124a02ad::t_858163a710d246 3690-3692,3695,3697,3717,3725,3745-3746,6036-6058,6060-6063,6096,6098-6100,6102-6124,6127-6140,6151-6176
+  s_b43852124a02ad::t_a0cf96fc79ae0b 6178
+crates/operations/tests/revolve_spline_edge_faces.rs
+  s_b43852124a02ad::t_9eb8d5b1d37fa5 14,293-311
+  s_b43852124a02ad::t_6fe2d3897ad066 229-230,239,267-269,274,287,357,378,410,492-514,520-554
+  s_b43852124a02ad::t_d27c030423b0b1 515-519
+crates/geometry/src/convert/recognize_curve.rs
+  s_b43852124a02ad::t_b4aabb5be4e408 134
+  s_b43852124a02ad::t_9dbd84aa30b2d9 220
+  s_b43852124a02ad::t_df553b560f6983 3-6,8,10,77-81,109,111,114,116,125-133,135-137,149-161,173-185,197-219,221-230,232-281,285-303,329-341
+  s_b43852124a02ad::t_d27c030423b0b1 110,231,282-284,1334,1553-1633
+  s_b43852124a02ad::t_fb2ee033ec017b 115,304-328,1070,1072,1090,1093-1094,1106,1108-1115,1138-1139,1289-1333
+  s_b43852124a02ad::t_22a606c541f3bd 342,1335
+crates/operations/src/measure/helpers.rs
+  s_b43852124a02ad::t_9eb8d5b1d37fa5 142-150,158-183
+  s_b43852124a02ad::t_8123916f906510 184-185
+crates/operations/src/sweep/exact.rs
+  s_b43852124a02ad::t_7d99bc27cdc263 541-542,546-548
+  s_b43852124a02ad::t_a396372bcdcc89 363-374
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f01650ac74e24b6be6598147ddb2417521af6100",
+  "prompts": {},
+  "sessions": {
+    "s_b43852124a02ad": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d156165e-49ea-4b99-b846-42a2670d9ff9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
