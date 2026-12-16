@@ -11,7 +11,7 @@ use brepkit_math::mat::Mat4;
 use brepkit_math::nurbs::curve::NurbsCurve;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_operations::classify::{PointClassification, classify_point};
-use brepkit_operations::measure::{oriented_solid_volume, solid_volume};
+use brepkit_operations::measure::{face_area, oriented_solid_volume, solid_volume};
 use brepkit_operations::revolve::revolve;
 use brepkit_operations::tessellate::{is_watertight, tessellate_solid};
 use brepkit_operations::validate::validate_solid;
@@ -226,7 +226,8 @@ fn a_turn_of_the_bulb_in_other_poses_sweeps_one_face_per_edge() {
 }
 
 /// The volume a turn of `angle` sweeps from a polygon `(r, z)` off the
-/// axis, by Pappus: the polygon's first moment about the axis.
+/// axis, by Pappus: the polygon's first moment about the axis, whichever way
+/// the polygon is wound.
 fn polygon_turn_volume(points: &[(f64, f64)], angle: f64) -> f64 {
     let n = points.len();
     let moment: f64 = (0..n)
@@ -235,7 +236,7 @@ fn polygon_turn_volume(points: &[(f64, f64)], angle: f64) -> f64 {
             (x0 * y1 - x1 * y0) * (x0 + x1) / 6.0
         })
         .sum();
-    angle * moment
+    angle * moment.abs()
 }
 
 /// A profile in the yz plane, `(r, z)` at `(0, r, z)`, its first edges
@@ -263,12 +264,14 @@ fn polyline_spline_profile(
 }
 
 /// A turn's checks for a polygon profile whose spline sweeps one wall
-/// beside two lines: valid, watertight, one face per edge and the caps, its
-/// volume both ways, and points of the chart inside and out half way round.
+/// beside `lines` lines: valid, watertight, one face per edge and the caps,
+/// its volume both ways, and points of the chart inside and out half way
+/// round.
 fn check_polygon(
     topo: &Topology,
     solid: brepkit_topology::solid::SolidId,
     angle: f64,
+    lines: usize,
     polygon: &[(f64, f64)],
     probes: &[((f64, f64), bool)],
 ) {
@@ -281,12 +284,31 @@ fn check_polygon(
     );
     let all = solid_faces(topo, solid).unwrap();
     let caps = if angle < TAU { 2 } else { 0 };
-    assert_eq!(all.len(), 3 + caps, "{label}");
+    assert_eq!(all.len(), 1 + lines + caps, "{label}");
     let walls = all
         .iter()
         .filter(|&&f| matches!(topo.face(f).unwrap().surface(), FaceSurface::Nurbs(_)))
         .count();
     assert_eq!(walls, 1, "{label}: the spline's wall");
+    let next = polygon.iter().cycle().skip(1);
+    let area = 0.5
+        * polygon
+            .iter()
+            .zip(next)
+            .map(|(&(r0, z0), &(r1, z1))| r0 * z1 - r1 * z0)
+            .sum::<f64>()
+            .abs();
+    let is_cap = |f: &brepkit_topology::face::FaceId| {
+        matches!(topo.face(*f).unwrap().surface(),
+            FaceSurface::Plane { normal, .. } if normal.z().abs() < 0.5)
+    };
+    for &cap in all.iter().filter(|f| is_cap(f)) {
+        let measured = face_area(topo, cap, 0.001).unwrap();
+        assert!(
+            (measured - area).abs() < 1e-5 * area,
+            "{label}: a cap of {measured} against {area}"
+        );
+    }
     let volume = polygon_turn_volume(polygon, angle);
     let measured = solid_volume(topo, solid, 0.001).unwrap();
     assert!(
@@ -332,7 +354,7 @@ fn a_spline_turning_at_its_middle_knot_sweeps_a_wall_facing_out() {
         let face =
             polyline_spline_profile(&mut topo, &spline, vec![0.0, 0.0, 0.5, 1.0, 1.0], &rest);
         let solid = revolve(&mut topo, face, Point3::new(0.0, 0.0, 0.0), Z, angle).unwrap();
-        check_polygon(&topo, solid, angle, &polygon, &probes);
+        check_polygon(&topo, solid, angle, 2, &polygon, &probes);
     }
 }
 
@@ -353,7 +375,7 @@ fn a_spline_stepping_back_in_a_narrow_middle_span_sweeps_a_wall_facing_out() {
             &rest,
         );
         let solid = revolve(&mut topo, face, Point3::new(0.0, 0.0, 0.0), Z, angle).unwrap();
-        check_polygon(&topo, solid, angle, &polygon, &probes);
+        check_polygon(&topo, solid, angle, 2, &polygon, &probes);
     }
 }
 
@@ -385,7 +407,7 @@ fn an_unclamped_spline_sweeps_a_wall_facing_out() {
             let mut topo = Topology::new();
             let face = polyline_spline_profile(&mut topo, &spline, knots.clone(), &rest);
             let solid = revolve(&mut topo, face, Point3::new(0.0, 0.0, 0.0), Z, angle).unwrap();
-            check_polygon(&topo, solid, angle, &polygon, &probes);
+            check_polygon(&topo, solid, angle, 2, &polygon, &probes);
         }
     }
 }
@@ -467,27 +489,69 @@ fn a_spline_with_its_shape_in_narrow_spans_sweeps_a_wall_facing_out() {
         ((6.0, 1.0), false),
         ((12.0, 1.0), false),
     ];
-    let mut topo = Topology::new();
-    let face = polyline_spline_profile(&mut topo, &spline, knots, &rest);
-    let solid = revolve(&mut topo, face, Point3::new(0.0, 0.0, 0.0), Z, TAU).unwrap();
-    // Pappus' volume of a polygon wound clockwise comes out negative.
-    let volume = polygon_turn_volume(&polygon, TAU).abs();
-    let oriented = oriented_solid_volume(&topo, solid, 0.001).unwrap();
-    assert!(
-        (oriented - volume).abs() < 1e-3 * volume,
-        "oriented {oriented} against {volume}"
-    );
-    let report = validate_solid(&topo, solid).unwrap();
-    assert!(report.is_valid(), "{:?}", report.issues);
-    for ((r, z), inside) in probes {
-        let point = Point3::new(0.0, -r, z);
-        let got = classify_point(&topo, solid, point, 0.01, 1e-7).unwrap();
-        let expected = if inside {
-            PointClassification::Inside
-        } else {
-            PointClassification::Outside
-        };
-        assert_eq!(got, expected, "{point:?}");
+    for angle in [0.4 * PI, 0.7 * PI, 1.5 * PI, TAU] {
+        let mut topo = Topology::new();
+        let face = polyline_spline_profile(&mut topo, &spline, knots.clone(), &rest);
+        let solid = revolve(&mut topo, face, Point3::new(0.0, 0.0, 0.0), Z, angle).unwrap();
+        check_polygon(&topo, solid, angle, 2, &polygon, &probes);
+    }
+}
+
+/// A degree-1 spline through 16 points of a half circle, its knots even:
+/// samples at 16 even parameters are its vertices, which all lie on the
+/// circle its legs cut inside of. It sweeps its legs, not a torus.
+#[test]
+fn a_polygon_inscribed_in_a_half_circle_sweeps_its_own_legs() {
+    let legs = 15_u32;
+    let spline: Vec<(f64, f64)> = (0..=legs)
+        .map(|k| {
+            let (sin, cos) = (PI * f64::from(k) / f64::from(legs) - FRAC_PI_2).sin_cos();
+            (8.0 + 2.0 * cos, 2.0 * sin)
+        })
+        .collect();
+    let mut knots = vec![0.0, 0.0];
+    knots.extend((1..legs).map(|k| f64::from(k) / f64::from(legs)));
+    knots.extend([1.0, 1.0]);
+    let probes = [
+        ((9.0, 0.0), true),
+        ((7.5, 0.0), false),
+        ((10.5, 0.0), false),
+    ];
+    for angle in [0.4 * PI, 0.7 * PI, 1.5 * PI, TAU] {
+        let mut topo = Topology::new();
+        let face = polyline_spline_profile(&mut topo, &spline, knots.clone(), &[]);
+        let solid = revolve(&mut topo, face, Point3::new(0.0, 0.0, 0.0), Z, angle).unwrap();
+        check_polygon(&topo, solid, angle, 1, &spline, &probes);
+    }
+}
+
+/// A degree-1 spline that runs round its shape in the first 2000th of its
+/// domain and takes the rest over a leg 0.001 long: even samples past the
+/// first all fall on that leg, and one circle runs through them all.
+#[test]
+fn a_spline_sampled_on_one_short_leg_sweeps_its_whole_shape() {
+    let spline = [
+        (7.0, 2.0),
+        (7.0, 0.0),
+        (11.0, 0.0),
+        (11.0, 4.0),
+        (5.0, 4.0),
+        (5.0, 2.001),
+        (5.0, 2.0),
+    ];
+    let knots = vec![0.0, 0.0, 0.0001, 0.0002, 0.0003, 0.0004, 0.0005, 1.0, 1.0];
+    let rest = [(6.0, 3.0)];
+    let polygon: Vec<(f64, f64)> = spline.iter().chain(&rest).copied().collect();
+    let probes = [
+        ((9.0, 1.0), true),
+        ((6.0, 1.0), false),
+        ((12.0, 1.0), false),
+    ];
+    for angle in [0.4 * PI, 0.7 * PI, 1.5 * PI, TAU] {
+        let mut topo = Topology::new();
+        let face = polyline_spline_profile(&mut topo, &spline, knots.clone(), &rest);
+        let solid = revolve(&mut topo, face, Point3::new(0.0, 0.0, 0.0), Z, angle).unwrap();
+        check_polygon(&topo, solid, angle, 2, &polygon, &probes);
     }
 }
 
