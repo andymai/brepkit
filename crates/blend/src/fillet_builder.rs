@@ -37,6 +37,7 @@ use crate::{BlendError, BlendResult};
 mod concave_first;
 mod junction_carry;
 mod one_sphere;
+mod tangent_hand_over;
 mod wall_run_up;
 
 type BlendCrossEdge = (EdgeId, VertexId, VertexId);
@@ -78,6 +79,10 @@ pub struct FilletBuilder<'a> {
     /// Whether walked rounds are carried on to the plane walls of the rounds
     /// they meet (`junction_carry`), set when any is.
     wall_carry: Option<std::rc::Rc<std::cell::Cell<bool>>>,
+    /// Whether rounds meeting along walls at a slight kink hand over on one
+    /// section through the walls' edge (`tangent_hand_over`): tried only when
+    /// the fillet is not made whole without it.
+    kink_hand_over: bool,
 }
 
 impl<'a> FilletBuilder<'a> {
@@ -89,6 +94,7 @@ impl<'a> FilletBuilder<'a> {
             solid,
             edge_sets: Vec::new(),
             wall_carry: None,
+            kink_hand_over: false,
         }
     }
 
@@ -98,6 +104,16 @@ impl<'a> FilletBuilder<'a> {
     pub fn add_edges(&mut self, edges: &[EdgeId], radius: f64) -> &mut Self {
         self.edge_sets
             .push((distinct_edges(edges), RadiusLaw::Constant(radius)));
+        self
+    }
+
+    /// Have rounds meeting along walls at a slight kink (up to 2 degrees,
+    /// as a drawn outline's pieces meet) end on one section through the
+    /// walls' edge, as rounds along tangent walls do. The builder tries this
+    /// by itself where the fillet is not made whole without it; a caller
+    /// that finds the result faulty otherwise can ask for it outright.
+    pub fn hand_over_at_kinks(&mut self) -> &mut Self {
+        self.kink_hand_over = true;
         self
     }
 
@@ -140,6 +156,7 @@ impl<'a> FilletBuilder<'a> {
             topo,
             solid,
             edge_sets,
+            kink_hand_over,
             ..
         } = self;
         // A rim on a wall lower than the radius near its ends, where the
@@ -169,7 +186,7 @@ impl<'a> FilletBuilder<'a> {
             .into_iter()
             .map(|(edges, law)| (edges, std::sync::Arc::new(law)))
             .collect();
-        let first = build_after_joins(topo, solid, &snapshot, &shared, |topo| {
+        let first = build_after_joins(topo, solid, &snapshot, &shared, kink_hand_over, |topo| {
             one_sphere::join_sphere_faces_the_rim_crosses(topo, solid, &picked).map(Some)
         })
         .and_then(|built| {
@@ -184,15 +201,17 @@ impl<'a> FilletBuilder<'a> {
         // the band's far loop in part is made again with the band and the
         // face beyond joined. It is kept only where it rounds every edge.
         let joined = topo.transaction(|topo| {
-            let built = build_after_joins(topo, solid, &snapshot, &shared, |topo| {
-                let bands = one_sphere::join_sphere_bands_at_picked_rims(topo, solid, &picked)?;
-                if bands.is_empty() {
-                    return Ok(None);
-                }
-                let mut gone = one_sphere::join_sphere_faces_the_rim_crosses(topo, solid, &picked)?;
-                gone.extend(bands);
-                Ok(Some(gone))
-            });
+            let built =
+                build_after_joins(topo, solid, &snapshot, &shared, kink_hand_over, |topo| {
+                    let bands = one_sphere::join_sphere_bands_at_picked_rims(topo, solid, &picked)?;
+                    if bands.is_empty() {
+                        return Ok(None);
+                    }
+                    let mut gone =
+                        one_sphere::join_sphere_faces_the_rim_crosses(topo, solid, &picked)?;
+                    gone.extend(bands);
+                    Ok(Some(gone))
+                });
             match built {
                 Ok(Some(result)) if result.failed.is_empty() => Ok(result),
                 _ => Err(()),
@@ -293,6 +312,7 @@ impl<'a> FilletBuilder<'a> {
                     }
                     Err(error) => {
                         let message = error.to_string();
+                        log::debug!("contour {:?}: stripe failed: {message}", contour.edges);
                         for &edge_id in &contour.edges {
                             failed.push((
                                 edge_id,
@@ -341,6 +361,14 @@ impl<'a> FilletBuilder<'a> {
                     Err(error) => failed.push((edge_id, error)),
                 }
             }
+        }
+        if let Some(plan) = plan.as_ref() {
+            tangent_hand_over::hand_over_at_tangent_walls(
+                topo,
+                plan,
+                &mut stripe_results,
+                self.kink_hand_over,
+            )?;
         }
         if stripe_results.is_empty() {
             return Ok(BlendResult {
@@ -701,6 +729,22 @@ impl<'a> FilletBuilder<'a> {
                         (start, end),
                         true,
                     )
+                    // A walked contact cut back to a cap ends on the cap's
+                    // edge, which a file's edge leaves standing off the
+                    // B-spline wall by its tolerance (1.4e-4 on a part 1 in
+                    // size): it is fitted within ten times the band, and
+                    // one that no cubic follows takes the polyline through
+                    // its image.
+                    .or_else(|| {
+                        crate::builder_utils::pcurve_along_within(
+                            &source_surface,
+                            &EdgeCurve::NurbsCurve(contact.clone()),
+                            (start, end),
+                            true,
+                            1e4,
+                            true,
+                        )
+                    })
                     .ok_or(BlendError::TrimmingFailure { face: face_id })?
                 };
                 restriction.curve = Some(EdgeCurve::NurbsCurve(contact));
@@ -4412,6 +4456,7 @@ fn build_in_place(
     topo: &mut Topology,
     solid: SolidId,
     mut edge_sets: Vec<(Vec<EdgeId>, RadiusLaw)>,
+    kinks: bool,
 ) -> Result<BlendResult, BlendError> {
     let scope = trimmer::SplitScope::of_solid(topo, solid)?;
     let pieces = crate::kinked_rim::split_kinked_rims(topo, &scope, solid, &mut edge_sets)?;
@@ -4438,6 +4483,7 @@ fn build_in_place(
             solid,
             edge_sets: edge_sets_again(),
             wall_carry: Some(std::rc::Rc::clone(&flag)),
+            kink_hand_over: kinks,
         }
         .build_in_place();
         if flag.get() && !result.as_ref().is_ok_and(|made| made.failed.is_empty()) {
@@ -4452,8 +4498,30 @@ fn build_in_place(
             solid,
             edge_sets: edge_sets_again(),
             wall_carry: None,
+            kink_hand_over: kinks,
         }
         .build_in_place(),
+    };
+    // Rounds along walls meeting at a slight kink, where the fillet is not
+    // made whole as it is: made again with them handed over on one section
+    // through the walls' edge, kept only where that rounds every edge.
+    let whole =
+        |r: &Result<BlendResult, BlendError>| r.as_ref().is_ok_and(|made| made.failed.is_empty());
+    let result = if kinks || whole(&result) {
+        result
+    } else {
+        let again = topo.transaction(|topo| {
+            let made = FilletBuilder {
+                topo,
+                solid,
+                edge_sets: edge_sets_again(),
+                wall_carry: None,
+                kink_hand_over: true,
+            }
+            .build_in_place();
+            if whole(&made) { Ok(made) } else { Err(()) }
+        });
+        again.unwrap_or(result)
     }
     .map_err(by_pick)?;
     let mut left_sharp = None;
@@ -4487,6 +4555,7 @@ fn build_after_joins(
     solid: SolidId,
     snapshot: &SolidSnapshot,
     shared: &[(Vec<EdgeId>, std::sync::Arc<RadiusLaw>)],
+    kinks: bool,
     join: impl FnOnce(&mut Topology) -> Result<Option<HashSet<EdgeId>>, BlendError>,
 ) -> Result<Option<BlendResult>, BlendError> {
     let built = join(topo).and_then(|gone| {
@@ -4504,7 +4573,7 @@ fn build_after_joins(
                 (edges, read_law(law))
             })
             .collect();
-        build_in_place(topo, solid, edge_sets).map(Some)
+        build_in_place(topo, solid, edge_sets, kinks).map(Some)
     });
     match built {
         Ok(Some(result)) => {
@@ -8646,8 +8715,8 @@ fn check_stripe_residuals(topo: &Topology, stripe: &Stripe) -> Result<(), BlendE
     };
     let last = stripe.sections.len().saturating_sub(1);
     for (index, section) in stripe.sections.iter().enumerate() {
-        let uv1 = ps1.project_point(section.p1);
-        let uv2 = ps2.project_point(section.p2);
+        let uv1 = onto_extension(ps1, section.p1, ps1.project_point(section.p1));
+        let uv2 = onto_extension(ps2, section.p2, ps2.project_point(section.p2));
         let at_end = pivoted && (index == 0 || index == last);
         if tangent1 && !(at_end && past_spline(&surface1, uv1)) {
             max_contact = max_contact.max((ps1.evaluate(uv1.0, uv1.1) - section.p1).length());
@@ -8690,6 +8759,43 @@ fn check_stripe_residuals(topo: &Topology, stripe: &Stripe) -> Result<(), BlendE
         });
     }
     Ok(())
+}
+
+/// `uv`, a point's projection on `surface`, carried on by Gauss-Newton
+/// steps that are not held to the surface's domain. A projection stops at
+/// the domain's edge, but the walker rolls the ball on past it, a B-spline
+/// surface extrapolated there, so a contact past a face's end lies on that
+/// extension and is read against it.
+fn onto_extension(
+    surface: &dyn brepkit_math::traits::ParametricSurface,
+    p: Point3,
+    uv: (f64, f64),
+) -> (f64, f64) {
+    let (mut u, mut v) = uv;
+    for _ in 0..16 {
+        let r = surface.evaluate(u, v) - p;
+        let (su, sv) = surface.partials(u, v);
+        let (a, b, c) = (su.dot(su), su.dot(sv), sv.dot(sv));
+        let det = a * c - b * b;
+        if det.is_nan() || det.abs() <= 1e-300 {
+            break;
+        }
+        let (gu, gv) = (su.dot(r), sv.dot(r));
+        let (du, dv) = ((c * gu - b * gv) / det, (a * gv - b * gu) / det);
+        if !(du.is_finite() && dv.is_finite()) {
+            break;
+        }
+        u -= du;
+        v -= dv;
+        if du.abs() + dv.abs() < 1e-14 {
+            break;
+        }
+    }
+    if (surface.evaluate(u, v) - p).length() < (surface.evaluate(uv.0, uv.1) - p).length() {
+        (u, v)
+    } else {
+        uv
+    }
 }
 
 /// Decide whether a rim-fillet torus band must carry `reversed` so its outward
