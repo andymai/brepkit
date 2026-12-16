@@ -4587,7 +4587,18 @@ fn curve_endpoints(
                 )
             })
         };
-        let within = |gap: f64, v| gap <= 1e-4 || (gap <= 1e-3 && crossing(v));
+        // Phase FF ends a section at a crossing as far off as ten times the
+        // crossing vertex's tolerance and grows the tolerance to hold the
+        // end: within that tolerance, the vertex is the end.
+        let within = |gap: f64, v: brepkit_topology::vertex::VertexId| {
+            gap <= 1e-4
+                || (gap
+                    <= topo
+                        .vertex(v)
+                        .map_or(0.0, brepkit_topology::vertex::Vertex::tolerance)
+                        .max(1e-3)
+                    && crossing(v))
+        };
         let (svp, evp) = (sv.point(), ev.point());
         if within((svp - start_3d).length(), pb.start.vertex)
             && within((evp - end_3d).length(), pb.end.vertex)
@@ -7051,6 +7062,7 @@ fn instantiate_wire_edge(
         EdgeCurve::NurbsCurve(n) => {
             let (d0, d1) = n.domain();
             (n.evaluate(d0) - n.evaluate(d1)).length() < 1e-5
+                || runs_against(topo, n, start_vid, end_vid)
         }
         EdgeCurve::Line => false,
     };
@@ -7061,6 +7073,32 @@ fn instantiate_wire_edge(
         let edge_id = topo.add_edge(Edge::new(start_vid, end_vid, pcurve_edge.curve_3d.clone()));
         (edge_id, start_vid != end_vid || pcurve_edge.forward)
     }
+}
+
+/// Whether an open B-spline runs from `end` to `start`: its own start lies
+/// at `end` and its end at `start`, each nearer that vertex than the other.
+/// Such a curve is a section's piece cut to its span and walked backwards;
+/// with its vertices in the walk's order, its domain reads as running from
+/// the vertex its curve ends at, and the edge misses both its vertices by
+/// its length.
+fn runs_against(
+    topo: &Topology,
+    curve: &brepkit_math::nurbs::curve::NurbsCurve,
+    start: brepkit_topology::vertex::VertexId,
+    end: brepkit_topology::vertex::VertexId,
+) -> bool {
+    let (Ok(s), Ok(e)) = (topo.vertex(start), topo.vertex(end)) else {
+        return false;
+    };
+    let (s, e) = (s.point(), e.point());
+    let (d0, d1) = curve.domain();
+    let (c0, c1) = (curve.evaluate(d0), curve.evaluate(d1));
+    let span = (s - e).length();
+    let near = 1e-3 * span;
+    (c0 - e).length() <= near
+        && (c1 - s).length() <= near
+        && (c0 - s).length() > near
+        && (c1 - e).length() > near
 }
 
 /// Pre-split sections at registered split points that lie on their curves.
