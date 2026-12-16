@@ -154,6 +154,10 @@ type PieceOf = (usize, Option<usize>, EndsKey, SectionEdge);
 /// wall-top line on a corner cylinder. Each split piece gets a fresh unique
 /// `source_edge_idx` (forward/reverse of a piece share it) so
 /// `build_topology_face` still shares one topology edge per piece.
+///
+/// Two sections can carry one curve cut in different places (a pin's rim, from
+/// its wall and from its cap in the face's plane). Cut at each other's ends,
+/// their pieces repeat each other, and the copies go ([`drop_repeated_pieces`]).
 #[allow(clippy::too_many_arguments)]
 fn split_sections_at_t_junctions(
     all_edges: &mut Vec<OrientedPCurveEdge>,
@@ -274,11 +278,12 @@ fn split_sections_at_t_junctions(
     // forward/reverse pair so the topology builder shares one edge per piece.
     // Start above every existing source id (sections already use ids ≥
     // section_start) so a fresh piece never collides with an unsplit edge.
-    let mut next_src = all_edges
+    let first_piece = all_edges
         .iter()
         .filter_map(|e| e.source_edge_idx)
         .max()
         .map_or(section_start, |m| m + 1);
+    let mut next_src = first_piece;
     // Pieces by their ends, each with its id, the section it was cut from,
     // its ends in that section's own direction, and the piece as a section
     // read from its stored start. Two pieces cut from one section between
@@ -470,10 +475,51 @@ fn split_sections_at_t_junctions(
         }
         push_piece(prev_3d, edge.end_3d, prev_uv, edge.end_uv);
     }
+    if next_src > first_piece {
+        drop_repeated_pieces(&mut new_sections, first_piece, tol);
+    }
 
     all_edges.truncate(0);
     all_edges.extend(boundary);
     all_edges.extend(new_sections);
+}
+
+/// Drop each split piece (a source id from `first_piece` up) that runs a
+/// section left whole, or an earlier piece, over again in the same direction.
+/// Two edges leaving a vertex at one angle leave the traversal no next edge
+/// to choose: it ran a hole's loop twice, and the outline twice round it.
+///
+/// A copy a period away in the surface's parameters is the other side of a
+/// seam, and a piece of the face's own boundary carried as a section (no
+/// source id) runs one way on purpose: neither is a repeat.
+fn drop_repeated_pieces(sections: &mut Vec<OrientedPCurveEdge>, first_piece: usize, tol: f64) {
+    /// Parameters farther apart than this belong to two copies of a seam.
+    const SAME_PLACE_UV: f64 = 1e-3;
+    let band = 10.0 * tol;
+    let is_piece = |e: &OrientedPCurveEdge| e.source_edge_idx.is_some_and(|s| s >= first_piece);
+    let repeats = |a: &OrientedPCurveEdge, b: &OrientedPCurveEdge| {
+        (a.start_3d - b.start_3d).length() <= band
+            && (a.end_3d - b.end_3d).length() <= band
+            && (a.start_uv - b.start_uv).length() <= SAME_PLACE_UV
+            && (a.end_uv - b.end_uv).length() <= SAME_PLACE_UV
+            && edges_one_curve(a, b, band)
+    };
+    let mut keep = vec![true; sections.len()];
+    for i in 0..sections.len() {
+        if !is_piece(&sections[i]) {
+            continue;
+        }
+        keep[i] = !sections.iter().enumerate().any(|(j, other)| {
+            let stands = if is_piece(other) {
+                j < i && keep[j]
+            } else {
+                other.source_edge_idx.is_some()
+            };
+            stands && repeats(&sections[i], other)
+        });
+    }
+    let mut kept = keep.into_iter();
+    sections.retain(|_| kept.next().unwrap_or(true));
 }
 
 /// Split a plane face's boundary arc/line edges at 3D points that land on their
