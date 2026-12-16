@@ -1645,7 +1645,8 @@ fn cluster_tools_by_aabb(
 /// (`brepkit_algo::gfa::boolean_with_face_origins`). Because that path runs the
 /// GFA directly, it can take a different route than [`boolean`] (which
 /// short-circuits some cases via AABB/containment fast paths), so its result is
-/// validated; on a GFA error or an invalid result — and for identical or
+/// validated, and run again on the halves of any closed B-spline wall if it
+/// is not; on a GFA error or an invalid result — and for identical or
 /// fully-contained operand pairs (`detect_trivial_relation`) — it falls back to
 /// [`boolean`] with the geometry heuristic (normal + centroid). Either way,
 /// unmatched input faces are classified as "deleted"; synthesised result faces
@@ -1730,64 +1731,28 @@ pub fn boolean_with_evolution(
         rel.identical || rel.a_in_b || rel.b_in_a
     };
     if a != b && !trivial {
-        let input_indices: Vec<usize> = solid_faces(topo, a)?
-            .into_iter()
-            .chain(solid_faces(topo, b)?)
-            .map(brepkit_topology::arena::Id::index)
-            .collect();
-        let algo_op = match op {
-            BooleanOp::Fuse => brepkit_algo::bop::BooleanOp::Fuse,
-            BooleanOp::Cut => brepkit_algo::bop::BooleanOp::Cut,
-            BooleanOp::Intersect => brepkit_algo::bop::BooleanOp::Intersect,
+        let found = match boolean_with_sources(topo, op, a, b, &[a, b])? {
+            Some(found) => Some(found),
+            None => sources_with_closed_walls_split(topo, op, a, b)?,
         };
-        if let Ok((result, origins)) =
-            brepkit_algo::gfa::boolean_with_face_origins(topo, algo_op, a, b)
-        {
-            // An intersect of solids that only touch is the empty solid, and
-            // every input face is gone from it.
-            if op == BooleanOp::Intersect && topo.is_empty_solid(result) {
-                let mut evo = crate::evolution::EvolutionMap::new();
-                for &in_idx in &input_indices {
-                    evo.add_deleted(in_idx);
+        if let Some((result, origins)) = found {
+            let mut evo = crate::evolution::EvolutionMap::new();
+            let mut sourced = std::collections::HashSet::new();
+            for (output, source) in origins {
+                if let Some(input) = source {
+                    evo.add_modified(input, output);
+                    sourced.insert(input);
                 }
-                return Ok((result, evo));
             }
-            // Apply the face-id-preserving result heals so the evolution result
-            // is as correct as the standard boolean (manifold, no #801 wire
-            // spurs). These rewrite wires in place, so the provenance — keyed by
-            // face ID — survives. `unify_faces` is intentionally NOT run here:
-            // it merges coplanar faces into new entities, discarding the
-            // per-face provenance this path exists to track.
-            // A heal failure here is not fatal: fall through to boolean()'s
-            // full pipeline rather than propagating (the result solid stays as
-            // orphaned topology, which is harmless in the arena).
-            let tol = brepkit_math::tolerance::Tolerance::default();
-            let healed_ok = crate::heal::remove_degenerate_edges(topo, result, tol.linear).is_ok()
-                && crate::heal::remove_wire_spurs(topo, result).is_ok();
-
-            // Trust the faithful path only if its result is valid; otherwise
-            // fall through to boolean()'s full pipeline (fast paths + mesh
-            // fallback + validation), matching boolean()'s contract.
-            if healed_ok
-                && validate_boolean_result(topo, result).is_ok()
-                && closed_wall_result_holds(topo, result, &[a, b])?
+            for input in solid_faces(topo, a)?
+                .into_iter()
+                .chain(solid_faces(topo, b)?)
             {
-                let mut evo = crate::evolution::EvolutionMap::new();
-                let mut sourced: std::collections::HashSet<usize> =
-                    std::collections::HashSet::new();
-                for (out_idx, src) in origins {
-                    if let Some(in_idx) = src {
-                        evo.add_modified(in_idx, out_idx);
-                        sourced.insert(in_idx);
-                    }
+                if !sourced.contains(&input.index()) {
+                    evo.add_deleted(input.index());
                 }
-                for in_idx in input_indices {
-                    if !sourced.contains(&in_idx) {
-                        evo.add_deleted(in_idx);
-                    }
-                }
-                return Ok((result, evo));
             }
+            return Ok((result, evo));
         }
     }
 
@@ -1801,7 +1766,9 @@ pub fn boolean_with_evolution(
     let mut input_faces: Vec<(usize, Vec3, Point3)> =
         Vec::with_capacity(input_faces_a.len() + input_faces_b.len());
     input_faces.extend(input_faces_a);
-    input_faces.extend(input_faces_b);
+    // A cut turns the tool's faces round.
+    let way = if op == BooleanOp::Cut { -1.0 } else { 1.0 };
+    input_faces.extend(input_faces_b.into_iter().map(|(i, n, c)| (i, n * way, c)));
 
     let result = boolean(topo, op, a, b)?;
 
@@ -1810,6 +1777,78 @@ pub fn boolean_with_evolution(
     let evo = crate::evolution::build_evolution_by_geometry(&input_faces, &output_faces);
 
     Ok((result, evo))
+}
+
+/// The GFA's result of `op` on `a` and `b`, and the index of each of its faces
+/// with that of the input face it is cut from, or `None` where a stage fails,
+/// or the result is not valid where one of `operands` (the solids `a` and `b`
+/// stand for) has a closed B-spline wall.
+fn boolean_with_sources(
+    topo: &mut Topology,
+    op: BooleanOp,
+    a: SolidId,
+    b: SolidId,
+    operands: &[SolidId],
+) -> Result<Option<(SolidId, brepkit_algo::gfa::FaceOriginIndices)>, crate::OperationsError> {
+    let algo_op = match op {
+        BooleanOp::Fuse => brepkit_algo::bop::BooleanOp::Fuse,
+        BooleanOp::Cut => brepkit_algo::bop::BooleanOp::Cut,
+        BooleanOp::Intersect => brepkit_algo::bop::BooleanOp::Intersect,
+    };
+    let Ok((result, origins)) = brepkit_algo::gfa::boolean_with_face_origins(topo, algo_op, a, b)
+    else {
+        return Ok(None);
+    };
+    // An intersect of solids that only touch is the empty solid, and every
+    // input face is gone from it.
+    if op == BooleanOp::Intersect && topo.is_empty_solid(result) {
+        return Ok(Some((result, Vec::new())));
+    }
+    // Apply the face-id-preserving result heals so the evolution result is as
+    // correct as the standard boolean (manifold, no #801 wire spurs). These
+    // rewrite wires in place, so the provenance, keyed by face ID, survives.
+    // `unify_faces` is intentionally NOT run here: it merges coplanar faces
+    // into new entities, discarding the per-face provenance this path exists
+    // to track. A heal failure is not fatal: the caller falls through to the
+    // full pipeline of `boolean` (the result solid stays as orphaned topology,
+    // which is harmless in the arena).
+    let tol = brepkit_math::tolerance::Tolerance::default();
+    let holds = crate::heal::remove_degenerate_edges(topo, result, tol.linear).is_ok()
+        && crate::heal::remove_wire_spurs(topo, result).is_ok()
+        && validate_boolean_result(topo, result).is_ok()
+        && closed_wall_result_holds(topo, result, operands)?;
+    Ok(holds.then_some((result, origins)))
+}
+
+/// [`boolean_with_sources`] with each closed B-spline wall of `a` and `b`
+/// split in two, each half's pieces named by the whole wall, or `None` where
+/// there is no such wall.
+fn sources_with_closed_walls_split(
+    topo: &mut Topology,
+    op: BooleanOp,
+    a: SolidId,
+    b: SolidId,
+) -> Result<Option<(SolidId, brepkit_algo::gfa::FaceOriginIndices)>, crate::OperationsError> {
+    let split_a = crate::heal::with_tubes_split(topo, a)?;
+    let split_b = crate::heal::with_tubes_split(topo, b)?;
+    if split_a.is_none() && split_b.is_none() {
+        return Ok(None);
+    }
+    let mut whole = std::collections::HashMap::new();
+    let mut halved = |split: Option<crate::heal::SplitTubes>, solid: SolidId| {
+        split.map_or(solid, |(halves, origins)| {
+            whole.extend(origins);
+            halves
+        })
+    };
+    let (halved_a, halved_b) = (halved(split_a, a), halved(split_b, b));
+    let found = boolean_with_sources(topo, op, halved_a, halved_b, &[a, b])?;
+    Ok(found.map(|(result, mut origins)| {
+        for (_, source) in &mut origins {
+            *source = source.map(|s| whole.get(&s).copied().unwrap_or(s));
+        }
+        (result, origins)
+    }))
 }
 
 /// Compute the boolean of two axis-aligned boxes via AABB algebra.
@@ -5714,9 +5753,11 @@ fn with_closed_walls_split(
         return Ok(None);
     }
     log::debug!("boolean: retrying with B-spline tubes split in two");
-    let (retried, declined) = without_mesh_fallback(|| {
-        boolean_inner(topo, op, split_a.unwrap_or(a), split_b.unwrap_or(b))
-    });
+    let (halved_a, halved_b) = (
+        split_a.map_or(a, |(solid, _)| solid),
+        split_b.map_or(b, |(solid, _)| solid),
+    );
+    let (retried, declined) = without_mesh_fallback(|| boolean_inner(topo, op, halved_a, halved_b));
     match retried {
         Ok(result) if !declined && closed_wall_result_holds(topo, result, &[a, b])? => {
             Ok(Some(result))
@@ -5730,8 +5771,8 @@ fn with_closed_walls_split(
 
 /// The answer where the exact `result` came out invalid on a closed B-spline
 /// wall: the boolean on the wall split in two, else the mesh fallback's result
-/// if that one is valid and not empty (a mesh can miss a thin overlap), else
-/// `result` itself, whose surfaces are at least exact.
+/// if that one is valid and keeps the solids' overlap, else `result` itself,
+/// whose surfaces are at least exact.
 fn closed_wall_answer(
     topo: &mut Topology,
     op: BooleanOp,
@@ -5752,11 +5793,43 @@ fn closed_wall_answer(
     if let Ok(meshed) = mesh_answer(topo, op, a, b, tol)
         && !topo.is_empty_solid(meshed)
         && crate::validate::validate_solid(topo, meshed)?.is_valid()
+        && mesh_keeps_the_overlap(topo, op, a, b, result, meshed)?
     {
         report_mesh_fallback(op);
         return Ok(meshed);
     }
     Ok(result)
+}
+
+/// Whether `meshed`, the mesh fallback's result, holds at least half of the
+/// volume that `a` and `b` share by the exact `result`. The chords of a curved
+/// wall cut its corners, so an overlap thinner than their sag falls between
+/// the two meshes: a cut then gives `a` back nearly whole, and a fuse the two
+/// solids side by side.
+fn mesh_keeps_the_overlap(
+    topo: &Topology,
+    op: BooleanOp,
+    a: SolidId,
+    b: SolidId,
+    result: SolidId,
+    meshed: SolidId,
+) -> Result<bool, crate::OperationsError> {
+    let deflection = BooleanOptions::default().deflection;
+    let exact = |solid| crate::measure::solid_volume(topo, solid, deflection);
+    let chords = |solid| {
+        crate::tessellate::tessellate_solid_for_boolean(topo, solid, deflection, 0.0)
+            .map(|mesh| crate::measure::oriented_mesh_volume(&mesh))
+    };
+    let shared = |in_a: f64, in_b: f64, kept: f64| match op {
+        BooleanOp::Cut => in_a - kept,
+        BooleanOp::Fuse => in_a + in_b - kept,
+        BooleanOp::Intersect => kept,
+    };
+    let (in_a, in_b) = (chords(a)?, chords(b)?);
+    let seen = shared(in_a, in_b, chords(meshed)?);
+    let there = shared(exact(a)?, exact(b)?, exact(result)?);
+    log::debug!("boolean {op:?}: the meshes share {seen:e} of {there:e}");
+    Ok(seen > 1e-9 * (in_a + in_b) && seen >= 0.5 * there)
 }
 
 /// Whether `result` is no less valid than its operands where one of them has a
@@ -6774,8 +6847,9 @@ pub fn face_polygon(
 /// Snapshot each face, the cavities' too, as `(index, face normal, centroid)` — the
 /// signature [`crate::evolution::build_evolution_by_geometry`] matches on. The
 /// normal is the stored plane normal (or a polygon-derived normal for
-/// non-planar faces), not re-oriented by the face's `reversed` flag; matching
-/// stays consistent because input and output faces use the same convention.
+/// non-planar faces), turned out of the solid by the face's `reversed` flag: a
+/// cavity's wall and the outer wall beside it can lie on planes of one stored
+/// normal.
 pub fn collect_face_signatures(
     topo: &Topology,
     solid_id: SolidId,
@@ -6796,8 +6870,13 @@ pub fn collect_face_signatures(
             Vec3::new(0.0, 0.0, 1.0)
         };
 
+        let outward = if face.is_reversed() {
+            normal * -1.0
+        } else {
+            normal
+        };
         let centroid = classify::polygon_centroid(&verts);
-        result.push((fid.index(), normal, centroid));
+        result.push((fid.index(), outward, centroid));
     }
 
     Ok(result)

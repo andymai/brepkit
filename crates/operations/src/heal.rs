@@ -2293,8 +2293,13 @@ pub fn convert_to_elementary(
 #[cfg(test)]
 mod tests;
 
-/// `solid`'s copy with each B-spline tube split in two, or `None` when it
-/// has none.
+/// A solid with its tubes split, and the index of each of its faces with that
+/// of the face it comes from.
+pub(crate) type SplitTubes = (SolidId, Vec<(usize, usize)>);
+
+/// `solid`'s copy with each B-spline tube split in two, and the index of each
+/// of its faces with that of the face of `solid` it comes from, or `None` when
+/// it has none.
 ///
 /// A tube is a face on a B-spline surface closed in one direction, bounded
 /// by its two rims and the seam between them, run once each way. The
@@ -2310,10 +2315,11 @@ mod tests;
 pub(crate) fn with_tubes_split(
     topo: &mut Topology,
     solid: SolidId,
-) -> Result<Option<SolidId>, crate::OperationsError> {
-    let any = brepkit_topology::explorer::solid_faces(topo, solid)?
-        .into_iter()
-        .map(|f| tube_split_plan(topo, f).map(|p| p.is_some()))
+) -> Result<Option<SplitTubes>, crate::OperationsError> {
+    let sources = brepkit_topology::explorer::solid_faces(topo, solid)?;
+    let any = sources
+        .iter()
+        .map(|&f| tube_split_plan(topo, f).map(|p| p.is_some()))
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
         .any(|t| t);
@@ -2327,12 +2333,15 @@ pub(crate) fn with_tubes_split(
             .chain(s.inner_shells().iter().copied())
             .collect()
     };
+    let mut sources = sources.into_iter().map(brepkit_topology::arena::Id::index);
+    let mut origins = Vec::new();
     let mut split = 0;
     let mut rims: Vec<(EdgeId, [EdgeId; 2])> = Vec::new();
     for &shell in &shells {
         let faces = topo.shell(shell)?.faces().to_vec();
         let mut kept = Vec::with_capacity(faces.len() + 2);
         for f in faces {
+            let from = kept.len();
             match tube_split_plan(topo, f)? {
                 Some(plan) => match split_tube(topo, f, &plan, &mut rims) {
                     Ok(halves) => {
@@ -2346,6 +2355,13 @@ pub(crate) fn with_tubes_split(
                 },
                 None => kept.push(f),
             }
+            // A copy keeps its source's shells and faces in order.
+            let source = sources
+                .next()
+                .ok_or_else(|| crate::OperationsError::InvalidInput {
+                    reason: "a copied solid has more faces than its source".into(),
+                })?;
+            origins.extend(kept[from..].iter().map(|half| (half.index(), source)));
         }
         *topo.shell_mut(shell)? = Shell::new(kept).map_err(crate::OperationsError::Topology)?;
     }
@@ -2387,7 +2403,7 @@ pub(crate) fn with_tubes_split(
             }
         }
     }
-    Ok((split > 0).then_some(copy))
+    Ok((split > 0).then_some((copy, origins)))
 }
 
 /// A tube's surface, the way round it closes (`true` for u), and its wire's

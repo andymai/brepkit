@@ -26,7 +26,7 @@ use brepkit_topology::Topology;
 use brepkit_topology::builder::make_planar_face_from_wire;
 use brepkit_topology::edge::{Edge, EdgeCurve};
 use brepkit_topology::explorer::solid_faces;
-use brepkit_topology::face::{Face, FaceSurface};
+use brepkit_topology::face::{Face, FaceId, FaceSurface};
 use brepkit_topology::shell::Shell;
 use brepkit_topology::solid::{Solid, SolidId};
 use brepkit_topology::vertex::Vertex;
@@ -545,7 +545,9 @@ fn a_notch_across_the_seam_cuts_exactly_in_every_pose() {
 }
 
 /// The cut that tells where each face comes from takes the raw result of the
-/// exact engine too, which is as invalid on these notches.
+/// exact engine too, which is as invalid on these notches. On the wall's two
+/// halves it still names one face of the prism or the box for each of its own,
+/// and the one wall for each piece of it.
 #[test]
 fn a_notch_across_the_seam_cuts_exactly_with_its_evolution() {
     for cut in &CUTS {
@@ -553,24 +555,42 @@ fn a_notch_across_the_seam_cuts_exactly_with_its_evolution() {
         let mut topo = Topology::new();
         let prism = written_prism(&mut topo, PLAIN);
         let block = block(&mut topo, cut);
-        let (result, _) = boolean_with_evolution(&mut topo, BooleanOp::Cut, prism, block)
+        let is_wall = |topo: &Topology, face: FaceId| {
+            matches!(topo.face(face).unwrap().surface(), FaceSurface::Nurbs(_))
+        };
+        let mut named = solid_faces(&topo, prism).unwrap();
+        named.retain(|&f| is_wall(&topo, f));
+        assert_eq!(named.len(), 1);
+        let wall = named[0].index();
+        let (result, evolution) = boolean_with_evolution(&mut topo, BooleanOp::Cut, prism, block)
             .unwrap_or_else(|e| panic!("{label}: {e}"));
         assert!(
             has_spline_face(&topo, result),
             "{label}: no B-spline face survives"
         );
+        for face in solid_faces(&topo, result).unwrap() {
+            let from: Vec<usize> = evolution
+                .modified
+                .iter()
+                .filter(|(_, to)| to.contains(&face.index()))
+                .map(|(&source, _)| source)
+                .collect();
+            assert_eq!(from.len(), 1, "{label}: {face:?} from {from:?}");
+            assert_eq!(from[0] == wall, is_wall(&topo, face), "{label}: {face:?}");
+        }
         assert_cut(&topo, result, cut, reference_volume(cut), 1e-6, &label);
     }
 }
 
 /// A cavity inside the prism takes no part in the notch, and the evolution
-/// says what became of its faces as it does for the walls around them.
+/// says what became of its faces as it does for the walls around them. Its
+/// floor and ceiling lie 1 from the caps, on planes of the same stored normals.
 #[test]
 fn a_notch_in_a_hollow_prism_tracks_the_cavity_s_faces() {
     let mut topo = Topology::new();
     let prism = written_prism(&mut topo, PLAIN);
-    let core = make_box(&mut topo, 4.0, 4.0, 4.0).unwrap();
-    transform_solid(&mut topo, core, &Mat4::translation(-2.0, -2.0, 3.0)).unwrap();
+    let core = make_box(&mut topo, 4.0, 4.0, HEIGHT - 2.0).unwrap();
+    transform_solid(&mut topo, core, &Mat4::translation(-2.0, -2.0, 1.0)).unwrap();
     let options = BooleanOptions {
         mesh_fallback: false,
         ..BooleanOptions::default()
@@ -600,7 +620,7 @@ fn a_notch_in_a_hollow_prism_tracks_the_cavity_s_faces() {
         assert_eq!(side(&topo, result, p), want, "{p:?}");
     }
     let volume = solid_volume(&topo, result, 0.001).unwrap();
-    let expected = reference_volume(cut) - 64.0;
+    let expected = 16.0f64.mul_add(2.0 - HEIGHT, reference_volume(cut));
     assert!(
         (volume - expected).abs() < 1e-6 * expected,
         "{volume} against {expected}"
@@ -608,11 +628,13 @@ fn a_notch_in_a_hollow_prism_tracks_the_cavity_s_faces() {
     assert!(has_spline_face(&topo, result));
     let after = cavity(&topo, result);
     assert_eq!(after.len(), 6);
-    for face in before {
-        let kept = evolution.modified.get(&face);
+    for face in solid_faces(&topo, hollow).unwrap() {
+        let inner = before.contains(&face.index());
+        let kept = evolution.modified.get(&face.index());
         assert!(
-            kept.is_some_and(|to| to.iter().any(|f| after.contains(f))),
-            "cavity face {face} goes to {kept:?}"
+            kept.is_some_and(|to| to.iter().all(|f| after.contains(f) == inner)),
+            "face {}, of the cavity: {inner}, goes to {kept:?}",
+            face.index()
         );
     }
 }
@@ -696,6 +718,50 @@ fn a_notch_in_a_wall_that_cannot_be_split_falls_back_to_a_valid_mesh_alone() {
                 "{label}: {volume} against {expected}"
             );
         }
+    }
+}
+
+/// A notch or a lug that overlaps the wall by less than its chords sag falls
+/// between the two meshes: the mesh fallback gives a valid solid with a
+/// ten-thousandth of it. The exact result keeps it, invalid as it is.
+#[test]
+fn a_mesh_that_misses_a_thin_overlap_does_not_stand_for_the_exact_result() {
+    let _alone = FALLBACKS.lock();
+    let bend = 0.02;
+    let touch = on_wall(bend, 5.0);
+    let cut = Cut {
+        corner: (touch.x() - 1e-3, touch.y() - 5.0, 4.9),
+        length: 20.0,
+        height: 0.2,
+        taken: &[],
+        left: &[],
+    };
+    for op in [BooleanOp::Cut, BooleanOp::Fuse] {
+        let mut topo = Topology::new();
+        let prism = written_prism(&mut topo, Written { bend, ..PLAIN });
+        let whole = solid_volume(&topo, prism, 0.001).unwrap();
+        let tool = block(&mut topo, &cut);
+        let before = mesh_fallback_count();
+        let options = BooleanOptions::default();
+        let result = boolean_with_options(&mut topo, op, prism, tool, options).unwrap();
+        assert_eq!(mesh_fallback_count(), before, "{op:?}");
+        assert!(has_spline_face(&topo, result), "{op:?}");
+        let volume = solid_volume(&topo, result, 0.001).unwrap();
+
+        let mut topo = Topology::new();
+        let prism = extruded_prism(&mut topo);
+        let tool = block(&mut topo, &cut);
+        let options = BooleanOptions {
+            mesh_fallback: false,
+            ..BooleanOptions::default()
+        };
+        let result = boolean_with_options(&mut topo, op, prism, tool, options).unwrap();
+        let expected = solid_volume(&topo, result, 0.001).unwrap();
+        assert!((whole - expected).abs() > 0.2, "{op:?}");
+        assert!(
+            (volume - expected).abs() < 1e-5,
+            "{op:?}: {volume} against {expected}"
+        );
     }
 }
 
@@ -785,12 +851,30 @@ fn a_seam_meeting_the_closing_line_only_at_its_ends_gives_no_wrong_exact_cut() {
             made += 1;
             assert_cut_solid(&topo, result, cut, expected, 1e-6, &label);
             // The seam bent past the notch leaves its hole across the line
-            // where the surface closes, which the mesher cannot join yet.
+            // where the surface closes, which the mesher cannot join yet:
+            // `a_hole_across_a_closed_wall_s_closing_line_meshes_closed`.
             let hole_on_line = bend > 0.1 && cut.height < 5.0 && cut.corner.0 + cut.length > 20.0;
             let mesh = tessellate_solid(&topo, result, 0.05).unwrap();
             assert!(hole_on_line || is_watertight(&mesh), "{label}: open");
         }
         assert!(made > 0, "bend {bend}: no cut came back exact");
+    }
+}
+
+#[test]
+#[ignore = "open: the mesher leaves a hole open where a closed B-spline wall's surface closes (#3053)"]
+fn a_hole_across_a_closed_wall_s_closing_line_meshes_closed() {
+    for cut in [&CUTS[6], &CUTS[8]] {
+        let mut topo = Topology::new();
+        let written = Written {
+            bend: 0.12,
+            ..PLAIN
+        };
+        let prism = written_prism(&mut topo, written);
+        let result = try_cut(&mut topo, prism, cut, false).unwrap();
+        assert!(validate_solid(&topo, result).unwrap().is_valid());
+        let mesh = tessellate_solid(&topo, result, 0.05).unwrap();
+        assert!(is_watertight(&mesh), "box {:?}", cut.corner);
     }
 }
 

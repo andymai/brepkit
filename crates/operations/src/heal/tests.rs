@@ -2015,9 +2015,18 @@ fn a_rim_that_cannot_start_at_its_vertex_leaves_its_tube_whole() {
     let shell = topo.add_shell(Shell::new(faces).unwrap());
     let solid = topo.add_solid(Solid::new(shell, Vec::new()));
 
-    let split = with_tubes_split(&mut topo, solid).unwrap().unwrap();
+    let before = brepkit_topology::explorer::solid_faces(&topo, solid).unwrap();
+    let (split, origins) = with_tubes_split(&mut topo, solid).unwrap().unwrap();
     let faces = brepkit_topology::explorer::solid_faces(&topo, split).unwrap();
     assert_eq!(faces.len(), 7);
+    let from = |face: &brepkit_topology::face::FaceId| {
+        let found = origins.iter().find(|(half, _)| *half == face.index());
+        before.iter().position(|f| f.index() == found.unwrap().1)
+    };
+    assert_eq!(
+        faces.iter().map(from).collect::<Vec<_>>(),
+        [0, 0, 1, 2, 3, 4, 5].map(Some)
+    );
     let mut uses = std::collections::HashMap::new();
     for face in faces {
         let wire = topo.face(face).unwrap().outer_wire();

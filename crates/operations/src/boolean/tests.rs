@@ -784,6 +784,46 @@ fn fuse_overlapping_3d() {
     assert_volume_near(&topo, result, 1.875, 0.001);
 }
 
+/// A hollow box within a far larger box is their intersect, a copy whose
+/// faces are named by their normals and centres. Its top and its cavity's
+/// ceiling lie 1 apart on planes of one stored normal, facing opposite ways:
+/// each keeps its own face alone.
+#[test]
+fn a_hollow_box_s_walls_and_cavity_keep_apart_in_its_evolution() {
+    let mut topo = Topology::new();
+    let outer = crate::primitives::make_box(&mut topo, 10.0, 10.0, 10.0).unwrap();
+    let core = crate::primitives::make_box(&mut topo, 8.0, 8.0, 8.0).unwrap();
+    let inset = brepkit_math::mat::Mat4::translation(1.0, 1.0, 1.0);
+    crate::transform::transform_solid(&mut topo, core, &inset).unwrap();
+    let hollow = boolean(&mut topo, BooleanOp::Cut, outer, core).unwrap();
+    let faces = |topo: &Topology, solid| -> Vec<(usize, Point3)> {
+        collect_face_signatures(topo, solid)
+            .unwrap()
+            .into_iter()
+            .map(|(face, _, centre)| (face, centre))
+            .collect()
+    };
+    let around = crate::primitives::make_box(&mut topo, 60.0, 60.0, 60.0).unwrap();
+    let out = brepkit_math::mat::Mat4::translation(-25.0, -25.0, -25.0);
+    crate::transform::transform_solid(&mut topo, around, &out).unwrap();
+    let (copy, evolution) =
+        boolean_with_evolution(&mut topo, BooleanOp::Intersect, hollow, around).unwrap();
+    let after = faces(&topo, copy);
+    assert_eq!(after.len(), 12);
+    for (face, centre) in faces(&topo, hollow) {
+        let same: Vec<usize> = after
+            .iter()
+            .filter(|(_, c)| (*c - centre).length() < 1e-9)
+            .map(|&(f, _)| f)
+            .collect();
+        let kept = evolution.modified.get(&face).unwrap();
+        assert!(
+            kept.len() == 1 && kept.iter().eq(same.iter()),
+            "{centre:?}: {kept:?} against {same:?}"
+        );
+    }
+}
+
 #[test]
 fn fuse_evolution_is_faithful() {
     use brepkit_topology::explorer::solid_faces;
