@@ -503,17 +503,16 @@ fn analytic_revolution_solid_volume(topo: &Topology, solid: SolidId) -> Option<f
         }
     }
 
-    // A side face that stops short of a wall's full height leaves that wall
-    // an L in (u, v), which the rectangle integrator would over-count.
-    if has_side_face {
-        for &fid in &faces {
-            if matches!(
-                topo.face(fid).ok()?.surface(),
-                FaceSurface::Cylinder(_) | FaceSurface::Cone(_)
-            ) && !ruled_wall_is_rectangle(topo, fid)?
-            {
-                return None;
-            }
+    // The integrators below read a wall as a rectangle in (u, v). A side face
+    // that stops short of a wall's full height leaves that wall an L, and a
+    // tool that ends on a wall leaves its outline in it where it was fused on.
+    for &fid in &faces {
+        if matches!(
+            topo.face(fid).ok()?.surface(),
+            FaceSurface::Cylinder(_) | FaceSurface::Cone(_)
+        ) && !ruled_wall_is_rectangle(topo, fid, has_side_face)?
+        {
+            return None;
         }
     }
 
@@ -538,10 +537,15 @@ fn analytic_revolution_solid_volume(topo: &Topology, solid: SolidId) -> Option<f
 
 /// Whether a cylinder or cone face is a rectangle in `(u, v)`: every line a
 /// ruling (along the axis, or through a cone's apex) running its full height,
-/// every other edge a rim arc at its bottom or top spanning at most a half
-/// turn (the cone's angular-range reader takes an arc's shorter side, and a
-/// cylinder is held to the same bound).
-fn ruled_wall_is_rectangle(topo: &Topology, face_id: FaceId) -> Option<bool> {
+/// every other edge a rim arc at its bottom or top. Beside a side face each is
+/// a circle's and spans at most a half turn (the cone's angular-range reader
+/// takes an arc's shorter side, and a cylinder is held to the same bound).
+fn ruled_wall_is_rectangle(
+    topo: &Topology,
+    face_id: FaceId,
+    beside_side_face: bool,
+) -> Option<bool> {
+    use brepkit_geometry::convert::{RecognizedCurve, recognize_curve};
     use brepkit_topology::edge::EdgeCurve;
     let face = topo.face(face_id).ok()?;
     let (axis, apex) = match face.surface() {
@@ -559,7 +563,8 @@ fn ruled_wall_is_rectangle(topo: &Topology, face_id: FaceId) -> Option<bool> {
             topo.vertex(edge.end()).ok()?.point(),
         );
         let (t0, t1) = edge.curve().domain_with_endpoints(start, end);
-        if matches!(edge.curve(), EdgeCurve::Circle(_))
+        if beside_side_face
+            && matches!(edge.curve(), EdgeCurve::Circle(_))
             && (t1 - t0).abs() > std::f64::consts::PI + 1e-9
         {
             return Some(false);
@@ -598,7 +603,16 @@ fn ruled_wall_is_rectangle(topo: &Topology, face_id: FaceId) -> Option<bool> {
             c.normal().cross(axis).length() <= 1e-9
                 && ((at(*a, v_min) && at(*b, v_min)) || (at(*a, v_max) && at(*b, v_max)))
         }
-        EdgeCurve::Ellipse(_) | EdgeCurve::NurbsCurve(_) => false,
+        // A revolution writes its rims as rational arcs.
+        EdgeCurve::NurbsCurve(n) => {
+            !beside_side_face
+                && matches!(
+                    recognize_curve(n, brepkit_math::tolerance::Tolerance::default().linear),
+                    RecognizedCurve::Circle { normal, .. } if normal.cross(axis).length() <= 1e-9
+                )
+                && ((at(*a, v_min) && at(*b, v_min)) || (at(*a, v_max) && at(*b, v_max)))
+        }
+        EdgeCurve::Ellipse(_) => false,
     }))
 }
 
