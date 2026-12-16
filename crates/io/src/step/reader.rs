@@ -1415,6 +1415,7 @@ impl<'a> StepBuilder<'a> {
         };
         let curve = match curve {
             EdgeCurve::NurbsCurve(n) => {
+                let n = self.cut_from_closure(n, start_vp, end_vp)?;
                 EdgeCurve::NurbsCurve(self.trimmed_to_vertices_off_it(n, start_vp, end_vp)?)
             }
             other => other,
@@ -1425,6 +1426,73 @@ impl<'a> StepBuilder<'a> {
 
         self.edge_cache.insert(ec_ref, edge_id);
         Ok(edge_id)
+    }
+
+    /// A B-spline edge running from one of its closed curve's points round
+    /// to the curve's closure (or from the closure on): the curve cut to
+    /// that run. The edge runs its curve from start to end (`same_sense`
+    /// read already), so an edge ending at the closure runs on to the
+    /// curve's end, one starting there from the curve's start. Left whole,
+    /// its span would be read from its vertices, which a closed curve's
+    /// closure leaves two ways to take, and the shorter one is not always
+    /// the edge's (a wall's top edge running round the far side of a slot
+    /// cut into the wall read as running across the slot). A curve that is
+    /// not closed, or neither vertex at its closure, is left as it is.
+    fn cut_from_closure(
+        &self,
+        curve: brepkit_math::nurbs::NurbsCurve,
+        start: brepkit_topology::vertex::VertexId,
+        end: brepkit_topology::vertex::VertexId,
+    ) -> Result<brepkit_math::nurbs::NurbsCurve, IoError> {
+        use brepkit_math::nurbs::knot_ops::curve_split;
+        use brepkit_math::nurbs::projection::project_point_to_curve;
+        use brepkit_math::traits::ParametricCurve;
+        if start == end {
+            return Ok(curve);
+        }
+        let points = curve.control_points();
+        let (Some(&first), Some(&last)) = (points.first(), points.last()) else {
+            return Ok(curve);
+        };
+        let (p0, p1) = (
+            self.topo.vertex(start)?.point(),
+            self.topo.vertex(end)?.point(),
+        );
+        let span = (p1 - p0).length();
+        // Where the curve closes: its two ends one point, a vertex on it.
+        let close = 1e-9 * span.max(1.0);
+        let weld = (1e-6 * span).max(1e-7);
+        if (first - last).length() > close {
+            return Ok(curve);
+        }
+        let (at_start, at_end) = ((p0 - first).length() <= weld, (p1 - first).length() <= weld);
+        if at_start == at_end {
+            return Ok(curve);
+        }
+        let (d0, d1) = ParametricCurve::domain(&curve);
+        let other = if at_start { p1 } else { p0 };
+        let Ok(hit) = project_point_to_curve(&curve, other, 1e-12) else {
+            return Ok(curve);
+        };
+        let slack = 1e-9 * (d1 - d0);
+        if hit.distance > weld.max(1e-3 * span)
+            || hit.parameter <= d0 + slack
+            || hit.parameter >= d1 - slack
+        {
+            return Ok(curve);
+        }
+        // Ending at the closure: the run from the other vertex on to the
+        // curve's end. Starting there: from the curve's start to it.
+        Ok(match curve_split(&curve, hit.parameter) {
+            Ok((before, after)) => {
+                if at_end {
+                    after
+                } else {
+                    before
+                }
+            }
+            Err(_) => curve,
+        })
     }
 
     /// A B-spline edge's curve cut to the part between its vertices, where a
