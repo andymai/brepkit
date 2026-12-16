@@ -7,8 +7,11 @@ use brepkit_math::nurbs::curve::NurbsCurve;
 use brepkit_math::tolerance::Tolerance;
 use brepkit_math::vec::Point3;
 use brepkit_topology::Topology;
-use brepkit_topology::face::FaceSurface;
+use brepkit_topology::edge::Edge;
+use brepkit_topology::face::{Face, FaceSurface};
 use brepkit_topology::test_utils::make_unit_square_face;
+use brepkit_topology::vertex::{Vertex, VertexId};
+use brepkit_topology::wire::{OrientedEdge, Wire};
 
 use super::*;
 
@@ -724,8 +727,8 @@ fn closed_circle_path(radius: f64) -> NurbsCurve {
 
 #[test]
 fn sweep_closed_circular_path() {
-    // Sweeping a small square profile around a closed circle should
-    // produce a torus-like solid with no cap faces.
+    // A square with one side on the axis of the circle turns into a
+    // cylinder, whose top and bottom discs meet the axis at one vertex each.
     let mut topo = Topology::new();
     let profile = make_unit_square_face(&mut topo);
     let path = closed_circle_path(5.0);
@@ -735,14 +738,9 @@ fn sweep_closed_circular_path() {
     let solid_data = topo.solid(solid).unwrap();
     let shell = topo.shell(solid_data.outer_shell()).unwrap();
 
-    // Closed sweep: no caps, only side faces.
-    let num_segs = (path.control_points().len() * 2).max(4);
-    let expected_faces = num_segs * 4; // 4 edges per profile × num_segments
-    assert_eq!(
-        shell.faces().len(),
-        expected_faces,
-        "closed sweep should have {expected_faces} side faces (no caps)"
-    );
+    // No caps, and four walls along the path to each profile edge but the one
+    // on the axis the path turns about, which sweeps none.
+    assert_eq!(shell.faces().len(), 4 * 3);
 
     // Verify manifold: every edge shared by exactly 2 faces.
     let mut edge_counts: HashMap<usize, usize> = HashMap::new();
@@ -760,12 +758,10 @@ fn sweep_closed_circular_path() {
         );
     }
 
-    // Should have positive volume.
+    let report = crate::validate::validate_solid(&topo, solid).unwrap();
+    assert!(report.is_valid(), "{:?}", report.issues);
     let vol = crate::measure::solid_volume(&topo, solid, 0.1).unwrap();
-    assert!(
-        vol > 0.0,
-        "closed sweep should have positive volume, got {vol}"
-    );
+    assert!((vol - std::f64::consts::PI).abs() < 1e-6, "{vol}");
 }
 
 /// Helper: create a square face with a smaller square hole (inner wire).
@@ -853,7 +849,6 @@ fn sweep_closed_path_with_inner_hole() {
 
 #[test]
 fn sweep_smooth_closed_path() {
-    // sweep_smooth delegates to sweep for closed paths.
     let mut topo = Topology::new();
     let profile = make_unit_square_face(&mut topo);
     let path = closed_circle_path(5.0);

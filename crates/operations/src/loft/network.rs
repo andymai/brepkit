@@ -937,8 +937,7 @@ fn cut_at_kinks(e: &ProfileEdgeGeom) -> Result<Vec<ProfileEdgeGeom>, OperationsE
 }
 
 fn clamped_span(e: &ProfileEdgeGeom) -> Result<NurbsCurve, OperationsError> {
-    crate::sweep::clamped_edge_span(&e.curve, true, (e.start, e.end))?
-        .ok_or_else(|| refuse("a NURBS edge on an unclamped knot vector cannot be lofted"))
+    crate::sweep::clamped_edge_span(&e.curve, true, (e.start, e.end))
 }
 
 /// The edge's curve from its start to its end on the parameter range `[0, 1]`.
@@ -1547,8 +1546,7 @@ fn rail_spline(topo: &Topology, rail: LoftRail) -> Result<NurbsCurve, Operations
         {
             return Err(refuse("a rail's edges do not connect end to end"));
         }
-        let span = crate::sweep::clamped_edge_span(edge.curve(), oe.is_forward(), (from, to))?
-            .ok_or_else(|| refuse("a NURBS rail on an unclamped knot vector cannot be followed"))?;
+        let span = crate::sweep::clamped_edge_span(edge.curve(), oe.is_forward(), (from, to))?;
         let span = polynomial_curve(&span)?;
         params.push(params[params.len() - 1] + span.arc_length(64));
         pieces.push(span);

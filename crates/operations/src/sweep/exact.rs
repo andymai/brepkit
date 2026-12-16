@@ -1,37 +1,32 @@
 //! Sweep sides that keep the profile's own curves.
 //!
-//! Each section along the path is the profile carried by a similarity: the
-//! frame's rotation, the scale law's factor and a translation. An affine map
-//! takes a rational curve to the rational curve on its control points'
-//! images with the same weights, so a side surface whose u rows are a profile
-//! edge's control points, each running along its own interpolated
-//! trajectory, has the moved profile edge as its section wherever those
-//! trajectories hold their points. Between, each surface point is a convex
-//! combination of trajectory points under the edge's nonnegative rational
-//! basis, so the surface stays within the trajectories' fit error of the
-//! true sweep.
+//! Each section along the path is the profile carried by an affine map: the
+//! frame's rotation, the scale law's factor, a translation and, next to a
+//! mitre, a shear along the path. An affine map takes a rational curve to the
+//! rational curve on its control points' images with the same weights, so a
+//! side surface whose u rows are a profile edge's control points, each
+//! running along its own interpolated trajectory, has the moved profile edge
+//! as its section wherever those trajectories hold their points. Between,
+//! each surface point is a convex combination of trajectory points under the
+//! edge's nonnegative rational basis, so the surface stays within the
+//! trajectories' fit error of the true sweep.
 
 use brepkit_math::madd::Madd;
-use std::collections::HashMap;
-
 use brepkit_math::mat::Mat4;
 use brepkit_math::nurbs::curve::NurbsCurve;
-use brepkit_math::nurbs::surface::NurbsSurface;
 use brepkit_math::tolerance::Tolerance;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
-use brepkit_topology::edge::{Edge, EdgeCurve};
-use brepkit_topology::face::{Face, FaceId, FaceSurface};
-use brepkit_topology::shell::Shell;
-use brepkit_topology::solid::{Solid, SolidId};
-use brepkit_topology::vertex::{Vertex, VertexId};
-use brepkit_topology::wire::{OrientedEdge, Wire};
+use brepkit_topology::face::FaceId;
+use brepkit_topology::solid::SolidId;
 
+use super::chain::{Chain, Profile, diagonal};
 use super::{
-    Frame, ProfilePlacement, SweepContactMode, SweepOptions, frames_at, orthogonalize,
-    pick_reference_axis, profile_basis, resolve_placement,
+    Frame, KINK_ANGLE_RAD, ProfilePlacement, SweepContactMode, SweepOptions, detect_kinks,
+    frame_params, frames_at, orthogonalize, pick_reference_axis, profile_basis, region_centroid,
+    resolve_placement,
 };
-use crate::dot_normal_point;
+use crate::OperationsError;
 
 /// A trajectory's allowed fit error, as a fraction of the sweep's extent.
 const FIT_REL_TOL: f64 = 1e-7;
@@ -43,116 +38,270 @@ const MAX_SEGMENTS: usize = 1024;
 /// parameter, the fit samples on its own.
 const MIN_SPAN: f64 = 1e-9;
 
-/// One edge of a profile loop, in the order the loop runs it.
-struct LoopEdge {
-    edge: OrientedEdge,
-    start: VertexId,
-    /// The edge's own curve from its start to its end along the loop.
-    span: NurbsCurve,
-    is_line: bool,
+/// Walls along a closed path. Three is the fewest that leaves no two edges
+/// on one pair of vertices, which a boolean's edge merge would weld.
+const CLOSED_WALLS: usize = 4;
+
+/// The least cosine between a mitre's plane normal and the path: past it the
+/// path all but doubles back and its walls meet ten widths away.
+const MITRE_MIN_COS: f64 = 0.1;
+
+/// How a sweep takes the sharp corners of its path.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Corners {
+    /// Straight walls between sections a few steps apart, cutting each corner.
+    Faceted,
+    /// One smooth wall through the same sections.
+    Smoothed,
+    /// Walls that meet in the plane halving each corner.
+    Mitred,
 }
 
-struct ProfileLoop {
-    edges: Vec<LoopEdge>,
-    /// Newell area vector of the loop's samples, dotted with the profile
-    /// normal: positive when the loop runs anticlockwise about it.
-    winding: f64,
+/// What a sweep does with its profile beside moving it along the path.
+pub struct Manner<'a> {
+    pub options: &'a SweepOptions,
+    pub placement: ProfilePlacement,
+    pub corners: Corners,
+    /// Whether the scale law also scales how far along the path from its
+    /// frame the profile stands.
+    pub scales_along: bool,
+    /// Parameters on `[0, 1]` where the scale law may bend.
+    pub law_breaks: Vec<f64>,
+    /// Whether a wall that lies in a plane is built as one.
+    pub plane_walls: bool,
 }
 
-/// Sweep `profile` along the open, kink-free `path` with `options`, every
-/// profile edge sweeping one side face on its own curve. `None` when the
-/// profile's boundary does not lie in a plane, which the plane caps need.
+impl<'a> Manner<'a> {
+    pub const fn new(options: &'a SweepOptions, placement: ProfilePlacement) -> Self {
+        Self {
+            options,
+            placement,
+            corners: Corners::Faceted,
+            scales_along: true,
+            law_breaks: Vec::new(),
+            plane_walls: true,
+        }
+    }
+}
+
+/// Sweep `face`'s boundary along `path`, every profile edge sweeping side
+/// faces on its own curve.
 ///
 /// # Errors
 ///
-/// Returns an error if a curve or surface cannot be built, the scale law
-/// leaves a section without size, or the profile is degenerate.
-#[allow(clippy::too_many_lines)]
-pub(super) fn sweep_exact(
+/// Returns an error if the path has no length, a curve or surface cannot be
+/// built, the scale law leaves a section without size, the profile is
+/// degenerate, or a scale law or guide does not come back to its start along
+/// a closed path.
+pub fn sweep_sections(
     topo: &mut Topology,
-    profile: FaceId,
+    face: FaceId,
     path: &NurbsCurve,
-    options: &SweepOptions,
-    placement: ProfilePlacement,
-) -> Result<Option<SolidId>, crate::OperationsError> {
-    let tol = Tolerance::new();
-    let face = topo.face(profile)?;
-    let wire_ids: Vec<_> = std::iter::once(face.outer_wire())
-        .chain(face.inner_wires().iter().copied())
-        .collect();
+    manner: &Manner<'_>,
+) -> Result<SolidId, OperationsError> {
+    let (d0, d1) = path.domain();
+    let tangent = path.tangent(d0)?;
+    let gap = closing_gap(path)?;
+    let profile = Profile::read(topo, face, tangent)?;
+    if gap.is_some() {
+        require_closed(manner)?;
+    }
+    let whole = Track::whole(topo, face, path, manner, &profile, gap)?;
 
-    let mut loops = Vec::with_capacity(wire_ids.len());
-    for wid in wire_ids {
-        let oriented = topo.wire(wid)?.edges().to_vec();
-        let pieces = crate::extrude::split_closed_wire_exact(topo, &oriented, tol.linear)?;
-        let mut edges = Vec::with_capacity(pieces.len());
-        for oe in pieces {
-            let e = topo.edge(oe.edge())?;
-            let (start, end) = if oe.is_forward() {
-                (e.start(), e.end())
-            } else {
-                (e.end(), e.start())
-            };
-            let (from, to) = (topo.vertex(start)?.point(), topo.vertex(end)?.point());
-            let curve = e.curve().clone();
-            let is_line = matches!(curve, EdgeCurve::Line);
-            let Some(span) = clamped_edge_span(&curve, oe.is_forward(), (from, to))? else {
-                return Ok(None);
-            };
-            edges.push(LoopEdge {
-                edge: oe,
-                start,
-                span,
-                is_line,
-            });
+    let unit = |u: f64| (u - d0) / (d1 - d0);
+    let kinks: Vec<f64> = detect_kinks(path).into_iter().map(unit).collect();
+    let mut breaks = interior_knots(path);
+    if let Some(aux) = manner.options.aux_spine.as_ref() {
+        breaks.extend(interior_knots(aux));
+    }
+    breaks.extend(manner.law_breaks.iter().filter(|&&t| t > 0.0 && t < 1.0));
+    sort_distinct(&mut breaks);
+
+    // A knot span too narrow for the fit's samples to resolve can hold a bend
+    // between them; the faceted sweep reads such a span inside.
+    let chain = if too_narrow(&breaks) {
+        None
+    } else if kinks.is_empty() && !whole.turns_home {
+        Some(whole.fitted(&profile, breaks)?)
+    } else if manner.corners == Corners::Mitred {
+        let track = whole.mitred(&kinks)?;
+        if track.mitres_fit(&breaks, &profile)? {
+            Some(track.fitted(&profile, breaks)?)
+        } else {
+            None
         }
-        if edges.is_empty() {
-            return Err(crate::OperationsError::InvalidInput {
-                reason: "sweep profile has no edges".into(),
-            });
-        }
-        loops.push(ProfileLoop {
-            edges,
-            winding: 0.0,
+    } else {
+        None
+    };
+    let chain = match chain {
+        Some(chain) => chain,
+        None => whole.faceted(&profile, path)?,
+    };
+    chain.build(topo, &profile)
+}
+
+/// From a closed path's start to its end, which may miss by a little. `None`
+/// for an open path.
+fn closing_gap(path: &NurbsCurve) -> Result<Option<Vec3>, OperationsError> {
+    let tol = Tolerance::new();
+    let (d0, d1) = path.domain();
+    let start = path.evaluate(d0);
+    let together = |p: Point3| tol.approx_eq((p - start).length_squared(), 0.0);
+    if path.control_points().iter().all(|&p| together(p)) {
+        return Err(OperationsError::InvalidInput {
+            reason: "sweep path has zero length".into(),
         });
     }
+    let end = path.evaluate(d1);
+    Ok(together(end).then(|| end - start))
+}
 
-    let samples: Vec<Vec<Point3>> = loops.iter().map(loop_samples).collect();
-    let outer_area = crate::winding::newell_normal(&samples[0]);
-    let mut input_normal = outer_area.normalize()?;
-    let (d0, d1) = path.domain();
-    let path_tangent_0 = path.tangent(d0)?;
-    if input_normal.dot(path_tangent_0) < 0.0 {
-        input_normal = -input_normal;
+/// Make sure the scale law and the guide of a closed path end as they start.
+fn require_closed(manner: &Manner<'_>) -> Result<(), OperationsError> {
+    let options = manner.options;
+    let refuse = |what: &str| {
+        Err(OperationsError::InvalidInput {
+            reason: format!("the {what} of a closed sweep path does not end as it starts"),
+        })
+    };
+    if let Some(law) = options.scale_law.as_ref()
+        && (law(1.0) - law(0.0)).abs() > FIT_REL_TOL * law(0.0).abs()
+    {
+        return refuse("scale law");
     }
-    let all_samples: Vec<Point3> = samples.iter().flatten().copied().collect();
-    let anchor = samples[0][0];
-    let extent = diagonal(&all_samples);
-    // Every control point, which bound each edge, not samples between them:
-    // a span can leave the plane between any samples.
-    let off_plane = loops
-        .iter()
-        .flat_map(|lp| lp.edges.iter())
-        .flat_map(|le| le.span.control_points().iter())
-        .map(|&p| (p - anchor).dot(input_normal).abs())
-        .fold(0.0, f64::max);
-    if off_plane > 10.0f64.madd(tol.linear, 1e-9 * extent) {
-        return Ok(None);
+    if let Some(aux) = options.aux_spine.as_ref()
+        && closing_gap(aux)?.is_none()
+    {
+        return refuse("guide");
     }
-    for (lp, pts) in loops.iter_mut().zip(&samples) {
-        lp.winding = crate::winding::newell_normal(pts).dot(input_normal);
+    Ok(())
+}
+
+/// A stretch of the path between two corners, over `[from, to]` of the whole
+/// path's `[0, 1]`.
+#[derive(Clone)]
+struct Leg {
+    curve: NurbsCurve,
+    from: f64,
+    to: f64,
+}
+
+impl Leg {
+    fn at(&self, t: f64) -> f64 {
+        let (d0, d1) = self.curve.domain();
+        let f = (t - self.from) / (self.to - self.from);
+        (d1 - d0).madd(f, d0).clamp(d0, d1)
+    }
+}
+
+/// A frame of the path at `t`, and the path's length up to it.
+struct Stand {
+    t: f64,
+    frame: Frame,
+    along: f64,
+}
+
+/// Where the sections of a sweep stand along its path.
+#[derive(Clone)]
+struct Track<'a> {
+    legs: Vec<Leg>,
+    manner: &'a Manner<'a>,
+    /// The first frame's up-vector, before it is squared to the path.
+    up: Vec3,
+    /// The path's direction at its start.
+    tangent: Vec3,
+    /// A closed path's start to its end.
+    gap: Option<Vec3>,
+    /// Whether the walls meet in the plane halving the corner between each
+    /// leg and the next.
+    mitred: bool,
+    /// Whether a closed path turns a corner where it closes.
+    turns_home: bool,
+    /// The point and axes the profile is read in.
+    reference: Point3,
+    basis: [Vec3; 3],
+}
+
+impl<'a> Track<'a> {
+    fn whole(
+        topo: &Topology,
+        face: FaceId,
+        path: &NurbsCurve,
+        manner: &'a Manner<'a>,
+        profile: &Profile,
+        gap: Option<Vec3>,
+    ) -> Result<Self, OperationsError> {
+        let (d0, d1) = path.domain();
+        let tangent = path.tangent(d0)?;
+        let mut track = Self {
+            legs: vec![Leg {
+                curve: path.clone(),
+                from: 0.0,
+                to: 1.0,
+            }],
+            manner,
+            up: orthogonalize(profile.normal, tangent),
+            tangent,
+            gap,
+            mitred: false,
+            turns_home: gap.is_some() && angle_between(path.tangent(d1)?, tangent) > KINK_ANGLE_RAD,
+            reference: profile.anchor,
+            basis: [tangent; 3],
+        };
+        (track.reference, track.basis) =
+            match resolve_placement(manner.placement, profile.normal, tangent) {
+                ProfilePlacement::AsPositioned => {
+                    let first = &track.frames(&track.legs[0], &[0.0], track.up)?[0];
+                    (first.origin, [first.right, first.up, first.tangent])
+                }
+                ProfilePlacement::CentroidOnPath => {
+                    let (r, u, t) = profile_basis(profile.normal);
+                    let centre = region_centroid(topo, face, profile.anchor, (r, u))?
+                        .unwrap_or(profile.mean);
+                    (centre, [r, u, t])
+                }
+            };
+        Ok(track)
     }
 
-    let up_hint = orthogonalize(input_normal, path_tangent_0);
-    let at = |t: f64| (d1 - d0).madd(t, d0);
-    let frames_for = |ts: &[f64]| -> Result<Vec<Frame>, crate::OperationsError> {
-        if let Some(aux) = options.aux_spine.as_ref() {
+    /// The same track cut into legs at `kinks`, its walls meeting in the
+    /// plane halving each corner.
+    fn mitred(&self, kinks: &[f64]) -> Result<Self, OperationsError> {
+        let mut legs = Vec::with_capacity(kinks.len() + 1);
+        let mut rest = self.legs[0].clone();
+        for &kink in kinks {
+            let (curve, after) =
+                brepkit_math::nurbs::knot_ops::curve_split(&rest.curve, rest.at(kink))?;
+            legs.push(Leg {
+                curve,
+                from: rest.from,
+                to: kink,
+            });
+            rest = Leg {
+                curve: after,
+                from: kink,
+                to: rest.to,
+            };
+        }
+        legs.push(rest);
+        Ok(Self {
+            legs,
+            mitred: true,
+            ..self.clone()
+        })
+    }
+
+    /// The frames at `ts` on one leg, ascending from its start, where a
+    /// rotation-minimizing frame's up-vector is `up`.
+    fn frames(&self, leg: &Leg, ts: &[f64], up: Vec3) -> Result<Vec<Frame>, OperationsError> {
+        let path = &leg.curve;
+        if let Some(aux) = self.manner.options.aux_spine.as_ref() {
             let (a0, a1) = aux.domain();
             let mut out = Vec::with_capacity(ts.len());
             let mut prev_up: Option<Vec3> = None;
             for &t in ts {
-                let origin = path.evaluate(at(t));
-                let tangent = path.tangent(at(t)).unwrap_or(path_tangent_0);
+                let origin = path.evaluate(leg.at(t));
+                let tangent = path.tangent(leg.at(t)).unwrap_or(self.tangent);
                 let guide_dir = aux.evaluate((a1 - a0).madd(t, a0)) - origin;
                 // Where the guide meets the spine its direction is undefined;
                 // the previous frame's up carries on.
@@ -172,32 +321,29 @@ pub(super) fn sweep_exact(
             }
             return Ok(out);
         }
-        Ok(match options.contact_mode {
+        Ok(match self.manner.options.contact_mode {
             SweepContactMode::RotationMinimizing => {
-                let params: Vec<f64> = ts.iter().map(|&t| at(t)).collect();
-                frames_at(path, &params, up_hint)?
+                let params: Vec<f64> = ts.iter().map(|&t| leg.at(t)).collect();
+                frames_at(path, &params, up)?
             }
-            SweepContactMode::Fixed => {
-                // The profile keeps its orientation: the whole frame stays as
-                // it starts, and the sections are translations of it.
-                let up = orthogonalize(input_normal, path_tangent_0);
-                let right = path_tangent_0.cross(up);
-                ts.iter()
-                    .map(|&t| Frame {
-                        origin: path.evaluate(at(t)),
-                        tangent: path_tangent_0,
-                        up,
-                        right,
-                    })
-                    .collect()
-            }
+            // The profile keeps its orientation: the whole frame stays as it
+            // starts, and the sections are translations of it.
+            SweepContactMode::Fixed => ts
+                .iter()
+                .map(|&t| Frame {
+                    origin: path.evaluate(leg.at(t)),
+                    tangent: self.tangent,
+                    up: self.up,
+                    right: self.tangent.cross(self.up),
+                })
+                .collect(),
             SweepContactMode::ConstantNormal(normal_dir) => ts
                 .iter()
                 .map(|&t| {
-                    let tangent = path.tangent(at(t)).unwrap_or(Vec3::new(0.0, 0.0, 1.0));
+                    let tangent = path.tangent(leg.at(t)).unwrap_or(Vec3::new(0.0, 0.0, 1.0));
                     let up = orthogonalize(normal_dir, tangent);
                     Frame {
-                        origin: path.evaluate(at(t)),
+                        origin: path.evaluate(leg.at(t)),
                         tangent,
                         up,
                         right: tangent.cross(up),
@@ -205,262 +351,451 @@ pub(super) fn sweep_exact(
                 })
                 .collect(),
         })
-    };
+    }
 
-    let first = frames_for(&[0.0])?;
-    let (reference, basis) = match resolve_placement(placement, input_normal, path_tangent_0) {
-        ProfilePlacement::AsPositioned => (
-            first[0].origin,
-            [first[0].right, first[0].up, first[0].tangent],
-        ),
-        ProfilePlacement::CentroidOnPath => {
-            let (r, u, t) = profile_basis(input_normal);
-            let Some(centre) = super::region_centroid(topo, profile, anchor, (r, u))? else {
-                return Ok(None);
-            };
-            (centre, [r, u, t])
+    /// Each leg's frames at those of `ts` on it, its two ends among them. A
+    /// closed path's last frame comes back to its first: what its ends miss
+    /// each other by, and what a rotation-minimizing frame has turned about
+    /// the path, is spread over the path's length.
+    fn stands(&self, ts: &[f64]) -> Result<Vec<Vec<Stand>>, OperationsError> {
+        let mut up = self.up;
+        let mut along = 0.0;
+        let mut legs: Vec<Vec<Stand>> = Vec::with_capacity(self.legs.len());
+        for leg in &self.legs {
+            let on: Vec<f64> = ts
+                .iter()
+                .copied()
+                .filter(|&t| t >= leg.from && t <= leg.to)
+                .collect();
+            if let Some(before) = legs.last().and_then(|l| l.last()) {
+                let tangent = leg.curve.tangent(leg.curve.domain().0)?;
+                up = turned(before.frame.up, before.frame.tangent, tangent);
+            }
+            let mut stands = Vec::with_capacity(on.len());
+            let mut prev = leg.from;
+            for (&t, frame) in on.iter().zip(self.frames(leg, &on, up)?) {
+                along += length_between(&leg.curve, leg.at(prev), leg.at(t));
+                prev = t;
+                stands.push(Stand { t, frame, along });
+            }
+            legs.push(stands);
         }
-    };
-    let maps_for = |ts: &[f64]| -> Result<Vec<Mat4>, crate::OperationsError> {
-        let frames = frames_for(ts)?;
-        ts.iter()
-            .zip(&frames)
-            .map(|(&t, frame)| {
-                let scale = options.scale_law.as_ref().map_or(1.0, |law| law(t));
+        if let Some(gap) = self.gap
+            && let (Some(home), Some(end)) = (
+                legs.first().and_then(|l| l.first()),
+                legs.last().and_then(|l| l.last()),
+            )
+            && end.along > 0.0
+        {
+            let total = end.along;
+            let options = self.manner.options;
+            let (from, to) = (end.frame.tangent, home.frame.tangent);
+            let tilt = from
+                .cross(to)
+                .normalize()
+                .ok()
+                .filter(|_| !self.turns_home)
+                .map(|axis| (axis, angle_between(from, to)));
+            // A frame that answers to the path's direction alone, or to a
+            // guide, is home once its direction is.
+            let free = options.aux_spine.is_none()
+                && matches!(options.contact_mode, SweepContactMode::RotationMinimizing);
+            let back = turned(end.frame.up, from, to);
+            let twist = back
+                .cross(home.frame.up)
+                .dot(to)
+                .atan2(back.dot(home.frame.up));
+            let twist = (free || twist.abs() <= KINK_ANGLE_RAD).then_some(twist);
+            for stand in legs.iter_mut().flatten() {
+                let f = stand.along / total;
+                let frame = &mut stand.frame;
+                frame.origin = frame.origin + gap * -f;
+                if let Some((axis, angle)) = tilt {
+                    frame.tangent = crate::revolve::rotate_vec(frame.tangent, axis, angle * f);
+                    frame.up = crate::revolve::rotate_vec(frame.up, axis, angle * f);
+                }
+                if let Some(twist) = twist {
+                    frame.up = crate::revolve::rotate_vec(frame.up, frame.tangent, twist * f);
+                }
+                frame.right = frame.tangent.cross(frame.up);
+            }
+        }
+        Ok(legs)
+    }
+
+    /// The map from the profile to its section at each stand, the sections
+    /// next to a mitre sheared along the path so that each leg's walls end in
+    /// the corner's plane. `None` where the path turns too sharply to mitre.
+    fn leg_maps(&self, legs: &[Vec<Stand>]) -> Result<Option<Vec<Vec<Mat4>>>, OperationsError> {
+        let mut maps: Vec<Vec<Mat4>> = Vec::with_capacity(legs.len());
+        for stands in legs {
+            let mut on = Vec::with_capacity(stands.len());
+            for stand in stands {
+                let t = stand.t;
+                let scale = self
+                    .manner
+                    .options
+                    .scale_law
+                    .as_ref()
+                    .map_or(1.0, |law| law(t));
                 if !(scale.is_finite() && scale > 0.0) {
-                    return Err(crate::OperationsError::InvalidInput {
+                    return Err(OperationsError::InvalidInput {
                         reason: format!("sweep scale law gives {scale} at {t}, not a size"),
                     });
                 }
-                Ok(section_map(frame, reference, basis, scale))
-            })
-            .collect()
-    };
-
-    // Every control point of every edge, each fitted along the path.
-    let points: Vec<Point3> = loops
-        .iter()
-        .flat_map(|lp| lp.edges.iter())
-        .flat_map(|le| le.span.control_points().iter().copied())
-        .collect();
-    // The path's and guide's interior knots, on the shared [0, 1] parameter:
-    // either curve may bend in its parameter there.
-    let interior = |curve: &NurbsCurve| -> Vec<f64> {
-        let (k0, k1) = curve.domain();
-        curve
-            .knots()
-            .iter()
-            .map(|&k| (k - k0) / (k1 - k0))
-            .filter(|&t| t > 0.0 && t < 1.0)
-            .collect()
-    };
-    let mut breaks = interior(path);
-    if let Some(aux) = options.aux_spine.as_ref() {
-        breaks.extend(interior(aux));
-    }
-    breaks.sort_by(f64::total_cmp);
-    breaks.dedup_by(|a, b| a.to_bits() == b.to_bits());
-    // A knot span too narrow for the fit's samples to resolve can hold a
-    // bend between them; the ring-by-ring sweep reads such a span inside.
-    let narrow = std::iter::once(0.0)
-        .chain(breaks.iter().copied())
-        .chain(std::iter::once(1.0))
-        .collect::<Vec<f64>>()
-        .windows(2)
-        .any(|w| w[1] - w[0] < MIN_SPAN);
-    if narrow {
-        return Ok(None);
-    }
-    let min_segments = if options.segments > 0 {
-        options.segments.min(MAX_SEGMENTS)
-    } else {
-        (path.control_points().len() * 2).max(4)
-    };
-    let (rails, maps_0, maps_1) =
-        fit_trajectories(&points, &breaks, min_segments, extent, tol, &maps_for)?;
-
-    // Topology: one ring of vertices and edges at each end, one rail edge per
-    // profile vertex, one side face per profile edge.
-    let mut ring_vertex: [HashMap<VertexId, VertexId>; 2] = [HashMap::new(), HashMap::new()];
-    let mut rail_edge: HashMap<VertexId, brepkit_topology::edge::EdgeId> = HashMap::new();
-    let mut ring_edges: [Vec<Vec<OrientedEdge>>; 2] = [Vec::new(), Vec::new()];
-    let straight = rails.first().is_some_and(|r| r.degree() == 1);
-    let mut cursor = 0;
-    let mut faces = Vec::new();
-    for lp in &loops {
-        for le in &lp.edges {
-            let pos = topo.vertex(le.start)?.point();
-            for (end, map) in [maps_0, maps_1].iter().enumerate() {
-                if let std::collections::hash_map::Entry::Vacant(slot) =
-                    ring_vertex[end].entry(le.start)
-                {
-                    slot.insert(topo.add_vertex(Vertex::new(map.mul_point(pos), tol.linear)));
+                let along = if self.manner.scales_along { scale } else { 1.0 };
+                on.push(section_map(
+                    &stand.frame,
+                    self.reference,
+                    self.basis,
+                    (scale, along),
+                ));
+            }
+            maps.push(on);
+        }
+        // A profile that keeps its orientation needs no mitre: the sections
+        // either side of a corner are one.
+        let turns = !matches!(self.manner.options.contact_mode, SweepContactMode::Fixed)
+            || self.manner.options.aux_spine.is_some();
+        if !self.mitred || !turns {
+            return Ok(Some(maps));
+        }
+        let n = legs.len();
+        let mut slides = vec![([0.0; 4], [0.0; 4]); n];
+        for i in 0..n {
+            let next = (i + 1) % n;
+            if next == 0 && !self.turns_home {
+                continue;
+            }
+            let (Some(before), Some(after)) = (legs[i].last(), legs[next].first()) else {
+                continue;
+            };
+            let Ok(halving) = (before.frame.tangent + after.frame.tangent).normalize() else {
+                return Ok(None);
+            };
+            let cos = halving.dot(before.frame.tangent);
+            if cos < MITRE_MIN_COS {
+                return Ok(None);
+            }
+            let slide = |map: &Mat4| slide_onto(map, before.frame.origin, halving, cos);
+            slides[i].1 = slide(&maps[i][legs[i].len() - 1]);
+            slides[next].0 = slide(&maps[next][0]);
+        }
+        for ((stands, maps), (enter, leave)) in legs.iter().zip(&mut maps).zip(&slides) {
+            let (Some(first), Some(last)) = (stands.first(), stands.last()) else {
+                continue;
+            };
+            for (stand, map) in stands.iter().zip(maps) {
+                let f = (stand.along - first.along) / (last.along - first.along);
+                let tangent = components(stand.frame.tangent);
+                for (row, along) in map.0.iter_mut().zip(tangent) {
+                    for (cell, (a, b)) in row.iter_mut().zip(enter.iter().zip(leave)) {
+                        *cell += along * ((1.0 - f) * a + f * b);
+                    }
                 }
             }
-            if let std::collections::hash_map::Entry::Vacant(slot) = rail_edge.entry(le.start) {
-                let curve = if straight {
-                    EdgeCurve::Line
-                } else {
-                    EdgeCurve::NurbsCurve(rails[cursor].clone())
+        }
+        Ok(Some(maps))
+    }
+
+    /// The map from the profile to its section at each of `ts`, the legs'
+    /// ends among them.
+    fn sections(&self, ts: &[f64]) -> Result<Vec<Mat4>, OperationsError> {
+        let Some(legs) = self.leg_maps(&self.stands(ts)?)? else {
+            return Err(OperationsError::InvalidInput {
+                reason: "sweep path doubles back at a corner".into(),
+            });
+        };
+        let mut maps: Vec<Mat4> = Vec::with_capacity(ts.len());
+        for (i, leg) in legs.into_iter().enumerate() {
+            maps.extend(leg.into_iter().skip(usize::from(i > 0)));
+        }
+        let home = maps.first().copied();
+        if self.gap.is_some()
+            && let (Some(home), Some(end)) = (home, maps.last_mut())
+        {
+            *end = home;
+        }
+        Ok(maps)
+    }
+
+    /// Whether every corner can be mitred: both legs at it give one section,
+    /// and no leg is so short that its two mitres cross.
+    fn mitres_fit(&self, breaks: &[f64], profile: &Profile) -> Result<bool, OperationsError> {
+        let stands = self.stands(&between(breaks))?;
+        let plain = Self {
+            mitred: false,
+            ..self.clone()
+        };
+        let (Some(maps), Some(square)) = (self.leg_maps(&stands)?, plain.leg_maps(&stands)?) else {
+            return Ok(false);
+        };
+        let points = profile.control_points();
+        let reach = one_section(profile.extent);
+        for i in usize::from(!self.turns_home)..maps.len() {
+            let before = (i + maps.len() - 1) % maps.len();
+            let (Some(before), Some(after)) = (maps[before].last(), maps[i].first()) else {
+                return Ok(false);
+            };
+            if apart(before, after, &points) > reach {
+                return Ok(false);
+            }
+        }
+        let least = 10.0 * Tolerance::new().linear;
+        Ok(stands
+            .iter()
+            .zip(maps.iter().zip(&square))
+            .all(|(stands, (maps, square))| {
+                let ahead = |maps: &[Mat4], k: usize, p: Point3| {
+                    (maps[k + 1].mul_point(p) - maps[k].mul_point(p)).dot(stands[k].frame.tangent)
                 };
-                let edge = Edge::new(ring_vertex[0][&le.start], ring_vertex[1][&le.start], curve);
-                slot.insert(topo.add_edge(edge));
-            }
-            cursor += le.span.control_points().len();
-        }
-    }
-    for (end, map) in [maps_0, maps_1].iter().enumerate() {
-        for lp in &loops {
-            let mut ring = Vec::with_capacity(lp.edges.len());
-            for le in &lp.edges {
-                let e = topo.edge(le.edge.edge())?;
-                let (s, t) = (e.start(), e.end());
-                let curve = crate::transform::curve_image(e.curve(), map)?.0;
-                let edge = Edge::new(ring_vertex[end][&s], ring_vertex[end][&t], curve);
-                ring.push(OrientedEdge::new(topo.add_edge(edge), le.edge.is_forward()));
-            }
-            ring_edges[end].push(ring);
-        }
+                let last = maps.len() - 1;
+                points.iter().all(|&p| {
+                    (maps[last].mul_point(p) - maps[0].mul_point(p)).length() > least
+                        && (0..last).all(|k| ahead(maps, k, p) > 0.0 || ahead(square, k, p) <= 0.0)
+                })
+            }))
     }
 
-    let n0 = linear_image(maps_0, input_normal).normalize()?;
-    let n1 = linear_image(maps_1, input_normal).normalize()?;
-    let mut cursor = 0;
-    for (li, lp) in loops.iter().enumerate() {
-        // The material lies inside the outer loop and outside each hole.
-        let sense = if (li == 0) == (lp.winding > 0.0) {
-            1.0
+    /// The sweep with its walls fitted along each leg.
+    fn fitted(&self, profile: &Profile, mut breaks: Vec<f64>) -> Result<Chain, OperationsError> {
+        let mut cuts: Vec<f64> = self.legs[1..].iter().map(|leg| leg.from).collect();
+        if self.gap.is_some() && self.legs.len() < CLOSED_WALLS - 1 {
+            let each = CLOSED_WALLS.div_ceil(self.legs.len());
+            cuts.extend(self.even_cuts(&breaks, each)?);
+        }
+        sort_distinct(&mut cuts);
+        breaks.extend(&cuts);
+        sort_distinct(&mut breaks);
+        let options = self.manner.options;
+        let min_segments = if options.segments > 0 {
+            options.segments.min(MAX_SEGMENTS)
         } else {
-            -1.0
-        };
-        let count = lp.edges.len();
-        for (i, le) in lp.edges.iter().enumerate() {
-            let n_cp = le.span.control_points().len();
-            let rows: Vec<Vec<Point3>> = rails[cursor..cursor + n_cp]
+            let points: usize = self
+                .legs
                 .iter()
-                .map(|r| r.control_points().to_vec())
-                .collect();
-            let cols = rows[0].len();
-            let weights: Vec<Vec<f64>> = le.span.weights().iter().map(|&w| vec![w; cols]).collect();
-            cursor += n_cp;
-            let surface = NurbsSurface::new(
-                le.span.degree(),
-                rails[0].degree(),
-                le.span.knots().to_vec(),
-                rails[0].knots().to_vec(),
-                rows,
-                weights,
-            )?;
-            let (u_lo, u_hi) = surface.domain_u();
-            let derivs = surface.derivatives(f64::midpoint(u_lo, u_hi), 0.0, 1);
-            let natural = derivs[1][0].cross(derivs[0][1]);
-            let outward = derivs[1][0].cross(n0) * sense;
-            let reversed = natural.dot(outward) < 0.0;
-
-            let next = &lp.edges[(i + 1) % count];
-            let (ring_0, ring_1) = (ring_edges[0][li][i], ring_edges[1][li][i]);
-            let (rail_a, rail_b) = (rail_edge[&le.start], rail_edge[&next.start]);
-            let corners = [
-                maps_0.mul_point(le.span.control_points()[0]),
-                maps_0.mul_point(le.span.control_points()[n_cp - 1]),
-                maps_1.mul_point(le.span.control_points()[0]),
-                maps_1.mul_point(le.span.control_points()[n_cp - 1]),
-            ];
-            let flat = (le.is_line && straight)
-                .then(|| plane_through(&corners, natural, tol.linear))
-                .flatten();
-            // A wire runs anticlockwise about its surface's own normal: a plane
-            // is built facing out, and a reversed wall keeps its surface.
-            let edges = if reversed && flat.is_some() {
-                vec![
-                    OrientedEdge::new(rail_a, true),
-                    ring_1,
-                    OrientedEdge::new(rail_b, false),
-                    flip(ring_0),
-                ]
-            } else {
-                vec![
-                    ring_0,
-                    OrientedEdge::new(rail_b, true),
-                    flip(ring_1),
-                    OrientedEdge::new(rail_a, false),
-                ]
-            };
-            let wire = topo.add_wire(Wire::new(edges, true)?);
-
-            let face = if let Some(normal) = flat {
-                let normal = if reversed { -normal } else { normal };
-                Face::new(
-                    wire,
-                    vec![],
-                    FaceSurface::Plane {
-                        normal,
-                        d: dot_normal_point(normal, corners[0]),
-                    },
-                )
-            } else {
-                let mut face = Face::new(wire, vec![], FaceSurface::Nurbs(surface));
-                face.set_reversed(reversed);
-                face
-            };
-            faces.push(topo.add_face(face));
-        }
-    }
-
-    for (end, (normal, map)) in [(-n0, maps_0), (n1, maps_1)].into_iter().enumerate() {
-        // About the cap's outward normal the outer loop runs anticlockwise and
-        // every hole clockwise.
-        let toward = if end == 0 { -1.0 } else { 1.0 };
-        let mut wires = Vec::with_capacity(loops.len());
-        for (li, lp) in loops.iter().enumerate() {
-            let ring = &ring_edges[end][li];
-            let anticlockwise = lp.winding * toward > 0.0;
-            let edges = if anticlockwise == (li == 0) {
-                ring.clone()
-            } else {
-                ring.iter().rev().map(|&oe| flip(oe)).collect()
-            };
-            wires.push(topo.add_wire(Wire::new(edges, true)?));
-        }
-        let on = map.mul_point(anchor);
-        let surface = FaceSurface::Plane {
-            normal,
-            d: dot_normal_point(normal, on),
+                .map(|leg| leg.curve.control_points().len())
+                .sum();
+            (points * 2).max(4)
         };
-        let outer = wires.remove(0);
-        faces.push(topo.add_face(Face::new(outer, wires, surface)));
+        let (mut sections, walls) = fit_trajectories(
+            &profile.control_points(),
+            &cuts,
+            &breaks,
+            min_segments,
+            profile.extent,
+            Tolerance::new(),
+            &|ts| self.sections(ts),
+        )?;
+        if self.gap.is_some() {
+            sections.pop();
+        }
+        Ok(self.chain(sections, walls))
     }
 
-    let shell = topo.add_shell(Shell::new(faces)?);
-    Ok(Some(topo.add_solid(Solid::new(shell, vec![]))))
+    /// The sweep through sections a few steps apart, corners cut.
+    fn faceted(&self, profile: &Profile, path: &NurbsCurve) -> Result<Chain, OperationsError> {
+        let steps = if self.manner.options.segments > 0 {
+            self.manner.options.segments
+        } else {
+            (path.control_points().len() * 2).max(4)
+        };
+        let (d0, d1) = path.domain();
+        let ts: Vec<f64> = frame_params(path, steps)
+            .into_iter()
+            .map(|u| (u - d0) / (d1 - d0))
+            .collect();
+        let mut sections = self.sections(&ts)?;
+        let points = profile.control_points();
+        if self.manner.corners == Corners::Smoothed && self.gap.is_none() {
+            let tracks: Vec<Vec<Point3>> = points
+                .iter()
+                .map(|&p| sections.iter().map(|m| m.mul_point(p)).collect())
+                .collect();
+            let params = crate::loft::mean_chord_params(&tracks);
+            let degree = (sections.len() - 1).min(3);
+            let rails = tracks
+                .iter()
+                .map(|track| crate::loft::interpolate_at(track, degree, &params))
+                .collect::<Result<Vec<_>, _>>()?;
+            let ends = vec![sections[0], sections[sections.len() - 1]];
+            return Ok(self.chain(ends, vec![rails]));
+        }
+        let walls = sections
+            .windows(2)
+            .map(|w| {
+                points
+                    .iter()
+                    .map(|&p| line(w[0].mul_point(p), w[1].mul_point(p)))
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if self.gap.is_some() {
+            sections.pop();
+        }
+        Ok(self.chain(sections, walls))
+    }
+
+    const fn chain(&self, sections: Vec<Mat4>, walls: Vec<Vec<NurbsCurve>>) -> Chain {
+        Chain {
+            sections,
+            walls,
+            closed: self.gap.is_some(),
+            plane_walls: self.manner.plane_walls,
+        }
+    }
+
+    /// Parameters cutting each leg into `each` parts of one length.
+    fn even_cuts(&self, breaks: &[f64], each: usize) -> Result<Vec<f64>, OperationsError> {
+        /// A cut this near a knot falls on it, leaving no sliver to fit.
+        const SNAP: f64 = 1e-6;
+        let mut cuts = Vec::new();
+        for stands in self.stands(&between(breaks))? {
+            let (Some(first), Some(last)) = (stands.first(), stands.last()) else {
+                continue;
+            };
+            for k in 1..each {
+                #[allow(clippy::cast_precision_loss)]
+                let target = (last.along - first.along).madd(k as f64 / each as f64, first.along);
+                let Some(w) = stands.windows(2).find(|w| w[1].along >= target) else {
+                    continue;
+                };
+                let step = w[1].along - w[0].along;
+                let f = if step > 0.0 {
+                    (target - w[0].along) / step
+                } else {
+                    0.0
+                };
+                let t = (w[1].t - w[0].t).madd(f, w[0].t);
+                let near = breaks.iter().copied().find(|b| (b - t).abs() < SNAP);
+                cuts.push(near.unwrap_or(t));
+            }
+        }
+        Ok(cuts)
+    }
 }
 
-/// An edge's own curve from `from` to `to` as a NURBS with its end control
-/// points on them, a line as the degree-one curve between them. `None` for an
-/// unclamped curve, whose end control points are not its ends and could not
-/// be moved without changing it.
-pub fn clamped_edge_span(
-    curve: &EdgeCurve,
-    forward: bool,
-    (from, to): (Point3, Point3),
-) -> Result<Option<NurbsCurve>, crate::OperationsError> {
-    let Some(span) = crate::revolve::edge_span_nurbs(curve, forward, (from, to))? else {
-        return Ok(Some(NurbsCurve::new(
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![from, to],
-            vec![1.0; 2],
-        )?));
-    };
-    let cps = span.control_points();
-    let (t0, t1) = span.domain();
-    let reach = 10.0 * Tolerance::new().linear;
-    if (span.evaluate(t0) - cps[0]).length() > reach
-        || (span.evaluate(t1) - cps[cps.len() - 1]).length() > reach
-    {
-        return Ok(None);
+/// A curve's interior knots, on `[0, 1]`: it may bend in its parameter there.
+fn interior_knots(curve: &NurbsCurve) -> Vec<f64> {
+    let (d0, d1) = curve.domain();
+    curve
+        .knots()
+        .iter()
+        .map(|&k| (k - d0) / (d1 - d0))
+        .filter(|&t| t > 0.0 && t < 1.0)
+        .collect()
+}
+
+fn sort_distinct(ts: &mut Vec<f64>) {
+    ts.sort_by(f64::total_cmp);
+    ts.dedup_by(|a, b| a.to_bits() == b.to_bits());
+}
+
+/// `[0, 1]` cut at `breaks`.
+fn spans(breaks: &[f64]) -> Vec<(f64, f64)> {
+    let mut ends = vec![0.0];
+    ends.extend_from_slice(breaks);
+    ends.push(1.0);
+    sort_distinct(&mut ends);
+    ends.windows(2).map(|w| (w[0], w[1])).collect()
+}
+
+fn too_narrow(breaks: &[f64]) -> bool {
+    spans(breaks).iter().any(|(a, b)| b - a < MIN_SPAN)
+}
+
+/// Parameters across `[0, 1]`, sixteen steps to each span of `breaks`.
+fn between(breaks: &[f64]) -> Vec<f64> {
+    let mut ts = vec![0.0];
+    for (a, b) in spans(breaks) {
+        ts.extend((1..16).map(|j| (b - a).madd(f64::from(j) / 16.0, a)));
+        ts.push(b);
     }
-    Ok(Some(with_ends(&span, from, to)?))
+    ts
+}
+
+/// The length of `curve` from `a` to `b`, between which it has no knot.
+fn length_between(curve: &NurbsCurve, a: f64, b: f64) -> f64 {
+    let half = (b - a) / 2.0;
+    if half <= 0.0 {
+        return 0.0;
+    }
+    let mid = f64::midpoint(a, b);
+    brepkit_math::quadrature::gauss_legendre_points(8)
+        .iter()
+        .map(|g| g.w * curve.derivatives(half.madd(g.x, mid), 1)[1].length())
+        .sum::<f64>()
+        * half
+}
+
+fn angle_between(a: Vec3, b: Vec3) -> f64 {
+    a.cross(b).length().atan2(a.dot(b))
+}
+
+/// `v` turned by the rotation that takes the direction `from` onto `to` by
+/// the shortest way.
+fn turned(v: Vec3, from: Vec3, to: Vec3) -> Vec3 {
+    from.cross(to).normalize().map_or(v, |axis| {
+        crate::revolve::rotate_vec(v, axis, angle_between(from, to))
+    })
+}
+
+/// How far each point that `map` places moves along the path to land on the
+/// plane through `on` with normal `halving`, as the coefficients of an affine
+/// function of the profile's point. `cos` is between the plane's normal and
+/// the path.
+fn slide_onto(map: &Mat4, on: Point3, halving: Vec3, cos: f64) -> [f64; 4] {
+    let n = components(halving);
+    let mut slide = [0.0; 4];
+    for (j, cell) in slide.iter_mut().enumerate() {
+        *cell = -(0..3).map(|i| n[i] * map.0[i][j]).sum::<f64>() / cos;
+    }
+    slide[3] += halving.dot(on - Point3::new(0.0, 0.0, 0.0)) / cos;
+    slide
+}
+
+/// Two sections of a profile this far apart are one: within the trajectories'
+/// own fit error, so that a fit through both still settles.
+fn one_section(extent: f64) -> f64 {
+    (FIT_REL_TOL * extent).max(Tolerance::new().linear)
+}
+
+/// The furthest apart two maps put any of `points`.
+fn apart(a: &Mat4, b: &Mat4, points: &[Point3]) -> f64 {
+    points
+        .iter()
+        .map(|&p| (a.mul_point(p) - b.mul_point(p)).length())
+        .fold(0.0, f64::max)
+}
+
+const fn components(v: Vec3) -> [f64; 3] {
+    [v.x(), v.y(), v.z()]
+}
+
+/// The map taking the profile, read in `basis` about `reference`, to its
+/// section in `frame`, scaled about the frame's origin by `scale`: across the
+/// path, then along it.
+fn section_map(frame: &Frame, reference: Point3, basis: [Vec3; 3], scale: (f64, f64)) -> Mat4 {
+    let image = [
+        frame.right * scale.0,
+        frame.up * scale.0,
+        frame.tangent * scale.1,
+    ]
+    .map(components);
+    let basis = basis.map(components);
+    let mut m = [[0.0; 4]; 4];
+    for (i, row) in m.iter_mut().take(3).enumerate() {
+        for (j, cell) in row.iter_mut().take(3).enumerate() {
+            *cell = (0..3).map(|k| image[k][i] * basis[k][j]).sum();
+        }
+    }
+    let r = [reference.x(), reference.y(), reference.z()];
+    let o = [frame.origin.x(), frame.origin.y(), frame.origin.z()];
+    for i in 0..3 {
+        m[i][3] = o[i] - (0..3).map(|j| m[i][j] * r[j]).sum::<f64>();
+    }
+    m[3][3] = 1.0;
+    Mat4(m)
 }
 
 /// Where `points` run as a rigid body carried along the open, kink-free `path`
@@ -474,7 +809,7 @@ pub fn clamped_edge_span(
 pub fn path_trajectories(
     path: &NurbsCurve,
     points: &[Point3],
-) -> Result<(Vec<NurbsCurve>, Mat4), crate::OperationsError> {
+) -> Result<(Vec<NurbsCurve>, Mat4), OperationsError> {
     let (d0, d1) = path.domain();
     let tangent = path.tangent(d0)?;
     let up_hint = orthogonalize(pick_reference_axis(tangent), tangent);
@@ -482,171 +817,58 @@ pub fn path_trajectories(
     let firsts = frames_at(path, &[d0], up_hint)?;
     let first = &firsts[0];
     let (reference, basis) = (first.origin, [first.right, first.up, first.tangent]);
-    let maps_for = |ts: &[f64]| -> Result<Vec<Mat4>, crate::OperationsError> {
+    let maps_for = |ts: &[f64]| -> Result<Vec<Mat4>, OperationsError> {
         let params: Vec<f64> = ts.iter().map(|&t| at(t)).collect();
         Ok(frames_at(path, &params, up_hint)?
             .iter()
-            .map(|frame| section_map(frame, reference, basis, 1.0))
+            .map(|frame| section_map(frame, reference, basis, (1.0, 1.0)))
             .collect())
     };
-    let mut breaks: Vec<f64> = path
-        .knots()
-        .iter()
-        .map(|&k| (k - d0) / (d1 - d0))
-        .filter(|&t| t > 0.0 && t < 1.0)
-        .collect();
-    breaks.dedup_by(|a, b| a.to_bits() == b.to_bits());
-    let narrow = std::iter::once(0.0)
-        .chain(breaks.iter().copied())
-        .chain(std::iter::once(1.0))
-        .collect::<Vec<f64>>()
-        .windows(2)
-        .any(|w| w[1] - w[0] < MIN_SPAN);
-    if narrow {
-        return Err(crate::OperationsError::InvalidInput {
+    let mut breaks = interior_knots(path);
+    sort_distinct(&mut breaks);
+    if too_narrow(&breaks) {
+        return Err(OperationsError::InvalidInput {
             reason: "the sweep path has a knot span too narrow to fit a sweep along".into(),
         });
     }
-    let (rails, _, last) = fit_trajectories(
+    let (sections, mut walls) = fit_trajectories(
         points,
+        &[],
         &breaks,
         (path.control_points().len() * 2).max(4),
         diagonal(points),
         Tolerance::new(),
         &maps_for,
     )?;
-    Ok((rails, last))
+    Ok((walls.remove(0), sections[1]))
 }
 
-/// The edge's own curve with its first and last control points on its
-/// vertices: a clamped curve's ends are those points, off them only by
-/// rounding.
-fn with_ends(
-    span: &NurbsCurve,
-    from: Point3,
-    to: Point3,
-) -> Result<NurbsCurve, crate::OperationsError> {
-    let mut points = span.control_points().to_vec();
-    let last = points.len() - 1;
-    points[0] = from;
-    points[last] = to;
-    Ok(NurbsCurve::new(
-        span.degree(),
-        span.knots().to_vec(),
-        points,
-        span.weights().to_vec(),
-    )?)
-}
-
-/// Points along a loop in its order, each edge read along its own curve in
-/// each of its knot spans, however narrow.
-fn loop_samples(lp: &ProfileLoop) -> Vec<Point3> {
-    let mut out = Vec::new();
-    for le in &lp.edges {
-        out.push(le.span.evaluate(le.span.domain().0));
-        if !le.is_line {
-            out.extend(crate::revolve::span_samples(&le.span));
-        }
-    }
-    out
-}
-
-fn diagonal(points: &[Point3]) -> f64 {
-    let mut lo = [f64::INFINITY; 3];
-    let mut hi = [f64::NEG_INFINITY; 3];
-    for p in points {
-        for (i, c) in [p.x(), p.y(), p.z()].into_iter().enumerate() {
-            lo[i] = lo[i].min(c);
-            hi[i] = hi[i].max(c);
-        }
-    }
-    Vec3::new(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]).length()
-}
-
-/// The similarity taking the profile, read in `basis` about `reference`, to
-/// its section in `frame`, scaled by `scale` about the frame's origin.
-fn section_map(frame: &Frame, reference: Point3, basis: [Vec3; 3], scale: f64) -> Mat4 {
-    let image = [frame.right, frame.up, frame.tangent];
-    let mut m = [[0.0; 4]; 4];
-    for (i, row) in m.iter_mut().take(3).enumerate() {
-        for (j, cell) in row.iter_mut().take(3).enumerate() {
-            let sum: f64 = (0..3)
-                .map(|k| coord(image[k], i) * coord(basis[k], j))
-                .sum();
-            *cell = scale * sum;
-        }
-    }
-    let r = [reference.x(), reference.y(), reference.z()];
-    let o = [frame.origin.x(), frame.origin.y(), frame.origin.z()];
-    for i in 0..3 {
-        m[i][3] = o[i] - (0..3).map(|j| m[i][j] * r[j]).sum::<f64>();
-    }
-    m[3][3] = 1.0;
-    Mat4(m)
-}
-
-fn coord(v: Vec3, i: usize) -> f64 {
-    match i {
-        0 => v.x(),
-        1 => v.y(),
-        _ => v.z(),
-    }
-}
-
-fn linear_image(map: Mat4, v: Vec3) -> Vec3 {
-    map.mul_point(Point3::new(v.x(), v.y(), v.z())) - map.mul_point(Point3::new(0.0, 0.0, 0.0))
-}
-
-const fn flip(oe: OrientedEdge) -> OrientedEdge {
-    OrientedEdge::new(oe.edge(), !oe.is_forward())
-}
-
-/// The unit normal of the plane through four corners, on the side of
-/// `toward`, when they lie in one.
-fn plane_through(corners: &[Point3; 4], toward: Vec3, tol: f64) -> Option<Vec3> {
-    let normal = (corners[1] - corners[0])
-        .cross(corners[2] - corners[0])
-        .normalize()
-        .ok()?;
-    let normal = if normal.dot(toward) < 0.0 {
-        -normal
-    } else {
-        normal
-    };
-    corners
-        .iter()
-        .all(|&p| (p - corners[0]).dot(normal).abs() <= 10.0 * tol)
-        .then_some(normal)
-}
-
-type Fitted = (Vec<NurbsCurve>, Mat4, Mat4);
+/// The section at each wall's start and the last one's end, and each wall's
+/// trajectories.
+type Fitted = (Vec<Mat4>, Vec<Vec<NurbsCurve>>);
 
 /// The section maps at a list of path parameters.
-type SectionMaps<'a> = dyn Fn(&[f64]) -> Result<Vec<Mat4>, crate::OperationsError> + 'a;
+type SectionMaps<'a> = dyn Fn(&[f64]) -> Result<Vec<Mat4>, OperationsError> + 'a;
 
 /// Each point's trajectory along the path, fitted through its images at a
 /// set of path parameters and checked halfway between them. The path is cut
-/// at `breaks`, where the path or guide may bend in its parameter, and each
-/// piece is fitted on its own and joined to the next at their shared point.
-/// The pieces' samples double until every trajectory holds within the fit
-/// tolerance or the path reaches [`MAX_SEGMENTS`]. Trajectories that all run
-/// straight at an even pace come back as lines. Also the section maps at the
-/// path's two ends.
+/// into walls at `cuts`, and into pieces at `breaks`, the cuts among them,
+/// where the path or guide may bend in its parameter. Each piece is fitted on
+/// its own and joined to the next of its wall at their shared point. The
+/// pieces' samples double until every trajectory holds within the fit
+/// tolerance or the path reaches [`MAX_SEGMENTS`]. A wall whose trajectories
+/// all run straight at one pace comes back as lines. Each wall's trajectories
+/// run over `[0, 1]`.
 fn fit_trajectories(
     points: &[Point3],
+    cuts: &[f64],
     breaks: &[f64],
     min_segments: usize,
     profile_extent: f64,
     tol: Tolerance,
     maps_for: &SectionMaps<'_>,
-) -> Result<Fitted, crate::OperationsError> {
-    let mut cuts: Vec<f64> = std::iter::once(0.0)
-        .chain(breaks.iter().copied())
-        .chain(std::iter::once(1.0))
-        .collect();
-    cuts.sort_by(f64::total_cmp);
-    cuts.dedup_by(|a, b| a.to_bits() == b.to_bits());
-    let spans: Vec<(f64, f64)> = cuts.windows(2).map(|w| (w[0], w[1])).collect();
+) -> Result<Fitted, OperationsError> {
+    let spans = spans(breaks);
     // A cubic per piece needs four samples.
     #[allow(clippy::cast_precision_loss)]
     let per_span = |total: usize, (a, b): (f64, f64)| -> usize {
@@ -667,27 +889,26 @@ fn fit_trajectories(
         }
         last_count = count;
         // Each piece's parameters, its first shared with the previous piece's
-        // last, and every midpoint between neighbours. `slots[i][j]` is where
-        // piece i's parameter j sits in `all`; its midpoint to j + 1 follows.
+        // last, and every midpoint between neighbours. A piece's slot is
+        // where its parameters sit in `all`; its midpoint to the next follows
+        // each.
         let mut all: Vec<f64> = vec![0.0];
-        let mut pieces: Vec<Vec<f64>> = Vec::with_capacity(spans.len());
-        let mut slots: Vec<Vec<usize>> = Vec::with_capacity(spans.len());
+        let mut pieces: Vec<Piece> = Vec::with_capacity(spans.len());
         for &(a, b) in &spans {
             let k = per_span(total, (a, b));
             #[allow(clippy::cast_precision_loss)]
-            let mut piece: Vec<f64> = (0..=k)
+            let mut params: Vec<f64> = (0..=k)
                 .map(|j| (b - a).madd(j as f64 / k as f64, a))
                 .collect();
-            piece[0] = a;
-            piece[k] = b;
-            let mut slot = vec![all.len() - 1];
-            for w in piece.windows(2) {
+            params[0] = a;
+            params[k] = b;
+            let mut slots = vec![all.len() - 1];
+            for w in params.windows(2) {
                 all.push(f64::midpoint(w[0], w[1]));
                 all.push(w[1]);
-                slot.push(all.len() - 1);
+                slots.push(all.len() - 1);
             }
-            pieces.push(piece);
-            slots.push(slot);
+            pieces.push(Piece { params, slots });
         }
         let maps = maps_for(&all)?;
 
@@ -699,60 +920,130 @@ fn fit_trajectories(
             (FIT_REL_TOL * diagonal(&moved).max(profile_extent)).max(tol.linear)
         });
 
-        let (first, last) = (maps[0], maps[maps.len() - 1]);
-        let straight = points.iter().all(|&p| {
-            let (a, b) = (first.mul_point(p), last.mul_point(p));
-            all.iter()
-                .zip(&maps)
-                .all(|(&t, m)| (a + (b - a) * t - m.mul_point(p)).length() <= fit)
-        });
-        if straight {
-            let lines = points
-                .iter()
-                .map(|&p| {
-                    NurbsCurve::new(
-                        1,
-                        vec![0.0, 0.0, 1.0, 1.0],
-                        vec![first.mul_point(p), last.mul_point(p)],
-                        vec![1.0; 2],
-                    )
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            return Ok((lines, first, last));
-        }
-
-        let mut rails = Vec::with_capacity(points.len());
+        let mut sections = vec![maps[0]];
+        let mut walls = Vec::with_capacity(cuts.len() + 1);
         let mut worst = 0.0_f64;
-        for &p in points {
-            let mut fitted = Vec::with_capacity(pieces.len());
-            for (piece, slot) in pieces.iter().zip(&slots) {
-                let track: Vec<Point3> = slot.iter().map(|&i| maps[i].mul_point(p)).collect();
-                let rail = crate::loft::interpolate_at(&track, 3, piece)?;
-                for &i in &slot[..slot.len() - 1] {
-                    let q = maps[i + 1].mul_point(p);
-                    worst = worst.max((rail.evaluate(all[i + 1]) - q).length());
-                }
-                fitted.push(rail);
+        let mut rest = pieces.as_slice();
+        while !rest.is_empty() {
+            let held = rest
+                .iter()
+                .position(|piece| cuts.contains(&piece.end()))
+                .map_or(rest.len(), |i| i + 1);
+            let (wall, after) = rest.split_at(held);
+            rest = after;
+            let (from, to) = (wall[0].slots[0], wall[held - 1].last_slot());
+            sections.push(maps[to]);
+            if let Some(lines) = straight_wall(points, &maps[from..=to], fit)? {
+                walls.push(lines);
+                continue;
             }
-            rails.push(join(&fitted)?);
+            let mut rails = Vec::with_capacity(points.len());
+            for &p in points {
+                let mut fitted = Vec::with_capacity(wall.len());
+                for piece in wall {
+                    let track: Vec<Point3> =
+                        piece.slots.iter().map(|&i| maps[i].mul_point(p)).collect();
+                    let rail = crate::loft::interpolate_at(&track, 3, &piece.params)?;
+                    for &i in &piece.slots[..piece.slots.len() - 1] {
+                        let q = maps[i + 1].mul_point(p);
+                        worst = worst.max((rail.evaluate(all[i + 1]) - q).length());
+                    }
+                    fitted.push(rail);
+                }
+                rails.push(join(&fitted)?);
+            }
+            walls.push(rails);
         }
-        let segments: usize = pieces.iter().map(|piece| piece.len() - 1).sum();
+        let segments: usize = pieces.iter().map(|piece| piece.slots.len() - 1).sum();
         if worst <= fit || segments >= MAX_SEGMENTS {
             log::debug!(
-                "sweep_exact: {} trajectories over {segments} segments in {} pieces, worst {worst:.3e} (fit {fit:.3e})",
-                rails.len(),
-                pieces.len()
+                "sweep: {} trajectories over {segments} segments in {} walls, worst {worst:.3e} (fit {fit:.3e})",
+                points.len(),
+                walls.len()
             );
-            return Ok((rails, first, last));
+            return Ok((sections, walls));
         }
         total *= 2;
     }
 }
 
+/// A stretch of the path between two breaks: the parameters a trajectory is
+/// sampled at, and where each sits among all the path's.
+struct Piece {
+    params: Vec<f64>,
+    slots: Vec<usize>,
+}
+
+impl Piece {
+    fn end(&self) -> f64 {
+        self.params[self.params.len() - 1]
+    }
+
+    fn last_slot(&self) -> usize {
+        self.slots[self.slots.len() - 1]
+    }
+}
+
+/// The trajectories of `points` through `maps` as lines, where every point
+/// runs straight and all of them cover the same part of their way at once, so
+/// that the lines sweep the same wall. `None` elsewhere.
+fn straight_wall(
+    points: &[Point3],
+    maps: &[Mat4],
+    fit: f64,
+) -> Result<Option<Vec<NurbsCurve>>, OperationsError> {
+    let (first, last) = (&maps[0], &maps[maps.len() - 1]);
+    let ends: Vec<(Point3, Point3)> = points
+        .iter()
+        .map(|&p| (first.mul_point(p), last.mul_point(p)))
+        .collect();
+    let longest = ends
+        .iter()
+        .zip(points)
+        .max_by(|((a, b), _), ((c, d), _)| (*b - *a).length().total_cmp(&(*d - *c).length()));
+    let Some((&(a, b), &p)) = longest else {
+        return Ok(None);
+    };
+    let way = (b - a).length_squared();
+    if way <= fit * fit {
+        return Ok(None);
+    }
+    let paces: Vec<f64> = maps
+        .iter()
+        .map(|m| (m.mul_point(p) - a).dot(b - a) / way)
+        .collect();
+    let forward = paces.windows(2).all(|w| w[1] > w[0]);
+    let straight = forward
+        && maps.iter().zip(&paces).all(|(m, &f)| {
+            points
+                .iter()
+                .zip(&ends)
+                .all(|(&p, &(a, b))| (a + (b - a) * f - m.mul_point(p)).length() <= fit)
+        });
+    if !straight {
+        return Ok(None);
+    }
+    Ok(Some(
+        ends.into_iter()
+            .map(|(a, b)| line(a, b))
+            .collect::<Result<_, _>>()?,
+    ))
+}
+
+fn line(from: Point3, to: Point3) -> Result<NurbsCurve, OperationsError> {
+    Ok(NurbsCurve::new(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![from, to],
+        vec![1.0; 2],
+    )?)
+}
+
 /// Clamped cubics on consecutive parameter ranges, each starting where the
-/// one before ends, as one curve meeting itself at each join.
-fn join(pieces: &[NurbsCurve]) -> Result<NurbsCurve, crate::OperationsError> {
+/// one before ends, as one curve over `[0, 1]` meeting itself at each join.
+fn join(pieces: &[NurbsCurve]) -> Result<NurbsCurve, OperationsError> {
     let p = pieces[0].degree();
+    let (lo, hi) = (pieces[0].domain().0, pieces[pieces.len() - 1].domain().1);
     let mut knots: Vec<f64> = Vec::new();
     let mut points: Vec<Point3> = Vec::new();
     for (i, piece) in pieces.iter().enumerate() {
@@ -767,8 +1058,10 @@ fn join(pieces: &[NurbsCurve]) -> Result<NurbsCurve, crate::OperationsError> {
         }
         knots.extend_from_slice(interior);
     }
-    let end = pieces[pieces.len() - 1].knots();
-    knots.extend(std::iter::repeat_n(end[end.len() - 1], p + 1));
+    knots.extend(std::iter::repeat_n(hi, p + 1));
+    for knot in &mut knots {
+        *knot = (*knot - lo) / (hi - lo);
+    }
     let weights = vec![1.0; points.len()];
     Ok(NurbsCurve::new(p, knots, points, weights)?)
 }
