@@ -516,14 +516,16 @@ pub fn planar_wire_signed_area2(
 }
 
 /// How far a circle or an ellipse turns from `start` on to `end`, a whole turn
-/// where they are one point. `domain_with_endpoints` reads a turn below 1e-12
-/// as a whole one, which two points apart on a wide circle can have.
+/// where they are one point or lie at one angle. `domain_with_endpoints` reads
+/// a turn below 1e-12 as a whole one, which two points apart on a wide circle
+/// can have.
 fn turn_between(start: Point3, end: Point3, project: impl Fn(Point3) -> f64) -> f64 {
     use std::f64::consts::TAU;
-    if (start - end).length() < 1e-9 {
-        TAU
+    let turn = (project(end) - project(start)).rem_euclid(TAU);
+    if turn > 0.0 && (start - end).length() >= 1e-9 {
+        turn
     } else {
-        (project(end) - project(start)).rem_euclid(TAU)
+        TAU
     }
 }
 
@@ -756,25 +758,13 @@ mod tests {
     const ORIGIN: Point3 = Point3::new(0.0, 0.0, 0.0);
 
     /// The doubled area, seen along z, of the arc of `curve` from `t0` to `t1`
-    /// closed by its chord: read from the wire, and from many short chords.
-    fn read_and_summed(curve: EdgeCurve, t0: f64, t1: f64, forward: bool) -> (f64, f64) {
+    /// closed by its chord, read from the wire.
+    fn area_read(curve: &EdgeCurve, t0: f64, t1: f64, forward: bool) -> f64 {
         let at = |t: f64| curve.evaluate_with_endpoints(t, ORIGIN, ORIGIN);
-        let steps = 400_000_u32;
-        let mut summed = 0.0;
-        let mut from = at(t0) - ORIGIN;
-        for k in 1..=steps {
-            let to = at(t0 + (t1 - t0) * f64::from(k) / f64::from(steps)) - ORIGIN;
-            summed += from.x() * to.y() - to.x() * from.y();
-            from = to;
-        }
-        let (start, end) = (at(t0), at(t1));
-        let closing = (end - ORIGIN, start - ORIGIN);
-        summed += closing.0.x() * closing.1.y() - closing.1.x() * closing.0.y();
-
         let mut topo = Topology::new();
-        let a = topo.add_vertex(Vertex::new(start, 1e-7));
-        let b = topo.add_vertex(Vertex::new(end, 1e-7));
-        let arc = topo.add_edge(Edge::new(a, b, curve));
+        let a = topo.add_vertex(Vertex::new(at(t0), 1e-7));
+        let b = topo.add_vertex(Vertex::new(at(t1), 1e-7));
+        let arc = topo.add_edge(Edge::new(a, b, curve.clone()));
         let chord = topo.add_edge(Edge::new(b, a, EdgeCurve::Line));
         let mut edges = vec![
             OrientedEdge::new(arc, forward),
@@ -782,14 +772,28 @@ mod tests {
         ];
         if !forward {
             edges.reverse();
-            summed = -summed;
         }
         let wire = topo.add_wire(Wire::new(edges, true).unwrap());
         let (read, arcs) = planar_wire_signed_area2(&topo, wire, X, Y)
             .unwrap()
             .unwrap();
         assert_eq!(arcs, 1);
-        (read, summed)
+        read
+    }
+
+    /// The area [`area_read`] reads, summed over many short chords.
+    fn area_summed(curve: &EdgeCurve, t0: f64, t1: f64) -> f64 {
+        let at = |t: f64| curve.evaluate_with_endpoints(t, ORIGIN, ORIGIN) - ORIGIN;
+        let steps = 400_000_u32;
+        let mut summed = 0.0;
+        let start = at(t0);
+        let mut from = start;
+        for k in 1..=steps {
+            let to = at(t0 + (t1 - t0) * f64::from(k) / f64::from(steps));
+            summed += from.x() * to.y() - to.x() * from.y();
+            from = to;
+        }
+        summed + from.x() * start.y() - start.x() * from.y()
     }
 
     /// The axes of a plane leaning `lean` from the one seen, turned in itself.
@@ -811,8 +815,10 @@ mod tests {
                 let ellipse = Ellipse3D::with_axes(ORIGIN, n * stretch, 3.0, 1.2, u, v).unwrap();
                 for curve in [EdgeCurve::Circle(circle), EdgeCurve::Ellipse(ellipse)] {
                     for (t0, t1) in [(0.2, 0.9), (1.0, 5.5), (2.0, 2.0 + 6.2)] {
+                        let along = area_summed(&curve, t0, t1);
                         for forward in [true, false] {
-                            let (read, summed) = read_and_summed(curve.clone(), t0, t1, forward);
+                            let read = area_read(&curve, t0, t1, forward);
+                            let summed = if forward { along } else { -along };
                             assert!(
                                 (read - summed).abs() < 1e-8,
                                 "{} leaning {lean}, {t0} to {t1}, forward {forward}: \
@@ -853,7 +859,7 @@ mod tests {
                 for (t0, t1) in [(0.0, 1.0), (1.0, 0.0)] {
                     for forward in [true, false] {
                         let curve = EdgeCurve::NurbsCurve(arc.clone());
-                        let (read, _) = read_and_summed(curve, t0, t1, forward);
+                        let read = area_read(&curve, t0, t1, forward);
                         let way = if forward == (t0 < t1) { 1.0 } else { -1.0 };
                         let want = way * 9.0 * (sweep - sweep.sin()) * n.z();
                         assert!(
@@ -910,7 +916,7 @@ mod tests {
                 let arc = NurbsCurve::new(4, knots, points, weights).unwrap();
                 for (t0, t1) in [(0.0, 1.0), (1.0, 0.0)] {
                     let curve = EdgeCurve::NurbsCurve(arc.clone());
-                    let (read, _) = read_and_summed(curve, t0, t1, true);
+                    let read = area_read(&curve, t0, t1, true);
                     let way = if t0 < t1 { 1.0 } else { -1.0 };
                     let want = way * 9.0 * (sweep - sweep.sin()) * n.z();
                     assert!(
@@ -968,6 +974,35 @@ mod tests {
         }
     }
 
+    /// Vertices that stand a tolerance off the curve, one past the other, lie
+    /// at one angle of it: the edge between them is the whole curve.
+    #[test]
+    fn two_ends_at_one_angle_bound_the_whole_curve() {
+        let circle = Circle3D::with_axes(ORIGIN, X.cross(Y), 3.0, X, Y).unwrap();
+        let ellipse = Ellipse3D::with_axes(ORIGIN, X.cross(Y), 3.0, 2.0, X, Y).unwrap();
+        for (curve, across) in [
+            (EdgeCurve::Circle(circle), 3.0),
+            (EdgeCurve::Ellipse(ellipse), 2.0),
+        ] {
+            let mut topo = Topology::new();
+            let a = topo.add_vertex(Vertex::new(Point3::new(3.0, 0.0, 0.0), 1e-6));
+            let b = topo.add_vertex(Vertex::new(Point3::new(3.000_001, 0.0, 0.0), 1e-6));
+            let round = topo.add_edge(Edge::new(a, b, curve.clone()));
+            let gap = topo.add_edge(Edge::new(b, a, EdgeCurve::Line));
+            let edges = [round, gap].map(|e| OrientedEdge::new(e, true));
+            let wire = topo.add_wire(Wire::new(edges.to_vec(), true).unwrap());
+            let (read, _) = planar_wire_signed_area2(&topo, wire, X, Y)
+                .unwrap()
+                .unwrap();
+            let want = 2.0 * std::f64::consts::PI * 3.0 * across;
+            assert!(
+                (read - want).abs() < 1e-4,
+                "{}: {read} against {want}",
+                curve.type_tag()
+            );
+        }
+    }
+
     /// An arc just short of a whole turn bounds its circle but for a sliver.
     #[test]
     fn an_arc_just_short_of_a_whole_turn_bounds_nearly_the_disc() {
@@ -996,7 +1031,7 @@ mod tests {
                     ] {
                         for forward in [true, false] {
                             let want = if forward == (t0 < t1) { want } else { -want };
-                            let (read, _) = read_and_summed(curve.clone(), t0, t1, forward);
+                            let read = area_read(&curve, t0, t1, forward);
                             assert!(
                                 (read - want).abs() < 1e-8,
                                 "{} from {start}, {short} short, leaning {lean}: \
