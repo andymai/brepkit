@@ -595,6 +595,7 @@ pub fn render(
         format: COLOR_FORMAT_OFFSCREEN,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let depth_tex = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("depth target"),
@@ -605,6 +606,7 @@ pub fn render(
         format: DEPTH_FORMAT,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let id_tex = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("id target"),
@@ -615,6 +617,7 @@ pub fn render(
         format: ID_FORMAT,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let color_view = color_tex.create_view(&wgpu::TextureViewDescriptor::default());
     let depth_view = depth_tex.create_view(&wgpu::TextureViewDescriptor::default());
