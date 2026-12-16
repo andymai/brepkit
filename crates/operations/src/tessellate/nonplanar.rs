@@ -6143,9 +6143,15 @@ impl SpanPace {
     }
 }
 
-/// Bounds on the speed of a polynomial surface along one direction and on the
-/// length it runs, from its control net; infinite for a rational one.
-fn net_bounds(nurbs: &brepkit_math::nurbs::surface::NurbsSurface, along_u: bool) -> (f64, f64) {
+/// Bounds on the speed of a polynomial surface along one direction between
+/// `lo` and `hi` and on the length it runs there, from its control net;
+/// infinite for a rational one.
+#[allow(clippy::cast_precision_loss)]
+fn net_bounds(
+    nurbs: &brepkit_math::nurbs::surface::NurbsSurface,
+    along_u: bool,
+    (lo, hi): (f64, f64),
+) -> (f64, f64) {
     if nurbs.is_rational() {
         return (f64::INFINITY, f64::INFINITY);
     }
@@ -6164,13 +6170,13 @@ fn net_bounds(nurbs: &brepkit_math::nurbs::surface::NurbsSurface, along_u: bool)
             net.iter()
                 .fold(0.0_f64, |far, row| far.max((row[k] - row[k - 1]).length()))
         };
-        let width = knots[k + degree] - knots[k];
-        if width <= 0.0 {
+        let (from, to) = (knots[k], knots[k + degree]);
+        let within = to.min(hi) - from.max(lo);
+        if within <= 0.0 {
             continue;
         }
-        run += leg;
-        #[allow(clippy::cast_precision_loss)]
-        let speed = degree as f64 * leg / width;
+        let speed = degree as f64 * leg / (to - from);
+        run += leg.min(speed * within);
         fastest = fastest.max(speed);
     }
     (fastest, run)
@@ -6206,7 +6212,7 @@ fn span_paces(
         knots.push(hi);
         knots.dedup();
         let samples = f64::from(ROWS * ROWS);
-        let (fastest, run) = net_bounds(nurbs, along_u);
+        let (fastest, run) = net_bounds(nurbs, along_u, (lo, hi));
         let misread = fastest * samples > FASTEST * read || read * d > FASTEST * run * samples;
         if knots.len() < 3 || !misread {
             return None;
@@ -7216,6 +7222,43 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    /// A face over the middle fifth of a surface that runs a thousand times
+    /// faster outside it, and over a 500th of its domain in the middle of it,
+    /// where a sampled row falls: the speed read there is 18 times the face's
+    /// mean, whatever the surface runs past the face.
+    #[test]
+    fn a_face_is_paced_by_the_part_of_its_surface_it_covers() {
+        let knots = [0.0, 0.4, 0.499, 0.501, 0.6, 1.0];
+        let speeds = [1.0, 1e-3, 1.0, 1e-3, 1.0];
+        let mut x = vec![0.0];
+        for (span, speed) in knots.windows(2).zip(speeds) {
+            x.push(x[x.len() - 1] + speed * (span[1] - span[0]));
+        }
+        let net = x
+            .iter()
+            .map(|&x| [0.0, 1.0].map(|v| Point3::new(x, v, 0.0)).to_vec())
+            .collect();
+        let mut clamped = vec![0.0];
+        clamped.extend(knots);
+        clamped.push(1.0);
+        let surface = brepkit_math::nurbs::surface::NurbsSurface::new(
+            1,
+            1,
+            clamped,
+            vec![0.0, 0.0, 1.0, 1.0],
+            net,
+            vec![vec![1.0; 2]; 6],
+        )
+        .unwrap();
+        let surface = FaceSurface::Nurbs(surface);
+        let (u, v) = ((0.4, 0.2), (0.0, 1.0));
+        let read = nurbs_speeds(&surface, u, v).unwrap();
+        let (paced, even) = span_paces(&surface, read, u, v);
+        assert!(even.is_none());
+        let mean = paced.unwrap().speed / 25.0;
+        assert!((mean - 0.002_198 / 0.2).abs() < 1e-9, "{mean}");
+    }
 
     /// An octant whose sides hold 92,682 segments keeps a segment for each
     /// level on every row: its rows take 4,295,115,586 samples, past what a
