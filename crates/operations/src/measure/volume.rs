@@ -1,6 +1,7 @@
 //! Volume, center of mass, and related computations for B-rep solids.
 
 use brepkit_math::madd::Madd;
+use brepkit_math::nurbs::decompose::curve_bezier_between;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
 use brepkit_topology::face::{FaceId, FaceSurface};
@@ -612,36 +613,71 @@ fn ruled_wall_is_rectangle(
 }
 
 /// Whether the whole of a spline runs along one circle about the axis through
-/// `foot`, however short a part of it.
+/// `foot`, however short a part of it. A degree past any a modeller writes is
+/// refused unread: the proof's cost grows with its cube.
 ///
-/// Its points lie at one height where its control points do. The square of its
-/// distance from the axis, less the square of a radius, is over each knot span
-/// a polynomial of twice its degree over a square, so a radius it keeps at one
-/// point more than that it keeps over the span.
+/// Over a knot span, the square of the curve's distance from the axis less the
+/// square of a radius, times the square of its weight, is a polynomial of twice
+/// its degree. Where each of its Bernstein coefficients is within a slack times
+/// that of the squared weight, so is the polynomial at every parameter.
 fn keeps_to_a_rim(
     curve: &brepkit_math::nurbs::curve::NurbsCurve,
     foot: Point3,
     axis: Vec3,
 ) -> bool {
-    let tol = brepkit_math::tolerance::Tolerance::default().linear;
-    let height = |p: Point3| (p - foot).dot(axis);
-    let radius = |p: Point3| ((p - foot) - axis * height(p)).length();
-    let first = curve.evaluate(curve.domain().0);
-    let points = curve.control_points();
-    if points
-        .iter()
-        .any(|&p| (height(p) - height(first)).abs() > tol)
-    {
+    const HIGHEST_DEGREE: usize = 25;
+    let degree = curve.degree();
+    if degree > HIGHEST_DEGREE {
         return false;
     }
-    let reads = 2 * curve.degree();
-    let inner = &curve.knots()[curve.degree()..=points.len()];
+    let tol = brepkit_math::tolerance::Tolerance::default().linear;
+    // A point from `foot`, along the axis and square to it, times its weight.
+    let split = |[x, y, z, w]: [f64; 4]| {
+        let from = Vec3::new(x - w * foot.x(), y - w * foot.y(), z - w * foot.z());
+        let height = from.dot(axis);
+        (height, from - axis * height)
+    };
+    let first = curve.evaluate(curve.domain().0);
+    let (level, out) = split([first.x(), first.y(), first.z(), 1.0]);
+    let slack = tol * 2.0_f64.madd(out.length(), -tol).max(tol);
+    let mut row = vec![1.0_f64];
+    for k in 0..degree {
+        #[allow(clippy::cast_precision_loss)]
+        row.push(row[k] * (degree - k) as f64 / (k + 1) as f64);
+    }
+    let inner = &curve.knots()[degree..=curve.control_points().len()];
     inner.windows(2).filter(|w| w[1] > w[0]).all(|w| {
-        (0..=reads).all(|k| {
-            #[allow(clippy::cast_precision_loss)]
-            let t = (w[1] - w[0]).madd(k as f64 / reads as f64, w[0]);
-            (radius(curve.evaluate(t)) - radius(first)).abs() <= tol
-        })
+        let Ok(mut piece) = curve_bezier_between(curve, w[0], w[1]) else {
+            return false;
+        };
+        // Scaling the weights leaves the curve as it is, and keeps their
+        // products from overflowing.
+        let most = piece.iter().fold(0.0_f64, |most, q| most.max(q[3].abs()));
+        for c in piece.iter_mut().flatten() {
+            *c /= most;
+        }
+        let one_sign = piece.iter().all(|q| q[3] > 0.0) || piece.iter().all(|q| q[3] < 0.0);
+        let parts: Vec<(f64, Vec3, f64)> = piece
+            .iter()
+            .map(|&q| {
+                let (height, out) = split(q);
+                (height, out, q[3])
+            })
+            .collect();
+        let is_level =
+            |&(height, _, w): &(f64, Vec3, f64)| (height - w * level).abs() <= tol * w.abs();
+        one_sign
+            && parts.iter().all(is_level)
+            && (0..=2 * degree).all(|k| {
+                let (mut off, mut weight) = (0.0, 0.0);
+                for i in k.saturating_sub(degree)..=k.min(degree) {
+                    let ((_, out_i, w_i), (_, out_j, w_j)) = (parts[i], parts[k - i]);
+                    let share = row[i] * row[k - i];
+                    off += share * (out_i.dot(out_j) - out.dot(out) * w_i * w_j);
+                    weight += share * w_i * w_j;
+                }
+                off.abs() <= slack * weight
+            })
     })
 }
 
@@ -4473,6 +4509,55 @@ mod tests {
                 "leaning {lean}"
             );
         }
+    }
+
+    /// A level spline is a rim only where the whole of it keeps its distance
+    /// from the axis: a weight of 1e10 leaves the circle between any samples,
+    /// and a degree past the budget is refused at once.
+    #[test]
+    fn a_rim_keeps_its_radius_between_any_two_samples() {
+        use brepkit_math::nurbs::curve::NurbsCurve;
+        let at = |x: f64, y: f64| Point3::new(x, y, 20.0);
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        let root = std::f64::consts::FRAC_1_SQRT_2;
+        let arc = |points: Vec<Point3>, weights: Vec<f64>| {
+            let ends = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+            NurbsCurve::new(2, ends, points, weights).unwrap()
+        };
+        let quarter = [at(5.0, 0.0), at(5.0, 5.0), at(0.0, 5.0)];
+        let half = [at(5.0, 0.0), at(0.0, 5.0), at(-5.0, 0.0)];
+        for (points, weights, keeps) in [
+            (quarter, vec![1.0, root, 1.0], true),
+            (quarter, vec![1e300, 1e300 * root, 1e300], true),
+            (quarter, vec![-1.0, -root, -1.0], true),
+            (quarter, vec![1.0, root + 1e-3, 1.0], false),
+            (half, vec![1.0, 1e10, 1.0], false),
+        ] {
+            let case = format!("{points:?} weighing {weights:?}");
+            let curve = arc(points.to_vec(), weights);
+            for foot in [at(0.0, 0.0), Point3::new(0.0, 0.0, -3.0)] {
+                assert_eq!(keeps_to_a_rim(&curve, foot, up), keeps, "{case}");
+            }
+            assert!(!keeps_to_a_rim(&curve, at(0.1, 0.0), up), "{case}");
+        }
+        let spike = arc(half.to_vec(), vec![1.0, 1e10, 1.0]);
+        let radius = |t: f64| (spike.evaluate(t) - at(0.0, 0.0)).length();
+        for k in 0..=4 {
+            assert!((radius(f64::from(k) / 4.0) - 5.0).abs() < 1e-7);
+        }
+        assert!(radius(5e-11) < 4.0);
+
+        let degree = 400;
+        let mut knots = vec![0.0; degree + 1];
+        knots.extend(vec![1.0; degree + 1]);
+        let still = NurbsCurve::new(
+            degree,
+            knots,
+            vec![at(5.0, 0.0); degree + 1],
+            vec![1.0; degree + 1],
+        )
+        .unwrap();
+        assert!(!keeps_to_a_rim(&still, at(0.0, 0.0), up));
     }
 
     /// The patch `(0.01 u + 0.99 u², v, u²)` over the unit square, whose
