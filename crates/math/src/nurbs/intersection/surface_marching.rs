@@ -8,6 +8,12 @@ use crate::vec::{Point3, Vec3};
 use super::surface_seeding::refine_ssi_point;
 use super::{IntersectionPoint, MAX_BRANCHES_PER_DIRECTION};
 
+/// Steps a march may take each way. A section across a large B-spline face
+/// can take hundreds of steps at the step its curvature allows; stopped at
+/// 200, it ended partway across both faces and dangled there. Runaway
+/// marches stop on their evaluation budget and turning points first.
+const MAX_MARCH_STEPS: usize = 2000;
+
 /// March along an intersection curve, detecting branch points.
 ///
 /// Returns the traced points and any branch seed points found during
@@ -22,7 +28,7 @@ pub(super) fn march_with_branches(
     step_size: f64,
     tolerance: f64,
 ) -> (Vec<IntersectionPoint>, Vec<IntersectionPoint>) {
-    let max_steps = 200;
+    let max_steps = MAX_MARCH_STEPS;
     let mut branch_seeds: Vec<IntersectionPoint> = Vec::new();
 
     // March forward, collecting branch points.
@@ -232,7 +238,7 @@ pub(super) fn march_intersection(
     step_size: f64,
     tolerance: f64,
 ) -> Vec<IntersectionPoint> {
-    let max_steps = 200;
+    let max_steps = MAX_MARCH_STEPS;
 
     // March forward.
     let (forward, closed) = march_direction(s1, s2, seed, true, step_size, tolerance, max_steps);
