@@ -4326,12 +4326,12 @@ fn a_twisted_patch_grows_its_grid_by_what_its_worst_cell_needs() {
     assert!(grid.0 * grid.1 < 32 * 32, "grew to {grid:?}");
 }
 
-/// A strip that bends 1.1 radians along u, a billion off the origin: its rows
-/// move by more than rounding, so one chord across the bend holds no angular
-/// tolerance.
+/// A strip a thousandth wide that bends 1.1 radians along u, a billion off
+/// the origin: its rows move along y by more than the rounding of y, so one
+/// chord across the bend holds no angular tolerance.
 #[test]
 fn a_strip_far_from_the_origin_is_divided_for_its_bend() {
-    let at = |u: f64, v: f64| Point3::new(1e9 + u, 0.1 * v, u * u);
+    let at = |u: f64, v: f64| Point3::new(1e9 + u, 1e-3 * v, u * u);
     let normal_at = |u: f64, _: f64| Vec3::new(-2.0 * u, 0.0, 1.0).normalize().unwrap();
     let unit = ((0.0, 1.0), (0.0, 1.0));
     let holds = |n| super::nurbs::iso_chords_hold(&at, &normal_at, true, unit, 0.5, 0.1, n);

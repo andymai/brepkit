@@ -307,7 +307,7 @@ pub(crate) fn span_samples(curve: &NurbsCurve) -> Vec<Point3> {
 /// coordinates, in at most [`MOST_PIECES`] pieces.
 pub(crate) fn span_cuts(curve: &NurbsCurve, (d0, d1): (f64, f64)) -> Vec<f64> {
     const HALVINGS: u32 = 3;
-    let rational = curve.is_rational();
+    let rational = has_uneven_weights(curve);
     let mut params = Vec::new();
     for w in curve.knots().windows(2) {
         let (a, b) = (w[0].max(d0), w[1].min(d1));
@@ -336,6 +336,12 @@ pub(crate) fn span_cuts(curve: &NurbsCurve, (d0, d1): (f64, f64)) -> Vec<f64> {
         }
     }
     params
+}
+
+/// Whether the weights of `curve` shape it: ones all alike cancel out.
+#[allow(clippy::float_cmp)]
+pub(crate) fn has_uneven_weights(curve: &NurbsCurve) -> bool {
+    curve.weights().windows(2).any(|w| w[0] != w[1])
 }
 
 /// The most pieces [`span_cuts`] cuts one knot span into.

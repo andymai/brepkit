@@ -165,7 +165,7 @@ fn spline_sample_params(curve: &NurbsCurve, (a, b): (f64, f64), n_samples: usize
     const PER_SPAN: usize = 8;
     let (lo, hi) = (a.min(b), a.max(b));
     let mut cuts = vec![lo];
-    if curve.is_rational() {
+    if crate::revolve::has_uneven_weights(curve) {
         cuts.extend(crate::revolve::span_cuts(curve, (lo, hi)));
     } else {
         cuts.extend(curve.knots().iter().copied().filter(|&k| k > lo && k < hi));

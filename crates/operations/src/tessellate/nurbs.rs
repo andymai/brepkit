@@ -1212,10 +1212,11 @@ fn row_stands_still(
     let step = 1e-3 * (o_hi - o_lo);
     [lo, 0.5 * (lo + hi), hi].iter().all(|&t| {
         let here = point(t, o);
-        let reach = here.x().abs().max(here.y().abs()).max(here.z().abs());
-        [o - step, o + step]
-            .iter()
-            .all(|&o| (point(t, o) - here).length() <= ROUNDING * (1.0 + reach))
+        let still = |moved: f64, at: f64| moved.abs() <= ROUNDING * (1.0 + at.abs());
+        [o - step, o + step].iter().all(|&o| {
+            let by = point(t, o) - here;
+            still(by.x(), here.x()) && still(by.y(), here.y()) && still(by.z(), here.z())
+        })
     })
 }
 
