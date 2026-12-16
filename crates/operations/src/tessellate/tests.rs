@@ -4326,6 +4326,19 @@ fn a_twisted_patch_grows_its_grid_by_what_its_worst_cell_needs() {
     assert!(grid.0 * grid.1 < 32 * 32, "grew to {grid:?}");
 }
 
+/// A strip a thousandth wide that bends 1.1 radians along u, a billion off
+/// the origin: its rows move along y by more than the rounding of y, so one
+/// chord across the bend holds no angular tolerance.
+#[test]
+fn a_strip_far_from_the_origin_is_divided_for_its_bend() {
+    let at = |u: f64, v: f64| Point3::new(1e9 + u, 1e-3 * v, u * u);
+    let normal_at = |u: f64, _: f64| Vec3::new(-2.0 * u, 0.0, 1.0).normalize().unwrap();
+    let unit = ((0.0, 1.0), (0.0, 1.0));
+    let holds = |n| super::nurbs::iso_chords_hold(&at, &normal_at, true, unit, 0.5, 0.1, n);
+    assert!(!holds(1));
+    assert!(holds(32));
+}
+
 /// The patch S(u, v) = (u, v, 0.075 max(0, u - 0.435) + 0.075 max(0, u -
 /// 0.44) + 0.3uv) creases at u = 0.435 and 0.44, its normal turning 0.075
 /// at each. Sized at deflection 0.0022 and angular tolerance 0.1, a line of
@@ -8627,4 +8640,209 @@ fn flat_patches_with_crowded_weights_hold_on_their_first_lines() {
             assert!(divisions > 1, "the conic's divisions");
         }
     }
+}
+
+/// An arch 10 square, nine tenths of it over the first 1e-5 of its `u`,
+/// with a hole whose sides run aslant from that span into the next. Seen
+/// from above each side is straight, so the mesh covers the square less the
+/// hole exactly.
+#[test]
+fn a_hole_aslant_across_a_fast_knot_span_is_cut_out_whole() {
+    use brepkit_math::nurbs::curve::NurbsCurve;
+    use brepkit_topology::shell::Shell;
+    use brepkit_topology::solid::Solid;
+
+    let at = |x: f64, y: f64| Point3::new(x, y, 0.08 * y * (10.0 - y));
+    let net: Vec<Vec<Point3>> = [0.0, 9.0, 10.0]
+        .map(|x| [(0.0, 0.0), (5.0, 4.0), (10.0, 0.0)].map(|(y, z)| Point3::new(x, y, z)))
+        .map(Vec::from)
+        .to_vec();
+    let arch = NurbsSurface::new(
+        1,
+        2,
+        vec![0.0, 0.0, 1e-5, 1.0, 1.0],
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        net,
+        vec![vec![1.0; 3]; 3],
+    )
+    .unwrap();
+    let square = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)];
+    let slot = [(7.5, 2.0), (6.9, 2.6), (9.4, 7.0), (9.8, 6.4)];
+    let mut topo = Topology::new();
+    let [outer, hole] = [square, slot].map(|corners| {
+        let vertices = corners.map(|(x, y)| topo.add_vertex(Vertex::new(at(x, y), 1e-7)));
+        let edges = (0..4)
+            .map(|i| {
+                let (a, b) = (corners[i], corners[(i + 1) % 4]);
+                let middle = at(f64::midpoint(a.0, b.0), f64::midpoint(a.1, b.1));
+                let (a, b) = (at(a.0, a.1), at(b.0, b.1));
+                let apex = middle + (middle - a) * 0.5 + (middle - b) * 0.5;
+                let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+                let side = NurbsCurve::new(2, knots, vec![a, apex, b], vec![1.0; 3]).unwrap();
+                let ends = (vertices[i], vertices[(i + 1) % 4]);
+                let edge = Edge::new(ends.0, ends.1, EdgeCurve::NurbsCurve(side));
+                OrientedEdge::new(topo.add_edge(edge), true)
+            })
+            .collect();
+        topo.add_wire(Wire::new(edges, true).unwrap())
+    });
+    let face = topo.add_face(Face::new(outer, vec![hole], FaceSurface::Nurbs(arch)));
+    let shell = topo.add_shell(Shell::new(vec![face]).unwrap());
+    let solid = topo.add_solid(Solid::new(shell, vec![]));
+
+    for deflection in [0.1, 0.01] {
+        let mesh = tessellate_solid(&topo, solid, deflection).unwrap();
+        let covered: f64 = mesh
+            .indices
+            .chunks(3)
+            .map(|t| {
+                let [a, b, c] = [t[0], t[1], t[2]].map(|i| mesh.positions[i as usize]);
+                (b - a).cross(c - a).z() / 2.0
+            })
+            .sum();
+        let hole = (0..4).map(|i| {
+            let (a, b) = (slot[i], slot[(i + 1) % 4]);
+            (a.0 * b.1 - b.0 * a.1) / 2.0
+        });
+        let want = 100.0 - hole.sum::<f64>().abs();
+        assert!(
+            (covered - want).abs() < 1e-6,
+            "deflection {deflection}: {covered} against {want}"
+        );
+    }
+}
+
+/// A face curved both ways, z = 0.02 x (10 - x) + 0.2 y (10 - y), its x run
+/// over 400 times faster in its first knot span than in its second, with two
+/// slots cut through it a thin web apart at each of twelve turns. The slots'
+/// sides are straight from above, and drawn bent they would cross the web:
+/// the mesh covers the square less the slots exactly.
+#[test]
+fn slots_at_every_turn_across_fast_knot_spans_are_cut_out_whole() {
+    use brepkit_math::nurbs::curve::NurbsCurve;
+    use brepkit_topology::shell::Shell;
+    use brepkit_topology::solid::Solid;
+
+    // The height's polar form: its value at (a, a) is the height at a.
+    let arc = |h: f64, (a, b): (f64, f64)| h * (5.0 * (a + b) - a * b);
+    let at = |x: (f64, f64), y: (f64, f64)| {
+        let (mx, my) = (f64::midpoint(x.0, x.1), f64::midpoint(y.0, y.1));
+        Point3::new(mx, my, arc(0.02, x) + arc(0.2, y))
+    };
+    let legs = [(0.0, 4.7), (4.7, 10.0)];
+    let rows = std::iter::once((0.0, 0.0)).chain(legs.iter().flat_map(|&(a, b)| [(a, b), (b, b)]));
+    let net: Vec<Vec<Point3>> = rows
+        .map(|x| {
+            [(0.0, 0.0), (0.0, 10.0), (10.0, 10.0)]
+                .map(|y| at(x, y))
+                .to_vec()
+        })
+        .collect();
+    let knots = vec![0.0, 0.0, 0.0, 0.0022, 0.0022, 1.0, 1.0, 1.0];
+    let ends = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+    let weights = vec![vec![1.0; 3]; net.len()];
+    let dome = NurbsSurface::new(2, 2, knots, ends.clone(), net, weights).unwrap();
+
+    for turn in 0..12 {
+        let (sin, cos) = (f64::from(turn) * std::f64::consts::PI / 12.0).sin_cos();
+        let slot = |(x, y): (f64, f64)| {
+            [(-1.5, -0.25), (1.5, -0.25), (1.5, 0.25), (-1.5, 0.25)]
+                .map(|(a, b)| (a + x, b + y))
+                .map(|(a, b)| (5.0 + cos * a - sin * b, 5.0 + sin * a + cos * b))
+        };
+        let square = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)];
+        let mut topo = Topology::new();
+        let loops = [square, slot((-0.3, -0.27)), slot((0.3, 0.27))];
+        let [outer, left, right] = loops.map(|corners| {
+            let vertices =
+                corners.map(|(x, y)| topo.add_vertex(Vertex::new(at((x, x), (y, y)), 1e-7)));
+            let edges = (0..4)
+                .map(|i| {
+                    let (a, b) = (corners[i], corners[(i + 1) % 4]);
+                    let points = [(a, a), (a, b), (b, b)].map(|(a, b)| at((a.0, b.0), (a.1, b.1)));
+                    let side =
+                        NurbsCurve::new(2, ends.clone(), points.to_vec(), vec![1.0; 3]).unwrap();
+                    let edge = Edge::new(
+                        vertices[i],
+                        vertices[(i + 1) % 4],
+                        EdgeCurve::NurbsCurve(side),
+                    );
+                    OrientedEdge::new(topo.add_edge(edge), true)
+                })
+                .collect();
+            topo.add_wire(Wire::new(edges, true).unwrap())
+        });
+        let surface = FaceSurface::Nurbs(dome.clone());
+        let face = topo.add_face(Face::new(outer, vec![left, right], surface));
+        let shell = topo.add_shell(Shell::new(vec![face]).unwrap());
+        let solid = topo.add_solid(Solid::new(shell, vec![]));
+        let mesh = tessellate_solid(&topo, solid, 0.02).unwrap();
+        let covered: f64 = mesh
+            .indices
+            .chunks(3)
+            .map(|t| {
+                let [a, b, c] = [t[0], t[1], t[2]].map(|i| mesh.positions[i as usize]);
+                (b - a).cross(c - a).z() / 2.0
+            })
+            .sum();
+        assert!((covered - 97.0).abs() < 1e-6, "turn {turn}: {covered}");
+    }
+}
+
+/// A wall of four legs run over in the first billionth of its domain, the
+/// surface standing still over the rest, where each sample of its speed falls
+/// and where a normal is only rounding.
+#[test]
+fn a_wall_that_stands_still_past_its_shape_meshes_whole() {
+    use brepkit_math::nurbs::curve::NurbsCurve;
+    use brepkit_topology::shell::Shell;
+    use brepkit_topology::solid::Solid;
+
+    let corners = [(0.0, 0.0), (3.0, 0.0), (3.0, 2.0), (5.0, 2.0), (5.0, 6.0)];
+    let knots = vec![0.0, 0.0, 1e-10, 2e-10, 3e-10, 4e-10, 1.0, 1.0];
+    let rows = [0.0, 7.0].map(|z| {
+        let mut row: Vec<_> = corners.iter().map(|&(x, y)| Point3::new(x, y, z)).collect();
+        row.push(row[4]);
+        row
+    });
+    let net = (0..6).map(|i| vec![rows[0][i], rows[1][i]]).collect();
+    let wall = NurbsSurface::new(
+        1,
+        1,
+        knots.clone(),
+        vec![0.0, 0.0, 1.0, 1.0],
+        net,
+        vec![vec![1.0; 2]; 6],
+    )
+    .unwrap();
+    let mut topo = Topology::new();
+    let [bottom, top] = rows.map(|row| {
+        let ends = [row[0], row[5]].map(|p| topo.add_vertex(Vertex::new(p, 1e-7)));
+        let curve = NurbsCurve::new(1, knots.clone(), row, vec![1.0; 6]).unwrap();
+        let edge = topo.add_edge(Edge::new(ends[0], ends[1], EdgeCurve::NurbsCurve(curve)));
+        (ends, edge)
+    });
+    let [left, right] =
+        [0, 1].map(|i| topo.add_edge(Edge::new(bottom.0[i], top.0[i], EdgeCurve::Line)));
+    let edges = vec![
+        OrientedEdge::new(bottom.1, true),
+        OrientedEdge::new(right, true),
+        OrientedEdge::new(top.1, false),
+        OrientedEdge::new(left, false),
+    ];
+    let wire = topo.add_wire(Wire::new(edges, true).unwrap());
+    let face = topo.add_face(Face::new(wire, vec![], FaceSurface::Nurbs(wall)));
+    let shell = topo.add_shell(Shell::new(vec![face]).unwrap());
+    let solid = topo.add_solid(Solid::new(shell, vec![]));
+    let mesh = tessellate_solid(&topo, solid, 0.01).unwrap();
+    let area: f64 = mesh
+        .indices
+        .chunks(3)
+        .map(|t| {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| mesh.positions[i as usize]);
+            (b - a).cross(c - a).length() / 2.0
+        })
+        .sum();
+    assert!((area - 77.0).abs() < 1e-9, "{area}");
+    assert_eq!(mesh.indices.len() / 3, 8);
 }
