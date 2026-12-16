@@ -26,7 +26,7 @@ use crate::stripe::Stripe;
 /// How near the solved ball's centre must lie to a round's walked
 /// centreline, as a share of the radius: the polyline through the walked
 /// centres sags off the true centreline between them.
-const ON_CENTRELINE: f64 = 1e-3;
+const ON_CENTRELINE: f64 = 5e-3;
 
 /// The foot of `point` on `face`'s surface.
 fn foot(topo: &Topology, face: FaceId, point: Point3) -> Result<(Point3, (f64, f64)), BlendError> {
