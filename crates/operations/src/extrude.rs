@@ -1358,7 +1358,8 @@ pub fn extrude(
         // CW (negative signed area) is the standard B-Rep hole convention;
         // CCW (positive signed area) occurs when callers use math-convention
         // circle generation.  We support both.
-        let is_cw = crate::winding::inner_wire_is_cw(&iwd.positions, &offset);
+        let is_cw =
+            crate::winding::inner_wire_is_cw(&winding_sample_points(topo, &iwd.oriented)?, &offset);
 
         for i in 0..iw_n {
             let next = (i + 1) % iw_n;

@@ -16,13 +16,13 @@ mod tests {
     use brepkit_operations::tessellate::{is_watertight, tessellate_solid};
     use brepkit_operations::validate::validate_solid;
     use brepkit_topology::Topology;
-    use brepkit_topology::builder::make_planar_face_from_wire;
+    use brepkit_topology::builder::{make_planar_face_from_wire, make_polygon_wire};
     use brepkit_topology::edge::{Edge, EdgeCurve};
     use brepkit_topology::explorer::solid_faces;
-    use brepkit_topology::face::{FaceId, FaceSurface};
+    use brepkit_topology::face::{Face, FaceId, FaceSurface};
     use brepkit_topology::solid::SolidId;
     use brepkit_topology::vertex::Vertex;
-    use brepkit_topology::wire::{OrientedEdge, Wire};
+    use brepkit_topology::wire::{OrientedEdge, Wire, WireId};
 
     /// A polygon whose first corners, up to `spline`, lie along one degree-1
     /// spline with a knot at each of `knots` between its ends.
@@ -78,6 +78,11 @@ mod tests {
         }
 
         fn face(&self, topo: &mut Topology) -> FaceId {
+            let wire = self.wire(topo);
+            make_planar_face_from_wire(topo, wire).unwrap()
+        }
+
+        fn wire(&self, topo: &mut Topology) -> WireId {
             let at = |&(x, y): &(f64, f64)| Point3::new(x, y, 0.0);
             let mut knots = vec![0.0, 0.0];
             knots.extend_from_slice(&self.knots);
@@ -99,8 +104,7 @@ mod tests {
                     OrientedEdge::new(topo.add_edge(Edge::new(ends.0, ends.1, curve)), true)
                 })
                 .collect();
-            let wire = topo.add_wire(Wire::new(edges, true).unwrap());
-            make_planar_face_from_wire(topo, wire).unwrap()
+            topo.add_wire(Wire::new(edges, true).unwrap())
         }
 
         /// The polygon's area, and its first moment about the x axis.
@@ -162,6 +166,34 @@ mod tests {
                         );
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn profiles_extrude_as_holes_wound_either_way() {
+        for (name, profile) in [
+            ("narrow", Profile::narrow()),
+            ("narrow turned over", Profile::narrow().turned_over()),
+            ("hook", Profile::hook()),
+            ("hook turned over", Profile::hook().turned_over()),
+        ] {
+            let (area, _) = profile.area_and_moment();
+            for height in [10.0, -10.0] {
+                let label = format!("a {name} hole by {height}");
+                let mut topo = Topology::new();
+                let plate = [(-2.0, -2.0), (13.0, -2.0), (13.0, 6.0), (-2.0, 6.0)]
+                    .map(|(x, y)| Point3::new(x, y, 0.0));
+                let outer = make_polygon_wire(&mut topo, &plate, 1e-7).unwrap();
+                let hole = profile.wire(&mut topo);
+                let surface = FaceSurface::Plane {
+                    normal: Vec3::new(0.0, 0.0, 1.0),
+                    d: 0.0,
+                };
+                let face = topo.add_face(Face::new(outer, vec![hole], surface));
+                let up = Vec3::new(0.0, 0.0, 1.0);
+                let solid = extrude(&mut topo, face, up, height).unwrap();
+                check(&topo, solid, (120.0 - area) * 10.0, &label);
             }
         }
     }
