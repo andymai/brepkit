@@ -1121,6 +1121,118 @@ pub(super) fn sample_seam_vertices_on_rims(
     Ok(())
 }
 
+/// Gives each edge of a plane face the points of that face's other edges that
+/// lie on its chords, or beside them by a hair.
+///
+/// A hole can touch the side of its face at a point that is no vertex of the
+/// side, or stop a hair short of it. The triangulation runs a chord through
+/// each vertex within a millionth of the chord's length of it, so this face
+/// alone broke the side there, and the mesh opened along it. The edges' lists
+/// are shared: with the point in the side's own, the face across takes it too.
+fn share_points_beside_chords(
+    topo: &Topology,
+    faces: &[FaceId],
+    edge_global_indices: &mut DetHashMap<usize, Vec<u32>>,
+    positions: &[Point3],
+) -> Result<(), crate::OperationsError> {
+    /// Twice the band the triangulation chains a chord through: a chord that
+    /// bends to one point moves by up to that band toward the next.
+    const BESIDE: f64 = 2e-6;
+    /// The part of a chord at each end where the triangulation chains it
+    /// through nothing. The far corners of a sliver of a face lie there.
+    const ENDS: f64 = 1e-6;
+    let mut edges: Vec<usize> = Vec::new();
+    let mut points: Vec<(f64, f64, u32)> = Vec::new();
+    for &face_id in faces {
+        let face = topo.face(face_id)?;
+        let FaceSurface::Plane { normal, .. } = face.surface() else {
+            continue;
+        };
+        edges.clear();
+        for &wire_id in std::iter::once(&face.outer_wire()).chain(face.inner_wires()) {
+            edges.extend(topo.wire(wire_id)?.edges().iter().map(|e| e.edge().index()));
+        }
+        edges.sort_unstable();
+        edges.dedup();
+        let flat = |id: u32| {
+            let p = project_by_normal(positions[id as usize], *normal);
+            (p.x(), p.y())
+        };
+        // Sorted along the face's longer side, a chord reads only the points
+        // abreast of it.
+        let (mut lo, mut hi) = (
+            (f64::INFINITY, f64::INFINITY),
+            (f64::NEG_INFINITY, f64::NEG_INFINITY),
+        );
+        points.clear();
+        for &id in edges
+            .iter()
+            .filter_map(|e| edge_global_indices.get(e))
+            .flatten()
+        {
+            let (x, y) = flat(id);
+            lo = (lo.0.min(x), lo.1.min(y));
+            hi = (hi.0.max(x), hi.1.max(y));
+            points.push((x, y, id));
+        }
+        let upright = hi.1 - lo.1 > hi.0 - lo.0;
+        if upright {
+            for p in &mut points {
+                *p = (p.1, p.0, p.2);
+            }
+        }
+        points.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.2.cmp(&b.2)));
+        points.dedup_by_key(|p| p.2);
+        let place = |id: u32| {
+            let (x, y) = flat(id);
+            if upright { (y, x) } else { (x, y) }
+        };
+        for &edge in &edges {
+            let Some(ids) = edge_global_indices.get(&edge) else {
+                continue;
+            };
+            let mut more: Vec<(usize, f64, u32)> = Vec::new();
+            for (k, pair) in ids.windows(2).enumerate() {
+                let ((ax, ay), (bx, by)) = (place(pair[0]), place(pair[1]));
+                let (dx, dy) = (bx - ax, by - ay);
+                let len2 = dx.madd(dx, dy * dy);
+                // As areas and products with the chord, so that no point off
+                // the chord costs a division.
+                let (band, first, last) = (BESIDE * len2, ENDS * len2, (1.0 - ENDS) * len2);
+                let reach = BESIDE * (dx.abs() + dy.abs());
+                let from = points.partition_point(|p| p.0 < ax.min(bx) - reach);
+                for &(x, y, id) in points[from..]
+                    .iter()
+                    .take_while(|p| p.0 <= ax.max(bx) + reach)
+                {
+                    let (rx, ry) = (x - ax, y - ay);
+                    if rx.madd(dy, -(ry * dx)).abs() >= band {
+                        continue;
+                    }
+                    let along = rx.madd(dx, ry * dy);
+                    if along > first && along < last && !ids.contains(&id) {
+                        more.push((k, along / len2, id));
+                    }
+                }
+            }
+            if more.is_empty() {
+                continue;
+            }
+            more.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+            let mut next = more.into_iter().peekable();
+            let mut joined = Vec::with_capacity(ids.len() + next.len());
+            for (k, &id) in ids.iter().enumerate() {
+                joined.push(id);
+                while let Some((_, _, beside)) = next.next_if(|m| m.0 == k) {
+                    joined.push(beside);
+                }
+            }
+            edge_global_indices.insert(edge, joined);
+        }
+    }
+    Ok(())
+}
+
 /// Drops each edge's inner samples that lie nearer than `reach` to one of
 /// its own end vertices, where no other edge has a sample at that point.
 ///
@@ -1326,6 +1438,9 @@ pub(super) fn tessellate_solid_core(
         map
     };
 
+    // The T-junction splice below gives an arc each point this near it, and
+    // reads a point this near the arc's end as that end.
+    let refine_tol = brepkit_math::tolerance::Tolerance::new().linear * 10.0;
     share_doubled_back_samples(topo, &all_faces, &mut edge_points)?;
     phase("edge_sampling", &mut phase_t);
     // Synchronize circle edge samples with face grid density so a face's rim
@@ -1434,7 +1549,9 @@ pub(super) fn tessellate_solid_core(
     // toward the arc's centre, so only a hole inside its circle can meet
     // them, and the hole's mesh boundary is the polyline through its
     // samples, whose farthest points from the centre are its vertices:
-    // the samples alone give the clearance, a straight edge's included.
+    // the samples alone give the clearance, a straight edge's included. A
+    // sample on the arc is where the hole touches it: the T-junction splice
+    // below gives it to the arc, and no chord need pass it.
     for &face_id in &all_faces {
         let face_data = topo.face(face_id)?;
         if !face_data.surface().is_planar() || face_data.inner_wires().is_empty() {
@@ -1464,8 +1581,9 @@ pub(super) fn tessellate_solid_core(
             let clearance = hole_points
                 .iter()
                 .map(|&p| ((p - circle.center()).length() - circle.radius()).abs())
+                .filter(|&off| off >= refine_tol)
                 .fold(f64::INFINITY, f64::min);
-            if clearance >= 2.0 * sag || clearance <= 0.0 {
+            if clearance >= 2.0 * sag {
                 continue;
             }
             let half_step = (1.0 - 0.5 * clearance / circle.radius())
@@ -1523,9 +1641,6 @@ pub(super) fn tessellate_solid_core(
     sample_seam_vertices_on_rims(topo, &all_faces, &mut edge_points)?;
     sample_holes_past_sphere_chords(topo, &all_faces, &mut edge_points)?;
     split_chords_and_share(topo, &all_faces, &mut edge_points, edge_params, deflection)?;
-    // The T-junction splice below reads a point this near an arc's end as
-    // that end.
-    let refine_tol = brepkit_math::tolerance::Tolerance::new().linear * 10.0;
     drop_lone_samples_beside_end_vertices(topo, &mut edge_points, refine_tol)?;
     phase("circle_sync", &mut phase_t);
     let mut merged = TriangleMesh::default();
@@ -1752,6 +1867,12 @@ pub(super) fn tessellate_solid_core(
         }
     }
 
+    share_points_beside_chords(
+        topo,
+        &all_faces,
+        &mut edge_global_indices,
+        &merged.positions,
+    )?;
     phase("circle_refine_scan", &mut phase_t);
     // When tracking, `tri_faces` runs parallel to the mesh triangles:
     // tri_faces[t] is the index (into `all_faces`) of the face that produced
