@@ -1,0 +1,29 @@
+.claude/skills/roadmap/SKILL.md
+  s_b43852124a02ad::t_c7cde4a16b132b 206
+crates/operations/tests/closed_bspline_wall_cut.rs
+  s_b43852124a02ad::t_3220c204ab109c 268-271,314-315,317-322,324-327
+  s_b43852124a02ad::t_5e710351f3e96c 255,258,264-265,274,281,288,295,302,309,316,323,328-334,370-371
+  s_b43852124a02ad::t_c7a1fadc27a52c 17,337-343,350,454-497,569-572
+crates/operations/src/boolean/mod.rs
+  s_b43852124a02ad::t_d494ac938334c6 1057-1059,5684-5713,5743,5745-5770,5776-5780
+  s_b43852124a02ad::t_6ccf3d40523fc7 822-824,938-940,1120-1128,1130,5714-5726,5728-5742,5744
+  s_b43852124a02ad::t_c7a1fadc27a52c 1129,5727
+  s_b43852124a02ad::t_3220c204ab109c 5771-5775
+  s_b43852124a02ad::t_40b57a8adcaeac 1060,5781
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "52c267a2acf988dc44697acb089e496f1862b1ff",
+  "prompts": {},
+  "sessions": {
+    "s_b43852124a02ad": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d156165e-49ea-4b99-b846-42a2670d9ff9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
