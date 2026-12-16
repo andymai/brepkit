@@ -1,0 +1,45 @@
+crates/algo/src/builder/face_splitter/sampling.rs
+  s_aa35c74427145b::t_12d50a8a52432f 192-201
+  s_aa35c74427145b::t_99773b341e426f 320-321,338-339
+  s_aa35c74427145b::t_af6022dd0ca48e 191
+crates/operations/tests/rod_ending_in_a_ball.rs
+  s_aa35c74427145b::t_a657fec147acef 308-310,323-334,340-347
+  s_aa35c74427145b::t_99c5d847914fca 313-322,335-339
+  s_aa35c74427145b::t_b220baa974fae3 311-312
+  s_aa35c74427145b::t_2bfee5d65546c8 348
+crates/algo/src/builder/face_splitter/mod.rs
+  s_aa35c74427145b::t_724610eadac704 12587-12589,12591
+crates/algo/src/pave_filler/phase_ff.rs
+  s_aa35c74427145b::t_3961a2c19e7586 3152-3156
+  s_aa35c74427145b::t_c9548191594d3c 3145-3151,3157-3159
+crates/math/src/analytic_intersection.rs
+  s_aa35c74427145b::t_bf1456f5edc5c3 4117-4119,4122-4123,4126
+  s_aa35c74427145b::t_ed7ebe646a3589 7874-7883,7891,7894-7896
+  s_aa35c74427145b::t_8cc189dad84c25 7884-7890,7892-7893
+  s_aa35c74427145b::t_b220baa974fae3 4120-4121
+  s_b43852124a02ad::t_ba0368da97aec6 7873
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0eb9b5eb2c434484099fcd07e90e6dbfcb1be450",
+  "prompts": {},
+  "sessions": {
+    "s_aa35c74427145b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "67c41ef1-eb4f-4e7e-a2b7-d33621f280e1",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_b43852124a02ad": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d156165e-49ea-4b99-b846-42a2670d9ff9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
