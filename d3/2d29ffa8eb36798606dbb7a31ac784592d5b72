@@ -1,0 +1,25 @@
+crates/operations/src/measure/helpers.rs
+  s_b43852124a02ad::t_fce8d4cef31c71 432,450,486-487,502,513
+  s_b43852124a02ad::t_1c6c5919a260e9 710,713,831-851
+  s_b43852124a02ad::t_978955e8b1ec1d 693-709,711-712,714-773,815-820,822-830,852-857
+  s_b43852124a02ad::t_8752a1d31d5d45 485,488-501,503-512,774-806,810,812,814,821
+  s_b43852124a02ad::t_6cd96a08378dc4 807-809,811,813
+crates/operations/tests/sliver_off_a_rods_seam.rs
+  s_b43852124a02ad::t_978955e8b1ec1d 13-15,61
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d32d29ffa8eb36798606dbb7a31ac784592d5b72",
+  "prompts": {},
+  "sessions": {
+    "s_b43852124a02ad": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d156165e-49ea-4b99-b846-42a2670d9ff9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
