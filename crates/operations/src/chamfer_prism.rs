@@ -342,6 +342,238 @@ pub fn chamfer_by_prisms(
     Ok(Some(result))
 }
 
+/// The area of a planar polygon of `points` about `normal`.
+fn polygon_area(points: &[Point3], normal: Vec3) -> f64 {
+    let n = points.len();
+    let mut sum = Vec3::new(0.0, 0.0, 0.0);
+    for i in 0..n {
+        let (p, q) = (points[i], points[(i + 1) % n]);
+        sum += Vec3::new(p.x(), p.y(), p.z()).cross(Vec3::new(q.x(), q.y(), q.z()));
+    }
+    0.5 * sum.dot(normal).abs()
+}
+
+/// The polygon whose sides are those of `hole` (a convex loop in a plane of
+/// normal `normal`, each side's direction into the face beyond it `out[i]`)
+/// moved `by` that way, then lifted `lift` along `normal`. `None` where two
+/// sides run parallel.
+fn offset_loop(
+    hole: &[Point3],
+    out: &[Vec3],
+    normal: Vec3,
+    by: f64,
+    lift: f64,
+) -> Option<Vec<Point3>> {
+    let n = hole.len();
+    let mut points = Vec::with_capacity(n);
+    for i in 0..n {
+        // Side `i - 1` and side `i` meet at vertex `i`.
+        let k = (i + n - 1) % n;
+        let (a0, a1) = (hole[k] + out[k] * by, hole[i] + out[k] * by);
+        let (b0, b1) = (hole[i] + out[i] * by, hole[(i + 1) % n] + out[i] * by);
+        let (da, db) = (a1 - a0, b1 - b0);
+        let cross = da.cross(db);
+        let denom = cross.dot(normal);
+        if denom.abs() <= 1e-12 * da.length() * db.length() {
+            return None;
+        }
+        let t = (b0 - a0).cross(db).dot(normal) / denom;
+        points.push(a0 + da * t + normal * lift);
+    }
+    Some(points)
+}
+
+/// Chamfers the whole rim of a hole through a plane face, `top` into the
+/// face and `wall` down its walls, by cutting away the frustum the bevels
+/// bound: the hole widened by `top` at the face, narrowing to the hole
+/// itself `wall` down. The bevels of a hole's rim meet at its inside
+/// corners, which neither the blend engine's chamfer nor the flat-bevel
+/// rebuild closes. `None` unless the edges are every edge of one hole of a
+/// plane face, straight, the hole convex, its walls planes square to the
+/// face and at least `wall` deep, each edge taking `d1` on the same side
+/// (its reference face) and `d2` on the other; or when the cut fails, takes
+/// off other than the frustum less the hole, or leaves an invalid solid.
+///
+/// # Errors
+///
+/// Returns an error on a failed topology lookup.
+#[allow(clippy::too_many_lines)]
+pub fn chamfer_hole_rim(
+    topo: &mut Topology,
+    solid: SolidId,
+    edges: &[(EdgeId, Option<FaceId>)],
+    d1: f64,
+    d2: f64,
+) -> Result<Option<SolidId>, crate::OperationsError> {
+    if edges.len() < 3 || d1 <= 0.0 || d2 <= 0.0 {
+        return Ok(None);
+    }
+    let picked: HashSet<EdgeId> = edges.iter().map(|&(e, _)| e).collect();
+    let faces = brepkit_topology::explorer::solid_faces(topo, solid)?;
+    let adjacency = brepkit_topology::adjacency::AdjacencyIndex::build_from_faces(topo, &faces)?;
+    // The plane face one of whose holes runs along every picked edge.
+    let mut found = None;
+    for &face in &faces {
+        let data = topo.face(face)?;
+        if !matches!(data.surface(), FaceSurface::Plane { .. }) {
+            continue;
+        }
+        for &wire in data.inner_wires() {
+            let uses = topo.wire(wire)?.edges().to_vec();
+            let ids: HashSet<EdgeId> = uses
+                .iter()
+                .map(brepkit_topology::wire::OrientedEdge::edge)
+                .collect();
+            if ids == picked && uses.len() == picked.len() {
+                found = Some((face, uses));
+            }
+        }
+    }
+    let Some((face, uses)) = found else {
+        return Ok(None);
+    };
+    let Some(normal) = plane_normal(topo, face)? else {
+        return Ok(None);
+    };
+    // Each edge's side of the face and its wall, and which distance each
+    // takes.
+    let mut sides = None;
+    let mut hole = Vec::with_capacity(uses.len());
+    let mut out = Vec::with_capacity(uses.len());
+    let mut walls = Vec::with_capacity(uses.len());
+    for oe in &uses {
+        let edge = topo.edge(oe.edge())?;
+        if !matches!(edge.curve(), EdgeCurve::Line) {
+            return Ok(None);
+        }
+        let start = if oe.is_forward() {
+            edge.start()
+        } else {
+            edge.end()
+        };
+        hole.push(topo.vertex(start)?.point());
+        let &[f1, f2] = adjacency.faces_for_edge(oe.edge()) else {
+            return Ok(None);
+        };
+        let wall = if f1 == face { f2 } else { f1 };
+        let Some(wall_normal) = plane_normal(topo, wall)? else {
+            return Ok(None);
+        };
+        if wall_normal.dot(normal).abs() > 1e-9 {
+            return Ok(None);
+        }
+        let Some(into) = into_face(topo, face, oe.edge())? else {
+            return Ok(None);
+        };
+        out.push(into);
+        walls.push(wall);
+        let reference = edges
+            .iter()
+            .find(|&&(e, _)| e == oe.edge())
+            .and_then(|&(_, f)| f);
+        let these = match reference {
+            Some(f) if f == face => (d1, d2),
+            Some(f) if f == wall => (d2, d1),
+            None if (d1 - d2).abs() <= 1e-12 * d1 => (d1, d2),
+            _ => return Ok(None),
+        };
+        if *sides.get_or_insert(these) != these {
+            return Ok(None);
+        }
+    }
+    let Some((top, wall)) = sides else {
+        return Ok(None);
+    };
+    // Convex: every turn of the loop the same way about the normal.
+    let n = hole.len();
+    let mut turns = 0_i32;
+    for i in 0..n {
+        let (p, q, r) = (hole[i], hole[(i + 1) % n], hole[(i + 2) % n]);
+        let turn = (q - p).cross(r - q).dot(normal);
+        if turn.abs() <= 1e-12 * (q - p).length() * (r - q).length() {
+            return Ok(None);
+        }
+        turns += if turn > 0.0 { 1 } else { -1 };
+    }
+    if turns.unsigned_abs() as usize != n {
+        return Ok(None);
+    }
+    // Each wall reaches at least `wall` down from the face.
+    let level = normal.dot(Vec3::new(hole[0].x(), hole[0].y(), hole[0].z()));
+    for &w in &walls {
+        let deepest = brepkit_topology::explorer::face_vertices(topo, w)?
+            .into_iter()
+            .filter_map(|v| {
+                topo.vertex(v)
+                    .ok()
+                    .map(brepkit_topology::vertex::Vertex::point)
+            })
+            .map(|p| level - normal.dot(Vec3::new(p.x(), p.y(), p.z())))
+            .fold(0.0_f64, f64::max);
+        if deepest < wall * (1.0 - 1e-9) {
+            return Ok(None);
+        }
+    }
+    // The frustum, run a little past the face above and past `wall` below,
+    // along the bevels, so the cut meets no face of the solid on its own
+    // plane.
+    let h = 1e-3 * top.min(wall);
+    let (Some(upper), Some(lower)) = (
+        offset_loop(&hole, &out, normal, top * (wall + h) / wall, h),
+        offset_loop(&hole, &out, normal, -top * h / wall, -(wall + h)),
+    ) else {
+        return Ok(None);
+    };
+    let (Some(at_face), Some(midway)) = (
+        offset_loop(&hole, &out, normal, top, 0.0),
+        offset_loop(&hole, &out, normal, 0.5 * top, 0.0),
+    ) else {
+        return Ok(None);
+    };
+    // The frustum between the face and `wall` down, less the hole.
+    let removed = wall / 6.0
+        * (polygon_area(&at_face, normal)
+            + 4.0 * polygon_area(&midway, normal)
+            + polygon_area(&hole, normal))
+        - polygon_area(&hole, normal) * wall;
+    let low = brepkit_topology::builder::make_planar_face(topo, &lower, 1e-7)?;
+    let high = brepkit_topology::builder::make_planar_face(topo, &upper, 1e-7)?;
+    let Ok(tool) = crate::loft::loft(topo, &[low, high]) else {
+        return Ok(None);
+    };
+    let opts = crate::boolean::BooleanOptions {
+        mesh_fallback: false,
+        ..crate::boolean::BooleanOptions::default()
+    };
+    let before = measured_volume(topo, solid)?;
+    let result = match crate::boolean::boolean_with_options(
+        topo,
+        crate::boolean::BooleanOp::Cut,
+        solid,
+        tool,
+        opts,
+    ) {
+        Ok(cut) => cut,
+        Err(e) => {
+            log::debug!("chamfer of a hole's rim: the cut failed: {e}");
+            return Ok(None);
+        }
+    };
+    let after = measured_volume(topo, result)?;
+    if !takes_off(before, after, removed) {
+        log::debug!(
+            "chamfer of a hole's rim: took off {}, the frustum less the hole holds {removed}",
+            before.volume - after.volume
+        );
+        return Ok(None);
+    }
+    if !crate::validate::validate_solid(topo, result)?.is_valid() {
+        log::debug!("chamfer of a hole's rim: the result is not valid");
+        return Ok(None);
+    }
+    Ok(Some(result))
+}
+
 /// A solid's volume, and how far from it the true volume may lie.
 #[derive(Clone, Copy, Debug)]
 struct Measured {
