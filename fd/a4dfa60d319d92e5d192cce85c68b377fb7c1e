@@ -1,0 +1,37 @@
+crates/operations/tests/narrow_span_profiles.rs
+  s_b43852124a02ad::t_561129b566ad58 9,17,231-268,280-296,298-299,301-303,305-307,309-310
+  s_b43852124a02ad::t_1df1f324ef4314 14-16,271,274,297,300
+  s_b43852124a02ad::t_caa5c37ec88492 273,275,277-279
+  s_b43852124a02ad::t_651bc5b4cf6b90 304
+  s_b43852124a02ad::t_91c4381a49e313 269-270,272,308
+  s_b43852124a02ad::t_8a5110fbfdf381 276
+  s_b43852124a02ad::t_00befe0539d9f8 311-312
+crates/operations/src/tessellate/tests.rs
+  s_b43852124a02ad::t_1df1f324ef4314 8703-8704,8756-8757
+  s_b43852124a02ad::t_561129b566ad58 8701-8702,8705-8755,8758
+crates/operations/src/revolve.rs
+  s_b43852124a02ad::t_e9db2f31f4189f 297-299,301-302,304,311-326,331-357
+  s_b43852124a02ad::t_c412a52c78ed1d 358-359
+crates/operations/src/tessellate/nonplanar.rs
+  s_b43852124a02ad::t_e9db2f31f4189f 3693,3698-3699,3701-3708,6035
+crates/operations/src/tessellate/nurbs.rs
+  s_b43852124a02ad::t_8f148fdcbf6310 1203-1210,1212-1214,1216-1220,1289,1439
+  s_b43852124a02ad::t_a6a4cef39e3b69 1202,1211,1215,1290,1438
+  s_b43852124a02ad::t_d31edbc0459b77 1440
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "fda4dfa60d319d92e5d192cce85c68b377fb7c1e",
+  "prompts": {},
+  "sessions": {
+    "s_b43852124a02ad": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d156165e-49ea-4b99-b846-42a2670d9ff9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
