@@ -2533,7 +2533,7 @@ fn long_piece(
 }
 
 /// Split a face pinched along a contact that runs over one of the face's
-/// own straight edges in its middle.
+/// own edges in its middle.
 ///
 /// A round whose width lands exactly on a step (a slab between two uprights
 /// exactly a radius high, its bottom edge rounded) runs its contact along
@@ -2549,178 +2549,312 @@ fn long_piece(
 /// ways, is cut there into its two regions, each a face of its own. This
 /// is the spur `fold_spoke_spurs` folds, with the short edge inside the
 /// long one rather than at its end.
+///
+/// The edge may lie in one of the face's holes instead: a wall with a
+/// window exactly a radius below its rounded rim keeps only a strip of no
+/// width between the round's contact and the window's top edge. The round
+/// takes that edge the same way, and the hole, running the edge the other
+/// way, joins the outline there: the wall is notched by the window.
 fn split_pinched_faces(
     topo: &mut Topology,
     mut faces: Vec<FaceId>,
     input_edges: &HashSet<EdgeId>,
 ) -> Result<Vec<FaceId>, BlendError> {
+    // How far a straight contact's ends and the edge's may stand off each
+    // other; a curved contact (walked, fitted through its sections) may
+    // stand off the edge by `ON_CURVE` of the edge's chord, as a contact
+    // sliver's may (`drop_contact_slivers`).
     const ON_LINE: f64 = 1e-6;
+    const ON_CURVE: f64 = 1e-4;
     let point = |topo: &Topology, v: VertexId| topo.vertex(v).map(Vertex::point);
     let mut k = 0;
     'faces: while k < faces.len() {
         let face_id = faces[k];
         let face = topo.face(face_id)?;
-        if !face.inner_wires().is_empty() {
-            k += 1;
-            continue;
+        let wires: Vec<WireId> = std::iter::once(face.outer_wire())
+            .chain(face.inner_wires().iter().copied())
+            .collect();
+        let mut wire_edges = Vec::with_capacity(wires.len());
+        for &w in &wires {
+            wire_edges.push(topo.wire(w)?.edges().to_vec());
         }
-        let wire_id = face.outer_wire();
-        let edges = topo.wire(wire_id)?.edges().to_vec();
-        let n = edges.len();
-        for (i, &long) in edges.iter().enumerate() {
-            if input_edges.contains(&long.edge())
-                || edges.iter().filter(|oe| oe.edge() == long.edge()).count() != 1
-            {
-                continue;
-            }
-            let long_edge = topo.edge(long.edge())?.clone();
-            if !straight_edge(topo, &long_edge, ON_LINE)? {
-                continue;
-            }
-            let (from, to) = (
-                long.oriented_start(&long_edge),
-                long.oriented_end(&long_edge),
-            );
-            let (fp, tp) = (point(topo, from)?, point(topo, to)?);
-            let span = tp - fp;
-            let length2 = span.dot(span);
-            if length2 <= 1e-18 {
-                continue;
-            }
-            // Where a point lies along the contact, strictly inside it.
-            let along = |p: Point3| {
-                let t = (p - fp).dot(span) / length2;
-                (t > 1e-9 && t < 1.0 - 1e-9 && (fp + span * t - p).length() <= ON_LINE).then_some(t)
-            };
-            for (j, &short) in edges.iter().enumerate() {
-                if j == i
-                    || !input_edges.contains(&short.edge())
-                    || edges.iter().filter(|oe| oe.edge() == short.edge()).count() != 1
-                {
+        let uses = |edge: EdgeId| {
+            wire_edges
+                .iter()
+                .flatten()
+                .filter(|oe| oe.edge() == edge)
+                .count()
+        };
+        for (wl, long_wire) in wire_edges.iter().enumerate() {
+            for (i, &long) in long_wire.iter().enumerate() {
+                if input_edges.contains(&long.edge()) || uses(long.edge()) != 1 {
                     continue;
                 }
-                let short_edge = topo.edge(short.edge())?.clone();
-                if !straight_edge(topo, &short_edge, ON_LINE)? {
+                let long_edge = topo.edge(long.edge())?.clone();
+                let long_straight = straight_edge(topo, &long_edge, ON_LINE)?;
+                if !long_straight && !matches!(long_edge.curve(), EdgeCurve::NurbsCurve(_)) {
                     continue;
                 }
-                // Run here against the contact: from its far end back.
-                let (b, a) = (
-                    short.oriented_start(&short_edge),
-                    short.oriented_end(&short_edge),
+                let (from, to) = (
+                    long.oriented_start(&long_edge),
+                    long.oriented_end(&long_edge),
                 );
-                let (Some(ta), Some(tb)) = (along(point(topo, a)?), along(point(topo, b)?)) else {
-                    continue;
-                };
-                if ta >= tb {
+                let (fp, tp) = (point(topo, from)?, point(topo, to)?);
+                if (tp - fp).length_squared() <= 1e-18 {
                     continue;
                 }
-                // The contact is shared with one other face, the short edge
-                // with one other face too.
-                let mut long_others = Vec::new();
-                let mut short_others = 0;
-                for &other in &faces {
-                    if other == face_id {
-                        continue;
-                    }
-                    let f = topo.face(other)?;
-                    for w in std::iter::once(f.outer_wire()).chain(f.inner_wires().iter().copied())
-                    {
-                        for oe in topo.wire(w)?.edges() {
-                            if oe.edge() == long.edge() {
-                                long_others.push(w);
+                for (ws, short_wire) in wire_edges.iter().enumerate() {
+                    for &short in short_wire {
+                        if short.edge() == long.edge()
+                            || !input_edges.contains(&short.edge())
+                            || uses(short.edge()) != 1
+                        {
+                            continue;
+                        }
+                        let short_edge = topo.edge(short.edge())?.clone();
+                        let straight = long_straight && straight_edge(topo, &short_edge, ON_LINE)?;
+                        // Run here against the contact: from its far end back.
+                        let (b, a) = (
+                            short.oriented_start(&short_edge),
+                            short.oriented_end(&short_edge),
+                        );
+                        let (ap, bp) = (point(topo, a)?, point(topo, b)?);
+                        let tol = if straight {
+                            ON_LINE
+                        } else {
+                            ON_CURVE * (bp - ap).length().max(1e-2)
+                        };
+                        let (Some(ta), Some(tb)) = (
+                            fraction_along(&long_edge, (fp, tp), ap, tol),
+                            fraction_along(&long_edge, (fp, tp), bp, tol),
+                        ) else {
+                            continue;
+                        };
+                        if ta >= tb
+                            || (!straight && !stays_within(topo, &short_edge, &long_edge, tol)?)
+                        {
+                            continue;
+                        }
+                        // A hole joins the outline: the contact must be on
+                        // the outline. A split face keeps no holes to share
+                        // out.
+                        if (ws == wl && wires.len() > 1) || (ws != wl && (wl != 0 || ws == 0)) {
+                            continue;
+                        }
+                        // The contact is shared with one other face, the
+                        // short edge with one other face too.
+                        let mut long_others = Vec::new();
+                        let mut short_others = 0;
+                        for &other in &faces {
+                            if other == face_id {
+                                continue;
                             }
-                            if oe.edge() == short.edge() {
-                                short_others += 1;
+                            let f = topo.face(other)?;
+                            for w in std::iter::once(f.outer_wire())
+                                .chain(f.inner_wires().iter().copied())
+                            {
+                                for oe in topo.wire(w)?.edges() {
+                                    if oe.edge() == long.edge() {
+                                        long_others.push(w);
+                                    }
+                                    if oe.edge() == short.edge() {
+                                        short_others += 1;
+                                    }
+                                }
                             }
                         }
+                        let [other_wire] = long_others.as_slice() else {
+                            continue;
+                        };
+                        if short_others != 1 {
+                            continue;
+                        }
+                        let other_wire = *other_wire;
+                        let (Some(first_curve), Some(last_curve)) = (
+                            piece_between(topo, &long_edge, fp, ap)?,
+                            piece_between(topo, &long_edge, bp, tp)?,
+                        ) else {
+                            continue;
+                        };
+                        let short_ab = OrientedEdge::new(short.edge(), !short.is_forward());
+                        let first = topo.add_edge(Edge::new(from, a, first_curve));
+                        let last = topo.add_edge(Edge::new(b, to, last_curve));
+                        let pieces = [
+                            OrientedEdge::new(first, true),
+                            short_ab,
+                            OrientedEdge::new(last, true),
+                        ];
+                        // This wire with the contact cut at a and b and the
+                        // short edge run a to b in place of the middle.
+                        let mut cycle = Vec::with_capacity(long_wire.len() + 2);
+                        for (m, &oe) in long_wire.iter().enumerate() {
+                            if m == i {
+                                cycle.extend(pieces);
+                            } else {
+                                cycle.push(oe);
+                            }
+                        }
+                        let len = cycle.len();
+                        let take = |cycle: &[OrientedEdge], start: usize, end: usize| {
+                            let mut out = Vec::new();
+                            let mut m = (start + 1) % cycle.len();
+                            while m != end {
+                                out.push(cycle[m]);
+                                m = (m + 1) % cycle.len();
+                            }
+                            out
+                        };
+                        // Where the short edge runs a to b in the cycle.
+                        let at = i + 1;
+                        let regions = if ws == wl {
+                            // Cut where it runs the short edge both ways.
+                            let Some(back) = cycle
+                                .iter()
+                                .enumerate()
+                                .position(|(m, oe)| m != at && oe.edge() == short.edge())
+                            else {
+                                continue;
+                            };
+                            let (one, two) = (take(&cycle, at, back), take(&cycle, back, at));
+                            let least = if straight { 3 } else { 2 };
+                            if one.len() < least || two.len() < least {
+                                continue;
+                            }
+                            vec![one, two]
+                        } else {
+                            // The hole from the short edge round to it again
+                            // takes the middle's place.
+                            let hole = &wire_edges[ws];
+                            let Some(back) = hole.iter().position(|oe| oe.edge() == short.edge())
+                            else {
+                                continue;
+                            };
+                            let detour = take(hole, back, back);
+                            let mut merged = Vec::with_capacity(len + detour.len());
+                            merged.extend_from_slice(&cycle[..at]);
+                            merged.extend(detour);
+                            merged.extend_from_slice(&cycle[at + 1..]);
+                            vec![merged]
+                        };
+                        log::debug!(
+                            "pinched face {face_id:?}: {:?} inside {:?}, {}",
+                            short.edge(),
+                            long.edge(),
+                            if ws == wl {
+                                "split in two"
+                            } else {
+                                "its hole opened"
+                            }
+                        );
+                        // The other face runs the contact one way or the other.
+                        let other_edges = topo.wire(other_wire)?.edges().to_vec();
+                        let closed = topo.wire(other_wire)?.is_closed();
+                        let mut rewritten = Vec::with_capacity(other_edges.len() + 2);
+                        for oe in other_edges {
+                            if oe.edge() != long.edge() {
+                                rewritten.push(oe);
+                            } else if oe.oriented_start(&long_edge) == from {
+                                rewritten.push(OrientedEdge::new(first, true));
+                                rewritten.push(short_ab);
+                                rewritten.push(OrientedEdge::new(last, true));
+                            } else {
+                                rewritten.push(OrientedEdge::new(last, false));
+                                rewritten.push(OrientedEdge::new(short.edge(), short.is_forward()));
+                                rewritten.push(OrientedEdge::new(first, false));
+                            }
+                        }
+                        *topo.wire_mut(other_wire)? = Wire::new(rewritten, closed)?;
+                        let mut regions = regions.into_iter();
+                        if let Some(one) = regions.next() {
+                            *topo.wire_mut(wires[wl])? = Wire::new(one, true)?;
+                        }
+                        if ws != wl {
+                            topo.face_mut(face_id)?
+                                .inner_wires_mut()
+                                .retain(|&w| w != wires[ws]);
+                        }
+                        for two in regions {
+                            let second_wire = topo.add_wire(Wire::new(two, true)?);
+                            let face = topo.face(face_id)?;
+                            let surface = face.surface().clone();
+                            let twin = if face.is_reversed() {
+                                Face::new_reversed(second_wire, Vec::new(), surface)
+                            } else {
+                                Face::new(second_wire, Vec::new(), surface)
+                            };
+                            let twin_id = topo.add_face(twin);
+                            faces.push(twin_id);
+                        }
+                        continue 'faces;
                     }
                 }
-                let [other_wire] = long_others.as_slice() else {
-                    continue;
-                };
-                if short_others != 1 {
-                    continue;
-                }
-                let other_wire = *other_wire;
-                // This wire with the contact cut at a and b, the short edge
-                // run a to b in place of the middle, then cut where it runs
-                // the short edge both ways.
-                let first = topo.add_edge(Edge::new(from, a, EdgeCurve::Line));
-                let last = topo.add_edge(Edge::new(b, to, EdgeCurve::Line));
-                let short_ab = OrientedEdge::new(short.edge(), !short.is_forward());
-                let mut cycle = Vec::with_capacity(n + 2);
-                for (m, &oe) in edges.iter().enumerate() {
-                    if m == i {
-                        cycle.push(OrientedEdge::new(first, true));
-                        cycle.push(short_ab);
-                        cycle.push(OrientedEdge::new(last, true));
-                    } else {
-                        cycle.push(oe);
-                    }
-                }
-                let positions: Vec<usize> = cycle
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, oe)| oe.edge() == short.edge())
-                    .map(|(m, _)| m)
-                    .collect();
-                let [p0, p1] = positions.as_slice() else {
-                    continue;
-                };
-                let len = cycle.len();
-                let take = |start: usize, end: usize| -> Vec<OrientedEdge> {
-                    let mut out = Vec::new();
-                    let mut m = (start + 1) % len;
-                    while m != end {
-                        out.push(cycle[m]);
-                        m = (m + 1) % len;
-                    }
-                    out
-                };
-                let (one, two) = (take(*p0, *p1), take(*p1, *p0));
-                if one.len() < 3 || two.len() < 3 {
-                    continue;
-                }
-                log::debug!(
-                    "pinched face {face_id:?}: {:?} inside {:?}, split in two",
-                    short.edge(),
-                    long.edge()
-                );
-                // The other face runs the contact one way or the other.
-                let other_edges = topo.wire(other_wire)?.edges().to_vec();
-                let closed = topo.wire(other_wire)?.is_closed();
-                let mut rewritten = Vec::with_capacity(other_edges.len() + 2);
-                for oe in other_edges {
-                    if oe.edge() != long.edge() {
-                        rewritten.push(oe);
-                    } else if oe.oriented_start(&long_edge) == from {
-                        rewritten.push(OrientedEdge::new(first, true));
-                        rewritten.push(short_ab);
-                        rewritten.push(OrientedEdge::new(last, true));
-                    } else {
-                        rewritten.push(OrientedEdge::new(last, false));
-                        rewritten.push(OrientedEdge::new(short.edge(), short.is_forward()));
-                        rewritten.push(OrientedEdge::new(first, false));
-                    }
-                }
-                *topo.wire_mut(other_wire)? = Wire::new(rewritten, closed)?;
-                *topo.wire_mut(wire_id)? = Wire::new(one, true)?;
-                let second_wire = topo.add_wire(Wire::new(two, true)?);
-                let face = topo.face(face_id)?;
-                let surface = face.surface().clone();
-                let twin = if face.is_reversed() {
-                    Face::new_reversed(second_wire, Vec::new(), surface)
-                } else {
-                    Face::new(second_wire, Vec::new(), surface)
-                };
-                let twin_id = topo.add_face(twin);
-                faces.push(twin_id);
-                continue 'faces;
             }
         }
         k += 1;
     }
     Ok(faces)
+}
+
+/// Where `p` lies along an edge run from `fp` to `tp`, as a fraction
+/// strictly inside it, if it lies within `tol` of the edge: along the chord
+/// for a line, along the curve's parameter for a B-spline.
+fn fraction_along(edge: &Edge, (fp, tp): (Point3, Point3), p: Point3, tol: f64) -> Option<f64> {
+    let t = match edge.curve() {
+        EdgeCurve::NurbsCurve(curve) => {
+            let (t0, t1) = edge.curve().domain_with_endpoints(fp, tp);
+            if (t1 - t0).abs() <= 1e-15 {
+                return None;
+            }
+            let found =
+                brepkit_math::nurbs::projection::project_point_to_curve(curve, p, 1e-9).ok()?;
+            if (found.point - p).length() > tol {
+                return None;
+            }
+            (found.parameter - t0) / (t1 - t0)
+        }
+        EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_) => return None,
+        EdgeCurve::Line => {
+            let span = tp - fp;
+            let length2 = span.dot(span);
+            if length2 <= 1e-18 {
+                return None;
+            }
+            let t = (p - fp).dot(span) / length2;
+            if (fp + span * t - p).length() > tol {
+                return None;
+            }
+            t
+        }
+    };
+    (t > 1e-9 && t < 1.0 - 1e-9).then_some(t)
+}
+
+/// The piece of an edge's curve from `p` to `q`, both on it: a line stays a
+/// line, a B-spline is cut to the span between their feet.
+fn piece_between(
+    topo: &Topology,
+    edge: &Edge,
+    p: Point3,
+    q: Point3,
+) -> Result<Option<EdgeCurve>, BlendError> {
+    let EdgeCurve::NurbsCurve(curve) = edge.curve() else {
+        return Ok(Some(edge.curve().clone()));
+    };
+    let (s, e) = (
+        topo.vertex(edge.start())?.point(),
+        topo.vertex(edge.end())?.point(),
+    );
+    let (t0, t1) = edge.curve().domain_with_endpoints(s, e);
+    let (lo, hi) = (t0.min(t1), t0.max(t1));
+    let foot = |at: Point3| {
+        brepkit_math::nurbs::projection::project_point_to_curve(curve, at, 1e-9)
+            .ok()
+            .map(|found| found.parameter.clamp(lo, hi))
+    };
+    let (Some(u), Some(v)) = (foot(p), foot(q)) else {
+        return Ok(None);
+    };
+    Ok(trimmer::edge_curve_for_span(edge.curve(), u.min(v), u.max(v)).ok())
 }
 
 /// How many uses each edge of the input's faces has there.
