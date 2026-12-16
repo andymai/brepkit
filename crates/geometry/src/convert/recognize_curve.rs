@@ -1665,12 +1665,18 @@ mod tests {
         let axes = (30.0, 20.0);
         let ellipse = Ellipse3D::new(origin(), z_axis(), axes.0, axes.1).unwrap();
         let hyperbola = Hyperbola3D::new(origin(), z_axis(), axes.0, axes.1).unwrap();
-        for arc in [
-            ellipse_to_nurbs(&ellipse, 0.2, 1.5).unwrap(),
-            hyperbola_to_nurbs_inline(&hyperbola, -0.5, 0.5),
+        let parabola = Parabola3D::new(origin(), z_axis(), 20.0).unwrap();
+        let aside = Vec3::new(1e-4, 1e-4, 0.0);
+        for (arc, by) in [
+            (ellipse_to_nurbs(&ellipse, 0.2, 1.5).unwrap(), aside),
+            (hyperbola_to_nurbs_inline(&hyperbola, -0.5, 0.5), aside),
+            (
+                parabola_to_nurbs_inline(&parabola, -10.0, 30.0),
+                z_axis() * 1e-4,
+            ),
         ] {
             assert_ne!(recognize_curve(&arc, 1e-5), RecognizedCurve::NotRecognized);
-            let bumped = bumped(&arc, Vec3::new(1e-4, 1e-4, 0.0));
+            let bumped = bumped(&arc, by);
             assert_eq!(
                 recognize_curve(&bumped, 1e-5),
                 RecognizedCurve::NotRecognized

@@ -296,10 +296,10 @@ fn clamped(curve: &NurbsCurve) -> Result<NurbsCurve, brepkit_math::MathError> {
 /// ends left out. A few samples across the whole curve can give a profile
 /// the wrong winding where narrow spans hold most of its shape, and so can
 /// even ones where the weights crowd a span's shape towards one end: a
-/// rational span is cut on until each piece runs close to its chord.
+/// rational span is cut on until each piece runs close to its chord, or to
+/// the rounding of its coordinates, in at most [`MOST_PIECES`] pieces.
 pub(crate) fn span_samples(curve: &NurbsCurve) -> Vec<Point3> {
     const HALVINGS: u32 = 3;
-    const MOST_HALVINGS: u32 = 24;
     let (d0, d1) = curve.domain();
     let rational = curve.is_rational();
     let mut samples = Vec::new();
@@ -308,15 +308,19 @@ pub(crate) fn span_samples(curve: &NurbsCurve) -> Vec<Point3> {
         if b <= a {
             continue;
         }
-        let extent = if rational {
-            piece_bend(curve, a, b).0
+        let limit = if rational {
+            let from = curve.evaluate(a);
+            let reach = from.x().abs().max(from.y().abs()).max(from.z().abs());
+            (piece_bend(curve, a, b).0 / 64.0).max(1e3 * f64::EPSILON * (1.0 + reach))
         } else {
-            0.0
+            f64::INFINITY
         };
         let mut pieces = vec![(a, b, 0)];
+        let mut cuts = 0;
         while let Some((a, b, halvings)) = pieces.pop() {
-            let bent = || rational && 64.0 * piece_bend(curve, a, b).1 > extent;
-            if halvings < HALVINGS || (halvings < MOST_HALVINGS && bent()) {
+            let bent = || rational && cuts < MOST_PIECES && piece_bend(curve, a, b).1 > limit;
+            if halvings < HALVINGS || bent() {
+                cuts += 1;
                 let mid = 0.5 * (a + b);
                 pieces.push((mid, b, halvings + 1));
                 pieces.push((a, mid, halvings + 1));
@@ -327,6 +331,9 @@ pub(crate) fn span_samples(curve: &NurbsCurve) -> Vec<Point3> {
     }
     samples
 }
+
+/// The most pieces [`span_samples`] cuts one knot span into.
+const MOST_PIECES: usize = 1024;
 
 /// How far the Bezier points of `curve` from `a` to `b` reach from the first,
 /// and from the chord.
@@ -5225,6 +5232,26 @@ mod tests {
     }
 
     /// A knot span at an end of the domain is the curve's own however narrow.
+    /// Both a span of only rounding, far from the origin, and one through a
+    /// weight of 0, whose pieces never run straight, take a bounded count.
+    #[test]
+    fn a_span_that_never_runs_straight_is_cut_a_bounded_number_of_times() {
+        let arc = |centre: f64, size: f64, weights: [f64; 3]| {
+            let at = |x: f64, y: f64| Point3::new(centre + x * size, centre + y * size, 0.0);
+            NurbsCurve::new(
+                2,
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                vec![at(1.0, 0.0), at(1.0, 1.0), at(0.0, 1.0)],
+                weights.to_vec(),
+            )
+            .unwrap()
+        };
+        let w = std::f64::consts::FRAC_1_SQRT_2;
+        assert_eq!(span_samples(&arc(0.0, 1.0, [1.0, w, 1.0])).len(), 7);
+        assert_eq!(span_samples(&arc(1e6, 1e-9, [1.0, w, 1.0])).len(), 7);
+        assert!(span_samples(&arc(0.0, 1.0, [1.0, -5.0, 1.0])).len() <= 2 * MOST_PIECES);
+    }
+
     #[test]
     fn clamping_keeps_the_narrowest_end_spans() {
         let corners = [(0.0, 0.0), (4.0, 0.0), (1.0, 1.0), (0.0, 4.0)];
