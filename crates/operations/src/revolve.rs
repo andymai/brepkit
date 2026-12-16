@@ -303,8 +303,8 @@ pub(crate) fn span_samples(curve: &NurbsCurve) -> Vec<Point3> {
 /// The parameters that cut `curve` from `d0` to `d1` into eight pieces to each
 /// knot span, in order, the two ends left out. Weights can crowd a span's
 /// shape towards one end, where even pieces miss it: a rational span is cut on
-/// until each piece runs close to its chord, or to the rounding of its
-/// coordinates, in at most [`MOST_PIECES`] pieces.
+/// until each piece bends little against the whole span, or against the
+/// rounding of its coordinates, in at most [`MOST_PIECES`] pieces.
 pub(crate) fn span_cuts(curve: &NurbsCurve, (d0, d1): (f64, f64)) -> Vec<f64> {
     const HALVINGS: u32 = 3;
     let rational = has_uneven_weights(curve);
@@ -317,14 +317,14 @@ pub(crate) fn span_cuts(curve: &NurbsCurve, (d0, d1): (f64, f64)) -> Vec<f64> {
         let limit = if rational {
             let from = curve.evaluate(a);
             let reach = from.x().abs().max(from.y().abs()).max(from.z().abs());
-            (piece_bend(curve, a, b).0 / 64.0).max(1e3 * f64::EPSILON * (1.0 + reach))
+            (piece_bend(curve, a, b) / 64.0).max(1e3 * f64::EPSILON * (1.0 + reach))
         } else {
             f64::INFINITY
         };
         let mut pieces = vec![(a, b, 0)];
         let mut cuts = 0;
         while let Some((a, b, halvings)) = pieces.pop() {
-            let bent = || rational && cuts < MOST_PIECES && piece_bend(curve, a, b).1 > limit;
+            let bent = || rational && cuts < MOST_PIECES && piece_bend(curve, a, b) > limit;
             if halvings < HALVINGS || bent() {
                 cuts += 1;
                 let mid = 0.5 * (a + b);
@@ -340,20 +340,18 @@ pub(crate) fn span_cuts(curve: &NurbsCurve, (d0, d1): (f64, f64)) -> Vec<f64> {
 
 /// Whether the weights of `curve` shape it: ones all alike cancel out.
 pub(crate) fn has_uneven_weights(curve: &NurbsCurve) -> bool {
-    let ends = (f64::INFINITY, f64::NEG_INFINITY);
-    let spread = |(lo, hi): (f64, f64), &w: &f64| (lo.min(w), hi.max(w));
-    let (lo, hi) = curve.weights().iter().fold(ends, spread);
-    hi - lo > Tolerance::new().angular * lo.abs().max(hi.abs())
+    let (tol, weights) = (Tolerance::new(), curve.weights());
+    let alike = |&w: &f64| tol.approx_eq(w / weights[0], 1.0);
+    !weights.iter().all(alike)
 }
 
 /// The most pieces [`span_cuts`] cuts one knot span into.
 const MOST_PIECES: usize = 1024;
 
-/// How far the Bezier points of `curve` from `a` to `b` reach from the first,
-/// and from the chord.
-fn piece_bend(curve: &NurbsCurve, a: f64, b: f64) -> (f64, f64) {
+/// How far the Bezier points of `curve` from `a` to `b` reach from the chord.
+fn piece_bend(curve: &NurbsCurve, a: f64, b: f64) -> f64 {
     let Ok(piece) = brepkit_math::nurbs::decompose::curve_bezier_between(curve, a, b) else {
-        return (0.0, 0.0);
+        return 0.0;
     };
     let points: Vec<Point3> = piece
         .iter()
@@ -362,20 +360,15 @@ fn piece_bend(curve: &NurbsCurve, a: f64, b: f64) -> (f64, f64) {
     let (from, to) = (points[0], points[points.len() - 1]);
     let chord = to - from;
     let square = chord.dot(chord);
-    points
-        .iter()
-        .fold((0.0_f64, 0.0_f64), |(reach, bend), &point| {
-            let v = point - from;
-            let along = if square > 0.0 {
-                (v.dot(chord) / square).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            (
-                reach.max(v.length()),
-                bend.max((v - chord * along).length()),
-            )
-        })
+    points.iter().fold(0.0_f64, |bend, &point| {
+        let v = point - from;
+        let along = if square > 0.0 {
+            (v.dot(chord) / square).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        bend.max((v - chord * along).length())
+    })
 }
 
 /// `curve` traced the other way.
@@ -5264,6 +5257,31 @@ mod tests {
         assert_eq!(span_samples(&arc(0.0, 1.0, [1.0, w, 1.0])).len(), 7);
         assert_eq!(span_samples(&arc(1e6, 1e-9, [1.0, w, 1.0])).len(), 7);
         assert!(span_samples(&arc(0.0, 1.0, [1.0, -5.0, 1.0])).len() <= 2 * MOST_PIECES);
+    }
+
+    /// A shallow arch, drawn close to one end of its span by its weights, over
+    /// a floor that rises to half its height: the samples still turn the way
+    /// the outline does, since pieces are cut by the arch's own bend.
+    #[test]
+    fn a_shallow_arch_crowded_by_its_weights_keeps_its_winding() {
+        let at = |x: f64, y: f64| Point3::new(x, y, 0.0);
+        let arch = NurbsCurve::new(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![at(0.0, 0.0), at(0.5, 0.01), at(1.0, 0.0)],
+            vec![1.0, 1e6, 1e12],
+        )
+        .unwrap();
+        let mut outline = vec![at(0.0, 0.0)];
+        outline.extend(span_samples(&arch));
+        outline.extend(
+            [(1.0, 0.0), (0.75, 0.003), (0.5, 0.0045), (0.25, 0.003)].map(|p| at(p.0, p.1)),
+        );
+        let twice: f64 = (0..outline.len())
+            .map(|i| (outline[i], outline[(i + 1) % outline.len()]))
+            .map(|(a, b)| a.x() * b.y() - b.x() * a.y())
+            .sum();
+        assert!(twice < 0.0, "{twice}");
     }
 
     #[test]
