@@ -8,6 +8,7 @@ mod tests {
 
     use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, TAU};
 
+    use brepkit_math::curves::Circle3D;
     use brepkit_math::nurbs::curve::NurbsCurve;
     use brepkit_math::vec::{Point3, Vec3};
     use brepkit_operations::extrude::extrude;
@@ -309,5 +310,52 @@ mod tests {
                 );
             }
         }
+    }
+    /// The last third of the path runs in a fortieth of its domain: the round
+    /// wall's mesh joins neighbours along the path, and not its two sides
+    /// across the curve.
+    #[test]
+    fn a_round_wall_along_a_fast_knot_span_is_meshed_on_its_curve() {
+        let at = |x: f64, y: f64, z: f64| Point3::new(x, y, z);
+        let mut topo = Topology::new();
+        let v = [(0.0, -1.0), (0.0, 1.0)]
+            .map(|(x, y)| topo.add_vertex(Vertex::new(at(x, y, 0.0), 1e-7)));
+        let normal = Vec3::new(0.0, 0.0, 1.0);
+        let arc = Circle3D::new(at(0.0, 0.0, 0.0), normal, 1.0).unwrap();
+        let edges = [EdgeCurve::Circle(arc), EdgeCurve::Line]
+            .into_iter()
+            .enumerate()
+            .map(|(i, curve)| {
+                let edge = Edge::new(v[i], v[1 - i], curve);
+                OrientedEdge::new(topo.add_edge(edge), true)
+            })
+            .collect();
+        let wire = topo.add_wire(Wire::new(edges, true).unwrap());
+        let face = topo.add_face(Face::new(
+            wire,
+            vec![],
+            FaceSurface::Plane { normal, d: 0.0 },
+        ));
+        let path = NurbsCurve::new(
+            2,
+            vec![0.0, 0.0, 0.0, 0.973, 1.0, 1.0, 1.0],
+            vec![
+                at(0.0, 0.0, 0.0),
+                at(0.0, 0.0, 12.0),
+                at(-6.0, 2.0, 22.0),
+                at(-12.0, 8.0, 32.0),
+            ],
+            vec![1.0; 4],
+        )
+        .unwrap();
+        let solid = sweep(&mut topo, face, &path).unwrap();
+        let exact = solid_volume(&topo, solid, 0.02).unwrap();
+        let mesh = tessellate_solid(&topo, solid, 0.02).unwrap();
+        assert!(is_watertight(&mesh));
+        let meshed = oriented_mesh_volume(&mesh);
+        assert!(
+            (meshed - exact).abs() < 0.01 * exact,
+            "meshed {meshed} against {exact}"
+        );
     }
 }
