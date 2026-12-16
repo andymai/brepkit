@@ -6106,8 +6106,13 @@ fn project_analytic(
             };
             (u.clamp(u_range.0, u_range.1), v)
         }
+        // The tube's `v` turns too: a range laid across its zero (a band
+        // from just under a turn to past it) takes the copy of `v` nearest
+        // the range's middle, not the reading clamped to its far end.
         AnalyticSurface::Torus(torus) => {
             let (u, v) = torus.project_point(point);
+            let mid = 0.5 * (v_range.0 + v_range.1);
+            let v = ((mid - v) / TAU).round().madd(TAU, v);
             (u.clamp(u_range.0, u_range.1), v.clamp(v_range.0, v_range.1))
         }
     }
@@ -6169,6 +6174,19 @@ fn surface_closures<'a>(
 mod tests {
     use super::*;
     use crate::tolerance::Tolerance;
+
+    /// A torus band laid across the tube's zero reads a point on it at the
+    /// copy of `v` inside its range, not clamped to the range's far end.
+    #[test]
+    fn torus_projection_turns_into_a_band_across_the_tube_s_zero() {
+        let ring = ToroidalSurface::new(Point3::new(0.0, 0.0, 0.0), 10.0, 3.0).unwrap();
+        let surface = AnalyticSurface::Torus(&ring);
+        for (v_range, v) in [((-0.01, 1.58), -0.005), ((4.70, 6.29), 6.285)] {
+            let p = crate::traits::ParametricSurface::evaluate(&ring, 0.3, v);
+            let (_, got) = project_analytic(&surface, p, (0.0, TAU), v_range);
+            assert!((got - v).abs() < 1e-9, "v {got} for {v} in {v_range:?}");
+        }
+    }
 
     /// Arcs of a cone's hyperbola (a plane parallel to the axis) and parabola
     /// (a plane parallel to a ruling) between two of their sampled points

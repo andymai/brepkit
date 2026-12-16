@@ -871,6 +871,9 @@ pub fn perform(
                 .map(|raw| {
                     pull_ends_onto_corners(topo, arena, (fa, surf_a), (fb, surf_b), raw, tol)
                 })
+                .map(|raw| {
+                    extend_ends_to_gap_corners(topo, arena, (fa, surf_a), (fb, surf_b), raw, tol)
+                })
                 .flat_map(|raw| {
                     if !matches!(raw.curve, EdgeCurve::NurbsCurve(_)) {
                         return vec![raw];
@@ -886,6 +889,7 @@ pub fn perform(
                 })
                 .flat_map(|raw| split_lens_off_boundary_edge(topo, arena, fa, fb, raw, tol))
                 .collect();
+            let raw_curves = drop_retraced_sections(raw_curves, tol);
             // Emit the EXACT faceted-ramp arcs with registry-aware endpoint
             // resolution: each arc's endpoints are bit-identical to the shared
             // boundary-line crossing of the adjacent tread's arc, so consult
@@ -1619,6 +1623,269 @@ fn surface_gap(surface: &FaceSurface, p: Point3) -> Option<f64> {
             .project_point(p)
             .and_then(|(u, v)| other.evaluate(u, v))
             .map(|q| (q - p).length()),
+    }
+}
+
+/// The sections of one pair of faces less each B-spline section lying
+/// along another, longer one of them (a loop marched in two pieces, the
+/// second re-tracing part of the first): it adds no edge the longer one
+/// lacks, and a copy fitted apart from it splits nothing.
+fn drop_retraced_sections(raw_curves: Vec<RawCurve>, tol: Tolerance) -> Vec<RawCurve> {
+    const SAMPLES: u32 = 8;
+    fn span(raw: &RawCurve) -> Option<(&brepkit_math::nurbs::curve::NurbsCurve, f64)> {
+        let EdgeCurve::NurbsCurve(c) = &raw.curve else {
+            return None;
+        };
+        let (t0, t1) = raw.t_range;
+        let length = (0..16)
+            .map(|k| {
+                let at = |k: u32| c.evaluate(t0 + (t1 - t0) * f64::from(k) / 16.0);
+                (at(k + 1) - at(k)).length()
+            })
+            .sum();
+        Some((c, length))
+    }
+    if raw_curves.len() < 2 {
+        return raw_curves;
+    }
+    let reach = 1e-5_f64.max(10.0 * tol.linear);
+    let lies_along = |inner: &RawCurve, outer: &RawCurve| -> bool {
+        let (Some((ci, li)), Some((co, lo))) = (span(inner), span(outer)) else {
+            return false;
+        };
+        if li >= lo || li <= reach {
+            return false;
+        }
+        let (t0, t1) = inner.t_range;
+        let (o0, o1) = (
+            outer.t_range.0.min(outer.t_range.1),
+            outer.t_range.0.max(outer.t_range.1),
+        );
+        (0..=SAMPLES).all(|k| {
+            let p = ci.evaluate(t0 + (t1 - t0) * f64::from(k) / f64::from(SAMPLES));
+            brepkit_math::nurbs::projection::project_point_to_curve(co, p, tol.linear).is_ok_and(
+                |pr| pr.distance <= reach && pr.parameter >= o0 - 1e-9 && pr.parameter <= o1 + 1e-9,
+            )
+        })
+    };
+    let keep: Vec<bool> = (0..raw_curves.len())
+        .map(|i| {
+            !(0..raw_curves.len()).any(|j| j != i && lies_along(&raw_curves[i], &raw_curves[j]))
+        })
+        .collect();
+    if keep.iter().all(|&k| k) {
+        return raw_curves;
+    }
+    log::debug!(
+        "FF: dropping {} re-traced section(s)",
+        keep.iter().filter(|&&k| !k).count()
+    );
+    raw_curves
+        .into_iter()
+        .zip(keep)
+        .filter_map(|(raw, k)| k.then_some(raw))
+        .collect()
+}
+
+/// Carry an open marched section's end on to the corner where both faces'
+/// boundaries cross, when the march stopped short of it on a B-spline
+/// boundary edge read from a file that stands off its faces by more than the
+/// tolerance (its recorded gap) and runs tangent to the other face there (a
+/// boss's rim drawn coarsely, along a ring round the boss). The march meets
+/// such an edge up to the square root of its gap times the faces' radius
+/// away from the corner, too far for [`pull_ends_onto_corners`]'s chord.
+/// The stretch to the corner is traced on both surfaces and the section is
+/// refitted through it, kept only when it lies no farther off them than the
+/// march did.
+fn extend_ends_to_gap_corners(
+    topo: &Topology,
+    arena: &GfaArena,
+    (fa, surf_a): (FaceId, &FaceSurface),
+    (fb, surf_b): (FaceId, &FaceSurface),
+    raw: RawCurve,
+    tol: Tolerance,
+) -> RawCurve {
+    const FAR: f64 = 0.25;
+    const STEPS: u32 = 16;
+    let EdgeCurve::NurbsCurve(curve) = &raw.curve else {
+        return raw;
+    };
+    if (raw.p_start - raw.p_end).length() < tol.linear {
+        return raw;
+    }
+    let hug = tol.linear * 10.0;
+    // Each face's B-spline boundary edges standing off their faces by a
+    // gap, with their pave vertices.
+    let gap_edges = |fid: FaceId| -> Vec<(f64, EdgeCurve, Point3, Point3, Vec<Point3>)> {
+        let mut out = Vec::new();
+        let Ok(face) = topo.face(fid) else {
+            return out;
+        };
+        for wid in std::iter::once(face.outer_wire()).chain(face.inner_wires().iter().copied()) {
+            let Ok(wire) = topo.wire(wid) else { continue };
+            for oe in wire.edges() {
+                let Ok(edge) = topo.edge(oe.edge()) else {
+                    continue;
+                };
+                let Some(g) = edge.tolerance() else { continue };
+                if !matches!(edge.curve(), EdgeCurve::NurbsCurve(_)) || g <= tol.linear || g > 1e-2
+                {
+                    continue;
+                }
+                let (Ok(sv), Ok(ev)) = (topo.vertex(edge.start()), topo.vertex(edge.end())) else {
+                    continue;
+                };
+                let mut paves = Vec::new();
+                for &pb_id in arena.edge_pave_blocks.get(&oe.edge()).into_iter().flatten() {
+                    let Some(pb) = arena.pave_blocks.get(pb_id) else {
+                        continue;
+                    };
+                    for pave in [pb.start, pb.end].iter().chain(pb.extra_paves.iter()) {
+                        if let Ok(v) = topo.vertex(arena.resolve_vertex(pave.vertex)) {
+                            paves.push(v.point());
+                        }
+                    }
+                }
+                out.push((g, edge.curve().clone(), sv.point(), ev.point(), paves));
+            }
+        }
+        out
+    };
+    let mut edges = gap_edges(fa);
+    edges.extend(gap_edges(fb));
+    if edges.is_empty() {
+        return raw;
+    }
+    let gap = |q: Point3| {
+        surface_gap(surf_a, q)
+            .unwrap_or(f64::INFINITY)
+            .max(surface_gap(surf_b, q).unwrap_or(f64::INFINITY))
+    };
+    let near_edge = |q: Point3, g: f64, c: &EdgeCurve, sp: Point3, ep: Point3| {
+        const N: u32 = 256;
+        let (t0, t1) = c.domain_with_endpoints(sp, ep);
+        let param = |k: u32| t0 + (t1 - t0) * f64::from(k) / f64::from(N);
+        let d = |t: f64| (c.evaluate_with_endpoints(t, sp, ep) - q).length();
+        let Some(best) = (0..=N).min_by(|&a, &b| d(param(a)).total_cmp(&d(param(b)))) else {
+            return false;
+        };
+        let (mut lo, mut hi) = (param(best.saturating_sub(1)), param((best + 1).min(N)));
+        let golden = 0.5 * (5f64.sqrt() - 1.0);
+        for _ in 0..80 {
+            let (m1, m2) = (hi - golden * (hi - lo), lo + golden * (hi - lo));
+            if d(m1) < d(m2) {
+                hi = m2;
+            } else {
+                lo = m1;
+            }
+        }
+        d(0.5 * (lo + hi)) <= 2.0 * g
+    };
+    let (k0, k1) = curve.domain();
+    let fit = (0..=64)
+        .map(|k| gap(curve.evaluate(k0 + (k1 - k0) * f64::from(k) / 64.0)))
+        .fold(hug, f64::max);
+    let mut ends = [raw.p_start, raw.p_end];
+    let mut traced: [Vec<Point3>; 2] = [Vec::new(), Vec::new()];
+    for (end, t) in [(0usize, raw.t_range.0), (1, raw.t_range.1)] {
+        let p = ends[end];
+        let outward = {
+            let d = curve.derivatives(t, 1)[1];
+            if end == 0 { -d } else { d }
+        };
+        log::trace!(
+            "FF gapcorner: end {p:?} near edges {:?}",
+            edges
+                .iter()
+                .map(|(g, c, sp, ep, paves)| (
+                    near_edge(p, *g, c, *sp, *ep),
+                    paves
+                        .iter()
+                        .map(|&v| ((v - p).length(), gap(v), (v - p).dot(outward) > 0.0))
+                        .filter(|x| x.0 < 0.3)
+                        .collect::<Vec<_>>()
+                ))
+                .collect::<Vec<_>>()
+        );
+        let Some(v) = edges
+            .iter()
+            .filter(|(g, c, sp, ep, _)| near_edge(p, *g, c, *sp, *ep))
+            .flat_map(|(_, _, _, _, paves)| paves.iter().copied())
+            .filter(|&v| {
+                let d = (v - p).length();
+                d > 1e-2 && d <= FAR && gap(v) <= hug && (v - p).dot(outward) > 0.0
+            })
+            .min_by(|a, b| (*a - p).length().total_cmp(&(*b - p).length()))
+        else {
+            continue;
+        };
+        // Trace the stretch from `p` to `v` on both surfaces by alternating
+        // projections from points along the chord.
+        let onto = |surface: &FaceSurface, q: Point3| {
+            surface
+                .project_point(q)
+                .and_then(|(u, w)| surface.evaluate(u, w))
+        };
+        let mut pts = Vec::new();
+        for k in 1..STEPS {
+            let mut q = p + (v - p) * (f64::from(k) / f64::from(STEPS));
+            for _ in 0..60 {
+                let Some(a) = onto(surf_a, q) else {
+                    break;
+                };
+                let Some(b) = onto(surf_b, a) else { break };
+                q = b;
+                if gap(q) <= hug * 0.1 {
+                    break;
+                }
+            }
+            if gap(q) > hug {
+                pts.clear();
+                break;
+            }
+            pts.push(q);
+        }
+        if pts.is_empty() {
+            continue;
+        }
+        pts.push(v);
+        log::debug!(
+            "FF: faces {fa:?} {fb:?} section end {p:?} carried on {:.3e} to gap corner {v:?}",
+            (v - p).length()
+        );
+        ends[end] = v;
+        traced[end] = pts;
+    }
+    if traced.iter().all(Vec::is_empty) {
+        return raw;
+    }
+    let (t_lo, t_hi) = raw.t_range;
+    let mut pts: Vec<Point3> = traced[0].iter().rev().copied().collect();
+    pts.extend((0..=48).map(|k| curve.evaluate(t_lo + (t_hi - t_lo) * f64::from(k) / 48.0)));
+    pts.extend(traced[1].iter().copied());
+    // The first traced point lies a step beyond the section's end; a march
+    // sample closer to it than a hundredth of the step would kink the fit.
+    pts.dedup_by(|a, b| (*a - *b).length() <= tol.linear);
+    let Ok(refit) = brepkit_math::nurbs::fitting::interpolate(&pts, 3) else {
+        return raw;
+    };
+    let (r0, r1) = refit.domain();
+    let worst = (0..=256)
+        .map(|k| gap(refit.evaluate(r0 + (r1 - r0) * f64::from(k) / 256.0)))
+        .fold(0.0_f64, f64::max);
+    if worst > 4.0 * fit {
+        log::debug!("FF: gap-corner refit stands {worst:.2e} off (fit {fit:.2e}); kept as marched");
+        return raw;
+    }
+    let bbox =
+        Aabb3::from_points((0..=64).map(|k| refit.evaluate(r0 + (r1 - r0) * f64::from(k) / 64.0)))
+            .expanded(fit);
+    RawCurve {
+        curve: EdgeCurve::NurbsCurve(refit),
+        bbox,
+        t_range: (r0, r1),
+        p_start: ends[0],
+        p_end: ends[1],
     }
 }
 
@@ -7609,6 +7876,16 @@ fn face_v_range(topo: &Topology, face_id: FaceId, surface: &FaceSurface) -> Opti
             v_min = -std::f64::consts::FRAC_PI_2;
         }
     }
+    // A torus band across the tube's `v = 0` (a round's quarter from its
+    // contact on a cap up to its contact on the wall) reads v near 0 and
+    // near a turn, which as a range is nearly the whole tube. Its range is
+    // the shortest arc of the tube holding every boundary sample.
+    if let FaceSurface::Torus(_) = surface
+        && v_max - v_min > std::f64::consts::PI
+        && let Some(arc) = torus_v_arc(topo, wire, surface)
+    {
+        (v_min, v_max) = arc;
+    }
     // A boundary along one latitude (a hemisphere's equator, a tube's rim)
     // spans no v; on a turned sphere or torus rounding leaves it a sliver
     // wide, which as an extent would clip away every section inside the face.
@@ -7623,6 +7900,52 @@ fn face_v_range(topo: &Topology, face_id: FaceId, surface: &FaceSurface) -> Opti
         | FaceSurface::Cone(_) => v_min < v_max,
     };
     bounded.then_some((v_min, v_max))
+}
+
+/// The shortest arc of a torus's `v` holding 16 samples along each edge of
+/// `wire`: the largest gap between the samples, read round the tube, is
+/// left out. `None` unless that arc is clearly under half a turn: a band
+/// between two parallels reads the same from its boundary as the band on
+/// the tube's other side, and only the shorter of the two is taken (a
+/// half-tube full round, or a band winding the tube, keeps its range).
+fn torus_v_arc(
+    topo: &Topology,
+    wire: &brepkit_topology::wire::Wire,
+    surface: &FaceSurface,
+) -> Option<(f64, f64)> {
+    use std::f64::consts::{PI, TAU};
+    let mut vs = Vec::new();
+    for oe in wire.edges() {
+        let edge = topo.edge(oe.edge()).ok()?;
+        let sp = topo.vertex(edge.start()).ok()?.point();
+        let ep = topo.vertex(edge.end()).ok()?.point();
+        let (t0, t1) = edge.curve().domain_with_endpoints(sp, ep);
+        for k in 0..=16 {
+            let t = (t1 - t0).madd(f64::from(k) / 16.0, t0);
+            let (_, v) = surface.project_point(edge.curve().evaluate_with_endpoints(t, sp, ep))?;
+            vs.push(v.rem_euclid(TAU));
+        }
+    }
+    vs.sort_by(f64::total_cmp);
+    let (&first, &last) = (vs.first()?, vs.last()?);
+    let (mut gap, mut after) = (first + TAU - last, first);
+    for w in vs.windows(2) {
+        if w[1] - w[0] > gap {
+            (gap, after) = (w[1] - w[0], w[1]);
+        }
+    }
+    // A margin of a hundredth of a radian each side, as the samples may fall
+    // short of an extreme between them.
+    // The tube reads `v` in [0, 2 pi): an arc whose middle lies past a turn
+    // (its first sample a hair under 0, read as a turn) is laid a turn back.
+    let len = TAU - gap + 0.02;
+    let start = after - 0.01;
+    let start = if start + 0.5 * len >= TAU {
+        start - TAU
+    } else {
+        start
+    };
+    (TAU - gap < PI - 0.1).then_some((start, start + len))
 }
 
 /// Intermediate intersection result before face IDs are assigned.
@@ -9783,6 +10106,29 @@ fn circle_face_hits(
                                 let p = circle.evaluate(circle.project(q));
                                 let t = circle.project(p).rem_euclid(std::f64::consts::TAU);
                                 edge_hits.push((t, p, Some(oe.edge())));
+                            } else if let Some(gap) = edge.tolerance()
+                                && gap > tol.linear
+                                && gap <= 1e-2
+                                && off_circle(q) <= gap
+                            {
+                                // A file's edge passes the circle within its
+                                // recorded gap: the crossing is where the
+                                // circle meets the edge's other face, as
+                                // phase EE put the vertex there.
+                                let th = circle.project(q);
+                                let (th, p) = super::phase_ee::onto_spline_faces(
+                                    topo,
+                                    oe.edge(),
+                                    circle,
+                                    (th, circle.evaluate(th)),
+                                    gap,
+                                    tol,
+                                );
+                                edge_hits.push((
+                                    th.rem_euclid(std::f64::consts::TAU),
+                                    p,
+                                    Some(oe.edge()),
+                                ));
                             }
                         }
                         last = Some((f, s));

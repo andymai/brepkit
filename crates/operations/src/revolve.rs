@@ -929,7 +929,21 @@ pub(crate) fn classify_profile_edge(
         let to_c = center - axis_origin;
         let major = (to_c - axis * to_c.dot(axis)).length();
         if major <= radius + lin {
-            return None; // sphere/spindle — defer
+            // A spindle torus's arc on the tube's outer half, as far from the
+            // axis as the tube's centre circle or farther, sweeps a band the
+            // tube never crosses back over; anything else defers. A centre
+            // within a thousandth of the radius of the axis sweeps a sphere.
+            let (t0, t1) = curve.domain_with_endpoints(sp, ep);
+            let outer = major > lin.max(1e-3 * radius)
+                && (0..=16).all(|k| {
+                    let t = t0 + (t1 - t0) * f64::from(k) / 16.0;
+                    let (rho, _) =
+                        radial_axial(curve.evaluate_with_endpoints(t, sp, ep), axis_origin, axis);
+                    rho >= major - lin
+                });
+            if !outer {
+                return None; // sphere/spindle — defer
+            }
         }
         return Some(RevEdge::Torus {
             center,

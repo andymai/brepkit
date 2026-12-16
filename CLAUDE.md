@@ -338,6 +338,7 @@ Quick reference — find the right file for any task:
 | Compound operations | `compound_ops.rs` |
 | Blend v2 wrappers (fillet/chamfer) | `blend_ops.rs` |
 | Round a prism cap's whole rim when the walls are shorter than the radius (the ball rolls over the floor's rim) | `fillet_short_wall.rs` |
+| Round a convex circular rim (whole or an arc, a plane cap on a coaxial wall) by cutting the ring its section sweeps, less the ring's pieces the part keeps apart from the rim | `fillet_rim_ring.rs` |
 | Offset v2 (delegates to brepkit-offset) | `offset_v2.rs` |
 | Shared winding utilities | `winding.rs` |
 | Edge projection with hidden-line removal | `projection.rs` |

@@ -577,6 +577,14 @@ fn check_edge_face_pairs(
             let face = topo.face(fid)?;
             let surface = face.surface();
 
+            // A file's B-spline edge on a wall the face's surface coincides
+            // with lies in that surface: it only wobbles across it, within
+            // its recorded gap, and those wobbles are no crossings.
+            if lies_on_a_wall_like(topo, eid, &curve, surface, tol) {
+                log::debug!("EF: edge {eid:?} lies on a wall coinciding with face {fid:?}");
+                continue;
+            }
+
             // An edge lying entirely ON the face's surface is a coincidence
             // handled by the FF/same-domain machinery, not a set of
             // crossings; sampling it here would emit dozens of fake paves
@@ -815,7 +823,16 @@ fn check_edge_face_pairs(
                 let (found, exact) = side_flips(&curve, start_pos, end_pos, t0, t1, surface, tol)?;
                 let held = |p: Point3| face_holds(topo, fid, trim, p, !rim, tol);
                 let on_face = |p: Point3| face_holds(topo, fid, trim, p, true, tol);
-                let found = found.into_iter().map(SideRoot::at).collect();
+                let found = drop_grazing_pairs(
+                    topo,
+                    eid,
+                    &curve,
+                    start_pos,
+                    end_pos,
+                    surface,
+                    tol,
+                    found.into_iter().map(SideRoot::at).collect(),
+                );
                 merge_roots(&mut crossings, found, exact, (held, on_face), tol);
             }
             // A NURBS face's box also holds parts of its surface that are
@@ -2122,6 +2139,107 @@ fn tangent_contact(
         prev = Some((t, g));
     }
     best.map(|(_, t, p)| (t, p))
+}
+
+/// Whether `eid`, a B-spline edge read from a file and standing off its own
+/// faces by more than the tolerance (its recorded gap, at most 1e-2), bounds a
+/// cylinder face whose cylinder is `surface` to within that gap: the edge lies
+/// on `surface`, and its sampled crossings with it are its fit error.
+fn lies_on_a_wall_like(
+    topo: &Topology,
+    eid: EdgeId,
+    curve: &EdgeCurve,
+    surface: &FaceSurface,
+    tol: Tolerance,
+) -> bool {
+    let (EdgeCurve::NurbsCurve(_), FaceSurface::Cylinder(c)) = (curve, surface) else {
+        return false;
+    };
+    let Some(gap) = topo
+        .edge(eid)
+        .ok()
+        .and_then(brepkit_topology::edge::Edge::tolerance)
+    else {
+        return false;
+    };
+    if gap <= tol.linear || gap > 1e-2 {
+        return false;
+    }
+    topo.faces_of_edge(eid).into_iter().any(|f| {
+        let Ok(face) = topo.face(f) else {
+            return false;
+        };
+        let FaceSurface::Cylinder(w) = face.surface() else {
+            return false;
+        };
+        let (a, b) = (c.axis().normalize(), w.axis().normalize());
+        let (Ok(a), Ok(b)) = (a, b) else {
+            return false;
+        };
+        let off = w.origin() - c.origin();
+        let across = off - a * off.dot(a);
+        (c.radius() - w.radius()).abs() <= gap
+            && a.cross(b).length() <= tol.angular.max(1e-9)
+            && across.length() <= gap
+    })
+}
+
+/// The crossings at `ts` (in order along the edge) less each pair of
+/// neighbours where a B-spline edge read from a file, standing off its own
+/// faces by more than the tolerance (its recorded gap), only wobbles across
+/// `surface` and back: between the two it stays within that gap of the
+/// surface. Such a pair is the edge's fit error where it runs tangent to the
+/// surface (a boss's rim along a ring round the boss), not two crossings.
+#[allow(clippy::too_many_arguments)]
+fn drop_grazing_pairs(
+    topo: &Topology,
+    eid: EdgeId,
+    curve: &EdgeCurve,
+    start_pos: Point3,
+    end_pos: Point3,
+    surface: &FaceSurface,
+    tol: Tolerance,
+    ts: Vec<(f64, Point3)>,
+) -> Vec<(f64, Point3)> {
+    const STEPS: u32 = 16;
+    if !matches!(curve, EdgeCurve::NurbsCurve(_)) || ts.len() < 2 {
+        return ts;
+    }
+    let Some(gap) = topo
+        .edge(eid)
+        .ok()
+        .and_then(brepkit_topology::edge::Edge::tolerance)
+    else {
+        return ts;
+    };
+    if gap <= tol.linear || gap > 1e-2 {
+        return ts;
+    }
+    let hugs = |a: f64, b: f64| {
+        (1..STEPS).all(|k| {
+            let t = a + (b - a) * f64::from(k) / f64::from(STEPS);
+            distance_to_surface(
+                curve.evaluate_with_endpoints(t, start_pos, end_pos),
+                surface,
+            ) <= gap
+        })
+    };
+    let mut out = Vec::with_capacity(ts.len());
+    let mut k = 0;
+    while k < ts.len() {
+        if k + 1 < ts.len() && hugs(ts[k].0, ts[k + 1].0) {
+            log::debug!(
+                "EF: edge {eid:?} (gap {gap:.2e}) grazes its face between t={:.6} and t={:.6}",
+                ts[k].0,
+                ts[k + 1].0
+            );
+            k += 2;
+        } else {
+            out.push(ts[k]);
+            k += 1;
+        }
+    }
+    out
 }
 
 /// The span of the samples that the crossing scan reads, lying within the

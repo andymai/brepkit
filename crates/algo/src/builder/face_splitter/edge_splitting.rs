@@ -316,6 +316,22 @@ fn split_edges_at_3d_points(
                     (edge.end_uv.x() - edge.start_uv.x()).madd(t, edge.start_uv.x()),
                     edge.start_uv.y(),
                 )
+            } else if matches!(
+                (&edge.curve_3d, surface),
+                (EdgeCurve::Circle(_), FaceSurface::Torus(_))
+            ) && (edge.end_uv.x() - edge.start_uv.x()).abs() <= 1e-9
+                && (edge.end_uv.y() - edge.start_uv.y()).abs() > 1e-9
+            {
+                // A meridian of a torus lies at one u, its v running evenly
+                // with its angle: a split on a seam copy keeps that copy's u
+                // (projected, a split on the far copy would take the near
+                // copy's u, and its pieces would run across the whole turn).
+                // Its stored ends may read v a turn apart: v runs the shorter
+                // way between them, as the meridian is less than a turn.
+                let dv = (edge.end_uv.y() - edge.start_uv.y() + std::f64::consts::PI)
+                    .rem_euclid(std::f64::consts::TAU)
+                    - std::f64::consts::PI;
+                brepkit_math::vec::Point2::new(edge.start_uv.x(), dv.madd(t, edge.start_uv.y()))
             } else if let (EdgeCurve::Line, FaceSurface::Cylinder(_)) = (&edge.curve_3d, surface) {
                 // A line on a cylinder is a ruling at one u: a split on a
                 // seam copy keeps that copy's u, and only v runs along it.

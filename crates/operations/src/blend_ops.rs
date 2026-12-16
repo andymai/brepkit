@@ -188,6 +188,20 @@ pub fn fillet_v2(
         Ok(None) => {}
         Err(e) => log::debug!("fillet across flat seams: {e}"),
     }
+    // A circular rim (whole, or an arc) between a plane cap and a coaxial
+    // wall, rounded by cutting the ring its section sweeps.
+    match crate::fillet_rim_ring::fillet_rim_by_ring(topo, solid, edges, radius) {
+        Ok(Some(rounded)) => {
+            return Ok(BlendResult {
+                solid: rounded,
+                succeeded: edges.to_vec(),
+                failed: Vec::new(),
+                is_partial: false,
+            });
+        }
+        Ok(None) => {}
+        Err(e) => log::debug!("fillet rim by ring: {e}"),
+    }
     direct
 }
 
