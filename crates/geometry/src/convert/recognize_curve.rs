@@ -276,8 +276,10 @@ fn on_line(piece: &[[f64; 4]], origin: Point3, direction: Vec3, tolerance: f64) 
     })
 }
 
-/// Whether `curve` stays within `tolerance` of the conic's plane and within
-/// its slack of its equation.
+/// Whether `curve` stays within `tolerance` of the conic: off its plane, and
+/// off its equation by the share of the slack that leaves. The slack grows
+/// no faster than the distance it stands for, so that share of it stands for
+/// no more than that share of the tolerance.
 ///
 /// Along a piece of degree `p` the equation times the squared weight is a
 /// polynomial of degree `2p`. Where each of its Bernstein coefficients is at
@@ -293,12 +295,18 @@ fn follows_conic(curve: &NurbsCurve, conic: &Conic, tolerance: f64) -> bool {
                 [v.dot(x_axis), v.dot(y_axis), q[3]]
             })
             .collect();
-        let flat = piece
+        let off_plane = piece
             .iter()
-            .all(|q| weighted_offset(q, conic.origin).dot(normal).abs() <= tolerance * q[3].abs());
-        if !flat {
+            .map(|q| (weighted_offset(q, conic.origin).dot(normal) / q[3]).abs())
+            .fold(0.0, f64::max);
+        if off_plane > tolerance {
             return false;
         }
+        let slack = if off_plane > 0.0 {
+            conic.slack * (1.0 - (off_plane / tolerance).powi(2)).sqrt()
+        } else {
+            conic.slack
+        };
         let row = binomials(piece.len() - 1);
         (0..2 * piece.len() - 1).all(|k| {
             let (mut equation, mut weight) = (0.0, 0.0);
@@ -313,7 +321,7 @@ fn follows_conic(curve: &NurbsCurve, conic: &Conic, tolerance: f64) -> bool {
                         + conic.constant * wi * wj);
                 weight += share * wi * wj;
             }
-            weight > 0.0 && equation.abs() <= conic.slack * weight
+            weight > 0.0 && equation.abs() <= slack * weight
         })
     })
 }
@@ -1185,6 +1193,7 @@ mod tests {
 
     use super::*;
     use crate::convert::curve_to_nurbs::{circle_to_nurbs, ellipse_to_nurbs, line_to_nurbs};
+    use brepkit_math::madd::Madd;
 
     fn origin() -> Point3 {
         Point3::new(0.0, 0.0, 0.0)
@@ -1682,6 +1691,18 @@ mod tests {
                 RecognizedCurve::NotRecognized
             );
         }
+    }
+
+    #[test]
+    fn a_distance_off_the_plane_and_one_in_it_count_as_one() {
+        let follows = |off_plane: f64, outward: f64| {
+            let center = Point3::new(0.0, 0.0, off_plane * 1e-5);
+            let circle = Circle3D::new(center, z_axis(), outward.madd(1e-5, 2.0)).unwrap();
+            let arc = circle_to_nurbs(&circle, 0.3, 1.4).unwrap();
+            follows_circle(&arc, (origin(), z_axis(), 2.0), 1e-5)
+        };
+        assert!(follows(0.9, 0.0) && follows(0.0, 0.9) && follows(0.6, 0.7));
+        assert!(!follows(0.8, 0.8) && !follows(1.1, 0.0) && !follows(0.0, 1.1));
     }
 
     #[test]
