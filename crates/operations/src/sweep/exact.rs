@@ -194,7 +194,8 @@ impl Leg {
     }
 }
 
-/// A frame of the path at `t`, and the path's length up to it.
+/// A frame of the path at `t`, and the path's length up to it: 0 along an open
+/// path with no mitres, where nothing reads it.
 struct Stand {
     t: f64,
     frame: Frame,
@@ -358,6 +359,7 @@ impl<'a> Track<'a> {
     /// each other by, and what a rotation-minimizing frame has turned about
     /// the path, is spread over the path's length.
     fn stands(&self, ts: &[f64]) -> Result<Vec<Vec<Stand>>, OperationsError> {
+        let measured = self.gap.is_some() || self.mitred;
         let mut up = self.up;
         let mut along = 0.0;
         let mut legs: Vec<Vec<Stand>> = Vec::with_capacity(self.legs.len());
@@ -374,7 +376,9 @@ impl<'a> Track<'a> {
             let mut stands = Vec::with_capacity(on.len());
             let mut prev = leg.from;
             for (&t, frame) in on.iter().zip(self.frames(leg, &on, up)?) {
-                along += length_between(&leg.curve, leg.at(prev), leg.at(t));
+                if measured {
+                    along += length_between(&leg.curve, leg.at(prev), leg.at(t));
+                }
                 prev = t;
                 stands.push(Stand { t, frame, along });
             }
