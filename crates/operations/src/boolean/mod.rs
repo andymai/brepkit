@@ -144,7 +144,52 @@ pub fn boolean(
     if LAST_USED_MESH_FALLBACK.with(std::cell::Cell::take) {
         MESH_FALLBACK_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
-    result
+    let result = result?;
+    cover_fitted_end_gaps(topo, result)?;
+    Ok(result)
+}
+
+/// Raises each vertex of `solid` that a B-spline edge's curve ends off to
+/// that gap, where the gap is under a ten-thousandth of the edge. A fitted
+/// section's pieces end where the pave filler merged their vertices, a
+/// fitting error away (6e-5 off a piece 8 long), and the vertex kept the
+/// linear tolerance. A larger gap is a fault, not a fit, and stays.
+fn cover_fitted_end_gaps(
+    topo: &mut Topology,
+    solid: SolidId,
+) -> Result<(), crate::OperationsError> {
+    const PART_OF_EDGE: f64 = 1e-4;
+    let linear = brepkit_math::tolerance::Tolerance::new().linear;
+    let mut raise: std::collections::HashMap<brepkit_topology::vertex::VertexId, f64> =
+        std::collections::HashMap::new();
+    for eid in brepkit_topology::explorer::solid_edges(topo, solid)? {
+        let edge = topo.edge(eid)?;
+        if !matches!(edge.curve(), EdgeCurve::NurbsCurve(_)) || edge.start() == edge.end() {
+            continue;
+        }
+        let (start, end) = (edge.start(), edge.end());
+        let size = (topo.vertex(end)?.point() - topo.vertex(start)?.point()).length();
+        for vid in [start, end] {
+            let found = brepkit_check::validate::check_vertex_on_curve(topo, vid, eid, 0.0)
+                .map_err(|e| crate::OperationsError::InvalidInput {
+                    reason: e.to_string(),
+                })?;
+            let Some(gap) = found.first().and_then(|issue| issue.deviation) else {
+                continue;
+            };
+            if gap <= topo.vertex(vid)?.tolerance() || gap >= PART_OF_EDGE * size {
+                continue;
+            }
+            let entry = raise.entry(vid).or_insert(0.0);
+            *entry = entry.max(gap);
+        }
+    }
+    for (vid, gap) in raise {
+        let vertex = topo.vertex_mut(vid)?;
+        let covered = vertex.tolerance().max(gap + linear);
+        vertex.set_tolerance(covered);
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_lines)]
