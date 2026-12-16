@@ -2620,6 +2620,8 @@ fn rebuild_mapped_parametric_face(
         }
     }
     let source_vertices = known_vertices.clone();
+    let original_vertices: std::collections::HashSet<VertexId> =
+        known_vertices.iter().map(|&(_, vertex)| vertex).collect();
     // A restriction source edge may have been split into sub-edges by an
     // EARLIER face's fast path (the shared boundary with that face). Accept
     // the edge when its geometric span is covered by the face's current
@@ -3256,13 +3258,22 @@ fn rebuild_mapped_parametric_face(
                 let contact_edge = topo.edge(pieces[index].0.edge())?;
                 let contact_start = pieces[index].0.oriented_start(contact_edge);
                 let contact_end = pieces[index].0.oriented_end(contact_edge);
+                // A contact ending on one of the face's own vertices (not
+                // one a split minted) may pinch the face there: the run from
+                // the edge's end round to that vertex is then the face's own
+                // boundary (an ear beyond the round's end), kept with a
+                // connector ([`tail_is_ear`]).
                 let mut tail = Vec::new();
                 let mut cursor = (index + 1) % piece_count;
                 while cursor != index && !pieces[cursor].1 {
                     let edge = topo.edge(pieces[cursor].0.edge())?;
                     if pieces[cursor].0.oriented_start(edge) == contact_end {
-                        for &dropped in &tail {
-                            drop[dropped] = true;
+                        if !original_vertices.contains(&contact_end)
+                            || !tail_is_ear(topo, &pieces, &tail, contact_end, true)?
+                        {
+                            for &dropped in &tail {
+                                drop[dropped] = true;
+                            }
                         }
                         break;
                     }
@@ -3274,8 +3285,12 @@ fn rebuild_mapped_parametric_face(
                 while cursor != index && !pieces[cursor].1 {
                     let edge = topo.edge(pieces[cursor].0.edge())?;
                     if pieces[cursor].0.oriented_end(edge) == contact_start {
-                        for &dropped in &tail {
-                            drop[dropped] = true;
+                        if !original_vertices.contains(&contact_start)
+                            || !tail_is_ear(topo, &pieces, &tail, contact_start, false)?
+                        {
+                            for &dropped in &tail {
+                                drop[dropped] = true;
+                            }
                         }
                         break;
                     }
@@ -3544,6 +3559,48 @@ fn polylines_lie_on_each_other(a: &FlatPolyline, b: &FlatPolyline, margin: f64) 
         && !b.points.is_empty()
         && a.points.iter().all(|&p| near(p, b))
         && b.points.iter().all(|&p| near(p, a))
+}
+
+/// Whether the run `tail` (the pieces between a contact's end and the
+/// piece the walk resumes on, walked `forward` from the contact or back) is
+/// an ear of the face beyond the round's end rather than the far side of a
+/// split edge: it reaches out from the segment between its first vertex
+/// (the replaced edge's end) and the contact's end `to` farther than that
+/// segment is long. A split edge's far side runs along that segment.
+fn tail_is_ear(
+    topo: &Topology,
+    pieces: &[(OrientedEdge, bool)],
+    tail: &[usize],
+    to: VertexId,
+    forward: bool,
+) -> Result<bool, BlendError> {
+    if tail.len() < 2 {
+        return Ok(false);
+    }
+    let vertex_of = |index: usize, start: bool| -> Result<Point3, BlendError> {
+        let edge = topo.edge(pieces[index].0.edge())?;
+        let vertex = if start == forward {
+            pieces[index].0.oriented_start(edge)
+        } else {
+            pieces[index].0.oriented_end(edge)
+        };
+        Ok(topo.vertex(vertex)?.point())
+    };
+    let from = vertex_of(tail[0], true)?;
+    let to = topo.vertex(to)?.point();
+    let span = to - from;
+    let length = span.length();
+    if length <= VERTEX_TOL {
+        return Ok(false);
+    }
+    for &index in &tail[..tail.len() - 1] {
+        let p = vertex_of(index, false)?;
+        let along = ((p - from).dot(span) / (length * length)).clamp(0.0, 1.0);
+        if (from + span * along - p).length() > length {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Whether two closed polylines stay further than `margin` apart.
