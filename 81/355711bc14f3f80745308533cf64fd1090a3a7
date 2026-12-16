@@ -1,0 +1,20 @@
+crates/operations/src/measure/volume.rs
+  s_b43852124a02ad::t_80d89743038d47 550-552,564-568,607,614-647,4353-4476
+  s_b43852124a02ad::t_fc3eddae4cdb63 4477
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "81355711bc14f3f80745308533cf64fd1090a3a7",
+  "prompts": {},
+  "sessions": {
+    "s_b43852124a02ad": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d156165e-49ea-4b99-b846-42a2670d9ff9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
