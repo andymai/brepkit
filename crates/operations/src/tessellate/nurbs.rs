@@ -1199,6 +1199,25 @@ fn too_many_divisions(
     )
 }
 
+/// Whether the surface stands still across the row at `o`, inside
+/// `(o_lo, o_hi)`, as along a knot span whose control points are all one. It
+/// has no normal there, and the one it reports is read from rounding.
+fn row_stands_still(
+    point: &dyn Fn(f64, f64) -> Point3,
+    (lo, hi): (f64, f64),
+    (o_lo, o_hi): (f64, f64),
+    o: f64,
+) -> bool {
+    let step = 1e-3 * (o_hi - o_lo);
+    [lo, 0.5 * (lo + hi), hi].iter().all(|&t| {
+        let here = point(t, o);
+        let reach = here.x().abs().max(here.y().abs()).max(here.z().abs());
+        [o - step, o + step]
+            .iter()
+            .all(|&o| (point(t, o) - here).length() <= 1e3 * f64::EPSILON * (1.0 + reach))
+    })
+}
+
 /// Whether `n` even divisions of one parameter direction keep every
 /// iso-line chord of a few sampled rows within half the deflection and the
 /// angular tolerance, as [`iso_divisions_over`] asks of the count it takes.
@@ -1267,7 +1286,8 @@ pub(super) fn iso_chords_hold(
                 let at_pole = (k == 0 && pole_lo) || (k + 1 == n && pole_hi);
                 let turned = angular_tol > 0.0
                     && !at_pole
-                    && normal(t0, o).dot(normal(t1, o)).clamp(-1.0, 1.0).acos() > angular_tol;
+                    && normal(t0, o).dot(normal(t1, o)).clamp(-1.0, 1.0).acos() > angular_tol
+                    && !row_stands_still(&point, (lo, hi), (o_lo, o_hi), o);
                 sag <= 0.5 * deflection && !turned
             })
         })
@@ -1414,6 +1434,9 @@ pub(super) fn iso_breaks_over(
                     let next = normal(a + (b - a) * f, o);
                     turned += last.dot(next).clamp(-1.0, 1.0).acos();
                     last = next;
+                }
+                if turned > angular_tol && row_stands_still(&point, (lo, hi), (o_lo, o_hi), o) {
+                    turned = 0.0;
                 }
                 turn = turn.max(turned);
             }

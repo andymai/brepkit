@@ -294,24 +294,67 @@ fn clamped(curve: &NurbsCurve) -> Result<NurbsCurve, brepkit_math::MathError> {
 
 /// Points along `curve` in its own order, eight to each knot span, its two
 /// ends left out. A few samples across the whole curve can give a profile
-/// the wrong winding where narrow spans hold most of its shape.
+/// the wrong winding where narrow spans hold most of its shape, and so can
+/// even ones where the weights crowd a span's shape towards one end: a
+/// rational span is cut on until each piece runs close to its chord.
 pub(crate) fn span_samples(curve: &NurbsCurve) -> Vec<Point3> {
-    const PER_SPAN: u32 = 8;
+    const HALVINGS: u32 = 3;
+    const MOST_HALVINGS: u32 = 24;
     let (d0, d1) = curve.domain();
+    let rational = curve.is_rational();
     let mut samples = Vec::new();
     for w in curve.knots().windows(2) {
         let (a, b) = (w[0].max(d0), w[1].min(d1));
         if b <= a {
             continue;
         }
-        samples.extend(
-            (0..PER_SPAN)
-                .map(|j| (b - a).madd(f64::from(j) / f64::from(PER_SPAN), a))
-                .filter(|&t| t > d0)
-                .map(|t| curve.evaluate(t)),
-        );
+        let extent = if rational {
+            piece_bend(curve, a, b).0
+        } else {
+            0.0
+        };
+        let mut pieces = vec![(a, b, 0)];
+        while let Some((a, b, halvings)) = pieces.pop() {
+            let bent = || rational && 64.0 * piece_bend(curve, a, b).1 > extent;
+            if halvings < HALVINGS || (halvings < MOST_HALVINGS && bent()) {
+                let mid = 0.5 * (a + b);
+                pieces.push((mid, b, halvings + 1));
+                pieces.push((a, mid, halvings + 1));
+            } else if a > d0 {
+                samples.push(curve.evaluate(a));
+            }
+        }
     }
     samples
+}
+
+/// How far the Bezier points of `curve` from `a` to `b` reach from the first,
+/// and from the chord.
+fn piece_bend(curve: &NurbsCurve, a: f64, b: f64) -> (f64, f64) {
+    let Ok(piece) = brepkit_math::nurbs::decompose::curve_bezier_between(curve, a, b) else {
+        return (0.0, 0.0);
+    };
+    let points: Vec<Point3> = piece
+        .iter()
+        .map(|[x, y, z, w]| Point3::new(x / w, y / w, z / w))
+        .collect();
+    let (from, to) = (points[0], points[points.len() - 1]);
+    let chord = to - from;
+    let square = chord.dot(chord);
+    points
+        .iter()
+        .fold((0.0_f64, 0.0_f64), |(reach, bend), &point| {
+            let v = point - from;
+            let along = if square > 0.0 {
+                (v.dot(chord) / square).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            (
+                reach.max(v.length()),
+                bend.max((v - chord * along).length()),
+            )
+        })
 }
 
 /// `curve` traced the other way.

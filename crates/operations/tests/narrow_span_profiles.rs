@@ -6,12 +6,15 @@
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-    use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
+    use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, TAU};
 
     use brepkit_math::nurbs::curve::NurbsCurve;
     use brepkit_math::vec::{Point3, Vec3};
     use brepkit_operations::extrude::extrude;
-    use brepkit_operations::measure::{face_area, oriented_solid_volume, solid_volume};
+    use brepkit_operations::measure::{
+        face_area, oriented_mesh_volume, oriented_solid_volume, solid_volume,
+    };
+    use brepkit_operations::revolve::revolve;
     use brepkit_operations::sweep::sweep;
     use brepkit_operations::tessellate::{is_watertight, tessellate_solid};
     use brepkit_operations::validate::validate_solid;
@@ -223,6 +226,88 @@ mod tests {
             let face = profile.face(&mut topo);
             let solid = sweep(&mut topo, face, &path).unwrap();
             check(&topo, solid, FRAC_PI_2 * (22.0 * area - moment), name);
+        }
+    }
+
+    /// A parabola over three lines, its weights growing 225 times along it, so
+    /// that even parameters crowd towards its end and cut under the lines.
+    #[test]
+    fn a_profile_crowded_by_its_weights_keeps_its_winding() {
+        let at = |x: f64, y: f64| Point3::new(x, y, 0.0);
+        let arch = |topo: &mut Topology, forward: bool| {
+            let corners = [(0.0, 0.0), (1.0, 0.0), (0.75, 0.6), (0.5, 0.9), (0.25, 0.6)];
+            let vertices = corners.map(|(x, y)| topo.add_vertex(Vertex::new(at(x, y), 1e-7)));
+            let curve = NurbsCurve::new(
+                2,
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                vec![at(0.0, 0.0), at(0.5, 2.0), at(1.0, 0.0)],
+                vec![1.0, 15.0, 225.0],
+            )
+            .unwrap();
+            let mut curves = vec![EdgeCurve::NurbsCurve(curve)];
+            curves.resize(5, EdgeCurve::Line);
+            let mut edges: Vec<_> = curves
+                .into_iter()
+                .enumerate()
+                .map(|(i, curve)| {
+                    let edge = Edge::new(vertices[i], vertices[(i + 1) % 5], curve);
+                    OrientedEdge::new(topo.add_edge(edge), forward)
+                })
+                .collect();
+            if !forward {
+                edges.reverse();
+            }
+            let wire = topo.add_wire(Wire::new(edges, true).unwrap());
+            let normal = Vec3::new(0.0, 0.0, 1.0);
+            topo.add_face(Face::new(
+                wire,
+                vec![],
+                FaceSurface::Plane { normal, d: 0.0 },
+            ))
+        };
+        let (area, moment) = (2.0 / 3.0 - 0.525, 8.0 / 30.0 - 0.1725);
+        // A coarse mesh of a wall that curves both ways reads low at such
+        // weights (#2937), and validation reads which way faces point off one.
+        let check_wound = |topo: &Topology, solid: SolidId, volume: f64, label: &str| {
+            let mesh = tessellate_solid(topo, solid, 0.0001).unwrap();
+            assert!(is_watertight(&mesh), "{label}");
+            let oriented = oriented_mesh_volume(&mesh);
+            assert!(
+                (oriented - volume).abs() < 0.1 * volume,
+                "{label}: oriented {oriented} against {volume}"
+            );
+        };
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        let path = NurbsCurve::new(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![
+                at(0.0, 0.0),
+                Point3::new(0.0, 0.0, 20.0),
+                Point3::new(0.0, 20.0, 20.0),
+            ],
+            vec![1.0, FRAC_1_SQRT_2, 1.0],
+        )
+        .unwrap();
+        for forward in [true, false] {
+            let mut topo = Topology::new();
+            let face = arch(&mut topo, forward);
+            for height in [10.0, -10.0] {
+                let solid = extrude(&mut topo, face, up, height).unwrap();
+                check_wound(&topo, solid, area * 10.0, "extruded");
+            }
+            let solid = sweep(&mut topo, face, &path).unwrap();
+            check_wound(&topo, solid, FRAC_PI_2 * (20.0 * area - moment), "swept");
+            for angle in [1.5, TAU] {
+                let axis = Vec3::new(1.0, 0.0, 0.0);
+                let solid = revolve(&mut topo, face, at(0.0, -5.0), axis, angle).unwrap();
+                check_wound(
+                    &topo,
+                    solid,
+                    angle * 5.0f64.mul_add(area, moment),
+                    "revolved",
+                );
+            }
         }
     }
 }

@@ -3690,14 +3690,22 @@ fn cdt_in_surface_frame(
     // So is a direction with knot spans far faster than the metric's samples
     // read: shrunk to nothing beside the others, their rows would be joined
     // across one another.
-    let speeds = if paces.is_none() {
+    let sampled = if paces.is_none() {
         nurbs_speeds(face_data.surface(), (u_min, du), (v_min, dv))
     } else {
         None
     };
-    let (span_u, span_v) = speeds.map_or((None, None), |speeds| {
-        span_paces(face_data.surface(), speeds, (u_min, du), (v_min, dv))
+    let (span_u, span_v) = sampled.map_or((None, None), |sampled| {
+        span_paces(face_data.surface(), sampled, (u_min, du), (v_min, dv))
     });
+    let speeds = sampled
+        .map(|(speed_u, speed_v)| {
+            (
+                span_u.as_ref().map_or(speed_u, |pace| pace.speed),
+                span_v.as_ref().map_or(speed_v, |pace| pace.speed),
+            )
+        })
+        .filter(|&(speed_u, speed_v)| speed_u > 0.0 && speed_v > 0.0);
     let (paced_u, paced_v) = paces.map_or((None, None), |(_, pace_u, pace_v)| {
         (
             (!pace_u.is_even()).then_some(pace_u),
@@ -3715,12 +3723,6 @@ fn cdt_in_surface_frame(
         _ => match paces {
             Some((nurbs, pace_u, pace_v)) => paced_speeds(nurbs, (&pace_u, &pace_v), (du, dv)),
             None if span_u.is_some() || span_v.is_some() => {
-                let speeds = speeds.map(|(speed_u, speed_v)| {
-                    (
-                        span_u.as_ref().map_or(speed_u, |pace| pace.speed),
-                        span_v.as_ref().map_or(speed_v, |pace| pace.speed),
-                    )
-                });
                 ruled_metric(speeds, divisions, du, dv).or(speeds)
             }
             None => speeds
@@ -6030,7 +6032,7 @@ fn nurbs_speeds(
             speed_v += d[0][1].length();
         }
     }
-    (speed_u > 0.0 && speed_v > 0.0).then_some((speed_u, speed_v))
+    Some((speed_u, speed_v))
 }
 
 /// One direction of a NURBS face's parameter box with each of its knot spans

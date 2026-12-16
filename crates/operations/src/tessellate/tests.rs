@@ -8698,3 +8698,61 @@ fn a_hole_aslant_across_a_fast_knot_span_is_cut_out_whole() {
         );
     }
 }
+
+/// A wall of four legs run over in the first billionth of its domain, the
+/// surface standing still over the rest, where each sample of its speed falls
+/// and where a normal is only rounding.
+#[test]
+fn a_wall_that_stands_still_past_its_shape_meshes_whole() {
+    use brepkit_math::nurbs::curve::NurbsCurve;
+    use brepkit_topology::shell::Shell;
+    use brepkit_topology::solid::Solid;
+
+    let corners = [(0.0, 0.0), (3.0, 0.0), (3.0, 2.0), (5.0, 2.0), (5.0, 6.0)];
+    let knots = vec![0.0, 0.0, 1e-10, 2e-10, 3e-10, 4e-10, 1.0, 1.0];
+    let rows = [0.0, 7.0].map(|z| {
+        let mut row: Vec<_> = corners.iter().map(|&(x, y)| Point3::new(x, y, z)).collect();
+        row.push(row[4]);
+        row
+    });
+    let net = (0..6).map(|i| vec![rows[0][i], rows[1][i]]).collect();
+    let wall = NurbsSurface::new(
+        1,
+        1,
+        knots.clone(),
+        vec![0.0, 0.0, 1.0, 1.0],
+        net,
+        vec![vec![1.0; 2]; 6],
+    )
+    .unwrap();
+    let mut topo = Topology::new();
+    let [bottom, top] = rows.map(|row| {
+        let ends = [row[0], row[5]].map(|p| topo.add_vertex(Vertex::new(p, 1e-7)));
+        let curve = NurbsCurve::new(1, knots.clone(), row, vec![1.0; 6]).unwrap();
+        let edge = topo.add_edge(Edge::new(ends[0], ends[1], EdgeCurve::NurbsCurve(curve)));
+        (ends, edge)
+    });
+    let [left, right] =
+        [0, 1].map(|i| topo.add_edge(Edge::new(bottom.0[i], top.0[i], EdgeCurve::Line)));
+    let edges = vec![
+        OrientedEdge::new(bottom.1, true),
+        OrientedEdge::new(right, true),
+        OrientedEdge::new(top.1, false),
+        OrientedEdge::new(left, false),
+    ];
+    let wire = topo.add_wire(Wire::new(edges, true).unwrap());
+    let face = topo.add_face(Face::new(wire, vec![], FaceSurface::Nurbs(wall)));
+    let shell = topo.add_shell(Shell::new(vec![face]).unwrap());
+    let solid = topo.add_solid(Solid::new(shell, vec![]));
+    let mesh = tessellate_solid(&topo, solid, 0.01).unwrap();
+    let area: f64 = mesh
+        .indices
+        .chunks(3)
+        .map(|t| {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| mesh.positions[i as usize]);
+            (b - a).cross(c - a).length() / 2.0
+        })
+        .sum();
+    assert!((area - 77.0).abs() < 1e-9, "{area}");
+    assert_eq!(mesh.indices.len() / 3, 8);
+}
