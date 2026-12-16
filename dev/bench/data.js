@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797435011397,
+  "lastUpdate": 1797439636988,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -82673,6 +82673,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 28475924,
             "range": "± 149382",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hi@andymai.com",
+            "name": "Andy Aragon",
+            "username": "andymai"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "109170a8ae760334550e2bb6232c68d9e6a3da50",
+          "message": "fix(algo): drop section pieces that repeat each other after a split (#3048)\n\n## What\n\nTake a block with a slanted top, and cut a blind hole in it whose rim\ntouches the block's side. On `main`, the cut returns the whole block for\nmany seam angles of the hole's pin. The result is valid and its mesh is\nclosed, so nothing shows the error.\n\nWith this change, the cut makes the hole at each seam angle.\n\nI turned the seam through 63 angles, in three poses, with the pin at\nfour places. Two of the places touch a side, and two do not.\n\n| 756 cuts | `main` | This change |\n|---|---|---|\n| Hole cut, right volume | 547 | 756 |\n| Hole dropped | 189 | 0 |\n| Exact path refused | 20 | 0 |\n\n## Why it failed\n\nThe pin's slanted end lies in the block's slanted top. The top thus gets\nthe pin's rim two times: once from the pin's wall, and once from the\npin's end. The two copies have breaks at different points of the rim.\n\nThe face splitter removes a section that repeats another one. But it\ncompares whole sections, and these two copies never share both ends, so\nboth stay. `split_sections_at_t_junctions` then cuts each copy at the\nends of the other. After that, the copies are equal pieces, and nothing\ncompares them again.\n\nThe splitter walks from edge to edge by angle. Two equal edges leave a\nvertex at the same angle, so the next edge is arbitrary. At some seam\nangles the walk ran the hole's loop two times, and the outline went two\ntimes round the hole. The boolean then closed the solid without the\nhole.\n\n## The fix\n\nAfter the split, the face splitter snaps the ends of the sections to\neach other. `drop_repeated_pieces` then removes each piece that runs one\ncurve again between the same two vertices, in the same direction. It\nfinds a piece's vertices as the walk does, and asks for the same ends in\nspace too. It keeps three kinds of copy on purpose:\n\n- A copy one period away in the surface's parameters, because it is the\nother side of a seam.\n- A piece of the face's own boundary that the splitter carries as a\nsection, whole or split.\n- A piece so short that both its ends are one vertex of the walk. There\nits two directions look the same.\n\n## How verified\n\n- `a_blind_hole_touching_a_side_is_cut_wherever_its_seam_faces` runs the\nfour seam angles of #2964 in three poses, as a cut, an intersect and a\nfuse. Each result is valid, its mesh is closed and manifold, and its\nvolume is within 1e-9 of the exact one, relative to its size. The test\nfails on `main`.\n- `only_a_piece_that_repeats_an_edge_is_dropped` runs the filter on\nreverse twins, short neighbours, a split boundary piece and a seam's\ncopy, in three poses. `a_piece_beside_a_ruling_of_a_wide_cylinder_stays`\nholds it to two lines 0.002 apart on a cylinder of radius 100,000.\n`a_piece_within_one_vertex_keeps_both_its_ways` holds it to a piece 6e-8\nlong.\n- `a_tool_whose_end_lies_on_a_rods_wall_cuts_across_its_seam` cuts a rod\nwith a pad and a pin whose ends lie on its wall. It runs 16 cases, with\nthe rod's seam through the tool's rim, at its corner, and away from it.\nIt also passes on `main`.\n- The suites of `algo`, `operations`, `io` and `wasm` pass: 4,803\npassed, 32 skipped.\n- The pose sweep and the truth audit print the same as on `main`.\n\n## Not in this change\n\nIn the mirrored pose, with the pin at the opposite side of the block,\nthe result's mesh has 3 open edges at each seam angle. `main` gives the\nsame mesh for the same solid. #3050 corrects the mesher there.\n\nCloses #2964",
+          "timestamp": "2026-12-16T16:42:26Z",
+          "tree_id": "f9557bfb6cffd9a2d187432ba09be4073d638cc5",
+          "url": "https://github.com/andymai/brepkit/commit/109170a8ae760334550e2bb6232c68d9e6a3da50"
+        },
+        "date": 1797439626006,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1282710,
+            "range": "± 11068",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1363174,
+            "range": "± 51386",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 14145,
+            "range": "± 191",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 792547,
+            "range": "± 6756",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 26893066,
+            "range": "± 168155",
             "unit": "ns/iter"
           }
         ]
