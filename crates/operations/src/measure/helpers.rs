@@ -3,6 +3,7 @@
 use brepkit_math::madd::Madd;
 use std::collections::HashSet;
 
+use brepkit_math::nurbs::curve::NurbsCurve;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
 use brepkit_topology::face::FaceId;
@@ -139,7 +140,7 @@ pub(super) fn collect_wire_positions(
                 let sp = topo.vertex(edge.start())?.point();
                 let ep = topo.vertex(edge.end())?.point();
                 for (a, b) in traversal_spans(edge, oe.is_forward(), sp, ep) {
-                    for t in spline_sample_params(nc.knots(), (a, b), n_samples) {
+                    for t in spline_sample_params(nc, (a, b), n_samples) {
                         let pt = nc.evaluate(t);
                         if positions
                             .last()
@@ -155,14 +156,20 @@ pub(super) fn collect_wire_positions(
     Ok(positions)
 }
 
-/// The parameters a spline on `knots` is sampled at from `a` to `b`, both
-/// included: `n_samples` even steps, each knot between them, and the eighths
-/// of each knot span, since even steps can pass over a narrow one.
-fn spline_sample_params(knots: &[f64], (a, b): (f64, f64), n_samples: usize) -> Vec<f64> {
+/// The parameters `curve` is sampled at from `a` to `b`, both included:
+/// `n_samples` even steps, each knot between them, and the eighths of each
+/// knot span, since even steps can pass over a narrow one. A rational curve's
+/// spans are read piece by piece: its weights can crowd one's shape into less
+/// than a step.
+fn spline_sample_params(curve: &NurbsCurve, (a, b): (f64, f64), n_samples: usize) -> Vec<f64> {
     const PER_SPAN: usize = 8;
     let (lo, hi) = (a.min(b), a.max(b));
     let mut cuts = vec![lo];
-    cuts.extend(knots.iter().copied().filter(|&k| k > lo && k < hi));
+    if curve.is_rational() {
+        cuts.extend(crate::revolve::span_cuts(curve, (lo, hi)));
+    } else {
+        cuts.extend(curve.knots().iter().copied().filter(|&k| k > lo && k < hi));
+    }
     cuts.push(hi);
     let step = (hi - lo) / n_samples as f64;
     let mut params: Vec<f64> = (0..=n_samples)

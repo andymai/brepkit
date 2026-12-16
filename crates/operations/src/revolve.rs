@@ -292,17 +292,23 @@ fn clamped(curve: &NurbsCurve) -> Result<NurbsCurve, brepkit_math::MathError> {
     Ok(curve)
 }
 
-/// Points along `curve` in its own order, eight to each knot span, its two
-/// ends left out. A few samples across the whole curve can give a profile
-/// the wrong winding where narrow spans hold most of its shape, and so can
-/// even ones where the weights crowd a span's shape towards one end: a
-/// rational span is cut on until each piece runs close to its chord, or to
-/// the rounding of its coordinates, in at most [`MOST_PIECES`] pieces.
+/// Points along `curve` in its own order, at its [`span_cuts`]. A few samples
+/// across the whole curve can give a profile the wrong winding where narrow
+/// spans hold most of its shape.
 pub(crate) fn span_samples(curve: &NurbsCurve) -> Vec<Point3> {
+    let cuts = span_cuts(curve, curve.domain());
+    cuts.into_iter().map(|t| curve.evaluate(t)).collect()
+}
+
+/// The parameters that cut `curve` from `d0` to `d1` into eight pieces to each
+/// knot span, in order, the two ends left out. Weights can crowd a span's
+/// shape towards one end, where even pieces miss it: a rational span is cut on
+/// until each piece runs close to its chord, or to the rounding of its
+/// coordinates, in at most [`MOST_PIECES`] pieces.
+pub(crate) fn span_cuts(curve: &NurbsCurve, (d0, d1): (f64, f64)) -> Vec<f64> {
     const HALVINGS: u32 = 3;
-    let (d0, d1) = curve.domain();
     let rational = curve.is_rational();
-    let mut samples = Vec::new();
+    let mut params = Vec::new();
     for w in curve.knots().windows(2) {
         let (a, b) = (w[0].max(d0), w[1].min(d1));
         if b <= a {
@@ -325,14 +331,14 @@ pub(crate) fn span_samples(curve: &NurbsCurve) -> Vec<Point3> {
                 pieces.push((mid, b, halvings + 1));
                 pieces.push((a, mid, halvings + 1));
             } else if a > d0 {
-                samples.push(curve.evaluate(a));
+                params.push(a);
             }
         }
     }
-    samples
+    params
 }
 
-/// The most pieces [`span_samples`] cuts one knot span into.
+/// The most pieces [`span_cuts`] cuts one knot span into.
 const MOST_PIECES: usize = 1024;
 
 /// How far the Bezier points of `curve` from `a` to `b` reach from the first,
