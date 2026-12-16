@@ -824,6 +824,113 @@ fn a_hollow_box_s_walls_and_cavity_keep_apart_in_its_evolution() {
     }
 }
 
+/// A ball's two halves share their outline and its centre, so only the side
+/// each lies on tells them apart: a copy of the ball maps each half to itself.
+#[test]
+fn a_ball_s_halves_keep_apart_in_its_evolution() {
+    use brepkit_topology::explorer::solid_faces;
+
+    let way = |topo: &Topology, face: FaceId| {
+        let face = topo.face(face).unwrap();
+        let wire = topo.wire(face.outer_wire()).unwrap();
+        (wire.edges()[0].is_forward(), face.is_reversed())
+    };
+    for mirrored in [false, true] {
+        let mut topo = Topology::new();
+        let mut ball = crate::primitives::make_sphere(&mut topo, 3.0, 32).unwrap();
+        if mirrored {
+            let (at, across) = (Point3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.6, 0.8));
+            ball = crate::mirror::mirror(&mut topo, ball, at, across).unwrap();
+        }
+        let around = crate::primitives::make_box(&mut topo, 60.0, 60.0, 60.0).unwrap();
+        let out = brepkit_math::mat::Mat4::translation(-25.0, -25.0, -25.0);
+        crate::transform::transform_solid(&mut topo, around, &out).unwrap();
+        for op in [BooleanOp::Intersect, BooleanOp::Fuse] {
+            let other = if op == BooleanOp::Fuse {
+                crate::copy::copy_solid(&mut topo, ball).unwrap()
+            } else {
+                around
+            };
+            let (copy, evolution) = boolean_with_evolution(&mut topo, op, ball, other).unwrap();
+            let after = solid_faces(&topo, copy).unwrap();
+            assert_eq!(after.len(), 2);
+            let mut halves = solid_faces(&topo, ball).unwrap();
+            if op == BooleanOp::Fuse {
+                halves.extend(solid_faces(&topo, other).unwrap());
+            }
+            for half in halves {
+                let same: Vec<usize> = after
+                    .iter()
+                    .filter(|&&f| way(&topo, f) == way(&topo, half))
+                    .map(|f| f.index())
+                    .collect();
+                assert_eq!(
+                    evolution.modified.get(&half.index()),
+                    Some(&same),
+                    "{op:?} mirrored {mirrored}"
+                );
+            }
+        }
+    }
+}
+
+/// A ring's outer half and its inner half have the same two rims. Each takes
+/// its normal at the middle of its seam, away from the axis and towards it.
+#[test]
+fn a_ring_s_outer_and_inner_halves_have_opposite_normals() {
+    let mut topo = Topology::new();
+    let ring = crate::primitives::make_torus(&mut topo, 5.0, 2.0, 32).unwrap();
+    let rod = crate::primitives::make_cylinder(&mut topo, 5.0, 10.0).unwrap();
+    let down = brepkit_math::mat::Mat4::translation(0.0, 0.0, -5.0);
+    crate::transform::transform_solid(&mut topo, rod, &down).unwrap();
+    for (op, away) in [(BooleanOp::Cut, 1.0), (BooleanOp::Intersect, -1.0)] {
+        let half = boolean(&mut topo, op, ring, rod).unwrap();
+        let mut halves = 0;
+        for (face, normal, _) in collect_face_signatures(&topo, half).unwrap() {
+            let face = topo.face(topo.face_id_from_index(face).unwrap()).unwrap();
+            if matches!(face.surface(), FaceSurface::Torus(_)) {
+                halves += 1;
+                let out = normal.dot(Vec3::new(1.0, 0.0, 0.0)) * away;
+                assert!(out > 1.0 - 1e-9, "{op:?}: {normal:?}");
+            }
+        }
+        assert_eq!(halves, 1, "{op:?}");
+    }
+}
+
+/// The mesh fallback's overlap is read off volumes 4e10 large: a fuse, a cut
+/// or an intersect that keeps an overlap of 4 is told from one that loses it.
+#[test]
+fn a_small_overlap_is_seen_beside_a_far_larger_solid() {
+    let mut topo = Topology::new();
+    let small = crate::primitives::make_box(&mut topo, 10.0, 10.0, 20.0).unwrap();
+    let place = |topo: &mut Topology, x: f64| {
+        let large = crate::primitives::make_box(topo, 3420.0, 3420.0, 3420.0).unwrap();
+        let at = brepkit_math::mat::Mat4::translation(x, -1700.0, -1700.0);
+        crate::transform::transform_solid(topo, large, &at).unwrap();
+        large
+    };
+    let large = place(&mut topo, 10.0 - 0.02);
+    let beside = place(&mut topo, 10.0);
+    for (op, a, b, off) in [
+        (BooleanOp::Fuse, small, large, beside),
+        (BooleanOp::Fuse, large, small, beside),
+        (BooleanOp::Cut, small, large, beside),
+        (BooleanOp::Intersect, small, large, small),
+    ] {
+        let keeps = boolean(&mut topo, op, a, b).unwrap();
+        let held = mesh_keeps_the_overlap(&topo, op, a, b, keeps, keeps).unwrap();
+        assert!(held, "{op:?} {a:?} {b:?}");
+        let loses = match op {
+            BooleanOp::Cut => small,
+            BooleanOp::Fuse => boolean(&mut topo, op, small, off).unwrap(),
+            BooleanOp::Intersect => continue,
+        };
+        let held = mesh_keeps_the_overlap(&topo, op, a, b, keeps, loses).unwrap();
+        assert!(!held, "{op:?} {a:?} {b:?} without its overlap");
+    }
+}
+
 #[test]
 fn fuse_evolution_is_faithful() {
     use brepkit_topology::explorer::solid_faces;

@@ -5816,9 +5816,13 @@ fn mesh_keeps_the_overlap(
 ) -> Result<bool, crate::OperationsError> {
     let deflection = BooleanOptions::default().deflection;
     let exact = |solid| crate::measure::solid_volume(topo, solid, deflection);
+    let slip = std::cell::Cell::new(0.0);
     let chords = |solid| {
-        crate::tessellate::tessellate_solid_for_boolean(topo, solid, deflection, 0.0)
-            .map(|mesh| crate::measure::oriented_mesh_volume(&mesh))
+        crate::tessellate::tessellate_solid_for_boolean(topo, solid, deflection, 0.0).map(|mesh| {
+            let (volume, off) = mesh_volume_within(&mesh);
+            slip.set(slip.get() + off);
+            volume
+        })
     };
     // The overlap is what `kept` lacks of `whole`, which a cut reads without
     // the tool, however large the tool is.
@@ -5831,11 +5835,26 @@ fn mesh_keeps_the_overlap(
         BooleanOp::Fuse => Ok(read(a)? + read(b)?),
         BooleanOp::Intersect => Ok(read(a)?.min(read(b)?)),
     };
-    let in_chords = whole(&chords)?;
-    let seen = shared(in_chords, chords(meshed)?);
+    let seen = shared(whole(&chords)?, chords(meshed)?);
     let there = shared(whole(&exact)?, exact(result)?);
-    log::debug!("boolean {op:?}: the meshes share {seen:e} of {there:e}");
-    Ok(seen > 1e-9 * in_chords && seen >= 0.5 * there)
+    let slip = slip.get();
+    log::debug!("boolean {op:?}: the meshes share {seen:e} of {there:e}, within {slip:e}");
+    Ok(seen > slip && seen >= 0.5 * there)
+}
+
+/// A closed mesh's signed volume, and how far rounding can have moved it: each
+/// corner by a few units in its last place, each tetrahedron on the triangles
+/// by its own products, and the sum by one unit at each step.
+fn mesh_volume_within(mesh: &crate::tessellate::TriangleMesh) -> (f64, f64) {
+    let (mut total, mut off) = (0.0_f64, 0.0_f64);
+    for t in mesh.indices.chunks_exact(3) {
+        let [a, b, c] =
+            [t[0], t[1], t[2]].map(|i| mesh.positions[i as usize] - Point3::new(0.0, 0.0, 0.0));
+        total += a.dot((b - a).cross(c - a));
+        let far = a.length().max(b.length()).max(c.length());
+        off += 16.0 * far * (b - a).length() * (c - a).length() + total.abs();
+    }
+    (total / 6.0, f64::EPSILON * off / 6.0)
 }
 
 /// Whether `result` is no less valid than its operands where one of them has a
@@ -6868,7 +6887,7 @@ pub fn collect_face_signatures(
         let verts = face_polygon(topo, fid)?;
         let normal = if let FaceSurface::Plane { normal, .. } = face.surface() {
             *normal
-        } else if let Some(normal) = mean_normal(face.surface(), &verts) {
+        } else if let Some(normal) = curved_normal(topo, face, &verts)? {
             normal
         } else if verts.len() >= 3 {
             let e1 = verts[1] - verts[0];
@@ -6890,25 +6909,68 @@ pub fn collect_face_signatures(
     Ok(result)
 }
 
-/// The mean of an analytic surface's normals at a face's outline `points`, or
-/// where they cancel, as they do round a whole wall, the normal at the
-/// surface's own origin. The first points of a wall's outline run along its
-/// rim, whose plane is the cap's.
-fn mean_normal(surface: &FaceSurface, points: &[Point3]) -> Option<Vec3> {
-    if !surface.is_analytic() {
-        return None;
+/// A normal that stands for a curved face: the mean of its surface's normals at
+/// its outline's points. The first three of those run along a wall's rim, whose
+/// plane is the cap's.
+///
+/// Round a whole wall the normals cancel, and those at the middles of its seam's
+/// edges stand for them. A ball's cap may have no seam: the area its outline bounds
+/// as a vector points to the cap's side, so a ball's halves differ. A B-spline
+/// face takes the normal at the middle of its surface.
+fn curved_normal(
+    topo: &Topology,
+    face: &brepkit_topology::face::Face,
+    points: &[Point3],
+) -> Result<Option<Vec3>, crate::OperationsError> {
+    let surface = face.surface();
+    if let FaceSurface::Nurbs(spline) = surface {
+        let ((u0, u1), (v0, v1)) = (spline.domain_u(), spline.domain_v());
+        return Ok(spline.normal(0.5 * (u0 + u1), 0.5 * (v0 + v1)).ok());
     }
+    let at = |point: Point3| {
+        surface
+            .project_point(point)
+            .map(|(u, v)| surface.normal(u, v))
+    };
     let mut sum = Vec3::new(0.0, 0.0, 0.0);
     for &point in points {
-        let (u, v) = surface.project_point(point)?;
-        sum += surface.normal(u, v);
+        let Some(normal) = at(point) else {
+            return Ok(None);
+        };
+        sum += normal;
     }
     #[allow(clippy::cast_precision_loss)]
     if sum.length() > 0.1 * points.len() as f64 {
-        sum.normalize().ok()
-    } else {
-        Some(surface.normal(0.0, 0.0))
+        return Ok(sum.normalize().ok());
     }
+    let edges = topo.wire(face.outer_wire())?.edges();
+    let mut sum = Vec3::new(0.0, 0.0, 0.0);
+    for (i, oe) in edges.iter().enumerate() {
+        if edges[..i].iter().any(|held| held.edge() == oe.edge()) {
+            let edge = topo.edge(oe.edge())?;
+            let (start, end) = (
+                topo.vertex(edge.start())?.point(),
+                topo.vertex(edge.end())?.point(),
+            );
+            let (t0, t1) = edge.curve().domain_with_endpoints(start, end);
+            let middle = edge
+                .curve()
+                .evaluate_with_endpoints(0.5 * (t0 + t1), start, end);
+            sum += at(middle).unwrap_or(Vec3::new(0.0, 0.0, 0.0));
+        }
+    }
+    if sum.length() > 0.1 {
+        return Ok(sum.normalize().ok());
+    }
+    if matches!(surface, FaceSurface::Sphere(_)) {
+        let mut area = Vec3::new(0.0, 0.0, 0.0);
+        for (i, &p) in points.iter().enumerate() {
+            let q = points[(i + 1) % points.len()];
+            area += (p - points[0]).cross(q - points[0]);
+        }
+        return Ok(area.normalize().ok());
+    }
+    Ok(Some(surface.normal(0.0, 0.0)))
 }
 
 #[cfg(test)]
