@@ -1573,8 +1573,9 @@ fn a_planar_nurbs_face_extrudes_either_way_with_caps_facing_out() {
     }
 }
 
-/// A point 0.01 off the middle of each NURBS face of `solid`, along the
-/// face's outward normal, lies outside it.
+/// A point 0.01 off each NURBS face of `solid` at (0.6, 0.6), along the
+/// face's outward normal, lies outside it. A patch edge-on at its quarters
+/// has no normal at its middle.
 fn assert_nurbs_faces_face_out(
     topo: &Topology,
     solid: brepkit_topology::solid::SolidId,
@@ -1585,9 +1586,9 @@ fn assert_nurbs_faces_face_out(
         let FaceSurface::Nurbs(s) = f.surface() else {
             continue;
         };
-        let n = s.normal(0.5, 0.5).unwrap();
+        let n = s.normal(0.6, 0.6).unwrap();
         let outward = if f.is_reversed() { -n } else { n };
-        let off = s.evaluate(0.5, 0.5) + outward * 0.01;
+        let off = s.evaluate(0.6, 0.6) + outward * 0.01;
         assert_eq!(
             crate::classify::classify_point(topo, solid, off, 1e-3, 1e-7).unwrap(),
             crate::classify::PointClassification::Outside,
@@ -1743,6 +1744,8 @@ fn a_nurbs_face_edge_on_at_its_quarters_extrudes_with_caps_facing_out() {
             .unwrap()
             .is_valid()
     );
+    let volume = crate::measure::oriented_solid_volume(&topo, solid, 0.001).unwrap();
+    assert!((volume - 1.0).abs() < 1e-3, "oriented volume {volume}");
     assert_nurbs_faces_face_out(&topo, solid, "edge-on at its quarters");
 }
 

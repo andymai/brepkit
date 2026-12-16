@@ -919,8 +919,7 @@ fn pcurve_along_half(
 }
 
 /// Quantize a 2D point to an integer key for vertex deduplication.
-#[allow(dead_code)]
-fn quantize_uv(p: Point2, tol: f64) -> (i64, i64) {
+pub(super) fn quantize_uv(p: Point2, tol: f64) -> (i64, i64) {
     quantize_uv_periodic(p, tol, None, None)
 }
 
