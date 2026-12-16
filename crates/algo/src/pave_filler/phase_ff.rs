@@ -3142,6 +3142,21 @@ fn restrict_curves_to_faces(
         {
             continue;
         }
+        // So does a piece of an ellipse or a marched section that lies, but
+        // for its ends, past one face's window: two rods that end at a ball's
+        // centre a tenth of a degree from opposite meet in an ellipse, and
+        // its half on the side of the ball's wedge runs up to 7e-4 past both
+        // rims, in the margin of both walls.
+        let inner = if closed { 0..N } else { 1..N };
+        if !matches!(raw.curve, EdgeCurve::Circle(_))
+            && [&ext_a, &ext_b].iter().any(|ext| {
+                inner
+                    .clone()
+                    .all(|i| ext.clear_of(pt(i), 10.0 * tol.linear))
+            })
+        {
+            continue;
+        }
         out.push(raw);
     }
     out

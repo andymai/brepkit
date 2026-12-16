@@ -4114,10 +4114,16 @@ pub fn exact_sphere_cylinder(
         return Ok(Some(vec![]));
     }
     let z_sq = r_sphere * r_sphere - r_cyl * r_cyl;
-    if z_sq < 0.0 {
+    // Where the cylinder touches the sphere, `R² − r²` cancels to a few ulps
+    // of its terms, on either side of zero: that is a touch at the centre,
+    // not a miss, and not two circles a square root of the ulps apart (a
+    // rod of the ball's radius, turned, can come out an ulp narrower, and
+    // its two circles then lie 1.4e-8 either side of its rim).
+    let noise = 16.0 * f64::EPSILON * r_sphere.madd(r_sphere, r_cyl * r_cyl);
+    if z_sq < -noise {
         return Ok(Some(vec![]));
     }
-    let z = z_sq.sqrt();
+    let z = if z_sq <= noise { 0.0 } else { z_sq.sqrt() };
 
     // The sphere center projected onto the axis is the midpoint of the two
     // section circles, each offset by ±z along the axis with radius `r_cyl`.
@@ -7862,6 +7868,30 @@ mod tests {
         zs.sort_by(f64::total_cmp);
         let z = 27.0_f64.sqrt();
         assert!((zs[0] + z).abs() < 1e-9 && (zs[1] - z).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_cylinder_an_ulp_off_a_balls_radius_touches_it_in_one_circle() {
+        // A rod of the ball's radius on an axis through its centre touches it
+        // along one great circle, whichever way the rod's radius rounds.
+        let sphere = SphericalSurface::new(Point3::new(0.0, 0.0, 0.0), 0.9).unwrap();
+        let ulps = |n: i64| f64::from_bits(0.9_f64.to_bits().wrapping_add_signed(n));
+        for r in [ulps(-2), ulps(-1), 0.9, ulps(1), ulps(2)] {
+            let cyl =
+                CylindricalSurface::new(Point3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0), r)
+                    .unwrap();
+            let circles = exact_sphere_cylinder(&sphere, &cyl).unwrap().unwrap();
+            let heights: Vec<f64> = circles
+                .iter()
+                .filter_map(|c| match c {
+                    ExactIntersectionCurve::Circle(circle) => Some(circle.center().z()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(circles.len(), 1, "radius {r:e}");
+            assert_eq!(heights.len(), 1, "radius {r:e}: not a circle");
+            assert!(heights[0].abs() < 1e-15, "radius {r:e}");
+        }
     }
 
     #[test]
