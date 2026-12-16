@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797389760577,
+  "lastUpdate": 1797390033051,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -82511,6 +82511,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 22772917,
             "range": "± 1453464",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "36ee85b84036b1ed9f42264bc2f672f2501bd302",
+          "message": "build(deps): update wgpu requirement from 30 to 31 (#3035)\n\nUpdates the requirements on [wgpu](https://github.com/gfx-rs/wgpu) to\npermit the latest version.\n<details>\n<summary>Changelog</summary>\n<p><em>Sourced from <a\nhref=\"https://github.com/gfx-rs/wgpu/blob/trunk/CHANGELOG.md\">wgpu's\nchangelog</a>.</em></p>\n<blockquote>\n<h2>v31.0.1 (2026-12-04)</h2>\n<h3>Bug Fixes</h3>\n<h4>General</h4>\n<ul>\n<li>Fix <code>wgpu-sync</code> failing to compile when\n<code>lock_api</code> 0.5 or <code>parking_lot</code> 0.13 is selected,\nby restricting it to <code>lock_api</code> 0.4 and\n<code>parking_lot</code> 0.12, which its code is written for. By <a\nhref=\"https://github.com/nazar-pc\"><code>@​nazar-pc</code></a> in <a\nhref=\"https://redirect.github.com/gfx-rs/wgpu/pull/11247\">#11247</a>.</li>\n</ul>\n<h2>v31.0.0 (2026-12-04)</h2>\n<h3>Major changes</h3>\n<h4>The <code>parking_lot</code> feature of <code>wgpu</code> is\nremoved</h4>\n<p><code>wgpu</code> now always uses <code>parking_lot</code> for its\nlocks when the <code>std</code> feature is enabled, through the new\n<code>wgpu-sync</code> crate. The <code>parking_lot</code> feature no\nlonger exists. If you name the feature, remove it:</p>\n<pre lang=\"diff\"><code>- wgpu = { version = &quot;30&quot;,\ndefault-features = false, features = [&quot;std&quot;,\n&quot;parking_lot&quot;, &quot;vulkan&quot;] }\n+ wgpu = { version = &quot;31&quot;, default-features = false, features\n= [&quot;std&quot;, &quot;vulkan&quot;] }\n</code></pre>\n<p>By <a\nhref=\"https://github.com/bushrat011899\"><code>@​bushrat011899</code></a>\nin <a\nhref=\"https://redirect.github.com/gfx-rs/wgpu/pull/9780\">#9780</a>.</p>\n<h4>Metal surfaces advertise\n<code>CompositeAlphaMode::PreMultiplied</code> instead of\n<code>PostMultiplied</code></h4>\n<p>Metal surfaces now advertise\n<code>CompositeAlphaMode::PreMultiplied</code> instead of\n<code>PostMultiplied</code>. This matches the premultiplied alpha\ncompositing that Core Animation performs for a non-opaque\n<code>CAMetalLayer</code>.</p>\n<p>If you hard-coded <code>PostMultiplied</code> to get a transparent\nmacOS window, you now get an <code>UnsupportedAlphaMode</code>\nvalidation error. Use <code>PreMultiplied</code> instead.</p>\n<pre lang=\"diff\"><code> surface.configure(&amp;device,\n&amp;wgpu::SurfaceConfiguration {\n-    alpha_mode: wgpu::CompositeAlphaMode::PostMultiplied,\n+    alpha_mode: wgpu::CompositeAlphaMode::PreMultiplied,\n     // ...\n });\n</code></pre>\n<p>By <a\nhref=\"https://github.com/nicoburns\"><code>@​nicoburns</code></a> in <a\nhref=\"https://redirect.github.com/gfx-rs/wgpu/pull/9922\">#9922</a>.</p>\n<h4><code>DeviceDescriptor</code> has new field\n<code>default_queue</code></h4>\n<p><code>DeviceDescriptor</code> has new field\n<code>default_queue</code> of type <code>QueueDescriptor</code>, which\nallows setting label for default device queue:</p>\n<pre lang=\"diff\"><code> wgpu::DeviceDescriptor {\n   label: None\n   required_features: adapter.features(),\n   required_limits: adapter.limits(),\n+  default_queue: wgpu::QueueDescriptor { label: None },\n   // ...\n&lt;/tr&gt;&lt;/table&gt; \n</code></pre>\n</blockquote>\n<p>... (truncated)</p>\n</details>\n<details>\n<summary>Commits</summary>\n<ul>\n<li><a\nhref=\"https://github.com/gfx-rs/wgpu/commit/c1581b33f57e9fa48a2fa9dcaa2f7d367abd4951\"><code>c1581b3</code></a>\nRelease v31.0.1</li>\n<li><a\nhref=\"https://github.com/gfx-rs/wgpu/commit/fcbb522c2f5de7ff4e5fe45c00392b78c900d790\"><code>fcbb522</code></a>\nRestrict <code>wgpu-sync</code> to <code>lock_api</code> 0.4 and\n<code>parking_lot</code> 0.12 (<a\nhref=\"https://redirect.github.com/gfx-rs/wgpu/issues/11247\">#11247</a>)</li>\n<li><a\nhref=\"https://github.com/gfx-rs/wgpu/commit/4ba14e10dca37238d04031702f794cd26ebbe07f\"><code>4ba14e1</code></a>\nRemove example warning</li>\n<li><a\nhref=\"https://github.com/gfx-rs/wgpu/commit/a2491cfa20cac50040f9fd4cc05c2fbc19f24d8a\"><code>a2491cf</code></a>\nSort the v31 changelog by merge date</li>\n<li><a\nhref=\"https://github.com/gfx-rs/wgpu/commit/732fce1e7e287214e18969ca0c107f83ac6df1f1\"><code>732fce1</code></a>\nUpdate to v31</li>\n<li><a\nhref=\"https://github.com/gfx-rs/wgpu/commit/8acca92292c2d92a951e8bc131694c5b10e027eb\"><code>8acca92</code></a>\nMake the fields of <code>MappingInfo</code> public</li>\n<li><a\nhref=\"https://github.com/gfx-rs/wgpu/commit/f4bba1e64b61f549eab411035e48e4c377339e07\"><code>f4bba1e</code></a>\nFix standalone builds of the wgpu-core-remote crates</li>\n<li><a\nhref=\"https://github.com/gfx-rs/wgpu/commit/a1c67380cfbd37348b2f0d64a0561949f8216b43\"><code>a1c6738</code></a>\nIndirect trace rays (<a\nhref=\"https://redirect.github.com/gfx-rs/wgpu/issues/11077\">#11077</a>)</li>\n<li><a\nhref=\"https://github.com/gfx-rs/wgpu/commit/ba2bfaf43915905d724de3598ccb277563ee910a\"><code>ba2bfaf</code></a>\nUpdate taiki-e/install-action action to v2.90.13 (<a\nhref=\"https://redirect.github.com/gfx-rs/wgpu/issues/11084\">#11084</a>)</li>\n<li><a\nhref=\"https://github.com/gfx-rs/wgpu/commit/76b74ff06485a0b378968b3185401d515f0e230d\"><code>76b74ff</code></a>\nfix(wgpu-core): return early when count == 0 in multi_draw_indirect (<a\nhref=\"https://redirect.github.com/gfx-rs/wgpu/issues/11235\">#11235</a>)</li>\n<li>Additional commits viewable in <a\nhref=\"https://github.com/gfx-rs/wgpu/compare/wgpu-v30.0.0...wgpu-v31.0.1\">compare\nview</a></li>\n</ul>\n</details>\n<br />\n\n\nDependabot will resolve any conflicts with this PR as long as you don't\nalter it yourself. You can also trigger a rebase manually by commenting\n`@dependabot rebase`.\n\n[//]: # (dependabot-automerge-start)\n[//]: # (dependabot-automerge-end)\n\n---\n\n<details>\n<summary>Dependabot commands and options</summary>\n<br />\n\nYou can trigger Dependabot actions by commenting on this PR:\n- `@dependabot rebase` will rebase this PR\n- `@dependabot recreate` will recreate this PR, overwriting any edits\nthat have been made to it\n- `@dependabot show <dependency name> ignore conditions` will show all\nof the ignore conditions of the specified dependency\n- `@dependabot ignore this major version` will close this PR and stop\nDependabot creating any more for this major version (unless you reopen\nthe PR or upgrade to it yourself)\n- `@dependabot ignore this minor version` will close this PR and stop\nDependabot creating any more for this minor version (unless you reopen\nthe PR or upgrade to it yourself)\n- `@dependabot ignore this dependency` will close this PR and stop\nDependabot creating any more for this dependency (unless you reopen the\nPR or upgrade to it yourself)\n\n\n</details>\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nUpdates `wgpu` from 30 to 31 in `crates/render` and adapts the render\ncode to wgpu 31's API changes.\n\n- Adds the required `texture_binding_view_dimension: None` field to\ntexture descriptors; `None` keeps the inferred view dimension.\n- Replaces the renamed `TextureFormat::is_srgb` with `has_srgb_suffix`\nwhen picking a surface format.\n\n<sup>Written for commit 9454bfec90a27764f8434f632d36336291c6c596.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3035?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n<a\nhref=\"https://www.cubic.dev/action/auto-fix/pr/andymai/brepkit/3035?returnTo=https%3A%2F%2Fgithub.com%2Fandymai%2Fbrepkit%2Fpull%2F3035&source=description\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/turn-on-auto-fix-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/turn-on-auto-fix-light.svg\"><img\nalt=\"Turn on auto-fix\"\nsrc=\"https://www.cubic.dev/buttons/turn-on-auto-fix-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\n---------\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-12-15T18:52:52-08:00",
+          "tree_id": "3886c8d49da6e16473e1ad7466bdcf8a018d2842",
+          "url": "https://github.com/andymai/brepkit/commit/36ee85b84036b1ed9f42264bc2f672f2501bd302"
+        },
+        "date": 1797390022344,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 893627,
+            "range": "± 18310",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 987385,
+            "range": "± 6519",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 10962,
+            "range": "± 31",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 584890,
+            "range": "± 5697",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 20720798,
+            "range": "± 108163",
             "unit": "ns/iter"
           }
         ]
