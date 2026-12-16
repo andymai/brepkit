@@ -10,7 +10,9 @@ use brepkit_math::mat::Mat4;
 use brepkit_math::nurbs::curve::NurbsCurve;
 use brepkit_math::nurbs::surface::NurbsSurface;
 use brepkit_math::vec::{Point3, Vec3};
-use brepkit_operations::boolean::{BooleanOp, BooleanOptions, boolean_with_options};
+use brepkit_operations::boolean::{
+    BooleanOp, BooleanOptions, boolean_with_evolution, boolean_with_options,
+};
 use brepkit_operations::classify::{PointClassification, classify_point};
 use brepkit_operations::extrude::extrude;
 use brepkit_operations::measure::solid_volume;
@@ -455,21 +457,36 @@ fn a_box_cut_through_a_closed_bspline_wall_stays_exact() {
 /// or both, wherever the prism and the box stand.
 #[test]
 fn a_notch_across_the_seam_cuts_exactly_in_every_pose() {
-    type Pose = fn(&mut Topology, SolidId) -> SolidId;
-    let poses: [(&str, Pose); 2] = [
-        ("turned", |topo, solid| {
-            let at = Mat4::rotation_z(0.7) * Mat4::rotation_x(0.4) * Mat4::rotation_y(0.3);
-            transform_solid(topo, solid, &at).unwrap();
-            solid
-        }),
-        ("mirrored", |topo, solid| {
-            let (at, normal) = (Point3::new(0.3, 0.0, 0.0), Vec3::new(1.0, 0.2, 0.1));
-            mirror(topo, solid, at, normal).unwrap()
-        }),
+    type Pose = (
+        &'static str,
+        fn(&mut Topology, SolidId) -> SolidId,
+        fn(Point3) -> Point3,
+    );
+    const PLANE: (Point3, Vec3) = (Point3::new(0.3, 0.0, 0.0), Vec3::new(1.0, 0.2, 0.1));
+    fn turn() -> Mat4 {
+        Mat4::rotation_z(0.7) * Mat4::rotation_x(0.4) * Mat4::rotation_y(0.3)
+    }
+    let poses: [Pose; 2] = [
+        (
+            "turned",
+            |topo, solid| {
+                transform_solid(topo, solid, &turn()).unwrap();
+                solid
+            },
+            |p| turn().mul_point(p),
+        ),
+        (
+            "mirrored",
+            |topo, solid| mirror(topo, solid, PLANE.0, PLANE.1).unwrap(),
+            |p| {
+                let n = PLANE.1.normalize().unwrap();
+                p - n * (2.0 * (p - PLANE.0).dot(n))
+            },
+        ),
     ];
     for cut in &CUTS[6..] {
         let expected = reference_volume(cut);
-        for (name, pose) in poses {
+        for (name, pose, moved) in poses {
             let label = format!("{name}, box {:?} {} long", cut.corner, cut.length);
             let mut topo = Topology::new();
             let prism = written_prism(&mut topo, PLAIN);
@@ -491,7 +508,32 @@ fn a_notch_across_the_seam_cuts_exactly_in_every_pose() {
                 (volume - expected).abs() < 1e-9 * expected,
                 "{label}: {volume} against {expected}"
             );
+            for (points, want) in [
+                (cut.taken, PointClassification::Outside),
+                (cut.left, PointClassification::Inside),
+            ] {
+                for &(x, y, z) in points {
+                    let p = moved(Point3::new(x, y, z));
+                    let side = classify_point(&topo, result, p, 0.01, 1e-6).unwrap();
+                    assert_eq!(side, want, "{label}: {p:?}");
+                }
+            }
         }
+    }
+}
+
+/// The cut that tells where each face comes from takes the raw result of the
+/// exact engine too, which is as invalid on these notches.
+#[test]
+fn a_notch_across_the_seam_cuts_exactly_with_its_evolution() {
+    for cut in &CUTS {
+        let label = format!("box {:?} {} long", cut.corner, cut.length);
+        let mut topo = Topology::new();
+        let prism = written_prism(&mut topo, PLAIN);
+        let block = block(&mut topo, cut);
+        let (result, _) = boolean_with_evolution(&mut topo, BooleanOp::Cut, prism, block)
+            .unwrap_or_else(|e| panic!("{label}: {e}"));
+        assert_cut(&topo, result, cut, reference_volume(cut), 1e-6, &label);
     }
 }
 

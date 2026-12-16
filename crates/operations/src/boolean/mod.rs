@@ -819,7 +819,7 @@ fn boolean_inner(
                             && crate::validate::validate_solid(topo, result)?.is_valid();
                 }
                 if euler_ok && open_shell_ok && validate_boolean_result(topo, result).is_ok() {
-                    if !closed_wall_result_holds(topo, result, a, b)? {
+                    if !closed_wall_result_holds(topo, result, &[a, b])? {
                         return closed_wall_answer(topo, op, a, b, result, tol);
                     }
                     log::info!(
@@ -935,7 +935,7 @@ fn boolean_inner(
                     && closed_manifold
                     && validate_boolean_result(topo, result).is_ok()
                 {
-                    if !closed_wall_result_holds(topo, result, a, b)? {
+                    if !closed_wall_result_holds(topo, result, &[a, b])? {
                         return closed_wall_answer(topo, op, a, b, result, tol);
                     }
                     log::info!(
@@ -1010,6 +1010,9 @@ fn boolean_inner(
                 // circle, another piece's faces on it too, have each taken
                 // their wedge's copy of it above.
                 if touching_pieces(topo)? {
+                    if !closed_wall_result_holds(topo, result, &[a, b])? {
+                        return closed_wall_answer(topo, op, a, b, result, tol);
+                    }
                     log::info!(
                         "GFA touching pieces succeeded in {:.1}ms",
                         timer_elapsed_ms(gfa_start)
@@ -1112,12 +1115,17 @@ fn boolean_inner(
     }
 
     // Mesh boolean fallback (no recursion).
+    report_mesh_fallback(op);
+    mesh_answer(topo, op, a, b, tol)
+}
+
+/// Records that a boolean's answer is the mesh fallback's.
+fn report_mesh_fallback(op: BooleanOp) {
     log::debug!(
         target: "brepkit_approx",
         "boolean {op:?}: GFA unusable — using mesh (co-refinement) fallback; analytic surface types will be lost"
     );
     LAST_USED_MESH_FALLBACK.with(|f| f.set(true));
-    mesh_answer(topo, op, a, b, tol)
 }
 
 /// The mesh fallback's result, its coplanar triangles merged into faces.
@@ -1539,6 +1547,7 @@ pub(crate) fn fuse_cluster_with(
     if cluster.len() >= 3
         && let Ok(fused) = fuse_n(topo, cluster)
         && validate_boolean_result(topo, fused).is_ok()
+        && closed_wall_result_holds(topo, fused, cluster)?
     {
         return Ok(fused);
     }
@@ -1759,7 +1768,10 @@ pub fn boolean_with_evolution(
             // Trust the faithful path only if its result is valid; otherwise
             // fall through to boolean()'s full pipeline (fast paths + mesh
             // fallback + validation), matching boolean()'s contract.
-            if healed_ok && validate_boolean_result(topo, result).is_ok() {
+            if healed_ok
+                && validate_boolean_result(topo, result).is_ok()
+                && closed_wall_result_holds(topo, result, &[a, b])?
+            {
                 let mut evo = crate::evolution::EvolutionMap::new();
                 let mut sourced: std::collections::HashSet<usize> =
                     std::collections::HashSet::new();
@@ -5682,8 +5694,8 @@ fn solid_edge_use_counts(
 }
 
 /// `op` on `a` and `b` with each wall closed round a turn as one B-spline
-/// split in two, or `None` where there is none or the boolean does not stay
-/// exact.
+/// split in two, or `None` where there is none, or the boolean does not stay
+/// exact or comes out less valid than `a` and `b`.
 ///
 /// The face splitter reads every B-spline surface as an open patch, so the
 /// rims of such a wall (a tube's, a prism's side on a closed profile, as
@@ -5706,9 +5718,11 @@ fn with_closed_walls_split(
         boolean_inner(topo, op, split_a.unwrap_or(a), split_b.unwrap_or(b))
     });
     match retried {
-        Ok(result) if !declined => Ok(Some(result)),
+        Ok(result) if !declined && closed_wall_result_holds(topo, result, &[a, b])? => {
+            Ok(Some(result))
+        }
         Ok(_) | Err(_) => {
-            log::debug!("boolean: the split tubes did not stay exact");
+            log::debug!("boolean: the split tubes did not stay exact and valid");
             Ok(None)
         }
     }
@@ -5738,7 +5752,7 @@ fn closed_wall_answer(
     if let Ok(meshed) = mesh_answer(topo, op, a, b, tol)
         && crate::validate::validate_solid(topo, meshed)?.is_valid()
     {
-        LAST_USED_MESH_FALLBACK.with(|f| f.set(true));
+        report_mesh_fallback(op);
         return Ok(meshed);
     }
     Ok(result)
@@ -5750,14 +5764,21 @@ fn closed_wall_answer(
 fn closed_wall_result_holds(
     topo: &Topology,
     result: SolidId,
-    a: SolidId,
-    b: SolidId,
+    operands: &[SolidId],
 ) -> Result<bool, crate::OperationsError> {
-    if !has_closed_spline_wall(topo, a)? && !has_closed_spline_wall(topo, b)? {
+    let mut closed = false;
+    for &operand in operands {
+        closed |= has_closed_spline_wall(topo, operand)?;
+    }
+    if !closed || crate::validate::validate_solid(topo, result)?.is_valid() {
         return Ok(true);
     }
-    let valid = |solid| crate::validate::validate_solid(topo, solid).map(|r| r.is_valid());
-    Ok(valid(result)? || !valid(a)? || !valid(b)?)
+    for &operand in operands {
+        if !crate::validate::validate_solid(topo, operand)?.is_valid() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Whether a face of `solid` on a B-spline surface runs one edge both ways.
