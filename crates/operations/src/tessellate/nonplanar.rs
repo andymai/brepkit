@@ -3696,14 +3696,26 @@ fn cdt_in_surface_frame(
         None
     };
     let (span_u, span_v) = sampled.map_or((None, None), |sampled| {
-        span_paces(
-            face_data.surface(),
-            sampled,
-            (u_min, du),
-            (v_min, dv),
-            lines.as_ref(),
-        )
+        span_paces(face_data.surface(), sampled, (u_min, du), (v_min, dv))
     });
+    // Laid out by length, a straight trim stays the straight line the
+    // triangulation draws, and laid out cell by cell the grid keeps its shape.
+    // A trim along the grid is straight in either.
+    let along_grid = (span_u.is_some() || span_v.is_some())
+        && std::iter::once(&boundary_uv).chain(&hole_polys).all(|run| {
+            let paced = |&(u, v): &(f64, f64)| {
+                let u = span_u.as_ref().map_or(u, |pace| pace.to_paced(u));
+                (u, span_v.as_ref().map_or(v, |pace| pace.to_paced(v)))
+            };
+            runs_along_grid(run.iter().map(paced), (du, dv))
+        });
+    let (span_u, span_v) = match &lines {
+        Some((us, vs)) if along_grid => (
+            span_u.and_then(|pace| pace.by_cells(us)),
+            span_v.and_then(|pace| pace.by_cells(vs)),
+        ),
+        _ => (span_u, span_v),
+    };
     let speeds = sampled
         .map(|(speed_u, speed_v)| {
             (
@@ -3729,7 +3741,12 @@ fn cdt_in_surface_frame(
         _ => match paces {
             Some((nurbs, pace_u, pace_v)) => paced_speeds(nurbs, (&pace_u, &pace_v), (du, dv)),
             None if span_u.is_some() || span_v.is_some() => {
-                cell_metric(speeds, divisions, du, dv).or(speeds)
+                let metric = if along_grid {
+                    cell_metric
+                } else {
+                    ruled_metric
+                };
+                metric(speeds, divisions, du, dv).or(speeds)
             }
             None => speeds
                 .and_then(|speeds| {
@@ -6058,11 +6075,22 @@ fn nurbs_speeds(
     Some((speed_u, speed_v))
 }
 
-/// One direction of a NURBS face's parameter box with each cell of the face's
-/// grid as wide as the next, and each knot span within a cell as wide as the
-/// surface runs over it, in a box of the same extent.
+/// Whether each stretch of a closed `run` of `(u, v)` samples keeps its `u` or
+/// its `v`, to a ten-thousandth of a box of the size `(du, dv)`: samples
+/// projected onto a side come back within a few millionths of it.
+fn runs_along_grid(run: impl Iterator<Item = (f64, f64)> + Clone, (du, dv): (f64, f64)) -> bool {
+    const SLANT: f64 = 1e-4;
+    run.clone()
+        .zip(run.cycle().skip(1))
+        .all(|(a, b)| (b.0 - a.0).abs() <= SLANT * du || (b.1 - a.1).abs() <= SLANT * dv)
+}
+
+/// One direction of a NURBS face's parameter box with each of its knot spans
+/// as wide as the surface runs over it, or with each cell of the face's grid
+/// as wide as the next and each span its share of its cell, in a box of the
+/// same extent.
 struct SpanPace {
-    /// The box's ends and the knots and grid lines between them.
+    /// The box's ends and the knots, and any grid lines, between them.
     knots: Vec<f64>,
     /// Where each of `knots` goes.
     paced: Vec<f64>,
@@ -6114,11 +6142,11 @@ impl SpanPace {
     }
 }
 
-/// A bound on the speed of a polynomial surface along one direction, from its
-/// control net; infinite for a rational one.
-fn net_speed(nurbs: &brepkit_math::nurbs::surface::NurbsSurface, along_u: bool) -> f64 {
+/// Bounds on the speed of a polynomial surface along one direction and on the
+/// length it runs, from its control net; infinite for a rational one.
+fn net_bounds(nurbs: &brepkit_math::nurbs::surface::NurbsSurface, along_u: bool) -> (f64, f64) {
     if nurbs.is_rational() {
-        return f64::INFINITY;
+        return (f64::INFINITY, f64::INFINITY);
     }
     let net = nurbs.control_points();
     let (degree, knots, count) = if along_u {
@@ -6126,12 +6154,8 @@ fn net_speed(nurbs: &brepkit_math::nurbs::surface::NurbsSurface, along_u: bool) 
     } else {
         (nurbs.degree_v(), nurbs.knots_v(), net[0].len())
     };
-    let mut fastest = 0.0_f64;
+    let (mut fastest, mut run) = (0.0_f64, 0.0);
     for k in 1..count {
-        let width = knots[k + degree] - knots[k];
-        if width <= 0.0 {
-            continue;
-        }
         let leg = if along_u {
             let legs = net[k].iter().zip(&net[k - 1]);
             legs.fold(0.0_f64, |far, (b, a)| far.max((*b - *a).length()))
@@ -6139,22 +6163,26 @@ fn net_speed(nurbs: &brepkit_math::nurbs::surface::NurbsSurface, along_u: bool) 
             net.iter()
                 .fold(0.0_f64, |far, row| far.max((row[k] - row[k - 1]).length()))
         };
+        let width = knots[k + degree] - knots[k];
+        if width <= 0.0 {
+            continue;
+        }
+        run += leg;
         #[allow(clippy::cast_precision_loss)]
         let speed = degree as f64 * leg / width;
         fastest = fastest.max(speed);
     }
-    fastest
+    (fastest, run)
 }
 
-/// The paces of a NURBS face's two directions over its box and its grid's
-/// `lines`, `None` for a direction whose knot spans all run within eight times
-/// the speed [`nurbs_speeds`] reads for it.
+/// The paces of a NURBS face's two directions over its box, `None` for a
+/// direction whose knot spans all run within eight times the speed
+/// [`nurbs_speeds`] reads for it, and that within eight times its mean.
 fn span_paces(
     surface: &FaceSurface,
     (speed_u, speed_v): (f64, f64),
     (u_min, du): (f64, f64),
     (v_min, dv): (f64, f64),
-    lines: Option<&GridLines>,
 ) -> (Option<SpanPace>, Option<SpanPace>) {
     const FASTEST: f64 = 8.0;
     const ROWS: u32 = 5;
@@ -6165,8 +6193,7 @@ fn span_paces(
     let FaceSurface::Nurbs(nurbs) = surface else {
         return (None, None);
     };
-    let (us, vs) = lines.map_or((&[][..], &[][..]), |(us, vs)| (us, vs));
-    let pace = |along_u: bool, all: &[f64], read: f64, lines: &[f64]| {
+    let pace = |along_u: bool, all: &[f64], read: f64| {
         let ((lo, d), (other, other_d)) = if along_u {
             ((u_min, du), (v_min, dv))
         } else {
@@ -6178,7 +6205,9 @@ fn span_paces(
         knots.push(hi);
         knots.dedup();
         let samples = f64::from(ROWS * ROWS);
-        if knots.len() < 3 || net_speed(nurbs, along_u) * samples <= FASTEST * read {
+        let (fastest, run) = net_bounds(nurbs, along_u);
+        let misread = fastest * samples > FASTEST * read || read * d > FASTEST * run * samples;
+        if knots.len() < 3 || !misread {
             return None;
         }
         let at = |x: f64, row: u32| {
@@ -6210,7 +6239,8 @@ fn span_paces(
             .windows(2)
             .zip(&lengths)
             .any(|(span, length)| length * samples > FASTEST * read * (span[1] - span[0]));
-        if !(fast && total.is_finite()) {
+        let overread = read * d > FASTEST * total * samples;
+        if !((fast || overread) && total.is_finite()) {
             return None;
         }
         let mut paced = vec![lo];
@@ -6219,17 +6249,15 @@ fn span_paces(
             run += BY_WIDTH.madd((span[1] - span[0]) / d, (1.0 - BY_WIDTH) * length / total);
             paced.push(d.madd(run, lo));
         }
-        let spans = SpanPace {
+        paced.windows(2).all(|w| w[0] < w[1]).then_some(SpanPace {
             knots,
             paced,
             speed: samples * total / d,
-        };
-        let apart = spans.paced.windows(2).all(|w| w[0] < w[1]);
-        apart.then(|| spans.by_cells(lines)).flatten()
+        })
     };
     (
-        pace(true, nurbs.knots_u(), speed_u, us),
-        pace(false, nurbs.knots_v(), speed_v, vs),
+        pace(true, nurbs.knots_u(), speed_u),
+        pace(false, nurbs.knots_v(), speed_v),
     )
 }
 

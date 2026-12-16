@@ -1208,13 +1208,14 @@ fn row_stands_still(
     (o_lo, o_hi): (f64, f64),
     o: f64,
 ) -> bool {
+    const ROUNDING: f64 = 64.0 * f64::EPSILON;
     let step = 1e-3 * (o_hi - o_lo);
     [lo, 0.5 * (lo + hi), hi].iter().all(|&t| {
         let here = point(t, o);
         let reach = here.x().abs().max(here.y().abs()).max(here.z().abs());
         [o - step, o + step]
             .iter()
-            .all(|&o| (point(t, o) - here).length() <= 1e3 * f64::EPSILON * (1.0 + reach))
+            .all(|&o| (point(t, o) - here).length() <= ROUNDING * (1.0 + reach))
     })
 }
 
