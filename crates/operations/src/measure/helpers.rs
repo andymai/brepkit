@@ -374,6 +374,12 @@ pub(super) fn compute_angular_range(u_vals: &mut Vec<f64>) -> (f64, f64) {
 /// the `(ex, ey)` frame, plus its circular- and elliptic-arc edge count.
 /// `Ok(None)` when an edge is neither a line nor a conic arc, so the caller
 /// falls back to tessellation.
+///
+/// The segment between an arc and its chord is read in the arc's own plane
+/// and projected by the cosine between that plane and the frame's. Read in
+/// the frame, an arc seen edge on (a rim that bounds a narrow flat beside it)
+/// lies in line with its centre, and its sweep is half a turn or none by
+/// rounding.
 pub fn planar_wire_signed_area2(
     topo: &Topology,
     wire_id: brepkit_topology::wire::WireId,
@@ -423,7 +429,7 @@ pub fn planar_wire_signed_area2(
                 let nat_end = topo.vertex(edge.end())?.point();
                 let (t0, t1) = edge.curve().domain_with_endpoints(nat_start, nat_end);
                 let sweep = t1 - t0;
-                let facing = e.normal().dot(ex.cross(ey)).signum();
+                let facing = e.normal().dot(ex.cross(ey));
                 let turn = if oe.is_forward() { facing } else { -facing };
                 area2 += turn * e.semi_major() * e.semi_minor() * (sweep - sweep.sin());
                 arc_edges += 1;
@@ -440,22 +446,24 @@ pub fn planar_wire_signed_area2(
                 brepkit_topology::edge::EdgeCurve::Line => None,
                 // An ellipse took its bulge above.
                 brepkit_topology::edge::EdgeCurve::Ellipse(_) => None,
-                brepkit_topology::edge::EdgeCurve::Circle(c) => Some((c.center(), c.radius())),
+                brepkit_topology::edge::EdgeCurve::Circle(c) => {
+                    Some((c.center(), c.radius(), c.normal()))
+                }
                 brepkit_topology::edge::EdgeCurve::NurbsCurve(nc) => {
                     let tol = brepkit_math::tolerance::Tolerance::default().linear * 100.0;
                     match brepkit_geometry::convert::recognize_curve(nc, tol) {
                         brepkit_geometry::convert::RecognizedCurve::Circle {
                             center,
+                            normal,
                             radius,
-                            ..
-                        } => Some((center, radius)),
+                        } => Some((center, radius, normal)),
                         brepkit_geometry::convert::RecognizedCurve::Line { .. } => None,
                         _ => return Ok(None),
                     }
                 }
             };
 
-            if let Some((center, radius)) = arc {
+            if let Some((center, radius, normal)) = arc {
                 arc_edges += 1;
                 // The bulge correction (circular segment between the arc and its
                 // chord) is `sign·ρ²·(|α| − sin|α|)`. Compute the sweep in the
@@ -465,20 +473,11 @@ pub fn planar_wire_signed_area2(
                 // flip, a reversed inner rim of an annulus ADDS its segment instead
                 // of subtracting it (inflated area).
                 let nat_alpha = if is_closed_circle {
-                    // A full circle sweeps 2π counterclockwise about its own axis →
-                    // the bulge gives the disc area πρ², signed by how that axis
-                    // faces the frame. (The seam endpoint's antipode is NOT the
-                    // domain midpoint, so the open-arc disambiguation below does
-                    // not apply.)
-                    let facing = match edge.curve() {
-                        brepkit_topology::edge::EdgeCurve::Circle(c) => {
-                            c.normal().dot(ex.cross(ey)).signum()
-                        }
-                        brepkit_topology::edge::EdgeCurve::Line
-                        | brepkit_topology::edge::EdgeCurve::Ellipse(_)
-                        | brepkit_topology::edge::EdgeCurve::NurbsCurve(_) => 1.0,
-                    };
-                    std::f64::consts::TAU * facing
+                    // A full circle sweeps 2π counterclockwise about its own
+                    // axis → the bulge gives the disc area πρ². (The seam
+                    // endpoint's antipode is NOT the domain midpoint, so the
+                    // open-arc disambiguation below does not apply.)
+                    std::f64::consts::TAU
                 } else {
                     // Sample the arc at its DOMAIN midpoint (the domain need not be
                     // [0,1]) to disambiguate the signed sweep > π for a major arc.
@@ -490,25 +489,22 @@ pub fn planar_wire_signed_area2(
                         nat_start,
                         nat_end,
                     );
-                    let (cx, cy) = to_2d(center);
-                    let (sx, sy) = to_2d(nat_start);
-                    let (ex, ey) = to_2d(nat_end);
-                    let (mx, my) = to_2d(mid_pt);
-                    let va = (sx - cx, sy - cy);
-                    let vm = (mx - cx, my - cy);
-                    let vb = (ex - cx, ey - cy);
-                    // Signed sweep start→mid→end (each leg in (−π, π]).
-                    let ang = |u: (f64, f64), w: (f64, f64)| -> f64 {
-                        (u.0 * w.1 - u.1 * w.0).atan2(u.0 * w.0 + u.1 * w.1)
+                    // Signed sweep start→mid→end about the arc's axis (each leg
+                    // in (−π, π]).
+                    let ang = |from: Point3, to: Point3| -> f64 {
+                        let (u, w) = (from - center, to - center);
+                        normal.dot(u.cross(w)).atan2(u.dot(w))
                     };
-                    ang(va, vm) + ang(vm, vb)
+                    ang(nat_start, mid_pt) + ang(mid_pt, nat_end)
                 };
                 let alpha = if oe.is_forward() {
                     nat_alpha
                 } else {
                     -nat_alpha
                 };
-                area2 += alpha.signum() * radius * radius * (alpha.abs() - alpha.abs().sin());
+                let facing = normal.dot(ex.cross(ey));
+                area2 +=
+                    facing * alpha.signum() * radius * radius * (alpha.abs() - alpha.abs().sin());
             }
         }
     }
