@@ -295,7 +295,7 @@ fn clamped(curve: &NurbsCurve) -> Result<NurbsCurve, brepkit_math::MathError> {
 /// Points along `curve` in its own order, eight to each knot span, its two
 /// ends left out. A few samples across the whole curve can give a profile
 /// the wrong winding where narrow spans hold most of its shape.
-fn span_samples(curve: &NurbsCurve) -> Vec<Point3> {
+pub(crate) fn span_samples(curve: &NurbsCurve) -> Vec<Point3> {
     const PER_SPAN: u32 = 8;
     let (d0, d1) = curve.domain();
     let mut samples = Vec::new();
@@ -1844,9 +1844,10 @@ fn try_circle_revolution_torus(
     Ok(Some(topo.add_solid(Solid::new(shell_id, vec![]))))
 }
 
-/// A wire's vertices in traversal order, each curved edge adding three
-/// samples between its ends, so a boundary of arcs (a half ring, whose four
-/// vertices lie on one line) keeps its shape.
+/// A wire's vertices in traversal order, each curved edge adding samples
+/// between its ends, so a boundary of arcs (a half ring, whose four vertices
+/// lie on one line) keeps its shape: three for a conic, and for a spline
+/// [`span_samples`] over each knot span, however narrow.
 fn traversal_samples(
     topo: &Topology,
     oriented: &[OrientedEdge],
@@ -1856,27 +1857,30 @@ fn traversal_samples(
         let edge = topo.edge(oe.edge())?;
         let ns = topo.vertex(edge.start())?.point();
         let ne = topo.vertex(edge.end())?.point();
-        pts.push(if oe.is_forward() { ns } else { ne });
-        if !matches!(edge.curve(), EdgeCurve::Line) {
-            let curve = edge.curve();
-            let (t0, t1) = curve.domain_with_endpoints(ns, ne);
-            // Sample in the curve's NATURAL direction, then reverse to traversal
-            // order — sampling from traversal endpoints picks the CCW complement
-            // of a reversed arc. A NURBS edge may store its curve end first
-            // (its domain still comes back increasing), so the samples are
-            // first put in the edge's own order.
-            let mut interior: Vec<Point3> = [0.25, 0.5, 0.75]
-                .iter()
-                .map(|f| curve.evaluate_with_endpoints((t1 - t0).madd(*f, t0), ns, ne))
-                .collect();
-            let head = curve.evaluate_with_endpoints(t0, ns, ne);
-            if (head - ns).length() > (head - ne).length() {
-                interior.reverse();
+        let (from, to) = if oe.is_forward() { (ns, ne) } else { (ne, ns) };
+        pts.push(from);
+        let curve = edge.curve();
+        match curve {
+            EdgeCurve::Line => {}
+            EdgeCurve::NurbsCurve(_) => {
+                if let Some(along) = edge_span_nurbs(curve, oe.is_forward(), (from, to))? {
+                    pts.extend(span_samples(&along));
+                }
             }
-            if !oe.is_forward() {
-                interior.reverse();
+            // Sampled in the curve's NATURAL direction, then reversed to
+            // traversal order: sampling from traversal endpoints picks the CCW
+            // complement of a reversed arc.
+            EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_) => {
+                let (t0, t1) = curve.domain_with_endpoints(ns, ne);
+                let mut interior: Vec<Point3> = [0.25, 0.5, 0.75]
+                    .iter()
+                    .map(|f| curve.evaluate_with_endpoints((t1 - t0).madd(*f, t0), ns, ne))
+                    .collect();
+                if !oe.is_forward() {
+                    interior.reverse();
+                }
+                pts.extend(interior);
             }
-            pts.extend(interior);
         }
     }
     Ok(pts)

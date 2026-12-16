@@ -139,20 +139,48 @@ pub(super) fn collect_wire_positions(
                 let sp = topo.vertex(edge.start())?.point();
                 let ep = topo.vertex(edge.end())?.point();
                 for (a, b) in traversal_spans(edge, oe.is_forward(), sp, ep) {
-                    sample_edge_curve(
-                        &|t| nc.evaluate(t),
-                        a,
-                        b,
-                        n_samples,
-                        true,
-                        tol,
-                        &mut positions,
-                    );
+                    for t in spline_sample_params(nc.knots(), (a, b), n_samples) {
+                        let pt = nc.evaluate(t);
+                        if positions
+                            .last()
+                            .is_none_or(|p: &Point3| (*p - pt).length() > tol)
+                        {
+                            positions.push(pt);
+                        }
+                    }
                 }
             }
         }
     }
     Ok(positions)
+}
+
+/// The parameters a spline on `knots` is sampled at from `a` to `b`, both
+/// included: `n_samples` even steps, each knot between them, and the eighths
+/// of each knot span, since even steps can pass over a narrow one.
+fn spline_sample_params(knots: &[f64], (a, b): (f64, f64), n_samples: usize) -> Vec<f64> {
+    const PER_SPAN: usize = 8;
+    let (lo, hi) = (a.min(b), a.max(b));
+    let mut cuts = vec![lo];
+    cuts.extend(knots.iter().copied().filter(|&k| k > lo && k < hi));
+    cuts.push(hi);
+    let step = (hi - lo) / n_samples as f64;
+    let mut params: Vec<f64> = (0..=n_samples)
+        .map(|i| lo + (hi - lo) * (i as f64) / (n_samples as f64))
+        .collect();
+    for span in cuts.windows(2) {
+        params.push(span[0]);
+        let width = span[1] - span[0];
+        if width < step * PER_SPAN as f64 {
+            params.extend((1..PER_SPAN).map(|i| span[0] + width * i as f64 / PER_SPAN as f64));
+        }
+    }
+    params.sort_by(f64::total_cmp);
+    params.dedup();
+    if a > b {
+        params.reverse();
+    }
+    params
 }
 
 /// Sample points along a parametric curve for area/distance calculations.

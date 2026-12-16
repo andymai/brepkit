@@ -361,7 +361,8 @@ pub fn split_closed_edge(
 /// collinear and give the Newell normal zero signed area. Sampling the
 /// interior of each curved edge (via its trimmed domain) yields a
 /// non-degenerate polygon that captures the true winding, so the side-face
-/// outward-normal heuristic in [`side_face_surface`] orients correctly.
+/// outward-normal heuristic in [`side_face_surface`] orients correctly. A
+/// spline is sampled in each of its knot spans, however narrow.
 fn winding_sample_points(
     topo: &Topology,
     oriented: &[OrientedEdge],
@@ -372,6 +373,18 @@ fn winding_sample_points(
         let p_start = topo.vertex(edge.start())?.point();
         let p_end = topo.vertex(edge.end())?.point();
         let curve = edge.curve();
+        if let EdgeCurve::NurbsCurve(_) = curve {
+            let ends = if oe.is_forward() {
+                (p_start, p_end)
+            } else {
+                (p_end, p_start)
+            };
+            if let Some(along) = crate::revolve::edge_span_nurbs(curve, oe.is_forward(), ends)? {
+                pts.push(along.evaluate(along.domain().0));
+                pts.extend(crate::revolve::span_samples(&along));
+            }
+            continue;
+        }
         // Sample fractions along the natural edge direction. Reverse them
         // when the edge is traversed backward so the polygon is walked in
         // wire order. Lines add only their endpoint; curved edges add
@@ -641,7 +654,8 @@ pub(crate) fn side_face_surface(
                         reason: format!("circle_to_nurbs failed: {e}"),
                     })?;
                 let surface = ruled_nurbs_surface(&nc, offset)?;
-                let reversed = nurbs_needs_reversal(&surface, p0, p1, offset, outer_is_cw);
+                let lowest = nc.evaluate(nc.domain().0);
+                let reversed = ruled_wall_reversed(lowest, p0, p1, outer_is_cw);
                 return Ok((FaceSurface::Nurbs(surface), reversed));
             }
             // The extruded circle sweeps out a cylinder whose axis is the
@@ -720,7 +734,8 @@ pub(crate) fn side_face_surface(
                 return Ok((FaceSurface::Cylinder(cyl), reversed));
             }
             let surface = ruled_nurbs_surface(nc, offset)?;
-            let reversed = nurbs_needs_reversal(&surface, p0, p1, offset, outer_is_cw);
+            let (t0, t1) = curve.domain_with_endpoints(curve_start, curve_end);
+            let reversed = ruled_wall_reversed(nc.evaluate(t0.min(t1)), p0, p1, outer_is_cw);
             Ok((FaceSurface::Nurbs(surface), reversed))
         }
         EdgeCurve::Ellipse(ell) => {
@@ -739,60 +754,25 @@ pub(crate) fn side_face_surface(
                     }
                 })?;
             let surface = ruled_nurbs_surface(&nc, offset)?;
-            let reversed = nurbs_needs_reversal(&surface, p0, p1, offset, outer_is_cw);
+            let lowest = nc.evaluate(nc.domain().0);
+            let reversed = ruled_wall_reversed(lowest, p0, p1, outer_is_cw);
             Ok((FaceSurface::Nurbs(surface), reversed))
         }
     }
 }
 
-/// Check if the ruled NURBS surface's native normal disagrees with the
-/// expected outward direction for this side face.
-fn nurbs_needs_reversal(
-    surface: &NurbsSurface,
-    p0: Point3,
-    p1: Point3,
-    offset: Vec3,
-    outer_is_cw: bool,
-) -> bool {
-    let (u_lo, u_hi) = surface.domain_u();
-    let (v_lo, v_hi) = surface.domain_v();
-    let u_mid = 0.5 * (u_lo + u_hi);
-    let v_mid = 0.5 * (v_lo + v_hi);
-    let Ok(native) = surface.normal(u_mid, v_mid) else {
-        return false;
-    };
-
-    // For an open arc the original "edge_dir.cross(offset)" formula gives the
-    // expected outward direction. For a closed loop p0 == p1 — edge_dir
-    // collapses to zero, the cross product is zero, and the dot test below
-    // becomes useless (always false). Sample the bottom curve at a second
-    // point and use the secant as the local edge direction instead, so
-    // closed ellipse / NURBS-circle extrusions get the correct outward
-    // orientation.
-    let edge_dir = p1 - p0;
-    let edge_dir = if edge_dir.length_squared() > 1e-20 {
-        edge_dir
-    } else {
-        // Sample two points on the bottom curve a short parameter apart
-        // and take their difference as the tangent direction.
-        let v_next = if v_mid + 0.01 * (v_hi - v_lo) < v_hi {
-            v_mid + 0.01 * (v_hi - v_lo)
-        } else {
-            v_mid - 0.01 * (v_hi - v_lo)
-        };
-        let p_mid = surface.evaluate(u_lo, v_mid);
-        let p_next = surface.evaluate(u_lo, v_next);
-        p_next - p_mid
-    };
-    let expected = if outer_is_cw {
-        offset.cross(edge_dir)
-    } else {
-        edge_dir.cross(offset)
-    };
-    if expected.length_squared() < 1e-20 {
-        return false;
-    }
-    native.dot(expected) < 0.0
+/// Whether the ruled wall swept from a curve has its native normal pointing
+/// into the solid.
+///
+/// The wall's normal is `offset x tangent`, the tangent taken up the curve's
+/// parameter, and outward is `tangent x offset`, the tangent taken the way
+/// the wire runs: the two face apart just where the wire runs up the
+/// parameter, and a clockwise wire turns that over. `lowest` is the edge's
+/// point of least parameter, and `p0` and `p1` its ends in the wire's order;
+/// a closed edge runs up its parameter.
+fn ruled_wall_reversed(lowest: Point3, p0: Point3, p1: Point3, outer_is_cw: bool) -> bool {
+    let up = (lowest - p0).length_squared() <= (lowest - p1).length_squared();
+    up != outer_is_cw
 }
 
 /// Build a ruled NURBS surface by linearly interpolating between a bottom
