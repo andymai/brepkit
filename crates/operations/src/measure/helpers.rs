@@ -427,7 +427,8 @@ pub fn planar_wire_signed_area2(
                 // over its parametric sweep Δ, counterclockwise about its normal.
                 let nat_start = topo.vertex(edge.start())?.point();
                 let nat_end = topo.vertex(edge.end())?.point();
-                let sweep = turn_between(nat_start, nat_end, |p| e.project(p));
+                let radii = (e.semi_major(), e.semi_minor());
+                let sweep = turn_between(nat_start, nat_end, e.center(), radii, |p| e.project(p));
                 let facing = e.normal().normalize()?.dot(ex.cross(ey));
                 let turn = if oe.is_forward() { facing } else { -facing };
                 area2 += turn * e.semi_major() * e.semi_minor() * (sweep - sweep.sin());
@@ -495,7 +496,9 @@ pub fn planar_wire_signed_area2(
                             swept
                         }
                         brepkit_topology::edge::EdgeCurve::Circle(c) => {
-                            turn_between(nat_start, nat_end, |p| c.project(p))
+                            turn_between(nat_start, nat_end, center, (radius, radius), |p| {
+                                c.project(p)
+                            })
                         }
                         brepkit_topology::edge::EdgeCurve::Line
                         | brepkit_topology::edge::EdgeCurve::Ellipse(_) => 0.0,
@@ -515,17 +518,30 @@ pub fn planar_wire_signed_area2(
     Ok(Some((area2, arc_edges)))
 }
 
-/// How far a circle or an ellipse turns from `start` on to `end`, a whole turn
-/// where they are one point or lie at one angle. `domain_with_endpoints` reads
-/// a turn below 1e-12 as a whole one, which two points apart on a wide circle
-/// can have.
-fn turn_between(start: Point3, end: Point3, project: impl Fn(Point3) -> f64) -> f64 {
+/// How far the circle or ellipse of `radii` (the longer first) about `center`
+/// turns from `start` on to `end`, a whole turn where they are one point or lie
+/// at one angle.
+///
+/// `domain_with_endpoints` reads a turn below 1e-12 as a whole one, which two
+/// points apart on a wide circle can have. Two ends off the curve at one angle
+/// project to it within rounding, and the turn left between them is too short
+/// for the distance from one to the other.
+fn turn_between(
+    start: Point3,
+    end: Point3,
+    center: Point3,
+    radii: (f64, f64),
+    project: impl Fn(Point3) -> f64,
+) -> f64 {
     use std::f64::consts::TAU;
+    let apart = (start - end).length();
     let turn = (project(end) - project(start)).rem_euclid(TAU);
-    if turn > 0.0 && (start - end).length() >= 1e-9 {
-        turn
-    } else {
+    let reach = (center - Point3::new(0.0, 0.0, 0.0)).length() + radii.0;
+    let rounding = 16.0 * f64::EPSILON * reach / radii.1;
+    if apart < 1e-9 || (turn <= rounding && radii.0 * turn < 0.5 * apart) {
         TAU
+    } else {
+        turn
     }
 }
 
@@ -974,32 +990,66 @@ mod tests {
         }
     }
 
-    /// Vertices that stand a tolerance off the curve, one past the other, lie
-    /// at one angle of it: the edge between them is the whole curve.
+    /// A vertex on the curve and one a tolerance off it, square across, lie at
+    /// one angle of it within rounding: the edge between them is the whole
+    /// curve, whichever comes first.
     #[test]
     fn two_ends_at_one_angle_bound_the_whole_curve() {
+        for center in [ORIGIN, Point3::new(70.0, -30.0, 0.0)] {
+            let circle = Circle3D::with_axes(center, X.cross(Y), 3.0, X, Y).unwrap();
+            let ellipse = Ellipse3D::with_axes(center, X.cross(Y), 3.0, 2.0, X, Y).unwrap();
+            for (curve, across) in [
+                (EdgeCurve::Circle(circle), 3.0),
+                (EdgeCurve::Ellipse(ellipse), 2.0),
+            ] {
+                for k in 0..1000 {
+                    let at = std::f64::consts::TAU * f64::from(k) / 1000.0;
+                    let on = curve.evaluate_with_endpoints(at, ORIGIN, ORIGIN);
+                    let along = curve.tangent_with_endpoints(at, ORIGIN, ORIGIN);
+                    let off = on + along.cross(X.cross(Y)).normalize().unwrap() * 1e-6;
+                    for (start, end) in [(on, off), (off, on)] {
+                        let mut topo = Topology::new();
+                        let a = topo.add_vertex(Vertex::new(start, 1e-6));
+                        let b = topo.add_vertex(Vertex::new(end, 1e-6));
+                        let round = topo.add_edge(Edge::new(a, b, curve.clone()));
+                        let gap = topo.add_edge(Edge::new(b, a, EdgeCurve::Line));
+                        let edges = [round, gap].map(|e| OrientedEdge::new(e, true));
+                        let wire = topo.add_wire(Wire::new(edges.to_vec(), true).unwrap());
+                        let (read, _) = planar_wire_signed_area2(&topo, wire, X, Y)
+                            .unwrap()
+                            .unwrap();
+                        let want = std::f64::consts::TAU * 3.0 * across;
+                        assert!(
+                            (read - want).abs() < 1e-3,
+                            "{} about {center:?} at {k}: {read} against {want}",
+                            curve.type_tag()
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// An arc shorter than its vertices stand off the curve stays an arc.
+    #[test]
+    fn a_sliver_of_an_arc_is_no_whole_turn() {
         let circle = Circle3D::with_axes(ORIGIN, X.cross(Y), 3.0, X, Y).unwrap();
-        let ellipse = Ellipse3D::with_axes(ORIGIN, X.cross(Y), 3.0, 2.0, X, Y).unwrap();
-        for (curve, across) in [
-            (EdgeCurve::Circle(circle), 3.0),
-            (EdgeCurve::Ellipse(ellipse), 2.0),
-        ] {
+        let curve = EdgeCurve::Circle(circle);
+        for start in [0.0, 0.2, 2.5] {
+            let at = |t: f64, off: f64| {
+                ORIGIN + (curve.evaluate_with_endpoints(t, ORIGIN, ORIGIN) - ORIGIN) * (1.0 + off)
+            };
             let mut topo = Topology::new();
-            let a = topo.add_vertex(Vertex::new(Point3::new(3.0, 0.0, 0.0), 1e-6));
-            let b = topo.add_vertex(Vertex::new(Point3::new(3.000_001, 0.0, 0.0), 1e-6));
-            let round = topo.add_edge(Edge::new(a, b, curve.clone()));
-            let gap = topo.add_edge(Edge::new(b, a, EdgeCurve::Line));
-            let edges = [round, gap].map(|e| OrientedEdge::new(e, true));
+            let a = topo.add_vertex(Vertex::new(at(start, 0.0), 1e-6));
+            let b = topo.add_vertex(Vertex::new(at(start + 3e-8, 3e-7), 1e-6));
+            let arc = topo.add_edge(Edge::new(a, b, curve.clone()));
+            let chord = topo.add_edge(Edge::new(b, a, EdgeCurve::Line));
+            let edges = [arc, chord].map(|e| OrientedEdge::new(e, true));
             let wire = topo.add_wire(Wire::new(edges.to_vec(), true).unwrap());
             let (read, _) = planar_wire_signed_area2(&topo, wire, X, Y)
                 .unwrap()
                 .unwrap();
-            let want = 2.0 * std::f64::consts::PI * 3.0 * across;
-            assert!(
-                (read - want).abs() < 1e-4,
-                "{}: {read} against {want}",
-                curve.type_tag()
-            );
+            assert!(read.abs() < 1e-5, "from {start}: {read}");
         }
     }
 
