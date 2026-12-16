@@ -1,0 +1,22 @@
+crates/operations/src/extrude.rs
+  s_b43852124a02ad::t_19e4a5a986e4ac 1361-1362
+crates/operations/tests/narrow_span_profiles.rs
+  s_b43852124a02ad::t_2f2d4207c04dbb 19,22,25,81-85,107,173-196,198
+  s_b43852124a02ad::t_66899f6ea84368 197,199-200
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8daeac1e60a26a4bc684430ec6b8ebf91adeb90e",
+  "prompts": {},
+  "sessions": {
+    "s_b43852124a02ad": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d156165e-49ea-4b99-b846-42a2670d9ff9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
