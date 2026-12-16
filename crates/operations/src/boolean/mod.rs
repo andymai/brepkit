@@ -819,6 +819,9 @@ fn boolean_inner(
                             && crate::validate::validate_solid(topo, result)?.is_valid();
                 }
                 if euler_ok && open_shell_ok && validate_boolean_result(topo, result).is_ok() {
+                    if !closed_wall_result_holds(topo, result, a, b)? {
+                        return closed_wall_answer(topo, op, a, b, result, tol);
+                    }
                     log::info!(
                         "GFA boolean succeeded in {:.1}ms ({result_faces} faces)",
                         timer_elapsed_ms(gfa_start)
@@ -932,6 +935,9 @@ fn boolean_inner(
                     && closed_manifold
                     && validate_boolean_result(topo, result).is_ok()
                 {
+                    if !closed_wall_result_holds(topo, result, a, b)? {
+                        return closed_wall_answer(topo, op, a, b, result, tol);
+                    }
                     log::info!(
                         "GFA multi-region succeeded in {:.1}ms ({result_faces} faces, {components} pieces)",
                         timer_elapsed_ms(gfa_start)
@@ -1045,28 +1051,11 @@ fn boolean_inner(
                 "GFA boolean failed in {:.1}ms ({e}), falling back",
                 timer_elapsed_ms(gfa_start)
             );
-            // A wall closed round a turn as one B-spline (a tube, a prism's
-            // side on a closed profile, as files write them) splits into
-            // nothing: the face splitter reads every B-spline surface as an
-            // open patch, so its rims close to points in (u, v). Split in
-            // two, its halves are open patches like any other. The retry is
-            // kept only where it stays exact; otherwise the paths below take
-            // the inputs as they came.
-            let split_a = crate::heal::with_tubes_split(topo, a)?;
-            let split_b = crate::heal::with_tubes_split(topo, b)?;
-            if split_a.is_some() || split_b.is_some() {
-                log::debug!("boolean: retrying with B-spline tubes split in two");
-                let (retried, declined) = without_mesh_fallback(|| {
-                    boolean_inner(topo, op, split_a.unwrap_or(a), split_b.unwrap_or(b))
-                });
-                match retried {
-                    Ok(result) if !declined => return Ok(result),
-                    Ok(_) | Err(_) => {
-                        log::debug!("boolean: the split tubes did not stay exact");
-                    }
-                }
-            }
         }
+    }
+
+    if let Some(result) = with_closed_walls_split(topo, op, a, b)? {
+        return Ok(result);
     }
 
     // When the input solid carries multiple disjoint pieces (a previous
@@ -1128,6 +1117,17 @@ fn boolean_inner(
         "boolean {op:?}: GFA unusable — using mesh (co-refinement) fallback; analytic surface types will be lost"
     );
     LAST_USED_MESH_FALLBACK.with(|f| f.set(true));
+    mesh_answer(topo, op, a, b, tol)
+}
+
+/// The mesh fallback's result, its coplanar triangles merged into faces.
+fn mesh_answer(
+    topo: &mut Topology,
+    op: BooleanOp,
+    a: SolidId,
+    b: SolidId,
+    tol: brepkit_math::tolerance::Tolerance,
+) -> Result<SolidId, crate::OperationsError> {
     let opts = BooleanOptions::default();
     let raw = match mesh_boolean_fallback(topo, op, a, b, opts.deflection, tol, &opts) {
         Ok(raw) => raw,
@@ -5679,6 +5679,104 @@ fn solid_edge_use_counts(
         }
     }
     Ok(counts)
+}
+
+/// `op` on `a` and `b` with each wall closed round a turn as one B-spline
+/// split in two, or `None` where there is none or the boolean does not stay
+/// exact.
+///
+/// The face splitter reads every B-spline surface as an open patch, so the
+/// rims of such a wall (a tube's, a prism's side on a closed profile, as
+/// files write them) close to points in (u, v): a section through a rim
+/// splits it into nothing, and one round its seam comes out as a hole that
+/// crosses the outline. Its halves are open patches like any other.
+fn with_closed_walls_split(
+    topo: &mut Topology,
+    op: BooleanOp,
+    a: SolidId,
+    b: SolidId,
+) -> Result<Option<SolidId>, crate::OperationsError> {
+    let split_a = crate::heal::with_tubes_split(topo, a)?;
+    let split_b = crate::heal::with_tubes_split(topo, b)?;
+    if split_a.is_none() && split_b.is_none() {
+        return Ok(None);
+    }
+    log::debug!("boolean: retrying with B-spline tubes split in two");
+    let (retried, declined) = without_mesh_fallback(|| {
+        boolean_inner(topo, op, split_a.unwrap_or(a), split_b.unwrap_or(b))
+    });
+    match retried {
+        Ok(result) if !declined => Ok(Some(result)),
+        Ok(_) | Err(_) => {
+            log::debug!("boolean: the split tubes did not stay exact");
+            Ok(None)
+        }
+    }
+}
+
+/// The answer where the exact `result` came out invalid on a closed B-spline
+/// wall: the boolean on the wall split in two, else the mesh fallback's result
+/// if that one is valid, else `result` itself, whose surfaces are at least
+/// exact.
+fn closed_wall_answer(
+    topo: &mut Topology,
+    op: BooleanOp,
+    a: SolidId,
+    b: SolidId,
+    result: SolidId,
+    tol: brepkit_math::tolerance::Tolerance,
+) -> Result<SolidId, crate::OperationsError> {
+    if let Some(split) = with_closed_walls_split(topo, op, a, b)? {
+        return Ok(split);
+    }
+    if DECLINE_MESH_FALLBACK.with(std::cell::Cell::get) {
+        MESH_FALLBACK_DECLINED.with(|d| d.set(true));
+        return Err(crate::OperationsError::InvalidInput {
+            reason: "boolean needs the mesh fallback, declined for a batching probe".into(),
+        });
+    }
+    if let Ok(meshed) = mesh_answer(topo, op, a, b, tol)
+        && crate::validate::validate_solid(topo, meshed)?.is_valid()
+    {
+        LAST_USED_MESH_FALLBACK.with(|f| f.set(true));
+        return Ok(meshed);
+    }
+    Ok(result)
+}
+
+/// Whether `result` is no less valid than its operands where one of them has a
+/// B-spline wall closed on its own seam: the Euler count balances though a
+/// hole round that seam crosses the wall's outline.
+fn closed_wall_result_holds(
+    topo: &Topology,
+    result: SolidId,
+    a: SolidId,
+    b: SolidId,
+) -> Result<bool, crate::OperationsError> {
+    if !has_closed_spline_wall(topo, a)? && !has_closed_spline_wall(topo, b)? {
+        return Ok(true);
+    }
+    let valid = |solid| crate::validate::validate_solid(topo, solid).map(|r| r.is_valid());
+    Ok(valid(result)? || !valid(a)? || !valid(b)?)
+}
+
+/// Whether a face of `solid` on a B-spline surface runs one edge both ways.
+fn has_closed_spline_wall(topo: &Topology, solid: SolidId) -> Result<bool, crate::OperationsError> {
+    for f in brepkit_topology::explorer::solid_faces(topo, solid)? {
+        let face = topo.face(f)?;
+        if !matches!(face.surface(), FaceSurface::Nurbs(_)) {
+            continue;
+        }
+        let edges = topo.wire(face.outer_wire())?.edges();
+        if edges.iter().filter(|oe| oe.is_forward()).any(|oe| {
+            edges
+                .iter()
+                .any(|o| o.edge() == oe.edge() && !o.is_forward())
+        }) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Check whether every shell of a solid is a closed manifold: every edge

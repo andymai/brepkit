@@ -14,6 +14,7 @@ use brepkit_operations::boolean::{BooleanOp, BooleanOptions, boolean_with_option
 use brepkit_operations::classify::{PointClassification, classify_point};
 use brepkit_operations::extrude::extrude;
 use brepkit_operations::measure::solid_volume;
+use brepkit_operations::mirror::mirror;
 use brepkit_operations::primitives::make_box;
 use brepkit_operations::tessellate::{is_watertight, tessellate_solid};
 use brepkit_operations::transform::transform_solid;
@@ -251,60 +252,94 @@ fn extruded_prism(topo: &mut Topology) -> SolidId {
 }
 
 /// A box cut from the prism, with points of the prism it takes away and
-/// points it leaves.
+/// points it leaves. `length` is along x.
 struct Cut {
     corner: (f64, f64, f64),
+    length: f64,
     height: f64,
     taken: &'static [(f64, f64, f64)],
     left: &'static [(f64, f64, f64)],
 }
 
-/// The box's extent along x and y; its height is the cut's own.
-const BOX: (f64, f64) = (20.0, 10.0);
+/// The box's extent along y.
+const WIDTH: f64 = 10.0;
 
 /// Boxes through the wall: across the top cap, across the bottom cap, two up
-/// through the top cap on either side, and two strictly between the caps.
-/// Those two stay clear of the profile's start. A notch between the caps
-/// across a seam comes out invalid from the first, unsplit try, so no split
-/// is tried for it.
-const CUTS: [Cut; 6] = [
+/// through the top cap on either side, and five strictly between the caps: two
+/// clear of the profile's start and its middle, one across each, and one
+/// through the wall at both.
+const CUTS: [Cut; 9] = [
     Cut {
         corner: (10.0, -5.0, 5.0),
+        length: 20.0,
         height: 10.0,
         taken: &[(15.0, 0.0, 8.0)],
         left: &[(15.0, 0.0, 2.0), (0.0, 0.0, 8.0), (-15.0, 0.0, 8.0)],
     },
     Cut {
         corner: (10.0, -5.0, -5.0),
+        length: 20.0,
         height: 10.0,
         taken: &[(15.0, 0.0, 2.0)],
         left: &[(15.0, 0.0, 8.0), (0.0, 0.0, 2.0), (-15.0, 0.0, 2.0)],
     },
     Cut {
         corner: (-30.0, 4.0, 2.0),
+        length: 20.0,
         height: 10.0,
         taken: &[(-14.0, 7.0, 5.0)],
         left: &[(-14.0, 7.0, 1.0), (-14.0, 0.0, 5.0), (0.0, 7.0, 5.0)],
     },
     Cut {
         corner: (-5.0, 8.0, 2.0),
+        length: 20.0,
         height: 10.0,
         taken: &[(0.0, 10.0, 5.0)],
         left: &[(0.0, 10.0, 1.0), (0.0, 6.0, 5.0), (-10.0, 7.0, 5.0)],
     },
     Cut {
         corner: (-5.0, 8.0, 3.0),
+        length: 20.0,
         height: 4.0,
         taken: &[(0.0, 10.0, 5.0)],
         left: &[(0.0, 10.0, 1.5), (0.0, 10.0, 8.5), (0.0, 6.0, 5.0)],
     },
     Cut {
         corner: (-30.0, 4.0, 3.0),
+        length: 20.0,
         height: 4.0,
         taken: &[(-14.0, 7.0, 5.0)],
         left: &[(-14.0, 7.0, 1.5), (-14.0, 7.0, 8.5), (0.0, 7.0, 5.0)],
     },
+    Cut {
+        corner: (10.0, -5.0, 3.0),
+        length: 20.0,
+        height: 4.0,
+        taken: &[(15.0, 0.0, 5.0)],
+        left: &[(15.0, 0.0, 1.5), (15.0, 0.0, 8.5), (0.0, 0.0, 5.0)],
+    },
+    Cut {
+        corner: (-30.0, -5.0, 3.0),
+        length: 20.0,
+        height: 4.0,
+        taken: &[(-14.0, 0.0, 5.0)],
+        left: &[(-14.0, 0.0, 1.5), (-14.0, 0.0, 8.5), (0.0, 0.0, 5.0)],
+    },
+    Cut {
+        corner: (-30.0, -5.0, 3.0),
+        length: 60.0,
+        height: 4.0,
+        taken: &[(15.0, 0.0, 5.0), (0.0, 0.0, 5.0), (-14.0, 0.0, 5.0)],
+        left: &[(15.0, 0.0, 1.5), (0.0, 0.0, 8.5), (0.0, 8.0, 5.0)],
+    },
 ];
+
+fn block(topo: &mut Topology, cut: &Cut) -> SolidId {
+    let block = make_box(topo, cut.length, WIDTH, cut.height).unwrap();
+    let at = Mat4::translation(cut.corner.0, cut.corner.1, cut.corner.2);
+    transform_solid(topo, block, &at).unwrap();
+    block
+}
 
 fn try_cut(
     topo: &mut Topology,
@@ -312,9 +347,7 @@ fn try_cut(
     cut: &Cut,
     mesh_fallback: bool,
 ) -> Result<SolidId, brepkit_operations::OperationsError> {
-    let block = make_box(topo, BOX.0, BOX.1, cut.height).unwrap();
-    let at = Mat4::translation(cut.corner.0, cut.corner.1, cut.corner.2);
-    transform_solid(topo, block, &at).unwrap();
+    let block = block(topo, cut);
     let options = BooleanOptions {
         mesh_fallback,
         ..BooleanOptions::default()
@@ -334,8 +367,8 @@ fn reference_volume(cut: &Cut) -> f64 {
     let prism = extruded_prism(&mut topo);
     let in_box = |p: (f64, f64, f64)| {
         [
-            (p.0 - cut.corner.0, BOX.0),
-            (p.1 - cut.corner.1, BOX.1),
+            (p.0 - cut.corner.0, cut.length),
+            (p.1 - cut.corner.1, WIDTH),
             (p.2 - cut.corner.2, cut.height),
         ]
         .iter()
@@ -418,6 +451,50 @@ fn a_box_cut_through_a_closed_bspline_wall_stays_exact() {
     assert_cuts_exactly(PLAIN, "plain");
 }
 
+/// The notches between the caps that cross the seam, the middle of the wall
+/// or both, wherever the prism and the box stand.
+#[test]
+fn a_notch_across_the_seam_cuts_exactly_in_every_pose() {
+    type Pose = fn(&mut Topology, SolidId) -> SolidId;
+    let poses: [(&str, Pose); 2] = [
+        ("turned", |topo, solid| {
+            let at = Mat4::rotation_z(0.7) * Mat4::rotation_x(0.4) * Mat4::rotation_y(0.3);
+            transform_solid(topo, solid, &at).unwrap();
+            solid
+        }),
+        ("mirrored", |topo, solid| {
+            let (at, normal) = (Point3::new(0.3, 0.0, 0.0), Vec3::new(1.0, 0.2, 0.1));
+            mirror(topo, solid, at, normal).unwrap()
+        }),
+    ];
+    for cut in &CUTS[6..] {
+        let expected = reference_volume(cut);
+        for (name, pose) in poses {
+            let label = format!("{name}, box {:?} {} long", cut.corner, cut.length);
+            let mut topo = Topology::new();
+            let prism = written_prism(&mut topo, PLAIN);
+            let prism = pose(&mut topo, prism);
+            let block = block(&mut topo, cut);
+            let block = pose(&mut topo, block);
+            let options = BooleanOptions {
+                mesh_fallback: false,
+                ..BooleanOptions::default()
+            };
+            let result = boolean_with_options(&mut topo, BooleanOp::Cut, prism, block, options)
+                .unwrap_or_else(|e| panic!("{label}: {e}"));
+            let report = validate_solid(&topo, result).unwrap();
+            assert!(report.is_valid(), "{label}: {:?}", report.issues);
+            let mesh = tessellate_solid(&topo, result, 0.05).unwrap();
+            assert!(is_watertight(&mesh), "{label}: not watertight");
+            let volume = solid_volume(&topo, result, 0.001).unwrap();
+            assert!(
+                (volume - expected).abs() < 1e-9 * expected,
+                "{label}: {volume} against {expected}"
+            );
+        }
+    }
+}
+
 /// A closed rim's vertex stands anywhere on its curve, so a file may start
 /// each rim's curve away from the seam, at the point the wall splits at too.
 #[test]
@@ -489,9 +566,10 @@ fn a_seam_meeting_the_closing_line_only_at_its_ends_gives_no_wrong_exact_cut() {
     // line, far past its own tolerance.
     for bend in [1e-7, 0.04, 0.12] {
         let written = Written { bend, ..PLAIN };
-        // The box between the caps on that side takes in the bent seam, and a
-        // notch across a seam there is wrong before any split.
-        for cut in CUTS.iter().filter(|cut| cut.corner != (-5.0, 8.0, 3.0)) {
+        // The boxes between the caps on that side take in the bent seam or the
+        // line it leaves, and a notch across either is wrong before any split.
+        let clear = |cut: &&Cut| cut.height > 4.0 || cut.corner.0 + cut.length < 0.0;
+        for cut in CUTS.iter().filter(clear) {
             let expected = reference_volume(cut);
             let label = format!("bend {bend}, box {:?} {} high", cut.corner, cut.height);
             let mut topo = Topology::new();
