@@ -1289,7 +1289,7 @@ fn ellipse_arc_least(
 /// How near a face's wire a point of its surface counts as on the wire:
 /// ten tolerances, or more far from the origin, where reading the point's
 /// place on the surface rounds its coordinates' size away.
-fn trim_reach(p: Point3, tol: Tolerance) -> f64 {
+pub(super) fn trim_reach(p: Point3, tol: Tolerance) -> f64 {
     let size = p.x().abs() + p.y().abs() + p.z().abs();
     (10.0 * tol.linear).max(64.0 * f64::EPSILON * size)
 }
