@@ -1,0 +1,19 @@
+.claude/skills/roadmap/SKILL.md
+  s_b43852124a02ad::t_0a6e878d500c2b 213
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e005682f75d97fccb4aa65e9e85a2c4f5e84bccb",
+  "prompts": {},
+  "sessions": {
+    "s_b43852124a02ad": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d156165e-49ea-4b99-b846-42a2670d9ff9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
