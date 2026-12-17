@@ -306,6 +306,47 @@ fn two_nearly_opposite_rods_with_their_caps_at_a_ball_fuse_exactly() {
 }
 
 #[test]
+fn two_rods_a_few_degrees_from_opposite_at_a_ball_fuse_exactly() {
+    // The second rod's wall touches the ball along its rim, and its radius,
+    // turned, can come out an ulp off the ball's: the section is still the
+    // one great circle there.
+    let from_opposite = |degrees: f64| PI - degrees.to_radians();
+    for (roll, yaw, swap, far_ends) in [
+        (1.6, from_opposite(1.8), false, (false, false)),
+        (3.0, from_opposite(1.8), true, (false, true)),
+        (0.3, from_opposite(3.5), false, (true, false)),
+        (3.4, from_opposite(3.5), false, (true, true)),
+        (3.5, 3.05, false, (false, false)),
+        (0.2, from_opposite(7.0), false, (true, false)),
+        (3.5, from_opposite(7.0), false, (false, true)),
+        (3.0, from_opposite(9.0), false, (true, true)),
+    ] {
+        for (at, mirrored) in poses() {
+            two_rods_at_one_ball(roll, yaw, 0.0, swap, far_ends, at, mirrored);
+        }
+    }
+}
+
+#[test]
+#[allow(clippy::approx_constant)]
+fn two_rods_a_tenth_of_a_degree_from_opposite_at_a_ball_fuse_exactly() {
+    // The walls meet in an ellipse whose half on the side of the ball's
+    // wedge runs up to 7e-4 past both rims, and the wedge is a lune of the
+    // ball a tenth of a degree wide. A yaw of 3.14 is 0.09 degrees short of
+    // a half turn.
+    let yaw = PI - 0.1_f64.to_radians();
+    for (roll, yaw, swap, far_ends) in [
+        (2.1, 3.14, false, (false, false)),
+        (0.8, yaw, false, (true, true)),
+        (2.3, yaw, true, (false, false)),
+    ] {
+        for (at, mirrored) in poses() {
+            two_rods_at_one_ball(roll, yaw, 0.0, swap, far_ends, at, mirrored);
+        }
+    }
+}
+
+#[test]
 fn two_opposite_rods_at_a_ball_fuse_to_one_rod() {
     // Both caps lie in one great circle, so the second cap's rim runs along
     // the first one's. The rods hold the whole ball.

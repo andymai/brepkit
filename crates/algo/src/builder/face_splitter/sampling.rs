@@ -189,8 +189,18 @@ pub(super) fn sample_wire_loop_uv_periodic(
     u_period: Option<f64>,
     v_period: Option<f64>,
 ) -> Vec<Point2> {
+    sample_wire_loop_uv_periodic_with(wire, u_period, v_period, 8)
+}
+
+/// [`sample_wire_loop_uv_periodic`] with `curve_samples` points on each
+/// curved edge.
+pub(super) fn sample_wire_loop_uv_periodic_with(
+    wire: &[OrientedPCurveEdge],
+    u_period: Option<f64>,
+    v_period: Option<f64>,
+    curve_samples: usize,
+) -> Vec<Point2> {
     use brepkit_math::curves2d::Curve2D;
-    const CURVE_SAMPLES: usize = 8;
 
     let mut pts = Vec::new();
     let has_period = u_period.is_some() || v_period.is_some();
@@ -307,8 +317,8 @@ pub(super) fn sample_wire_loop_uv_periodic(
                         (from, to, stored)
                     };
                     #[allow(clippy::cast_precision_loss)]
-                    for i in 0..CURVE_SAMPLES {
-                        let frac = i as f64 / CURVE_SAMPLES as f64;
+                    for i in 0..curve_samples {
+                        let frac = i as f64 / curve_samples as f64;
                         let t = from + (to - from) * frac;
                         let p = nurbs.evaluate(t);
                         block.push(Point2::new(p.x() + du, p.y() + dv));
@@ -325,8 +335,8 @@ pub(super) fn sample_wire_loop_uv_periodic(
                 // pcurve types are rare in the pipeline -- section edges use
                 // NURBS and boundary edges use Line2D.
                 #[allow(clippy::cast_precision_loss)]
-                for i in 0..CURVE_SAMPLES {
-                    let t = i as f64 / CURVE_SAMPLES as f64;
+                for i in 0..curve_samples {
+                    let t = i as f64 / curve_samples as f64;
                     block.push(Point2::new(
                         edge.start_uv.x() + (edge.end_uv.x() - edge.start_uv.x()) * t,
                         edge.start_uv.y() + (edge.end_uv.y() - edge.start_uv.y()) * t,
