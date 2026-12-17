@@ -19,11 +19,13 @@
 use std::path::Path;
 
 use brepkit_io::step::reader::read_step;
+use brepkit_math::mat::Mat4;
 use brepkit_math::vec::Point3;
 use brepkit_operations::blend_ops::fillet_v2;
 use brepkit_operations::classify::{PointClassification, classify_point};
 use brepkit_operations::measure::solid_volume;
 use brepkit_operations::tessellate::{is_watertight, tessellate_solid};
+use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{EdgeCurve, EdgeId};
@@ -34,13 +36,23 @@ use brepkit_topology::solid::SolidId;
 const RADIUS: f64 = 7.0;
 
 fn load(topo: &mut Topology) -> SolidId {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/hinge_boss_over_bores.step");
+    load_file(topo, "hinge_boss_over_bores.step")
+}
+
+fn load_file(topo: &mut Topology, name: &str) -> SolidId {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/data")
+        .join(name);
     read_step(&std::fs::read_to_string(path).unwrap(), topo).unwrap()[0]
 }
 
 /// The boss's bottom rim: the circle edge through its lowest point.
 fn rim(topo: &Topology, solid: SolidId) -> EdgeId {
-    let lowest = Point3::new(0.0, 0.2, -20.5);
+    rim_through(topo, solid, Point3::new(0.0, 0.2, -20.5))
+}
+
+/// The circle edge of radius 10 through `lowest`.
+fn rim_through(topo: &Topology, solid: SolidId, lowest: Point3) -> EdgeId {
     solid_edges(topo, solid)
         .unwrap()
         .into_iter()
@@ -136,4 +148,50 @@ fn rim_arc_over_bores_rounds_as_a_ring_cut_back_by_them() {
         "volume {after}, taken off {}",
         before - after
     );
+}
+
+/// The same part built by another modeller's steps: its bores' walls are the
+/// bores' own cylinders, and its boss's rim edges with them are B-splines.
+/// The round's torus is tangent to the boss's wall along its top, so its
+/// section with a bore's wall runs into the corner where the bore's edge
+/// with the boss meets the torus's top circle tangent to that edge, within
+/// 2e-3 of it for the last 0.17 before the corner. The section was trimmed
+/// where it first came that near the edge and stopped short of the corner,
+/// so the bore's wall was not split and the cut fell back on the mesh,
+/// which the fillet declines. The section now runs on to the corner.
+/// The hinge as read, turned and moved, and mirrored: each pose rounds to
+/// the same ring.
+fn poses() -> [(&'static str, Mat4); 3] {
+    let turn = Mat4::translation(3.0, -2.0, 5.0) * Mat4::rotation_y(0.5) * Mat4::rotation_x(-0.4);
+    [
+        ("as read", Mat4::identity()),
+        ("turned", turn),
+        ("mirrored", turn * Mat4::scale(-1.0, 1.0, 1.0)),
+    ]
+}
+
+#[test]
+fn rim_arc_over_rebuilt_bores_rounds_to_the_same_ring() {
+    for (pose, matrix) in poses() {
+        let mut topo = Topology::new();
+        let part = load_file(&mut topo, "hinge_boss_over_bores_rebuilt.step");
+        transform_solid(&mut topo, part, &matrix).unwrap();
+        let before = solid_volume(&topo, part, 1e-3).unwrap();
+        let edge = rim_through(&topo, part, matrix.mul_point(Point3::new(0.0, 0.2, -20.5)));
+        let result = fillet_v2(&mut topo, part, &[edge], RADIUS).unwrap();
+        assert!(result.failed.is_empty(), "{pose}: {:?}", result.failed);
+        let solid = result.solid;
+        assert!(validate_solid(&topo, solid).unwrap().is_valid(), "{pose}");
+        let mesh = tessellate_solid(&topo, solid, 0.05).unwrap();
+        assert!(is_watertight(&mesh), "{pose}");
+        let faces = solid_faces(&topo, solid).unwrap();
+        assert_eq!(faces.len(), 14, "{pose}");
+        let after = solid_volume(&topo, solid, 1e-3).unwrap();
+        assert!(after < before, "{pose}");
+        assert!(
+            (after - 9093.01).abs() < 1e-3 * 9093.01,
+            "{pose}: volume {after}, taken off {}",
+            before - after
+        );
+    }
 }
