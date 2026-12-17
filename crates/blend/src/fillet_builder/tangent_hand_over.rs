@@ -77,7 +77,11 @@ type Uv = (f64, f64);
 
 /// A face's outward unit normal at the foot of `p` on its surface, the foot
 /// and its parameters.
-fn foot(topo: &Topology, face_id: FaceId, p: Point3) -> Result<Option<Foot>, BlendError> {
+pub(super) fn foot(
+    topo: &Topology,
+    face_id: FaceId,
+    p: Point3,
+) -> Result<Option<Foot>, BlendError> {
     let face = topo.face(face_id)?;
     let surface = face.surface();
     // A plane has no parameters of its own (see `plane_side_uv`).
