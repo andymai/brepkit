@@ -219,7 +219,7 @@ impl<'a> FilletBuilder<'a> {
         // Build the immutable plan before any result topology is allocated.
         // Every valid request is represented by one ordered contour; the
         // contour spine is then used for one coherent stripe computation.
-        let plan = match FilletPlan::build(self.topo, self.solid, &self.edge_sets) {
+        let mut plan = match FilletPlan::build(self.topo, self.solid, &self.edge_sets) {
             Ok(plan) => Some(plan),
             Err(BlendError::PlanningFailure { reason })
                 if reason.starts_with("unsupported ordered junction valence") =>
@@ -729,6 +729,13 @@ impl<'a> FilletBuilder<'a> {
         // face and the cap adopts the cross-section arc. Any other terminal
         // keeps the runout closure, which expects the whole spoke. Without a
         // plan every source vertex is treated as an unsplit terminal.
+        if let Some(fillet_plan) = plan.as_mut() {
+            let stripes: Vec<&crate::stripe::Stripe> = regular_results
+                .iter()
+                .map(|result| &result.stripe)
+                .collect();
+            part_junctions_of_rounds_that_never_meet(topo, fillet_plan, &stripes)?;
+        }
         let mut unsplit_vertices: HashSet<VertexId> = HashSet::new();
         let mut notchable_vertices: HashSet<VertexId> = HashSet::new();
         if let Some(fillet_plan) = plan.as_ref() {
@@ -2262,11 +2269,25 @@ fn fold_spoke_spurs(
                     let (e1, e2) = (topo.edge(first.edge())?, topo.edge(second.edge())?);
                     let (p, v) = (first.oriented_start(e1), first.oriented_end(e1));
                     let (v2, q) = (second.oriented_start(e2), second.oriented_end(e2));
-                    if v != v2 || p == q {
+                    if v != v2 {
                         continue;
                     }
                     let straight =
                         straight_edge(topo, e1, ON_LINE)? && straight_edge(topo, e2, ON_LINE)?;
+                    if straight && (point(topo, p)? - point(topo, q)?).length() <= ON_LINE {
+                        // Out along one straight edge and back along another
+                        // between the same two points: two rounds ending on
+                        // their own at one vertex (a junction parted into two
+                        // terminals) each split the spoke between their two
+                        // walls where their contacts end, each at a vertex of
+                        // its own, and each end patch took its own piece. The
+                        // face between drops both, the two contact ends are
+                        // one vertex, and the two patches share one piece.
+                        if n > 4 && share_doubled_spoke(topo, faces, wire_id, &edges, i, (p, q))? {
+                            continue 'folds;
+                        }
+                        continue;
+                    }
                     let (pp, vp, qp) = (point(topo, p)?, point(topo, v)?, point(topo, q)?);
                     // Which of the two is the short one doubling back over
                     // the other: its far end lies inside the long one.
@@ -2440,6 +2461,109 @@ fn fold_spoke_spurs(
         }
     }
     Ok(())
+}
+
+/// [`fold_spoke_spurs`]'s fold of a spur run out along `edges[i]` and back
+/// along `edges[i + 1]`, two straight edges between the same two vertices,
+/// where each is used by one other face: the spur goes from `wire_id`, the
+/// far ends' two vertices at one point become `kept_end`, and the second
+/// edge's other face takes the first edge in its place, run the same way.
+/// Returns whether it folded.
+fn share_doubled_spoke(
+    topo: &mut Topology,
+    faces: &[FaceId],
+    wire_id: WireId,
+    edges: &[OrientedEdge],
+    i: usize,
+    (kept_end, dropped_end): (VertexId, VertexId),
+) -> Result<bool, BlendError> {
+    let n = edges.len();
+    let (first, second) = (edges[i], edges[(i + 1) % n]);
+    let mut uses_first = Vec::new();
+    let mut uses_second = Vec::new();
+    for &face in faces {
+        let f = topo.face(face)?;
+        for w in std::iter::once(f.outer_wire()).chain(f.inner_wires().iter().copied()) {
+            if w == wire_id {
+                continue;
+            }
+            for oe in topo.wire(w)?.edges() {
+                if oe.edge() == first.edge() {
+                    uses_first.push(w);
+                }
+                if oe.edge() == second.edge() {
+                    uses_second.push(w);
+                }
+            }
+        }
+    }
+    let ([one], [other]) = (uses_first.as_slice(), uses_second.as_slice()) else {
+        return Ok(false);
+    };
+    if one == other {
+        return Ok(false);
+    }
+    let other = *other;
+    if kept_end != dropped_end {
+        let mut seen = HashSet::new();
+        for &face in faces {
+            let f = topo.face(face)?;
+            let wires: Vec<_> = std::iter::once(f.outer_wire())
+                .chain(f.inner_wires().iter().copied())
+                .collect();
+            for w in wires {
+                let ids: Vec<EdgeId> = topo
+                    .wire(w)?
+                    .edges()
+                    .iter()
+                    .map(OrientedEdge::edge)
+                    .collect();
+                for id in ids {
+                    if !seen.insert(id) {
+                        continue;
+                    }
+                    let edge = topo.edge_mut(id)?;
+                    if edge.start() == dropped_end {
+                        edge.set_start(kept_end);
+                    }
+                    if edge.end() == dropped_end {
+                        edge.set_end(kept_end);
+                    }
+                }
+            }
+        }
+    }
+    let kept = topo.edge(first.edge())?.clone();
+    let dropped = topo.edge(second.edge())?.clone();
+    let rewritten: Vec<OrientedEdge> = topo
+        .wire(other)?
+        .edges()
+        .iter()
+        .map(|&oe| {
+            if oe.edge() == second.edge() {
+                let from = oe.oriented_start(&dropped);
+                OrientedEdge::new(first.edge(), kept.start() == from)
+            } else {
+                oe
+            }
+        })
+        .collect();
+    let closed = topo.wire(other)?.is_closed();
+    *topo.wire_mut(other)? = Wire::new(rewritten, closed)?;
+    let folded: Vec<OrientedEdge> = edges
+        .iter()
+        .enumerate()
+        .filter(|&(k, _)| k != i && k != (i + 1) % n)
+        .map(|(_, &oe)| oe)
+        .collect();
+    *topo.wire_mut(wire_id)? = Wire::new(folded, true)?;
+    log::debug!(
+        "doubled spoke: {:?} and {:?} folded out of a wire, the patches share {:?}",
+        first.edge(),
+        second.edge(),
+        first.edge()
+    );
+    Ok(true)
 }
 
 /// Whether `short`, leaving `v`, runs back along `long`, which also leaves
@@ -11644,6 +11768,146 @@ fn rebuild_closed_rim_loop_faces(
     }
 
     Ok((out, notches))
+}
+
+/// Whether the plane face `face` stops at the vertex whose ordered fan is
+/// `fan`: the face next to it round the fan, on the side away from `other`,
+/// is a plane turned from it. Any face not a plane reads as carrying on.
+fn turns_at_vertex(topo: &Topology, fan: &[FaceId], face: FaceId, other: FaceId) -> bool {
+    let n = fan.len();
+    let (Some(at), Some(other_at)) = (
+        fan.iter().position(|&f| f == face),
+        fan.iter().position(|&f| f == other),
+    ) else {
+        return false;
+    };
+    let beyond = if (at + 1) % n == other_at {
+        fan[(at + n - 1) % n]
+    } else if (other_at + 1) % n == at {
+        fan[(at + 1) % n]
+    } else {
+        return false;
+    };
+    let normal = |f: FaceId| {
+        topo.face(f)
+            .ok()
+            .and_then(brepkit_topology::face::Face::effective_plane_normal)
+    };
+    match (normal(face), normal(beyond)) {
+        (Some(a), Some(b)) => a.dot(b) < 1.0 - 1e-9,
+        _ => false,
+    }
+}
+
+/// Two rounds meeting at a vertex across a sharp edge between them, each
+/// ending there on its own: the end ball of each lies beyond the other's end,
+/// outside the span the other round takes off, and the two share no face (a
+/// pocket's top edges rounded at its inside corner, where a block stands on
+/// the rim beyond the corner). Neither round reaches the other, so the
+/// junction is two terminals, each closed as a lone round's end is.
+fn part_junctions_of_rounds_that_never_meet(
+    topo: &Topology,
+    plan: &mut crate::fillet_plan::FilletPlan,
+    stripes: &[&crate::stripe::Stripe],
+) -> Result<(), BlendError> {
+    use crate::fillet_plan::CornerClassification;
+    let mut parted = Vec::new();
+    for (index, junction) in plan.junctions.iter().enumerate() {
+        if junction.classification != CornerClassification::Junction
+            || junction.incident_contours.len() != 2
+        {
+            continue;
+        }
+        let vertex = topo.vertex(junction.vertex)?.point();
+        let mut ends = Vec::new();
+        for &contour in &junction.incident_contours {
+            let Some(contour) = plan.contours.get(contour) else {
+                break;
+            };
+            let Some(stripe) = stripes
+                .iter()
+                .find(|stripe| stripe.spine_edges() == contour.spine.edges())
+            else {
+                break;
+            };
+            let sections = &stripe.sections;
+            let (Some(first), Some(last)) = (sections.first(), sections.last()) else {
+                break;
+            };
+            if sections.len() < 2 {
+                break;
+            }
+            // The end at the vertex, and the way the round runs from it.
+            let (end, next) = if (first.center - vertex).length() <= (last.center - vertex).length()
+            {
+                (first, &sections[1])
+            } else {
+                (last, &sections[sections.len() - 2])
+            };
+            let Ok(along) = (next.center - end.center).normalize() else {
+                break;
+            };
+            ends.push((
+                end.center,
+                end.radius,
+                along,
+                [contour.side1, contour.side2],
+            ));
+        }
+        let [
+            (center_a, radius_a, along_a, faces_a),
+            (center_b, radius_b, along_b, faces_b),
+        ] = ends[..]
+        else {
+            continue;
+        };
+        if faces_a.iter().any(|face| faces_b.contains(face)) {
+            continue;
+        }
+        // Neither round's faces carry on past the vertex: round the fan, the
+        // face beyond each of a round's two faces (away from its other one)
+        // turns from it. A face carried on in its own plane (a top cut by a
+        // flat seam at an L's inside corner) leaves the corner beyond both
+        // ends open, and there the rounds meet.
+        if !faces_a
+            .iter()
+            .chain(faces_b.iter())
+            .zip([faces_a[1], faces_a[0], faces_b[1], faces_b[0]])
+            .all(|(&face, other)| turns_at_vertex(topo, &junction.face_fan, face, other))
+        {
+            continue;
+        }
+        let behind =
+            |center: Point3, radius: f64, along: Vec3| (center - vertex).dot(along) < -0.5 * radius;
+        if behind(center_a, radius_a, along_b) && behind(center_b, radius_b, along_a) {
+            parted.push(index);
+        }
+    }
+    for &index in parted.iter().rev() {
+        let junction = plan.junctions.remove(index);
+        for &contour in &junction.incident_contours {
+            if let Some(contour) = plan.contours.get_mut(contour)
+                && !contour.terminal_junctions.contains(&junction.vertex)
+            {
+                contour.terminal_junctions.push(junction.vertex);
+            }
+            log::debug!(
+                "junction {:?}: rounds never meet, contour {contour} ends there alone",
+                junction.vertex
+            );
+            plan.junctions.insert(
+                index,
+                crate::fillet_plan::VertexJunction {
+                    vertex: junction.vertex,
+                    incident_contours: vec![contour],
+                    unselected_sharp_edges: junction.unselected_sharp_edges.clone(),
+                    face_fan: junction.face_fan.clone(),
+                    classification: CornerClassification::Terminal,
+                },
+            );
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -219,7 +219,146 @@ fn fillet_directly(
     // edges throughout, and the faces the fillet did not touch are known by
     // the input's edges they keep.
     let built = valid_fillet(topo, solid, built)?;
-    own_cavities(topo, solid, built, "fillet")
+    let built = own_cavities(topo, solid, built, "fillet")?;
+    merge_planes_the_fillet_left_apart(topo, solid, built.solid)?;
+    Ok(built)
+}
+
+/// Merge plane faces of a fillet's result that lie in one plane, facing one
+/// way, across an edge the fillet made between them.
+///
+/// A round ending on its own section across a corner where its end plane is
+/// carried on by two faces (a pocket's wall below, a block's foot above)
+/// closes its end with a patch in that plane between them: the part takes
+/// that plane as one face there. A straight edge between two such faces is
+/// merged away only where it lies on no input edge whose own two faces
+/// already lay in one plane (a flat seam the input kept is kept).
+fn merge_planes_the_fillet_left_apart(
+    topo: &mut Topology,
+    input: SolidId,
+    result: SolidId,
+) -> Result<(), OperationsError> {
+    use brepkit_heal::upgrade::unify_same_domain::{UnifyOptions, unify_face_groups};
+    use brepkit_topology::face::FaceSurface;
+    const TOL: f64 = 1e-7;
+    let plane_of = |topo: &Topology, face: FaceId| -> Option<(Vec3, f64)> {
+        let face = topo.face(face).ok()?;
+        match face.surface() {
+            FaceSurface::Plane { normal, d } => Some(if face.is_reversed() {
+                (-*normal, -*d)
+            } else {
+                (*normal, *d)
+            }),
+            _ => None,
+        }
+    };
+    let one_plane = |a: (Vec3, f64), b: (Vec3, f64)| {
+        a.0.dot(b.0) > 1.0 - 1e-12 && (a.1 - b.1).abs() <= TOL * a.1.abs().max(1.0)
+    };
+    // The input's flat seams: straight edges between two faces of one plane.
+    let input_uses = brepkit_topology::explorer::edge_to_face_map(topo, input)?;
+    let mut seams: Vec<(Point3, Point3)> = Vec::new();
+    for (&edge_index, faces) in &input_uses {
+        let &[f1, f2] = faces.as_slice() else {
+            continue;
+        };
+        let (Some(a), Some(b)) = (plane_of(topo, f1), plane_of(topo, f2)) else {
+            continue;
+        };
+        if !one_plane(a, b) {
+            continue;
+        }
+        let Some(edge) = brepkit_topology::explorer::solid_edges(topo, input)?
+            .into_iter()
+            .find(|edge| edge.index() == edge_index)
+        else {
+            continue;
+        };
+        let edge = topo.edge(edge)?;
+        seams.push((
+            topo.vertex(edge.start())?.point(),
+            topo.vertex(edge.end())?.point(),
+        ));
+    }
+    let on_seam = |p: Point3| {
+        seams.iter().any(|&(a, b)| {
+            let ab = b - a;
+            let t = ((p - a).dot(ab) / ab.dot(ab)).clamp(0.0, 1.0);
+            (a + ab * t - p).length() <= TOL.max(1e-6)
+        })
+    };
+    let uses = brepkit_topology::explorer::edge_to_face_map(topo, result)?;
+    let order = solid_faces(topo, result)?;
+    let mut group_of: HashMap<FaceId, usize> = HashMap::new();
+    let mut groups: Vec<Vec<FaceId>> = Vec::new();
+    let mut edges: Vec<_> = uses.iter().collect();
+    edges.sort_by_key(|(index, _)| **index);
+    let result_edges = brepkit_topology::explorer::solid_edges(topo, result)?;
+    for (&edge_index, faces) in edges {
+        let &[f1, f2] = faces.as_slice() else {
+            continue;
+        };
+        if f1 == f2 {
+            continue;
+        }
+        let (Some(a), Some(b)) = (plane_of(topo, f1), plane_of(topo, f2)) else {
+            continue;
+        };
+        if !one_plane(a, b) {
+            continue;
+        }
+        let Some(&edge) = result_edges.iter().find(|edge| edge.index() == edge_index) else {
+            continue;
+        };
+        let data = topo.edge(edge)?;
+        let (p, q) = (
+            topo.vertex(data.start())?.point(),
+            topo.vertex(data.end())?.point(),
+        );
+        // Only a straight edge: a round's end patch meets the faces it
+        // carries on along the spoke and the cap's edge, both straight.
+        if !matches!(data.curve(), EdgeCurve::Line) || on_seam(p + (q - p) * 0.5) {
+            continue;
+        }
+        match (group_of.get(&f1).copied(), group_of.get(&f2).copied()) {
+            (None, None) => {
+                group_of.insert(f1, groups.len());
+                group_of.insert(f2, groups.len());
+                groups.push(vec![f1, f2]);
+            }
+            (Some(g), None) => {
+                group_of.insert(f2, g);
+                groups[g].push(f2);
+            }
+            (None, Some(g)) => {
+                group_of.insert(f1, g);
+                groups[g].push(f1);
+            }
+            (Some(g), Some(h)) if g != h => {
+                let moved = std::mem::take(&mut groups[h]);
+                for &face in &moved {
+                    group_of.insert(face, g);
+                }
+                groups[g].extend(moved);
+            }
+            _ => {}
+        }
+    }
+    groups.retain(|group| !group.is_empty());
+    if groups.is_empty() {
+        return Ok(());
+    }
+    for group in &mut groups {
+        group.sort_by_key(|face| order.iter().position(|f| f == face));
+    }
+    let merged =
+        unify_face_groups(topo, result, &groups, &UnifyOptions::default()).map_err(|e| {
+            OperationsError::InvalidInput {
+                reason: format!("joining a fillet's faces of one plane: {e}"),
+            }
+        })?;
+    log::debug!("fillet: {merged} faces of one plane merged");
+    Ok(())
 }
 
 /// `edges` rounded on a copy of `solid` with the flat seams at the picks
