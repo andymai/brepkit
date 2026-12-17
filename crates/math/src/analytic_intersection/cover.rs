@@ -1037,9 +1037,33 @@ fn on_patch(surface: &AnalyticSurface<'_>, (v0, v1): (f64, f64), p: Point3, reac
                 return Place::Inside;
             }
             // A spindle torus's far sheet reads its `v` about the centre
-            // circle's far point, which the bound below does not follow.
+            // circle's far point, which the bound below does not follow: it
+            // holds only for a patch kept off the axis, every point of it on
+            // the near sheet (`R + r cos v > 0` over the patch's `v`).
             if t.minor_radius() >= t.major_radius() {
-                return Place::Across;
+                let lowest_cos = if (v0..=v1).contains(&std::f64::consts::PI)
+                    || (v0..=v1).contains(&-std::f64::consts::PI)
+                    || (v0..=v1).contains(&(3.0 * std::f64::consts::PI))
+                {
+                    -1.0
+                } else {
+                    v0.cos().min(v1.cos())
+                };
+                if t.major_radius() + t.minor_radius() * lowest_cos <= reach {
+                    return Place::Across;
+                }
+                // Such a patch lies on the tube a minor radius from the
+                // centre circle, each point nearest its own half-plane's
+                // centre. The far sheet crosses back over the axis and lies
+                // nearer the circle than that (a point of it is a minor
+                // radius from the far side's centre): a point farther than
+                // its reach from the tube is off the patch.
+                let w = p - t.center();
+                let h = t.z_axis().dot(w);
+                let rho = (w - t.z_axis() * h).length();
+                if ((rho - t.major_radius()).hypot(h) - t.minor_radius()).abs() > reach {
+                    return Place::Outside;
+                }
             }
             let w = p - t.center();
             let h = t.z_axis().dot(w);

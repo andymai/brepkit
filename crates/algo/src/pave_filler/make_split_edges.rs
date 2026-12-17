@@ -11,7 +11,7 @@
 use std::collections::HashSet;
 
 use brepkit_topology::Topology;
-use brepkit_topology::edge::{Edge, EdgeId};
+use brepkit_topology::edge::{Edge, EdgeCurve, EdgeId};
 
 use crate::ds::{CommonBlockId, GfaArena, PaveBlockId};
 use crate::error::AlgoError;
@@ -154,7 +154,7 @@ fn create_split_edge(
     arena: &GfaArena,
     pb_id: PaveBlockId,
 ) -> Result<EdgeId, AlgoError> {
-    let (original_edge_id, start_vertex, end_vertex) = {
+    let (original_edge_id, start_vertex, end_vertex, span) = {
         let pb = arena.pave_blocks.get(pb_id).ok_or_else(|| {
             AlgoError::FaceSplitFailed(format!(
                 "MakeSplitEdges: pave block {pb_id:?} not found in arena"
@@ -162,17 +162,73 @@ fn create_split_edge(
         })?;
         let start_v = arena.resolve_vertex(pb.start.vertex);
         let end_v = arena.resolve_vertex(pb.end.vertex);
-        (pb.original_edge, start_v, end_v)
+        (
+            pb.original_edge,
+            start_v,
+            end_v,
+            (pb.start.parameter, pb.end.parameter),
+        )
     };
 
     // A piece of an edge holds no less than the edge: its tolerance bounds
     // the edge's distance from its faces over its whole span.
     let original = topo.edge(original_edge_id)?;
-    let new_edge = Edge::with_tolerance(
-        start_vertex,
-        end_vertex,
-        original.curve().clone(),
-        original.tolerance(),
-    );
+    let tolerance = original.tolerance();
+    let curve = match original.curve() {
+        EdgeCurve::NurbsCurve(n) => {
+            let (a, b) = (
+                topo.vertex(start_vertex)?.point(),
+                topo.vertex(end_vertex)?.point(),
+            );
+            piece_of_spline(n, span, (a, b), tolerance.unwrap_or(0.0))
+                .map_or_else(|| original.curve().clone(), EdgeCurve::NurbsCurve)
+        }
+        other => other.clone(),
+    };
+    let new_edge = Edge::with_tolerance(start_vertex, end_vertex, curve, tolerance);
     Ok(topo.add_edge(new_edge))
+}
+
+/// The part of a B-spline edge's curve between two of its paves, when a
+/// vertex of the piece stands off the curve past what an edge's ends are
+/// read within (1e-4) but within the edge's own tolerance: a crossing a file's
+/// edge passes within its recorded gap is a vertex off the curve, and a piece
+/// keeping the whole curve, its ends read by projection, reads as the whole
+/// edge. Cut to the piece, the curve's own ends are its ends.
+fn piece_of_spline(
+    n: &brepkit_math::nurbs::curve::NurbsCurve,
+    (t0, t1): (f64, f64),
+    (a, b): (brepkit_math::vec::Point3, brepkit_math::vec::Point3),
+    tolerance: f64,
+) -> Option<brepkit_math::nurbs::curve::NurbsCurve> {
+    const READ_BAND: f64 = 1e-4;
+    let off = |p: brepkit_math::vec::Point3, t: f64| (n.evaluate(t) - p).length();
+    let (oa, ob) = (off(a, t0), off(b, t1));
+    if oa.max(ob) <= READ_BAND || oa.max(ob) > tolerance.max(READ_BAND) {
+        return None;
+    }
+    let (lo, hi) = (t0.min(t1), t0.max(t1));
+    let (d0, d1) = (
+        n.knots()[n.degree()],
+        n.knots()[n.knots().len() - n.degree() - 1],
+    );
+    let eps = 1e-9 * (d1 - d0);
+    if hi - lo <= eps {
+        return None;
+    }
+    let mut piece = n.clone();
+    if hi < d1 - eps {
+        piece = brepkit_math::nurbs::knot_ops::curve_split(&piece, hi)
+            .ok()?
+            .0;
+    }
+    if lo > d0 + eps {
+        piece = brepkit_math::nurbs::knot_ops::curve_split(&piece, lo)
+            .ok()?
+            .1;
+    }
+    log::debug!(
+        "MakeSplitEdges: B-spline piece [{lo:.6}, {hi:.6}] cut from its curve (ends {oa:.2e}, {ob:.2e} off it)"
+    );
+    Some(piece)
 }
