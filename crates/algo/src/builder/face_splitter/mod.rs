@@ -13587,7 +13587,10 @@ pub fn interior_point_3d(
     // samples exactly on the boundary and misclassifies the wall (dropping the
     // cavity face on a Cut). Snap v to the axial midpoint, which is interior
     // between the two bounding circles at the sampled u. Mirrors the
-    // sphere-cap fix above.
+    // sphere-cap fix above. A piece whose outline is no band between two
+    // rims (a corner of a round's cylinder cut off by a curved section)
+    // need not hold the axial midpoint at that u: a sample inside the
+    // piece is not moved off it.
     if matches!(
         &sub_face.surface,
         FaceSurface::Cone(_) | FaceSurface::Cylinder(_)
@@ -13602,9 +13605,11 @@ pub fn interior_point_3d(
         if range > 1e-9 {
             let margin = 0.05 * range;
             let snapped = Point2::new(interior_uv.x(), 0.5 * (v_min + v_max));
+            let inside = |p: Point2| super::classify_2d::point_in_polygon_2d(p, &pts_2d);
+            let keeps_inside = inside(snapped)
+                || (!matches!(&sub_face.surface, FaceSurface::Cone(_)) && !inside(interior_uv));
             if (interior_uv.y() < v_min + margin || interior_uv.y() > v_max - margin)
-                && (!matches!(&sub_face.surface, FaceSurface::Cone(_))
-                    || super::classify_2d::point_in_polygon_2d(snapped, &pts_2d))
+                && keeps_inside
             {
                 interior_uv = snapped;
             }
