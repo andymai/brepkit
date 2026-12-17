@@ -28,6 +28,7 @@ mod planar;
 mod solid;
 #[cfg(test)]
 mod tests;
+mod touches;
 
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
