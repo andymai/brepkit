@@ -1809,6 +1809,67 @@ fn tube_faces(
     ]
 }
 
+/// A tube, a box through its seam and a box over that one's far end: the
+/// one-pass fuse passes the strict gate with a hole across the wall's outline,
+/// which `validate_solid` refuses. `fuse_cluster` does not return it, and
+/// fuses the three one at a time to an exact, valid solid.
+#[test]
+fn a_cluster_across_a_tube_s_seam_refuses_an_invalid_one_pass_fuse() {
+    use brepkit_math::mat::Mat4;
+    use brepkit_topology::edge::EdgeCurve;
+
+    let mut topo = Topology::new();
+    let faces = tube_faces(
+        &mut topo,
+        0.0,
+        1.0,
+        &|line| EdgeCurve::NurbsCurve(line.clone()),
+        &|points| points,
+    );
+    let shell = topo.add_shell(brepkit_topology::shell::Shell::new(faces.to_vec()).unwrap());
+    let tube = topo.add_solid(brepkit_topology::solid::Solid::new(shell, vec![]));
+    let alone = crate::measure::solid_volume(&topo, tube, 1e-3).unwrap();
+    let mut block = |size: [f64; 3], at: [f64; 3]| {
+        let solid = crate::primitives::make_box(&mut topo, size[0], size[1], size[2]).unwrap();
+        let at = Mat4::translation(at[0], at[1], at[2]);
+        crate::transform::transform_solid(&mut topo, solid, &at).unwrap();
+        solid
+    };
+    let through = block([20.0, 10.0, 4.0], [10.0, -5.0, 3.0]);
+    let past = block([10.0, 6.0, 2.0], [25.0, -3.0, 4.0]);
+
+    let mut one_pass = None;
+    let fused =
+        crate::boolean::fuse_cluster_with(&mut topo, &[tube, through, past], |topo, cluster| {
+            let solid = brepkit_algo::gfa::fuse_n(topo, cluster)?;
+            one_pass = Some(solid);
+            Ok(solid)
+        })
+        .unwrap();
+    let one_pass = one_pass.unwrap();
+    crate::boolean::assembly::validate_boolean_result(&topo, one_pass).unwrap();
+    let report = crate::validate::validate_solid(&topo, one_pass).unwrap();
+    assert!(!report.is_valid(), "the one-pass fuse is valid by itself");
+
+    assert_ne!(fused, one_pass, "the cluster kept the one-pass result");
+    let report = crate::validate::validate_solid(&topo, fused).unwrap();
+    assert!(report.is_valid(), "{:?}", report.issues);
+    let volume = crate::measure::solid_volume(&topo, fused, 1e-3).unwrap();
+    let common = crate::boolean::boolean(
+        &mut topo,
+        crate::boolean::BooleanOp::Intersect,
+        tube,
+        through,
+    )
+    .unwrap();
+    let common = crate::measure::solid_volume(&topo, common, 1e-3).unwrap();
+    let expected = alone + 800.0 - common + 5.0 * 6.0 * 2.0;
+    assert!(
+        (volume - expected).abs() < 1e-6 * expected,
+        "{volume} against {expected}"
+    );
+}
+
 /// A tube is split only where its whole seam lies on the line where its
 /// surface closes: that line's own curve, run either way and on any knot
 /// scale, or one straight segment with it. A seam meeting only the line's
@@ -1954,9 +2015,18 @@ fn a_rim_that_cannot_start_at_its_vertex_leaves_its_tube_whole() {
     let shell = topo.add_shell(Shell::new(faces).unwrap());
     let solid = topo.add_solid(Solid::new(shell, Vec::new()));
 
-    let split = with_tubes_split(&mut topo, solid).unwrap().unwrap();
+    let before = brepkit_topology::explorer::solid_faces(&topo, solid).unwrap();
+    let (split, origins) = with_tubes_split(&mut topo, solid).unwrap().unwrap();
     let faces = brepkit_topology::explorer::solid_faces(&topo, split).unwrap();
     assert_eq!(faces.len(), 7);
+    let from = |face: &brepkit_topology::face::FaceId| {
+        let found = origins.iter().find(|(half, _)| *half == face.index());
+        before.iter().position(|f| f.index() == found.unwrap().1)
+    };
+    assert_eq!(
+        faces.iter().map(from).collect::<Vec<_>>(),
+        [0, 0, 1, 2, 3, 4, 5].map(Some)
+    );
     let mut uses = std::collections::HashMap::new();
     for face in faces {
         let wire = topo.face(face).unwrap().outer_wire();
