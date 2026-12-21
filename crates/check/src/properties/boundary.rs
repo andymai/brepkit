@@ -2107,6 +2107,15 @@ pub(super) fn nurbs_face_by_boundary(
                 return None;
             }
             let dv = e.madd(sv.dot(velocity), -f * su.dot(velocity)) / det;
+            // Along a line of constant `v` (a trim across a wall, or a side
+            // cut in pieces where a fuse split it) `dv` is rounding alone and
+            // the term nothing, whatever `F` is. `F` is the costly part, an
+            // integral across every span of `u` before the point: a wall of
+            // 350 spans trimmed along `v` took a minute here for a sum of
+            // zeros.
+            if (dv * (piece.to - piece.from)).abs() <= 1e-12 * (v1 - v0) {
+                return Some([0.0; 8]);
+            }
             let mut term = antiderivative(c.0, c.1)?;
             // Each turn on round `u` adds the integral of a whole turn.
             if let Some((0, period, _)) = closed {
@@ -2926,6 +2935,105 @@ mod tests {
             (read.volume - 1.0 / 3.0).abs() <= 1e-12,
             "volume {}",
             read.volume
+        );
+    }
+
+    /// A wall of 600 cubic spans along `u`, straight up along `v`, trimmed
+    /// at `v = 0.6` (as where a fuse cuts it): its boundary runs along `v`
+    /// twice, at the trim and at the top, each cut at every knot. There the
+    /// integral adds nothing, yet each point worked out `F` across every span
+    /// before it: a wall like it took most of a minute.
+    #[test]
+    fn a_wall_trimmed_along_v_skips_what_adds_nothing() {
+        use brepkit_topology::edge::Edge;
+        use brepkit_topology::vertex::Vertex;
+        use brepkit_topology::wire::{OrientedEdge, Wire};
+        const SPANS: usize = 600;
+        const N: usize = SPANS + 3;
+        const H: f64 = 10.0;
+        const TRIM: f64 = 0.6;
+        let mut knots = vec![0.0; 4];
+        #[allow(clippy::cast_precision_loss)]
+        knots.extend((1..SPANS).map(|k| k as f64 / SPANS as f64));
+        knots.extend([1.0; 4]);
+        // A wavy half oval, the wall's foot.
+        #[allow(clippy::cast_precision_loss)]
+        let foot: Vec<(f64, f64)> = (0..N)
+            .map(|i| {
+                let a = (2.0 * i as f64 / (N - 1) as f64 - 1.0) * std::f64::consts::FRAC_PI_2;
+                let r = 1.0 + 0.02 * (40.0 * a).sin();
+                (14.0 * r * a.cos(), 10.0 * a.sin())
+            })
+            .collect();
+        let at = |v: f64| -> Vec<Point3> {
+            foot.iter()
+                .map(|&(x, y)| Point3::new(x, y, H * v))
+                .collect()
+        };
+        let surface = NurbsSurface::new(
+            3,
+            1,
+            knots.clone(),
+            vec![0.0, 0.0, 1.0, 1.0],
+            at(0.0)
+                .into_iter()
+                .zip(at(1.0))
+                .map(|(a, b)| vec![a, b])
+                .collect(),
+            vec![vec![1.0; 2]; N],
+        )
+        .unwrap();
+        let along = |v: f64| {
+            EdgeCurve::NurbsCurve(NurbsCurve::new(3, knots.clone(), at(v), vec![1.0; N]).unwrap())
+        };
+        let mut topo = Topology::new();
+        let (first, last) = (foot[0], foot[N - 1]);
+        let corners: Vec<_> = [(first, TRIM), (last, TRIM), (last, 1.0), (first, 1.0)]
+            .iter()
+            .map(|&((x, y), v)| topo.add_vertex(Vertex::new(Point3::new(x, y, H * v), 1e-7)))
+            .collect();
+        let edges: Vec<OrientedEdge> = [
+            (corners[0], corners[1], along(TRIM), true),
+            (corners[1], corners[2], EdgeCurve::Line, true),
+            (corners[3], corners[2], along(1.0), false),
+            (corners[0], corners[3], EdgeCurve::Line, false),
+        ]
+        .into_iter()
+        .map(|(a, b, curve, forward)| {
+            OrientedEdge::new(topo.add_edge(Edge::new(a, b, curve)), forward)
+        })
+        .collect();
+        let wire = topo.add_wire(Wire::new(edges, true).unwrap());
+        let face = Face::new(wire, vec![], FaceSurface::Nurbs(surface.clone()));
+
+        let started = std::time::Instant::now();
+        let read = nurbs_face_by_boundary(&topo, &face, 1.0, Vec3::new(0.0, 0.0, 0.0))
+            .unwrap()
+            .expect("read by its boundary");
+        let took = started.elapsed();
+
+        // (1/3) ∫ P·(Su × Sv) du dv: Sv is (0, 0, H) and P's x and y do not
+        // change with v, so it is (H / 3)(1 - TRIM) ∫ (x y' - y x') du, of
+        // degree 5 in each span, which three Gauss points read exactly.
+        let rule = brepkit_math::quadrature::gauss_legendre_points(3);
+        let mut by_spans = 0.0;
+        for k in 0..SPANS {
+            let (u0, u1) = (knots[k + 3], knots[k + 4]);
+            for g in rule {
+                let u = (0.5 * (u1 - u0)).madd(g.x, 0.5 * (u0 + u1));
+                let (p, su, _) = surface.first_derivatives(u, 0.0);
+                by_spans += 0.5 * (u1 - u0) * g.w * (p.x() * su.y() - p.y() * su.x());
+            }
+        }
+        let want = H / 3.0 * (1.0 - TRIM) * by_spans;
+        assert!(
+            ((read.volume - want) / want).abs() < 1e-9,
+            "volume {} for {want}",
+            read.volume
+        );
+        assert!(
+            took < std::time::Duration::from_secs(if cfg!(debug_assertions) { 60 } else { 1 }),
+            "took {took:?}"
         );
     }
 }

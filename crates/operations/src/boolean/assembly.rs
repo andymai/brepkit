@@ -615,7 +615,7 @@ fn build_manifold_shell(
 /// This is the strict acceptance gate for results that still have a fallback
 /// available (the GFA pipeline). The mesh fallback's terminal sanity check is
 /// [`validate_boolean_result_lenient`].
-pub(super) fn validate_boolean_result(
+pub(crate) fn validate_boolean_result(
     topo: &Topology,
     solid: SolidId,
 ) -> Result<(), crate::OperationsError> {
