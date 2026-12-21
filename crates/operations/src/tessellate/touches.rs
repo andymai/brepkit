@@ -160,10 +160,15 @@ fn broken_at(
                 let Some(&nearest) = place.iter().min_by(|a, b| a.1.total_cmp(&b.1)) else {
                     continue;
                 };
-                check(
-                    broken.len() + parts.len() + stops.len(),
-                    mesh.positions.len() + 1,
-                )?;
+                // The edge with this vertex: what lies before the chord, the
+                // vertices on it, its end, and all that follows.
+                let before = if broken.is_empty() {
+                    k + 1
+                } else {
+                    broken.len()
+                };
+                let after = 1 + parts.len() + (ids.len() - k - 2);
+                check(before + stops.len() + 1 + after, mesh.positions.len() + 1)?;
                 let stop = vertex_at((from, to), nearest, mesh, pool);
                 if stop != from && stop != to && stops.last() != Some(&stop) {
                     stops.push(stop);
@@ -340,24 +345,32 @@ mod tests {
     }
 
     /// A long side beside a hundred points, each a micron off it: the chord
-    /// takes a vertex at each one's foot, and none past what it may hold.
+    /// takes a vertex at each one's foot, and none past what it may hold. The
+    /// edge's other vertices, one before the side and one after, count too.
     #[test]
     fn a_chord_takes_no_more_vertices_than_it_may_hold() {
         let refused = || crate::OperationsError::InvalidInput {
             reason: "past the limit".into(),
         };
-        for (along_edge, in_all, holds) in [(200, 200, true), (10, 200, false), (200, 10, false)] {
+        for (along_edge, in_all, holds) in [
+            (200, 200, true),
+            (104, 100, true),
+            (103, 200, false),
+            (200, 99, false),
+        ] {
             let mut mesh = TriangleMesh::default();
             mesh.positions.push(Point3::new(0.0, 0.0, 0.0));
             mesh.positions.push(Point3::new(101.0, 0.0, 0.0));
             for k in 1..=100 {
                 mesh.positions.push(Point3::new(f64::from(k), 1e-6, 0.0));
             }
+            mesh.positions.push(Point3::new(0.0, -50.0, 0.0));
+            mesh.positions.push(Point3::new(101.0, -50.0, 0.0));
             mesh.normals = vec![Vec3::new(0.0, 0.0, 0.0); mesh.positions.len()];
             let held = mesh.positions.len();
             let up = Vec3::new(0.0, 0.0, 1.0);
             let mut points = PointTree::default();
-            points.lay_out((0..102).map(|id| flat(&mesh.positions, up, id)));
+            points.lay_out((0..104).map(|id| flat(&mesh.positions, up, id)));
             let mut pool = PointPool::default();
             let check = |edge: usize, all: usize| {
                 if edge <= along_edge && all - held <= in_all {
@@ -366,14 +379,14 @@ mod tests {
                     Err(refused())
                 }
             };
-            let broken = broken_at(&[0, 1], &points, up, &mut mesh, &mut pool, check);
+            let broken = broken_at(&[102, 0, 1, 103], &points, up, &mut mesh, &mut pool, check);
             let added = mesh.positions.len() - held;
             if holds {
-                assert_eq!(broken.unwrap().unwrap().len(), 102);
+                assert_eq!(broken.unwrap().unwrap().len(), 104);
                 assert_eq!(added, 100);
             } else {
                 assert!(broken.is_err());
-                assert!(added <= 11, "{added}");
+                assert!(added < 100, "{added}");
             }
         }
     }
