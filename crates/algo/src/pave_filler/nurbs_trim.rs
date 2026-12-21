@@ -536,6 +536,57 @@ impl NurbsFaceTrim {
         self.clear_of(p, tol.linear + off).then_some(false)
     }
 
+    /// Whether `p`, a point within `near` of the face's surface, lies off
+    /// the face and farther than `clearance` from each of its edges: its
+    /// parameters lie outside the loops, `p` lies farther from every edge
+    /// than the edge's reach, `clearance` and how far `p` lies from the
+    /// surface, off the loops' joints, and no point of the surface over the
+    /// loops lies within the tolerance and that distance of `p`
+    /// ([`Self::clear_of`]).
+    ///
+    /// [`Self::holds`] reads how far each pcurve's image can stand from its
+    /// edge, which it cannot bound where an edge is a B-spline; this reads
+    /// `clearance` in its place, for a point that lies well away from the
+    /// face's edges.
+    pub(super) fn lies_clear_of(
+        &self,
+        p: Point3,
+        near: f64,
+        clearance: f64,
+        tol: Tolerance,
+    ) -> bool {
+        let Ok(foot) =
+            brepkit_math::nurbs::projection::project_point_to_surface(&self.surface, p, tol.linear)
+        else {
+            return false;
+        };
+        let off = (self.surface.evaluate(foot.u, foot.v) - p).length();
+        if off.is_nan() || off > near {
+            return false;
+        }
+        if self.holds_parameters(Point2::new(foot.u, foot.v)) != Some(false) {
+            return false;
+        }
+        for edge in &self.edges {
+            let reach = edge.reach + clearance + off;
+            if super::phase_ef::near_the_edge(&edge.curve, (edge.start, edge.end), p, reach, tol)
+                != Some(false)
+            {
+                return false;
+            }
+        }
+        let around =
+            tol.linear + off + 64.0 * f64::EPSILON * (p.x().abs() + p.y().abs() + p.z().abs());
+        if self
+            .joints
+            .iter()
+            .any(|j| j.expanded(around).contains_point(p))
+        {
+            return false;
+        }
+        self.clear_of(p, tol.linear + off)
+    }
+
     /// Whether every point of the surface over the loops lies farther than
     /// `reach` from `p`. The box of the loops' parameters is halved, its
     /// longer side first, and a part is dropped where the hull of the
