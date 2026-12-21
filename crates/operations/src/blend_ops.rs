@@ -289,11 +289,17 @@ fn merge_planes_the_fillet_left_apart(
             topo.vertex(edge.end())?.point(),
         ));
     }
-    let on_seam = |p: Point3| {
+    // An edge from `p` to `q` that runs along a seam: its middle on the seam,
+    // its ends on the seam's line. One that only crosses it is no part of it.
+    let along_a_seam = |p: Point3, q: Point3| {
         seams.iter().any(|&(a, b)| {
             let ab = b - a;
-            let t = ((p - a).dot(ab) / ab.dot(ab)).clamp(0.0, 1.0);
-            (a + ab * t - p).length() <= 1e-6
+            let along = |x: Point3| (x - a).dot(ab) / ab.dot(ab);
+            let off = |x: Point3, t: f64| (a + ab * t - x).length();
+            let middle = p + (q - p) * 0.5;
+            off(middle, along(middle).clamp(0.0, 1.0)) <= 1e-6
+                && off(p, along(p)) <= 1e-6
+                && off(q, along(q)) <= 1e-6
         })
     };
     let uses = brepkit_topology::explorer::edge_to_face_map(topo, result)?;
@@ -329,7 +335,7 @@ fn merge_planes_the_fillet_left_apart(
         );
         // Only a straight edge: a round's end patch meets the faces it
         // carries on along the spoke and the cap's edge, both straight.
-        if !matches!(data.curve(), EdgeCurve::Line) || on_seam(p + (q - p) * 0.5) {
+        if !matches!(data.curve(), EdgeCurve::Line) || along_a_seam(p, q) {
             apart.extend([(f1, f2), (f2, f1)]);
         } else {
             joined.push((f1, f2));
@@ -2100,7 +2106,9 @@ fn fillet_by_laws(
     }
     let built = builder.build()?;
     let built = valid_fillet(topo, solid, built)?;
-    own_cavities(topo, solid, built, "fillet")
+    let built = own_cavities(topo, solid, built, "fillet")?;
+    merge_planes_the_fillet_left_apart(topo, solid, built.solid)?;
+    Ok(built)
 }
 
 /// Whether `cand` shares an endpoint with some chain edge and meets it
@@ -2205,6 +2213,9 @@ mod tests {
         assert_eq!(faces(&topo, result), 7);
         super::merge_planes_the_fillet_left_apart(&mut topo, block, result).unwrap();
         assert_eq!(faces(&topo, result), 6);
+        // The strip's own edge crosses the seam at the middle of both.
+        super::merge_planes_the_fillet_left_apart(&mut topo, halved, strip).unwrap();
+        assert_eq!(faces(&topo, strip), 6);
     }
 
     fn assert_nearest(topo: &Topology, edge: EdgeId, point: [f64; 2], want: [f64; 2]) {

@@ -21,9 +21,10 @@
 
 use std::f64::consts::FRAC_PI_4;
 
+use brepkit_blend::radius_law::RadiusLaw;
 use brepkit_math::mat::Mat4;
 use brepkit_math::vec::Point3;
-use brepkit_operations::blend_ops::fillet_v2;
+use brepkit_operations::blend_ops::{fillet_v2, fillet_v2_variable};
 use brepkit_operations::boolean::{BooleanOp, boolean};
 use brepkit_operations::measure::solid_volume;
 use brepkit_operations::primitives::make_box;
@@ -139,4 +140,19 @@ fn rounds_meeting_at_the_opening_s_corners_end_there_alone() {
             );
         }
     }
+}
+
+/// A constant radius law is the same round as that radius: its end patches
+/// join the faces they lie flush with too.
+#[test]
+fn a_constant_law_rounds_the_opening_as_its_radius_does() {
+    let mut topo = Topology::new();
+    let part = frame(&mut topo);
+    let rim = inside_rim(&topo, part);
+    let by_radius = fillet_v2(&mut topo, part, &rim, 1.0).unwrap().solid;
+    let laws = rim.iter().map(|&e| (e, RadiusLaw::Constant(1.0))).collect();
+    let by_law = fillet_v2_variable(&mut topo, part, laws).unwrap().solid;
+    assert!(validate_solid(&topo, by_law).unwrap().is_valid());
+    let faces = |solid| solid_faces(&topo, solid).unwrap().len();
+    assert_eq!(faces(by_law), faces(by_radius));
 }
