@@ -1,0 +1,249 @@
+crates/io/src/step/reader.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 138-140,166,187,1423,1428-1430,1439-1505,1515-1517,1550-1554,1632-1672
+  s_be435f458ce2bf::t_5fb0d485064b7b 1673-1674
+crates/operations/src/tessellate/nonplanar.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 3690-3726,3743-3762,3770-3771,3776-3777,5874,5937-5953,6075-6268,7226-7261
+  s_be435f458ce2bf::t_bea351bd342792 7262
+package.json
+  s_be435f458ce2bf::t_0f6568e0139fc1 12
+crates/io/tests/data/slabs_flush_to_file_digits_part.step
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-8031
+crates/operations/src/measure/mod.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 90-127
+crates/io/tests/data/low_wall_pocket.step
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-77
+crates/operations/tests/revolve_spline_edge_faces.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 14,229-230,239,267-269,274,287,293-311,357,378,410,492-554
+crates/io/tests/data/slot_wall_rod.step
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-77
+crates/io/tests/fillet_walked_rounds_cut_to_caps.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-118
+crates/operations/tests/chamfer_hole_in_a_spline_plate.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-114
+crates/blend/src/trimmer.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 949-1013,1017-1018,1055-1066,2313-2317,2326-2328,2701-2702,3339-3343,3349-3354,3366-3371,3498-3509,3653-3694,4011-4013,4017-4026,4076-4077,4163-4165,4208,4221,4256-4298,4300-4302
+  s_be435f458ce2bf::t_2add1cc8b7c231 4299
+crates/operations/tests/narrow_span_profiles.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-361
+crates/render/src/pipeline.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 598,609,620
+crates/operations/src/fillet_short_wall.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 27-32,35,40,134-150,157,225,241,246-248,259-498,596-610
+.github/workflows/publish.yml
+  s_be435f458ce2bf::t_0f6568e0139fc1 86,94
+crates/io/tests/data/pole_dome_tool.step
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-116
+crates/io/tests/flush_bar_fuse.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-70
+crates/io/tests/unclamped_tube_intersect.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-62
+crates/io/tests/chamfer_slot_end_with_file_kinks.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-88
+crates/operations/src/heal.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 2494-2499,2506-2534,2539-2540,2546-2547
+crates/algo/src/pave_filler/phase_ff_coplanar.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 1356-1384,1539-1543
+  s_be435f458ce2bf::t_f702b0261b7bf5 1544-1545
+crates/operations/tests/fillet_rim_at_a_frame_s_inside_corner.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-130
+CHANGELOG.md
+  s_be435f458ce2bf::t_0f6568e0139fc1 3-16
+crates/io/tests/data/mandrel_closed_round_v.step
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-1170
+crates/operations/src/tessellate/nurbs.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 1202-1222,1291-1292,1440-1441
+  s_be435f458ce2bf::t_dfee5ac827dbcd 1442
+crates/io/tests/data/pin_rounded_flush_with_a_wall_tool.step
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-364
+crates/io/tests/data/slot_face_rounded_onto_its_corner_arcs.step
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-1967
+crates/math/src/nurbs/intersection/tests.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 3657-3695
+crates/operations/src/measure/helpers.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 6,143-151,159-190
+  s_be435f458ce2bf::t_982e32f2836136 191-192
+crates/render/Cargo.toml
+  s_be435f458ce2bf::t_0f6568e0139fc1 33
+crates/blend/src/fillet_builder/junction_carry.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 263
+crates/io/tests/data/pin_on_a_shared_face_part.step
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-682
+.github/workflows/mutants.yml
+  s_be435f458ce2bf::t_0f6568e0139fc1 26
+crates/io/tests/data/slot_wall_part.step
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-2260
+crates/io/tests/data/pin_on_a_shared_face_tool.step
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-765
+crates/io/tests/data/pole_dome_part.step
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-677
+crates/io/tests/fillet_hand_over_at_tangent_walls.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-101
+crates/math/src/nurbs/intersection/chaining.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 7,84-108
+  s_be435f458ce2bf::t_5a7f21fdbda186 109
+crates/io/tests/cut_pin_rounded_flush_with_a_wall.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-43
+crates/io/tests/data/ball_less_a_cap.step
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-42
+crates/io/tests/data/tilted_cap_rounds.step
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-3125
+crates/operations/tests/fillet_short_wall_arc_corner.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-135
+crates/io/tests/low_wall_pocket_cut.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-71
+crates/io/tests/step_uncertainty_gaps.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-162
+crates/operations/src/chamfer_chain.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 50-54,1574,1590-1593
+crates/topology/src/edge.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 302-306,314,959-981
+  s_be435f458ce2bf::t_8669a34d267250 982-983
+.claude/skills/roadmap/SKILL.md
+  s_be435f458ce2bf::t_0f6568e0139fc1 203,210,216
+crates/operations/src/measure/volume.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 4,507-516,541-548,551-553,565-569,605-611,615-683,4389-4561
+  s_be435f458ce2bf::t_85f9a31ccf0a03 4562
+.github/workflows/ci.yml
+  s_be435f458ce2bf::t_0f6568e0139fc1 47,72,117,283
+crates/io/tests/step_edge_round_closed_spline.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-154
+crates/operations/src/chamfer.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 1426-1427,1435,1475-1491
+crates/algo/src/builder/wire_builder.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 922
+crates/geometry/src/convert/recognize_curve.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 3-6,8,10,77-81,109-111,114-116,125-137,149-161,173-185,197-364,1092,1094,1112,1115-1116,1128,1130-1137,1160-1161,1196,1312-1358,1576-1741
+crates/operations/src/tessellate/tests.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 4329-4341,8644-8848
+crates/io/tests/data/pin_in_a_socket_tube.step
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-216
+crates/render/src/viewer.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 272,283,294,748
+crates/io/tests/pin_on_a_shared_face.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-73
+crates/io/tests/data/pin_in_a_socket_pin.step
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-77
+crates/io/tests/fillet_rim_start_on_wall_seam.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-53
+crates/io/tests/data/slabs_flush_to_file_digits_tool.step
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-300
+crates/operations/tests/fillet_round_rims.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 730-776
+crates/io/tests/intersect_a_wall_closed_round_v.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-39
+crates/algo/src/pave_filler/mod.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 1401-1405
+  s_be435f458ce2bf::t_a02a284f5b1fa0 1262-1264,1293-1295,1313-1314,1361
+crates/io/tests/cut_slabs_flush_to_file_digits.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-45
+crates/io/tests/data/slab_round_a_mandrel.step
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-285
+crates/io/tests/data/bracket_cut_from_a_spline_wall.step
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-382
+crates/io/tests/fillet_ledge_round_a_shaft.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-140
+crates/algo/src/builder/fill_images_faces.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 53,488,7055,7068-7093,11265-11356
+crates/io/tests/data/frame_with_a_spline_wall.step
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-10931
+crates/operations/tests/tool_end_on_a_wall_measures.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-92
+crates/io/tests/cut_through_a_spline_wall_section_pieces.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-48
+crates/io/tests/data/slot_end_chain_with_file_kinks.step
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-770
+crates/blend/src/walker.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 191-216,321
+crates/operations/tests/corner_strip_into_a_spline_wall.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-190
+crates/operations/src/extrude/tests.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 1576-1578,1589,1591,1747-1748
+crates/io/tests/fillet_slot_face_onto_its_corner_arcs.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-69
+.release-please-manifest.json
+  s_be435f458ce2bf::t_0f6568e0139fc1 2
+crates/algo/src/pave_filler/phase_ff.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 710-714,2116-2135,3549-3560,4698-4700,4747-4785,4787-4788,5030,5040-5046,5106,5112-5124,11570-11663
+  s_be435f458ce2bf::t_dd2d75e0e7e555 11664-11665
+crates/io/tests/data/rim_start_on_wall_seam.step
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-1241
+crates/io/tests/data/unclamped_tube_tool.step
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-252
+crates/io/tests/data/boss_outline_tangent_walls.step
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-4321
+crates/algo/src/pave_filler/link_existing.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 212,217-258,297-305,327,348-350,352,366-367,370-371,391,457-473,762-778
+  s_be435f458ce2bf::t_0e3f52be7edff2 779-780
+crates/io/tests/data/unclamped_tube.step
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-385
+crates/operations/src/extrude.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 364-365,376-387,657-658,737-738,757-758,764-775,1361-1362
+crates/blend/src/fillet_builder.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 40,223,297,347-349,709-724,753-759,7673-7674,7677-7678,7781-7794,7968-7973,7978,7981,7983-8011,8015-8035,8037-8038,8040-8086,8105,8112-8124,8139-8145,8787-8788,8833-8869,9513-9533,9536-9557,9561-9563,9833-9848,9918-9966,11933-12072,13581-13589,13598-13674
+  s_be435f458ce2bf::t_11e75457a2f470 13675
+crates/io/src/step/assembly.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 87-89,111,123-125,147,232-241,403-423
+  s_be435f458ce2bf::t_c9451bde0ebdf7 424-425
+crates/operations/src/sweep/exact.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 363-374,541-542,546-548
+crates/io/tests/pin_in_a_socket_cut.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-97
+crates/operations/tests/chamfer_hole_in_a_closed_spline_outline.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-100
+crates/algo/src/builder/face_splitter/special_cases.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 1893-1895,1941,2055-2058,2073,2077-2080,2094-2123,2132-2142,2155-2156,2164-2165,2172-2173,2179-2182,2185-2189,2203,2205,2213-2215,2230,2240,3528-3531,3543-3546,3561-3577,3579-3581
+crates/io/tests/cut_from_a_pole_dome.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-41
+crates/render/src/compute_mesh.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 871,882,893
+crates/io/tests/data/flush_bar.step
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-224
+crates/blend/src/builder_utils.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 904-920,925-926,938-941,1011,1027,1154-1156,1159-1166
+crates/algo/src/classifier/ray_cast.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 1653-1657,1857,1898-1899,1964-1983
+  s_be435f458ce2bf::t_b94aca639bb5d7 1984-1985
+crates/operations/tests/blind_hole_touching_a_side.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-143
+crates/io/tests/data/low_wall_ring.step
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-2285
+crates/io/tests/fuse_a_ball_onto_a_ball_less_a_cap.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-61
+crates/operations/src/boolean/mod.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 147-192
+crates/io/tests/rod_in_a_slot_cut.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-63
+crates/io/tests/data/pin_rounded_flush_with_a_wall_part.step
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-668
+Cargo.toml
+  s_be435f458ce2bf::t_0f6568e0139fc1 15,58-68
+crates/io/tests/data/flush_bar_plate.step
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-772
+crates/blend/src/fillet_builder/tangent_hand_over.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-484
+crates/io/tests/data/frame_plate_spline_rims.step
+  s_be435f458ce2bf::t_0f6568e0139fc1 1-6399
+crates/algo/src/builder/face_splitter/mod.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 157-161,172,282,287,316,318-322,374,485,491-565,2289-2313,2572,2576-2586,8833-8838,8856-8925,8990-9006,9038,9640-9642,9665-9667,11328,11362-11365,11544-11549,13715-13718,13733-13735,13737,21220-21354
+  s_be435f458ce2bf::t_2a441c748b2974 21355
+crates/operations/src/revolve.rs
+  s_be435f458ce2bf::t_0f6568e0139fc1 254-255,257,263,278,295-311,317-336,338-371,1904-1907,1917-1925,1927-1939,5240-5303
+package-lock.json
+  s_be435f458ce2bf::t_3b9e912c433727 12,802-804
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5aef4dcca39fea3675fd942153fe79d35cbaac9f",
+  "prompts": {},
+  "sessions": {
+    "s_be435f458ce2bf": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2a33ada1-42c7-4d20-be13-e33a2e0505a4",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
