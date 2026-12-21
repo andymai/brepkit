@@ -224,6 +224,8 @@ fn two_rods_ending_at_one_balls_centre_fuse_onto_it() {
         (0.3, 2.2, 0.0, false, (false, false), true),
         // The second rod's cap runs through both poles.
         (0.0, 2.2, 0.4, true, (false, false), true),
+        // Mirrored, a vertex on a rod's rim stands 1.5e-8 off the rim's height.
+        (0.3, 2.2, 1.0, true, (false, false), true),
         // The second rod's cap crosses the ball's upper quarter along a
         // short arc of its rim, by the first rod's cap.
         (0.0, 2.9, 1.0, false, (false, false), true),
@@ -288,6 +290,41 @@ fn two_nearly_opposite_rods_with_their_caps_at_a_ball_fuse_exactly() {
             two_rods_at_one_ball(roll, 3.05, 0.0, true, (true, true), at, mirrored);
         }
     }
+    // The rim of the cap fused first ends 1.5e-8 off the second cap's rim, at
+    // the pole. The two rims meet there at a few degrees, so their crossing is
+    // farther than the tolerance from that end, and it is still that end.
+    for (roll, yaw, swap, far_ends) in [
+        (2.1, 2.9, false, (false, false)),
+        (2.1, 3.02, false, (true, true)),
+        (3.5, 3.02, true, (false, false)),
+        (3.5, 3.05, true, (false, false)),
+    ] {
+        for (at, mirrored) in poses() {
+            two_rods_at_one_ball(roll, yaw, 0.0, swap, far_ends, at, mirrored);
+        }
+    }
+}
+
+#[test]
+fn two_opposite_rods_at_a_ball_fuse_to_one_rod() {
+    // Both caps lie in one great circle, so the second cap's rim runs along
+    // the first one's. The rods hold the whole ball.
+    for roll in [0.0, 0.3] {
+        for swap in [false, true] {
+            for far_ends in [(false, false), (true, false), (true, true)] {
+                for (at, mirrored) in poses()
+                    .into_iter()
+                    .chain([(Point3::new(0.0, 0.0, 0.0), true)])
+                {
+                    for join in [Join::Pairwise, Join::PairwiseUnified, Join::AtOnce] {
+                        two_rods_joined_at_one_ball(
+                            roll, PI, 0.0, swap, far_ends, at, mirrored, join,
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -340,6 +377,8 @@ fn two_rods_and_a_ball_fuse_at_once() {
         (0.3, 1.0, 0.4, true, (false, false)),
         (0.3, 2.2, 1.0, true, (false, false)),
         (0.3, 2.9, 0.4, false, (false, false)),
+        // The caps' circles meet 1.6e-8 apart in the ball's chart.
+        (0.3, 2.9, -0.41, true, (false, false)),
     ] {
         for (at, mirrored) in poses() {
             two_rods_joined_at_one_ball(
@@ -530,7 +569,8 @@ fn two_rods_at_one_ball_or_refused(
     let kinds = census(&topo, fused);
     assert_eq!(kinds.get("cylinder"), Some(&2), "{name}: {kinds:?}");
     assert_eq!(kinds.get("plane"), Some(&2), "{name}: {kinds:?}");
-    assert!(kinds.contains_key("sphere"), "{name}: {kinds:?}");
+    let opposite = (a + b).length() < 1e-9;
+    assert_eq!(kinds.contains_key("sphere"), !opposite, "{name}: {kinds:?}");
     assert_eq!(edges_not_used_twice(&topo, fused), 0, "{name}");
     let off = edges_off_their_faces(&topo, fused);
     assert!(
@@ -542,14 +582,20 @@ fn two_rods_at_one_ball_or_refused(
     // The rods, less their overlap, and the wedge of the ball outside both:
     // its two planes meet at the angle between the rods' axes.
     let wedge = 2.0 / 3.0 * (PI - a.dot(b).acos()) * RADIUS.powi(3);
-    let expected = 2.0 * PI * RADIUS * RADIUS * length
-        - rods_overlap(RADIUS, (a, length), (b, length))
-        + wedge;
+    let overlap = if opposite {
+        0.0
+    } else {
+        rods_overlap(RADIUS, (a, length), (b, length))
+    };
+    let expected = 2.0 * PI * RADIUS * RADIUS * length - overlap + wedge;
     let volume = solid_volume(&topo, fused, 0.0005).unwrap();
     assert!(
         (volume - expected).abs() < 1e-6 * expected,
         "{name}: volume {volume} should be {expected}"
     );
+    if opposite {
+        return true;
+    }
     let class = |v: Vec3| classify_point(&topo, fused, pose.mul_point(at + v), 0.01, 1e-7).unwrap();
     let away = -(a + b) * (1.0 / (a + b).length());
     let side = a.cross(b) * (1.0 / a.cross(b).length());

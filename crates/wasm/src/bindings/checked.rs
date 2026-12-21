@@ -312,14 +312,16 @@ impl BrepKernel {
                 .ok_or_else(|| invalid(format!("a fillet spec's edge is not a handle: {spec}")))?;
             let edge_id = self.resolve_edge(edge_handle)?;
             // A key that is present must hold a radius: `null` is how JSON
-            // writes NaN and the infinities, not a missing value.
+            // writes NaN and the infinities, not a missing value. A varying
+            // radius may run to zero at one end, so each key takes zero here
+            // and the law as a whole is checked below.
             let number = |keys: &[&str]| -> Result<Option<f64>, WasmError> {
                 for key in keys {
                     if let Some(value) = spec.get(*key) {
                         let r = value.as_f64().ok_or_else(|| {
                             invalid(format!("a fillet spec's '{key}' is not a number: {value}"))
                         })?;
-                        validate_positive(r, key)?;
+                        validate_tolerance(r, key)?;
                         return Ok(Some(r));
                     }
                 }
@@ -342,15 +344,20 @@ impl BrepKernel {
                 },
             };
             let law = match law {
-                "linear" => FilletRadiusLaw::Linear {
-                    start: start.unwrap_or(1.0),
-                    end: end.unwrap_or(1.0),
-                },
-                "scurve" => FilletRadiusLaw::SCurve {
-                    start: start.unwrap_or(1.0),
-                    end: end.unwrap_or(1.0),
-                },
-                _ => FilletRadiusLaw::Constant(number(&["radius"])?.or(start).unwrap_or(1.0)),
+                "linear" | "scurve" => {
+                    let (start, end) = (start.unwrap_or(1.0), end.unwrap_or(1.0));
+                    validate_positive(start.max(end), "the larger of a fillet's start and end")?;
+                    if law == "linear" {
+                        FilletRadiusLaw::Linear { start, end }
+                    } else {
+                        FilletRadiusLaw::SCurve { start, end }
+                    }
+                }
+                _ => {
+                    let radius = number(&["radius"])?.or(start).unwrap_or(1.0);
+                    validate_positive(radius, "radius")?;
+                    FilletRadiusLaw::Constant(radius)
+                }
             };
             edge_laws.push((edge_id, law));
         }

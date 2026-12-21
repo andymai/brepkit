@@ -1411,7 +1411,7 @@ fn pave_edges_at_section_ends(
                     topo.vertex(e.start())?.point(),
                     topo.vertex(e.end())?.point(),
                 );
-                let t = phase_ve::project_point_on_edge(topo, edge, m, 80)?;
+                let t = phase_ve::project_point_on_edge(topo, edge, m)?;
                 if (e.curve().evaluate_with_endpoints(t, p, q) - m).length() <= WELD {
                     along = true;
                 }
@@ -1421,7 +1421,7 @@ fn pave_edges_at_section_ends(
             continue;
         }
         let before = arena.interference.ve.len();
-        phase_ve::check_vertex_edge_pairs_in(topo, &vertices, &edges, tol, arena, 80)?;
+        phase_ve::check_vertex_edge_pairs(topo, &vertices, &edges, tol, arena)?;
         // A vertex paved here is an edge's vertex for the ends after it.
         let paved: Vec<_> = arena.interference.ve[before..]
             .iter()
@@ -1578,7 +1578,9 @@ fn split_sections_at_boundary_crossings(
             if on_plane && !hole {
                 continue;
             }
-            let p = topo.vertex(vertex)?.point();
+            let (p, reach) = topo
+                .vertex(vertex)
+                .map(|v| (v.point(), v.tolerance().max(tol.linear)))?;
             if (p - a).length() <= WELD || (p - b).length() <= WELD {
                 continue;
             }
@@ -1615,7 +1617,11 @@ fn split_sections_at_boundary_crossings(
                 }
                 EdgeCurve::NurbsCurve(_) => continue,
             };
-            if (foot - p).length() > tol.linear || !(lo < at && at < hi) {
+            // The crossing lies on its edge, which keeps to its faces only
+            // within its own tolerance: a wall's top edge, fitted apart from
+            // the wall, crosses a cylinder a little off the wall's exact
+            // ruling, inside the vertex's tolerance but past the linear one.
+            if (foot - p).length() > reach || !(lo < at && at < hi) {
                 continue;
             }
             match cuts.iter_mut().find(|c| same(topo, c.1, vertex)) {
