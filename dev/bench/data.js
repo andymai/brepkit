@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797842477411,
+  "lastUpdate": 1797843088374,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -82943,6 +82943,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 28478235,
             "range": "± 182861",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5f72252468edb26aa12fc3439ce1977925f68921",
+          "message": "fix(blend): hand the ball over where two rounds' walls meet tangentially (#2995)\n\nStacked on #2985 (a walked contact's pcurve within a wider band) and\n#2994 (a B-spline piece ending just short of its curve's end). The\ncorner needs both. This branch carries their commits, and its last\ncommit is this change.\n\n## What\n\nRounding the whole outline of a boss's top face failed with a corner\nfailure, although every edge of the outline but one meets the next\nsmoothly.\n\nEach edge of the outline lies between the top face and a different wall.\nRound the boss's foot the walls are B-spline faces tangent to the plate\nand to each other. So where two edges of the outline meet, the two\nrounds run on into each other, and their walls meet tangentially along\nan edge the fillet leaves as it is.\n\nWhere that edge does not lie in the corner's cross-section plane, the\nball's contact on the walls crosses it off that section, before the\ncorner on one round. Each round was walked alone up to the corner, so\none of them carried its contact past its wall, on the B-spline surface's\nextension beyond the face:\n\n- the stripe's residual check read that contact against the surface's\ndomain, where the projection stops, and refused the stripe;\n- read against the extension the stripe builds, but its contact still\nends off its wall, and the wall's trim failed.\n\n## How\n\n- **Residual check.** `check_stripe_residuals` reads a contact past a\nB-spline face's end against the surface's extension, where the walker\nrolled the ball (`onto_extension`: Gauss-Newton steps from the domain's\nprojection that are not held to the domain).\n- **Hand-over.** A new pass,\n`tangent_hand_over::hand_over_at_tangent_walls`, runs after the stripes\nare computed. It looks at each corner where two rounds meet with their\nspines running on into each other, their walls distinct, and the walls\ntangent along the corner's third edge. There it solves for the section\nthrough the crossing: the ball resting on the shared face and on the\nthird edge, tangent to both walls there (a bisection along the edge).\nThe round reaching past that section is cut back to it, and the other is\ncarried on to it through the sections it rolls through past its end\n(`Stripe::beyond`). Both bands are rebuilt through their new sections.\n- Both rounds then end on one section, and the builder shares that\ncross-section edge between them, as it already does for two rounds\nmeeting tangentially.\n- A corner where the crossing lies on the corner's own section, or where\neither round cannot reach it, is left as it was.\n\n## Tests\n\n`crates/io/tests/fillet_hand_over_at_tangent_walls.rs` reads the boss\nfrom STEP, written by brepkit's own writer. It rounds the outline's six\nedges at r = 10 and checks:\n\n- the result is valid, with 42 faces;\n- its volume is a reference kernel's within 3e-5.\n\nWithout the change, the fillet fails at the corner.\n\nThe outline's one sharp corner leaves a few open edges when the result\nis tessellated. Those come from the corner patch there, and they appear\nwith that corner's two rounds alone, without this change.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes the fillet failing at corners where two rounds' walls meet\ntangentially along an edge that does not lie in the corner's\ncross-section plane. Rounded alone up to the corner, each round carried\nits wall contact past its wall, onto the B-spline surface's extension,\nso the residual check refused the stripe and the wall's trim failed. The\ntwo rounds now end on the section through the crossing — the ball\nresting on the shared face and on the third edge, tangent to both walls\n— one cut back to it, the other carried on to it through the sections it\nrolls through past its end, and the builder shares that section between\nthem.\n\n**Bug Fixes**\n- `check_stripe_residuals` reads a contact past a B-spline face's end\nagainst the surface's extension, where the walker rolled the ball.\n- New `tangent_hand_over` pass moves two tangent rounds' common end to\nthe section through their walls' crossing.\n- `pcurve_along_within` fits walked contacts standing further off their\nwall, and falls back to the polyline through a piece's image when no\ncubic follows.\n- `EdgeCurve::domain_with_endpoints` runs a piece ending just short of a\nB-spline curve's end to a vertex off the other end instead of reading it\nas the whole curve.\n- New tests round a boss outline (42 faces, volume within 3e-5), tilted\ncaps, and a frame plate with spline rims.\n\n<sup>Written for commit 54d724e95f8fabb8f54071e19fb26b486124dec4.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/2995?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T00:23:12-08:00",
+          "tree_id": "fd5582e5fd5d90c87645024d22edf7c471da19bb",
+          "url": "https://github.com/andymai/brepkit/commit/5f72252468edb26aa12fc3439ce1977925f68921"
+        },
+        "date": 1797843071935,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1000805,
+            "range": "± 1685",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1065757,
+            "range": "± 11497",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 13017,
+            "range": "± 91",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 609951,
+            "range": "± 1340",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 22635796,
+            "range": "± 40332",
             "unit": "ns/iter"
           }
         ]
