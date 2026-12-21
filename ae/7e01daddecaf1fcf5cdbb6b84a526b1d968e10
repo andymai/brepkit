@@ -1,0 +1,20 @@
+crates/operations/src/blend_ops.rs
+  s_be435f458ce2bf::t_dee7e8aa359dcc 243,260-264,268-271,283,296,301-305,308,322,333-350,353-355,357,359,2186-2208
+  s_be435f458ce2bf::t_539548fdec0a67 2209
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ae7e01daddecaf1fcf5cdbb6b84a526b1d968e10",
+  "prompts": {},
+  "sessions": {
+    "s_be435f458ce2bf": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2a33ada1-42c7-4d20-be13-e33a2e0505a4",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
