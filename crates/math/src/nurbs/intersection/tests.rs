@@ -3654,3 +3654,42 @@ fn a_plane_section_kept_in_a_region_runs_one_sample_past_it() {
         }
     }
 }
+
+/// A loop cut at a seam, marched as two halves whose ends stall just
+/// either side of the cut and meet at the far side, chains as one closed
+/// loop: the second half's end beside the first's start is trimmed as a
+/// re-trace, and the step-wide gap left, running on along both ends, is
+/// closed (it was left open, and the section dangled).
+#[test]
+fn a_loop_marched_in_two_halves_closes_across_its_seam() {
+    use super::chaining::chain_traced_segments;
+    let at = |angle: f64| {
+        let p = Point3::new(angle.cos(), angle.sin(), 0.0);
+        IntersectionPoint {
+            point: p,
+            param1: (angle, 0.0),
+            param2: (angle, 0.0),
+        }
+    };
+    let gap = 1e-3;
+    let step = 0.1;
+    let half = |from: f64, to: f64| -> Vec<IntersectionPoint> {
+        let n = ((to - from) / step).ceil() as usize;
+        (0..=n)
+            .map(|k| at(from + (to - from) * k as f64 / n as f64))
+            .collect()
+    };
+    let pi = std::f64::consts::PI;
+    let segments = vec![half(gap, pi), half(pi, 2.0 * pi - gap)];
+    let near = 0.005;
+    let chains = chain_traced_segments(segments, near, near + step);
+    assert_eq!(chains.len(), 1, "one chain round the loop");
+    let chain = &chains[0];
+    let (first, last) = (chain[0].point, chain[chain.len() - 1].point);
+    assert!((first - last).length() < 1e-12, "the loop closes");
+    let longest = chain
+        .windows(2)
+        .map(|w| (w[1].point - w[0].point).length())
+        .fold(0.0, f64::max);
+    assert!(longest < 0.11, "no step-wide gap: {longest}");
+}
