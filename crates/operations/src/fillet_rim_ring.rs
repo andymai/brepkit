@@ -1,0 +1,437 @@
+//! A round of a circular rim, cut as the ring its section sweeps.
+//!
+//! A cylinder wall's rim on a plane cap square to its axis, convex (the cap
+//! on top of the wall's material), is rounded by cutting away the ring the
+//! round's spandrel sweeps round the axis: the region between the rim's
+//! corner and the round's arc, a quarter of the round's circle from its
+//! contact on the cap to its contact on the wall. The rim may be an arc,
+//! where other faces cut the wall or the cap (a hinge's boss standing over
+//! clearance bores): the round then runs on past the arc's ends until those
+//! faces cut it off, as the ball rolls on while it has material under it.
+//! The blend engine ends such a round at the arc's ends, and its trim can
+//! leave a face's outline crossing itself.
+//!
+//! The ring is swept a whole turn, and only its material reached from the
+//! picked rim through the part is cut: a part of the ring's material that
+//! the part's own faces cut off from the rim (a knuckle's top, under the
+//! same circle on the far side of the slot) is no part of the round, and is
+//! boxed off the ring before the cut. The cut is kept only when it builds
+//! exactly, takes off no more than the ring holds and something of it, and
+//! leaves a valid solid.
+
+use std::f64::consts::{PI, TAU};
+
+use brepkit_math::aabb::Aabb3;
+use brepkit_math::curves::Circle3D;
+use brepkit_math::madd::Madd;
+use brepkit_math::vec::{Point3, Vec3};
+use brepkit_topology::Topology;
+use brepkit_topology::edge::{Edge, EdgeCurve, EdgeId};
+use brepkit_topology::face::FaceSurface;
+use brepkit_topology::solid::SolidId;
+use brepkit_topology::vertex::Vertex;
+use brepkit_topology::wire::{OrientedEdge, Wire};
+
+/// How far parallel two unit directions must be, as `1 - |a . b|`.
+const PARALLEL_TOL: f64 = 1e-9;
+
+/// The rim's circle, the angle it runs, the axis direction into the wall's
+/// material, and a radial direction through its start.
+struct Rim {
+    circle: Circle3D,
+    /// The angle the rim runs round the axis from `radial`, about the
+    /// circle's normal.
+    span: f64,
+    into: Vec3,
+    radial: Vec3,
+}
+
+/// The picked edge as a convex rim (a whole circle or an arc of one) between
+/// a plane cap square to the axis and a coaxial cylinder wall of the rim's
+/// radius under it, or `None`.
+fn rim(topo: &Topology, edge_id: EdgeId) -> Result<Option<Rim>, crate::OperationsError> {
+    let edge = topo.edge(edge_id)?;
+    let EdgeCurve::Circle(circle) = edge.curve() else {
+        return Ok(None);
+    };
+    let at = topo.vertex(edge.start())?.point();
+    let end = topo.vertex(edge.end())?.point();
+    let (t0, t1) = edge.curve().domain_with_endpoints(at, end);
+    let span = if edge.start() == edge.end() {
+        TAU
+    } else {
+        (t1 - t0).abs()
+    };
+    let tol = brepkit_math::tolerance::Tolerance::new().linear;
+    let reach = tol.max(edge.tolerance().unwrap_or(0.0));
+    let faces = topo.faces_of_edge(edge_id);
+    if faces.len() != 2 {
+        return Ok(None);
+    }
+    let n = circle.normal();
+    let mut cap_out = None;
+    let mut wall_ok = false;
+    for &f in &faces {
+        let face = topo.face(f)?;
+        let sign = if face.is_reversed() { -1.0 } else { 1.0 };
+        match face.surface() {
+            FaceSurface::Plane { normal, .. } => {
+                if 1.0 - normal.dot(n).abs() > PARALLEL_TOL {
+                    return Ok(None);
+                }
+                cap_out = Some(*normal * sign);
+            }
+            FaceSurface::Cylinder(c) => {
+                let off = circle.center() - c.origin();
+                let across = off - c.axis() * off.dot(c.axis());
+                if 1.0 - c.axis().dot(n).abs() > PARALLEL_TOL
+                    || across.length() > reach
+                    || (c.radius() - circle.radius()).abs() > reach
+                {
+                    return Ok(None);
+                }
+                // The wall faces away from its axis: the material is inside.
+                wall_ok = sign > 0.0;
+            }
+            _ => return Ok(None),
+        }
+    }
+    let Some(cap_out) = cap_out else {
+        return Ok(None);
+    };
+    if !wall_ok {
+        return Ok(None);
+    }
+    let into = -cap_out;
+    // The wall runs from the rim into the material, under the cap.
+    let wall = faces.iter().copied().find(|&f| {
+        topo.face(f)
+            .is_ok_and(|face| matches!(face.surface(), FaceSurface::Cylinder(_)))
+    });
+    let Some(wall) = wall else {
+        return Ok(None);
+    };
+    let mut below = false;
+    for v in brepkit_topology::explorer::face_vertices(topo, wall)? {
+        let h = (topo.vertex(v)?.point() - circle.center()).dot(into);
+        if h < -reach {
+            return Ok(None);
+        }
+        below |= h > reach;
+    }
+    if !below {
+        return Ok(None);
+    }
+    let Ok(radial) = (at - circle.center()).normalize() else {
+        return Ok(None);
+    };
+    // The arc runs from its start round the circle's normal by `span`; read
+    // the way it runs from its middle.
+    let mid = edge
+        .curve()
+        .evaluate_with_endpoints(0.5 * (t0 + t1), at, end);
+    let turns = (at - circle.center()).cross(mid - circle.center()).dot(n) >= 0.0;
+    let span = if turns { span } else { -span };
+    Ok(Some(Rim {
+        circle: circle.clone(),
+        span,
+        into,
+        radial,
+    }))
+}
+
+/// The axis the rim turns about (by a positive angle from its start).
+fn turn_axis(rim: &Rim) -> Vec3 {
+    if rim.span >= 0.0 {
+        rim.circle.normal()
+    } else {
+        -rim.circle.normal()
+    }
+}
+
+/// `rim`'s radial direction turned by `angle` about `axis`.
+fn radial_at(rim: &Rim, axis: Vec3, angle: f64) -> Vec3 {
+    rim.radial * angle.cos() + axis.cross(rim.radial) * angle.sin()
+}
+
+/// The ring the round of `rim` at `radius` cuts away: its section swept a
+/// whole turn about the rim's axis, from `from` (an angle about
+/// [`turn_axis`] from the rim's start), where the ring's seam lies.
+fn ring(
+    topo: &mut Topology,
+    rim: &Rim,
+    radius: f64,
+    from: f64,
+) -> Result<SolidId, crate::OperationsError> {
+    let axis = turn_axis(rim);
+    let (o, h) = (rim.circle.center(), rim.into);
+    let u = radial_at(rim, axis, from);
+    let big = rim.circle.radius();
+    let a = o + u * (big - radius);
+    let b = o + u * big;
+    let c = o + u * big + h * radius;
+    let centre = o + u * (big - radius) + h * radius;
+    let tol = brepkit_math::tolerance::Tolerance::new().linear;
+    let [va, vb, vc] = [a, b, c].map(|q| topo.add_vertex(Vertex::new(q, tol)));
+    let ab = topo.add_edge(Edge::new(va, vb, EdgeCurve::Line));
+    let bc = topo.add_edge(Edge::new(vb, vc, EdgeCurve::Line));
+    // From the wall's contact (at angle 0, along `u`) a quarter turn to the
+    // cap's contact, against `h`.
+    let arc = Circle3D::new_with_ref(centre, h.cross(u), radius, u)?;
+    let ca = topo.add_edge(Edge::new(vc, va, EdgeCurve::Circle(arc)));
+    let wire = Wire::new(
+        [ab, bc, ca]
+            .into_iter()
+            .map(|e| OrientedEdge::new(e, true))
+            .collect(),
+        true,
+    )?;
+    let wire = topo.add_wire(wire);
+    let face = brepkit_topology::builder::make_planar_face_from_wire(topo, wire)?;
+    crate::revolve::revolve(topo, face, o, axis, TAU)
+}
+
+/// Points along every edge of `face`'s wires.
+fn edge_samples(
+    topo: &Topology,
+    face: brepkit_topology::face::FaceId,
+) -> Result<Vec<Point3>, crate::OperationsError> {
+    let face = topo.face(face)?;
+    let mut points = Vec::new();
+    for wire in std::iter::once(face.outer_wire()).chain(face.inner_wires().iter().copied()) {
+        for oe in topo.wire(wire)?.edges() {
+            let edge = topo.edge(oe.edge())?;
+            let (a, b) = (
+                topo.vertex(edge.start())?.point(),
+                topo.vertex(edge.end())?.point(),
+            );
+            let (t0, t1) = if edge.start() == edge.end() && !matches!(edge.curve(), EdgeCurve::Line)
+            {
+                let (t0, _) = edge.curve().domain_with_endpoints(a, b);
+                (t0, t0 + TAU)
+            } else {
+                edge.curve().domain_with_endpoints(a, b)
+            };
+            for k in 0..=16 {
+                let t = (t1 - t0).madd(f64::from(k) / 16.0, t0);
+                points.push(edge.curve().evaluate_with_endpoints(t, a, b));
+            }
+        }
+    }
+    Ok(points)
+}
+
+/// The root of `k`'s set in a union-find forest.
+fn root(group: &mut [usize], mut k: usize) -> usize {
+    while group[k] != k {
+        group[k] = group[group[k]];
+        k = group[k];
+    }
+    k
+}
+
+/// The boxes of the ring's pieces in `cut` (the part with the whole ring
+/// cut away) that the part's own faces keep apart from the round: the
+/// round's torus left in `cut` falls into pieces joined by edges, and the
+/// pieces joined to the one under the rim's middle are the round; each other
+/// piece's material lies between it and the wall, which its box takes in.
+/// `None` where a box would take in any of the round.
+fn stray_boxes(
+    topo: &Topology,
+    cut: SolidId,
+    rim: &Rim,
+    radius: f64,
+) -> Result<Option<Vec<Aabb3>>, crate::OperationsError> {
+    use std::collections::HashMap;
+    let axis = turn_axis(rim);
+    let (o, h, big) = (rim.circle.center(), rim.into, rim.circle.radius());
+    let reach = 1e-6 * big.max(1.0);
+    let on_round = |surface: &FaceSurface| match surface {
+        FaceSurface::Torus(t) => {
+            (t.center() - (o + h * radius)).length() <= reach
+                && (t.major_radius() - (big - radius)).abs() <= reach
+                && (t.minor_radius() - radius).abs() <= reach
+        }
+        _ => false,
+    };
+    let mut pieces = Vec::new();
+    for face in brepkit_topology::explorer::solid_faces(topo, cut)? {
+        if on_round(topo.face(face)?.surface()) {
+            pieces.push(face);
+        }
+    }
+    // Pieces sharing an edge are one.
+    let mut group: Vec<usize> = (0..pieces.len()).collect();
+    let mut by_edge: HashMap<EdgeId, usize> = HashMap::new();
+    for (k, &face) in pieces.iter().enumerate() {
+        let f = topo.face(face)?;
+        for wire in std::iter::once(f.outer_wire()).chain(f.inner_wires().iter().copied()) {
+            for oe in topo.wire(wire)?.edges() {
+                if let Some(&other) = by_edge.get(&oe.edge()) {
+                    let (a, b) = (root(&mut group, k), root(&mut group, other));
+                    group[a] = b;
+                } else {
+                    by_edge.insert(oe.edge(), k);
+                }
+            }
+        }
+    }
+    // The round's point under the rim's middle: on its arc, half way round.
+    let mid = radial_at(rim, axis, 0.5 * rim.span.abs());
+    let centre = o + mid * (big - radius) + h * radius;
+    let under = centre + (mid - h) * (radius * std::f64::consts::FRAC_1_SQRT_2);
+    let mut samples = Vec::with_capacity(pieces.len());
+    for &face in &pieces {
+        samples.push(edge_samples(topo, face)?);
+    }
+    let mut nearest: Option<(f64, usize)> = None;
+    for (k, &face) in pieces.iter().enumerate() {
+        let d = crate::distance::point_to_face(topo, under, face)?.distance;
+        if nearest.is_none_or(|(best, _)| d < best) {
+            nearest = Some((d, k));
+        }
+    }
+    let Some((d, round)) = nearest else {
+        return Ok(None);
+    };
+    if d > 1e-3 * radius {
+        log::debug!("fillet rim by ring: no piece of the round lies under the rim ({d})");
+        return Ok(None);
+    }
+    let round = root(&mut group, round);
+    let mut boxes = Vec::new();
+    let mut held = Vec::new();
+    let mut stray: HashMap<usize, Vec<Point3>> = HashMap::new();
+    for k in 0..pieces.len() {
+        if root(&mut group, k) == round {
+            held.extend(samples[k].iter().copied());
+            continue;
+        }
+        // Each point with its run out to the wall at its height.
+        let points = stray.entry(root(&mut group, k)).or_default();
+        for &p in &samples[k] {
+            let off = p - o;
+            let along = h * off.dot(h);
+            if let Ok(out) = (off - along).normalize() {
+                points.push(o + along + out * big);
+            }
+            points.push(p);
+        }
+    }
+    for points in stray.values() {
+        boxes.push(Aabb3::from_points(points.iter().copied()).expanded(0.05 * radius));
+    }
+    if held
+        .iter()
+        .any(|&p| boxes.iter().any(|b| b.contains_point(p)))
+    {
+        log::debug!("fillet rim by ring: a stray piece lies too near the round to box off");
+        return Ok(None);
+    }
+    Ok(Some(boxes))
+}
+
+/// `edges` of `solid` rounded at `radius` by cutting the ring a circular
+/// rim's round sweeps, or `None` where `edges` is not one such rim or the
+/// cut does not build exactly.
+///
+/// # Errors
+///
+/// Returns an error if a topology lookup fails.
+pub fn fillet_rim_by_ring(
+    topo: &mut Topology,
+    solid: SolidId,
+    edges: &[EdgeId],
+    radius: f64,
+) -> Result<Option<SolidId>, crate::OperationsError> {
+    let mut picked = edges.to_vec();
+    picked.sort_unstable_by_key(|e| e.index());
+    picked.dedup();
+    let [edge] = picked[..] else {
+        return Ok(None);
+    };
+    let Some(rim) = rim(topo, edge)? else {
+        return Ok(None);
+    };
+    if radius <= 0.0 || radius >= rim.circle.radius() {
+        return Ok(None);
+    }
+    let opts = crate::boolean::BooleanOptions {
+        mesh_fallback: false,
+        ..crate::boolean::BooleanOptions::default()
+    };
+    // The ring's seam lies opposite the arc's middle, away from the round.
+    let seam = 0.5f64.madd(rim.span.abs(), PI);
+    let whole = ring(topo, &rim, radius, seam)?;
+    let mut tool = crate::copy::copy_solid(topo, whole)?;
+    let part = crate::copy::copy_solid(topo, solid)?;
+    let cut = match crate::boolean::boolean_with_options(
+        topo,
+        crate::boolean::BooleanOp::Cut,
+        part,
+        whole,
+        opts,
+    ) {
+        Ok(cut) => cut,
+        Err(e) => {
+            log::debug!("fillet rim by ring: the whole ring's cut failed: {e}");
+            return Ok(None);
+        }
+    };
+    let Some(boxes) = stray_boxes(topo, cut, &rim, radius)? else {
+        return Ok(None);
+    };
+    for b in &boxes {
+        log::debug!("fillet rim by ring: boxing off {:?} .. {:?}", b.min, b.max);
+        let size = b.max - b.min;
+        let block = crate::primitives::make_box(topo, size.x(), size.y(), size.z())?;
+        crate::transform::transform_solid(
+            topo,
+            block,
+            &brepkit_math::mat::Mat4::translation(b.min.x(), b.min.y(), b.min.z()),
+        )?;
+        match crate::boolean::boolean_with_options(
+            topo,
+            crate::boolean::BooleanOp::Cut,
+            tool,
+            block,
+            opts,
+        ) {
+            Ok(rest) => tool = rest,
+            Err(e) => {
+                log::debug!("fillet rim by ring: boxing off a stray piece failed: {e}");
+                return Ok(None);
+            }
+        }
+    }
+    let held = crate::measure::solid_volume(topo, tool, 1e-3 * radius)?;
+    let before = crate::measure::solid_volume(topo, solid, 1e-3 * radius)?;
+    let result = if boxes.is_empty() {
+        cut
+    } else {
+        match crate::boolean::boolean_with_options(
+            topo,
+            crate::boolean::BooleanOp::Cut,
+            solid,
+            tool,
+            opts,
+        ) {
+            Ok(cut) => cut,
+            Err(e) => {
+                log::debug!("fillet rim by ring: the cut failed: {e}");
+                return Ok(None);
+            }
+        }
+    };
+    let after = crate::measure::solid_volume(topo, result, 1e-3 * radius)?;
+    let removed = before - after;
+    if removed > held * (1.0 + 1e-3) || removed <= 1e-3 * held {
+        log::debug!("fillet rim by ring: took off {removed}, the ring holds {held}");
+        return Ok(None);
+    }
+    if !crate::validate::validate_solid(topo, result)?.is_valid() {
+        log::debug!("fillet rim by ring: the result is not valid");
+        return Ok(None);
+    }
+    Ok(Some(result))
+}
