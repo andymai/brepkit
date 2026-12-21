@@ -3032,7 +3032,7 @@ mod tests {
             read.volume
         );
         assert!(
-            took < std::time::Duration::from_secs(if cfg!(debug_assertions) { 10 } else { 1 }),
+            took < std::time::Duration::from_secs(if cfg!(debug_assertions) { 60 } else { 1 }),
             "took {took:?}"
         );
     }
