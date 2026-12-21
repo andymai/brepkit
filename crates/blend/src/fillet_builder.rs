@@ -2830,7 +2830,7 @@ fn fraction_along(edge: &Edge, (fp, tp): (Point3, Point3), p: Point3, tol: f64) 
 }
 
 /// The piece of an edge's curve from `p` to `q`, both on it: a line stays a
-/// line, a B-spline is cut to the span between their feet.
+/// line, a B-spline is cut to the span between their feet, run from `p`.
 fn piece_between(
     topo: &Topology,
     edge: &Edge,
@@ -2854,7 +2854,7 @@ fn piece_between(
     let (Some(u), Some(v)) = (foot(p), foot(q)) else {
         return Ok(None);
     };
-    Ok(trimmer::edge_curve_for_span(edge.curve(), u.min(v), u.max(v)).ok())
+    Ok(trimmer::edge_curve_for_span(edge.curve(), u, v).ok())
 }
 
 /// How many uses each edge of the input's faces has there.
