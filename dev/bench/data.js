@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797859833427,
+  "lastUpdate": 1797861655429,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -83807,6 +83807,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 18349917,
             "range": "± 290222",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6d28d39c5a0875994df072ac94ab8797b4e5e21d",
+          "message": "fix(blend): fold doubled spokes and merge the planes a fillet left apart (#3039)\n\n## What was wrong\n\nWhere two rounds end on their own at one vertex (the rim of a frame's\nopening, rounded on two adjacent sides, meeting at the opening's inside\ncorner), each round's end patch lies in the plane of the other round's\nwall and of the block's foot beside it. Two things then went wrong:\n\n- **A spur up the corner edge.** Each end patch took its own piece of\nthe spoke between the two patches. Their ends were separate vertices at\none point, so the wall's outline ran up the corner's vertical edge and\nback down beside it: a zero-width spur, closed by edge count but not a\nclean face.\n- **Faces left apart in one plane.** Each end patch was its own face\nbeside the foot and the wall it lies in, though they are one plane.\nRounding all four sides of the opening gave 31 faces where 25 describe\nthe part.\n\n## The fix\n\n- **`fold_spoke_spurs`** (blend): where a spur's two ends coincide and\nits two edges are each used by exactly one other wire, the two patches\nshare one spoke edge. The spur's ends are welded into one vertex and the\npair is dropped from the wall's wire (`share_doubled_spoke`).\n- **`merge_planes_the_fillet_left_apart`** (operations, after\n`fillet_built`): plane faces of one plane meeting across a straight edge\nare merged with `unify_face_groups`. An edge lying on an input edge\nwhose own two faces already lay in one plane (a flat seam the input\nkept) is kept. Curved edges are left alone: two plane faces meeting\nalong an arc in one plane are not merged.\nTwo groups are not joined when such a kept edge runs between them. A\npatch that lies beside both faces of a flat seam is one example. An edge\nthat only crosses a flat seam is not part of that seam, so it is merged.\nThe merge also runs after a fillet with a radius law\n(`fillet_v2_variable`).\n\n## Tests\n\n`fillet_rim_at_a_frame_s_inside_corner.rs` now also checks face counts:\nrounding two adjacent sides leaves the part's face count unchanged, and\nrounding all four adds four. Without this change it fails (31 faces for\n25 at r = 1); with it, it passes at r 1 and 2.5, with volumes to 1e-6 of\nthe closed form.\n\n`a_face_beside_two_halves_of_a_plane_keeps_the_seam_between_them` covers\na strip that touches both halves of a plane with a flat seam, and an\nedge that crosses that seam at its middle. It also covers a seam along\nan arc, which is no seam along the arc's chord.\n\n`a_constant_law_rounds_the_opening_as_its_radius_does` compares the face\ncount of a constant radius law with that of the same radius.\n\nblend, operations and io tests pass on the branch.\n\n`fillet_slot_face_onto_its_corner_arcs.rs` now expects one face more\nthan the input. The end patches of the round lie flush with walls of the\npart, so they count as one face with those walls.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes two defects where fillets end on their own at a shared vertex: a\nzero-width spur running up the corner edge, and coplanar faces left\nunmerged.\n\n- Folds doubled spoke spurs where a spur's two coincident ends meet,\nwelding the ends so the two end patches share one spoke edge.\n- Merges coplanar plane faces across straight edges the fillet created.\nFlat seams the input kept stay, but only straight input edges count: a\nseam along an arc no longer blocks merging along the arc's chord.\n- Applies the merge under a radius law as well, so a constant-law round\nmatches its radius equivalent.\n- Adds tests: face counts and volumes at radii 1 and 2.5, a constant-law\nround matching its radius, and a flat seam surviving a patch beside it,\nincluding a seam along an arc.\n\n<sup>Written for commit 51638a4c8401ce2d4eacbe06d9a367b3937eccf0.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3039?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-12-21T05:56:45-08:00",
+          "tree_id": "2813fba69da29de249212435885f0966ee651e86",
+          "url": "https://github.com/andymai/brepkit/commit/6d28d39c5a0875994df072ac94ab8797b4e5e21d"
+        },
+        "date": 1797861635332,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 721450,
+            "range": "± 10768",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 773912,
+            "range": "± 34541",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 12129,
+            "range": "± 585",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 459173,
+            "range": "± 7118",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 17058175,
+            "range": "± 1939712",
             "unit": "ns/iter"
           }
         ]
