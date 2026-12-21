@@ -1,0 +1,19 @@
+crates/math/src/nurbs/intersection/surface_marching.rs
+  s_be435f458ce2bf::t_1bdfafdb2f2db1 13-14
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "bfb6add1aa677b328a6cec47a524cf00f8bdf93a",
+  "prompts": {},
+  "sessions": {
+    "s_be435f458ce2bf": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2a33ada1-42c7-4d20-be13-e33a2e0505a4",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
