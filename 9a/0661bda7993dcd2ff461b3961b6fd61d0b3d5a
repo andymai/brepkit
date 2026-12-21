@@ -1,0 +1,54 @@
+crates/algo/src/builder/face_splitter/edge_splitting.rs
+  s_be435f458ce2bf::t_e2a79f4532fdd9 319-334
+crates/algo/src/pave_filler/make_split_edges.rs
+  s_be435f458ce2bf::t_e2a79f4532fdd9 14,157,165-170,176-188,191-233
+  s_be435f458ce2bf::t_f1f236933d2ccf 234
+crates/io/tests/fillet_rim_arc_over_bores.rs
+  s_be435f458ce2bf::t_e2a79f4532fdd9 1-120
+crates/algo/src/builder/face_splitter/mod.rs
+  s_be435f458ce2bf::t_e2a79f4532fdd9 2125-2131,9596-9599
+crates/algo/src/pave_filler/phase_ef.rs
+  s_be435f458ce2bf::t_e2a79f4532fdd9 580-587,826-835,2144-2243
+  s_be435f458ce2bf::t_04dd885c82b1b9 2244
+crates/math/src/analytic_intersection.rs
+  s_be435f458ce2bf::t_e2a79f4532fdd9 6109-6111,6114-6115,6178-6189
+  s_be435f458ce2bf::t_c7f864d43bb14e 6190
+CLAUDE.md
+  s_be435f458ce2bf::t_e2a79f4532fdd9 341
+crates/operations/src/revolve.rs
+  s_be435f458ce2bf::t_e2a79f4532fdd9 989-1003
+crates/io/tests/data/hinge_boss_over_bores.step
+  s_be435f458ce2bf::t_e2a79f4532fdd9 1-553
+crates/operations/src/lib.rs
+  s_be435f458ce2bf::t_e2a79f4532fdd9 157
+crates/operations/tests/sheet_ops.rs
+  s_be435f458ce2bf::t_e2a79f4532fdd9 1333,1335-1337,1354-1356
+crates/algo/src/pave_filler/phase_ee.rs
+  s_be435f458ce2bf::t_e2a79f4532fdd9 76-80,343-493
+  s_be435f458ce2bf::t_2b3b1732bcc5b9 494
+crates/operations/src/blend_ops.rs
+  s_be435f458ce2bf::t_e2a79f4532fdd9 217-229
+  s_be435f458ce2bf::t_38dee4f41f1d28 230
+crates/operations/src/fillet_rim_ring.rs
+  s_be435f458ce2bf::t_e2a79f4532fdd9 1-437
+crates/math/src/analytic_intersection/cover.rs
+  s_be435f458ce2bf::t_e2a79f4532fdd9 1040-1042,1044-1066
+crates/algo/src/pave_filler/phase_ff.rs
+  s_be435f458ce2bf::t_e2a79f4532fdd9 878-880,896,1633-1895,7974-7983,8000-8045,10204-10226
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9a0661bda7993dcd2ff461b3961b6fd61d0b3d5a",
+  "prompts": {},
+  "sessions": {
+    "s_be435f458ce2bf": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2a33ada1-42c7-4d20-be13-e33a2e0505a4",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
