@@ -200,6 +200,22 @@ pub fn fillet_v2(
             }
         }
     }
+    // Straight edges between planes and cylinders along them, rounded by
+    // cutting each one's prism in turn: rounds the walking engine refuses as
+    // overlapping (both sides of a strip narrower than their radii) meet
+    // along the earlier round's contact.
+    match crate::fillet_prism::fillet_by_prisms(topo, solid, edges, radius) {
+        Ok(Some(rounded)) => {
+            return Ok(BlendResult {
+                solid: rounded,
+                succeeded: edges.to_vec(),
+                failed: Vec::new(),
+                is_partial: false,
+            });
+        }
+        Ok(None) => {}
+        Err(e) => log::debug!("fillet by prisms: {e}"),
+    }
     direct
 }
 
