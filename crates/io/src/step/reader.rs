@@ -145,6 +145,11 @@ struct StepBuilder<'a> {
 /// direction it covers, as angles `lo..hi` with `lo` in `[0, TAU)`.
 type PoleClosedHole = (brepkit_topology::wire::WireId, f64, f64);
 
+/// Each edge's uses: the face, and the way the edge runs there, read with the
+/// face's own reversal.
+type EdgeUses =
+    HashMap<brepkit_topology::edge::EdgeId, Vec<(brepkit_topology::face::FaceId, bool)>>;
+
 impl<'a> StepBuilder<'a> {
     fn new(
         topo: &'a mut Topology,
@@ -361,8 +366,11 @@ impl<'a> StepBuilder<'a> {
             let face_id = self.build_face(face_ref, flip)?;
             face_ids.push(face_id);
         }
+        // A face whose rims bound it alone tells its way round, and no longer
+        // once it has a seam.
+        let seamed = self.curved_faces_with_a_seam(&face_ids)?;
         brepkit_operations::heal::close_seams(self.topo, &face_ids, &self.vertex_loops)?;
-        self.wind_seamed_loops_with_neighbours(&face_ids)?;
+        self.wind_seamed_loops_with_neighbours(&face_ids, &seamed)?;
 
         let shell = Shell::new(face_ids).map_err(|e| IoError::ParseError {
             reason: format!("failed to build shell from STEP: {e}"),
@@ -371,32 +379,55 @@ impl<'a> StepBuilder<'a> {
         Ok(shell_id)
     }
 
+    /// The curved faces of `faces` whose outline runs an edge both ways.
+    fn curved_faces_with_a_seam(
+        &self,
+        faces: &[brepkit_topology::face::FaceId],
+    ) -> Result<Vec<brepkit_topology::face::FaceId>, IoError> {
+        let mut seamed = Vec::new();
+        for &face in faces {
+            let f = self.topo.face(face)?;
+            if matches!(f.surface(), FaceSurface::Plane { .. }) {
+                continue;
+            }
+            let mut ways = HashMap::new();
+            let both_ways = self.topo.wire(f.outer_wire())?.edges().iter().any(|oe| {
+                let forward = oe.is_forward();
+                ways.insert(oe.edge(), forward)
+                    .is_some_and(|before| before != forward)
+            });
+            if both_ways {
+                seamed.push(face);
+            }
+        }
+        Ok(seamed)
+    }
+
     /// Turns the loops of a curved face whose outline runs a seam both ways
-    /// where every edge it shares with another face runs the same way in
-    /// both: such a loop closes either way round, and some writers flag its
-    /// bound reversed where the loop already runs as the face needs (a fan's
-    /// torus round between a disc and a wall, its bound `.F.`, read with the
-    /// disc's rim and the wall's rim each used the same way by both faces).
+    /// (one of `seamed`) where every edge it shares with another face runs
+    /// the same way in both: such a loop closes either way round, and some
+    /// writers flag its bound reversed where the loop already runs as the
+    /// face needs (a fan's torus round between a disc and a wall, its bound
+    /// `.F.`, read with the disc's rim and the wall's rim each used the same
+    /// way by both faces).
+    ///
     /// Only a neighbour whose own way round is known tells: a plane, whose
     /// loops read theirs from the plane, a face without a seam, or a seamed
     /// one read before. A rod's wall between two such rounds waits for them.
-    /// A face that agrees with any of these is left as it is.
+    /// Seamed faces that meet no such neighbour read each other. A face that
+    /// agrees with any neighbour it reads is left as it is.
     fn wind_seamed_loops_with_neighbours(
         &mut self,
         faces: &[brepkit_topology::face::FaceId],
+        seamed: &[brepkit_topology::face::FaceId],
     ) -> Result<(), IoError> {
-        use brepkit_topology::edge::EdgeId;
-        use brepkit_topology::face::FaceId;
-        // Each edge's uses: the face and the way it runs there, read with
-        // the face's own reversal.
-        let mut uses: HashMap<EdgeId, Vec<(FaceId, bool)>> = HashMap::new();
+        if seamed.is_empty() {
+            return Ok(());
+        }
+        let mut uses = EdgeUses::new();
         for &face in faces {
-            let f = self.topo.face(face)?;
-            let reversed = f.is_reversed();
-            let wires: Vec<_> = std::iter::once(f.outer_wire())
-                .chain(f.inner_wires().iter().copied())
-                .collect();
-            for wire in wires {
+            let reversed = self.topo.face(face)?.is_reversed();
+            for wire in self.wires_of(face)? {
                 for oe in self.topo.wire(wire)?.edges() {
                     uses.entry(oe.edge())
                         .or_default()
@@ -404,100 +435,92 @@ impl<'a> StepBuilder<'a> {
                 }
             }
         }
-        let mut waiting: Vec<FaceId> = Vec::new();
-        for &face in faces {
-            let f = self.topo.face(face)?;
-            if matches!(f.surface(), FaceSurface::Plane { .. }) {
-                continue;
-            }
-            let mut ways: HashMap<EdgeId, bool> = HashMap::new();
-            let seamed = self.topo.wire(f.outer_wire())?.edges().iter().any(|oe| {
-                let forward = oe.is_forward();
-                ways.insert(oe.edge(), forward)
-                    .is_some_and(|before| before != forward)
-            });
-            if seamed {
-                waiting.push(face);
+        let mut unread: std::collections::HashSet<_> = seamed.iter().copied().collect();
+        let mut read_one = true;
+        while read_one {
+            read_one = false;
+            for &face in seamed {
+                if unread.contains(&face) && self.wind_with_neighbours(face, &mut uses, &unread)? {
+                    unread.remove(&face);
+                    read_one = true;
+                }
             }
         }
-        let mut unread: std::collections::HashSet<FaceId> = waiting.iter().copied().collect();
-        let mut at = 0;
-        let mut read_in_pass = false;
-        while at < waiting.len() || read_in_pass {
-            // Each pass goes over the faces still unread, and the last one
-            // reads none.
-            if at == waiting.len() {
-                waiting.retain(|f| unread.contains(f));
-                (at, read_in_pass) = (0, false);
-                continue;
-            }
-            let face = waiting[at];
-            at += 1;
-            let f = self.topo.face(face)?;
-            let wires: Vec<_> = std::iter::once(f.outer_wire())
-                .chain(f.inner_wires().iter().copied())
-                .collect();
-            let (mut same, mut opposite) = (0_usize, 0_usize);
-            for &wire in &wires {
-                for oe in self.topo.wire(wire)?.edges() {
-                    let Some(list) = uses.get(&oe.edge()) else {
-                        continue;
-                    };
-                    let [(fa, sa), (fb, sb)] = list[..] else {
-                        continue;
-                    };
-                    let other = if fa == face { fb } else { fa };
-                    if unread.contains(&other) {
-                        continue;
-                    }
-                    if sa == sb {
-                        same += 1;
-                    } else {
-                        opposite += 1;
-                    }
-                }
-            }
-            if same + opposite == 0 {
-                continue;
-            }
-            unread.remove(&face);
-            read_in_pass = true;
-            if same == 0 || opposite > 0 {
-                continue;
-            }
-            let mut turned = Vec::with_capacity(wires.len());
-            for &wire in &wires {
-                let edges: Vec<OrientedEdge> = self
-                    .topo
-                    .wire(wire)?
-                    .edges()
-                    .iter()
-                    .rev()
-                    .map(|oe| OrientedEdge::new(oe.edge(), !oe.is_forward()))
-                    .collect();
-                let rewound = Wire::new(edges, true).map_err(|e| IoError::ParseError {
-                    reason: format!("rewinding a seamed loop: {e}"),
-                })?;
-                turned.push(self.topo.add_wire(rewound));
-            }
-            let face_mut = self.topo.face_mut(face)?;
-            face_mut.set_outer_wire(turned[0]);
-            *face_mut.inner_wires_mut() = turned[1..].to_vec();
-            // The turned face's uses now oppose its neighbours'.
-            let mut edges: Vec<EdgeId> = Vec::new();
-            for &wire in &wires {
-                edges.extend(self.topo.wire(wire)?.edges().iter().map(OrientedEdge::edge));
-            }
-            let own: std::collections::HashSet<EdgeId> = edges.into_iter().collect();
-            for edge in own {
-                for (f, sense) in uses.get_mut(&edge).into_iter().flatten() {
-                    if *f == face {
-                        *sense = !*sense;
-                    }
-                }
+        for &face in seamed {
+            if unread.contains(&face) {
+                self.wind_with_neighbours(face, &mut uses, &std::collections::HashSet::new())?;
             }
         }
         Ok(())
+    }
+
+    fn wires_of(
+        &self,
+        face: brepkit_topology::face::FaceId,
+    ) -> Result<Vec<brepkit_topology::wire::WireId>, IoError> {
+        let f = self.topo.face(face)?;
+        Ok(std::iter::once(f.outer_wire())
+            .chain(f.inner_wires().iter().copied())
+            .collect())
+    }
+
+    /// Turns the loops of `face` where each edge it shares with a face not in
+    /// `unread` runs the same way in both. `false` when it shares none.
+    fn wind_with_neighbours(
+        &mut self,
+        face: brepkit_topology::face::FaceId,
+        uses: &mut EdgeUses,
+        unread: &std::collections::HashSet<brepkit_topology::face::FaceId>,
+    ) -> Result<bool, IoError> {
+        let wires = self.wires_of(face)?;
+        let (mut same, mut opposite) = (0_usize, 0_usize);
+        let mut own = std::collections::HashSet::new();
+        for &wire in &wires {
+            for oe in self.topo.wire(wire)?.edges() {
+                own.insert(oe.edge());
+                let Some(&[(fa, sa), (fb, sb)]) = uses.get(&oe.edge()).map(Vec::as_slice) else {
+                    continue;
+                };
+                if fa == fb || unread.contains(if fa == face { &fb } else { &fa }) {
+                    continue;
+                }
+                if sa == sb {
+                    same += 1;
+                } else {
+                    opposite += 1;
+                }
+            }
+        }
+        if same == 0 || opposite > 0 {
+            return Ok(same + opposite > 0);
+        }
+        let mut turned = Vec::with_capacity(wires.len());
+        for &wire in &wires {
+            let edges: Vec<OrientedEdge> = self
+                .topo
+                .wire(wire)?
+                .edges()
+                .iter()
+                .rev()
+                .map(|oe| OrientedEdge::new(oe.edge(), !oe.is_forward()))
+                .collect();
+            let rewound = Wire::new(edges, true).map_err(|e| IoError::ParseError {
+                reason: format!("rewinding a seamed loop: {e}"),
+            })?;
+            turned.push(self.topo.add_wire(rewound));
+        }
+        let face_mut = self.topo.face_mut(face)?;
+        face_mut.set_outer_wire(turned[0]);
+        *face_mut.inner_wires_mut() = turned[1..].to_vec();
+        // The turned face's uses now oppose its neighbours'.
+        for edge in own {
+            for (f, sense) in uses.get_mut(&edge).into_iter().flatten() {
+                if *f == face {
+                    *sense = !*sense;
+                }
+            }
+        }
+        Ok(true)
     }
 
     /// A whole sphere written as one face bounded only by a VERTEX_LOOP (a

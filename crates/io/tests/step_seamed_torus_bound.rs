@@ -24,6 +24,8 @@ use step_text::StepText;
 const RADIUS: f64 = 8.0;
 const ROUND: f64 = 2.5;
 const HEIGHT: f64 = 13.0;
+/// The radius that rounds a tube's ends over, half its wall.
+const TUBE: f64 = 2.0;
 
 /// The rod, its torus bound flagged reversed as such writers write it, or
 /// (`plain`) the same loop unflagged, as it runs.
@@ -147,6 +149,70 @@ fn rod_rounded_at_both_ends(order: [usize; 5]) -> String {
     s.finish()
 }
 
+/// A tube 4 thick, both its ends rounded over whole, so that it has no plane
+/// face: two walls and two half torus faces, listed in `order` (outer wall,
+/// inner wall, round, round). `flagged` rounds have their bound reversed. The
+/// walls run a seam, or (`rims_alone`) are bounded by their two rims.
+fn tube_rounded_over(order: [usize; 4], flagged: [bool; 2], rims_alone: bool) -> String {
+    const THICK: f64 = 2.0 * TUBE;
+    let mut s = StepText::new();
+    let mut rounds = Vec::new();
+    let mut rims = Vec::new();
+    for ((level, up), flagged) in [(0.0, 1.0), (-HEIGHT, -1.0)].into_iter().zip(flagged) {
+        let low = level - up * TUBE;
+        let [inner, outer] = [RADIUS - THICK, RADIUS].map(|r| {
+            let v = s.vertex([r, low, 0.0]);
+            let c = s.circle([0.0, low, 0.0], [0.0, up, 0.0], [1.0, 0.0, 0.0], r);
+            (v, s.edge(v, v, c))
+        });
+        let middle = RADIUS - TUBE;
+        let seam_c = s.circle([middle, low, 0.0], [0.0, 0.0, -up], [1.0, 0.0, 0.0], TUBE);
+        let seam = s.edge(inner.0, outer.0, seam_c);
+        let torus_at = s.placement([0.0, low, 0.0], [0.0, -up, 0.0], [1.0, 0.0, 0.0]);
+        let torus = s.add(format!(
+            "TOROIDAL_SURFACE('',#{torus_at},{middle:?},{TUBE:?})"
+        ));
+        let uses = [
+            (seam, false),
+            (inner.1, false),
+            (seam, true),
+            (outer.1, true),
+        ];
+        let round_loop = s.edge_loop(&uses);
+        let flag = if flagged { ".F." } else { ".T." };
+        let bound = s.add(format!("FACE_BOUND('',#{round_loop},{flag})"));
+        rounds.push(s.add(format!("ADVANCED_FACE('',(#{bound}),#{torus},.T.)")));
+        rims.push([outer, inner]);
+    }
+    let mut faces = Vec::new();
+    for (k, radius) in [RADIUS, RADIUS - THICK].into_iter().enumerate() {
+        let ((top_v, top_rim), (foot_v, foot_rim)) = (rims[0][k], rims[1][k]);
+        let inside = k == 1;
+        let at = s.placement([0.0; 3], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0]);
+        let wall = s.add(format!("CYLINDRICAL_SURFACE('',#{at},{radius:?})"));
+        let loops = if rims_alone {
+            [top_rim, foot_rim]
+                .map(|rim| s.edge_loop(&[(rim, inside)]))
+                .to_vec()
+        } else {
+            let line = s.line([radius, -TUBE, 0.0], [0.0, -1.0, 0.0]);
+            let seam = s.edge(top_v, foot_v, line);
+            vec![s.edge_loop(&[
+                (seam, true),
+                (foot_rim, inside),
+                (seam, false),
+                (top_rim, inside),
+            ])]
+        };
+        faces.push(s.face(&loops, wall, !inside));
+    }
+    faces.extend(rounds);
+    let solid = s.solid(&order.map(|k| faces[k]));
+    let origin = s.placement([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+    s.representation("ADVANCED_BREP_SHAPE_REPRESENTATION", &[origin, solid]);
+    s.finish()
+}
+
 /// The rod less the ring each of its `rounds` takes off: the square of side
 /// `ROUND` at the rim less a quarter disc, swept about the axis at the
 /// distance of its centroid.
@@ -156,7 +222,7 @@ fn closed_form(rounds: f64) -> f64 {
     PI * RADIUS * RADIUS * HEIGHT - rounds * 2.0 * PI * (RADIUS - from_corner) * ring
 }
 
-fn assert_reads_valid(step: &str, rounds: f64, what: &str) {
+fn assert_reads_valid(step: &str, truth: f64, what: &str) {
     let mut topo = Topology::new();
     let solids = read_step(step, &mut topo).unwrap();
     assert_eq!(solids.len(), 1, "{what}");
@@ -171,7 +237,6 @@ fn assert_reads_valid(step: &str, rounds: f64, what: &str) {
             .collect::<Vec<_>>()
     );
     let volume = solid_volume(&topo, solids[0], 0.01).unwrap();
-    let truth = closed_form(rounds);
     assert!(
         (volume - truth).abs() < 1e-3 * truth,
         "{what}: volume {volume} for {truth}"
@@ -180,12 +245,12 @@ fn assert_reads_valid(step: &str, rounds: f64, what: &str) {
 
 #[test]
 fn a_torus_bound_flagged_reversed_reads_with_its_neighbours() {
-    assert_reads_valid(&rounded_rod(false), 1.0, "the flagged bound");
+    assert_reads_valid(&rounded_rod(false), closed_form(1.0), "the flagged bound");
 }
 
 #[test]
 fn a_torus_bound_written_plainly_reads_the_same() {
-    assert_reads_valid(&rounded_rod(true), 1.0, "the plain bound");
+    assert_reads_valid(&rounded_rod(true), closed_form(1.0), "the plain bound");
 }
 
 #[test]
@@ -197,6 +262,28 @@ fn a_rod_rounded_at_both_ends_reads_the_same_whatever_face_comes_first() {
         [2, 1, 3, 4, 0],
     ] {
         let step = rod_rounded_at_both_ends(order);
-        assert_reads_valid(&step, 2.0, &format!("faces in the order {order:?}"));
+        assert_reads_valid(
+            &step,
+            closed_form(2.0),
+            &format!("faces in the order {order:?}"),
+        );
+    }
+}
+
+/// With no plane face, a wall bounded by its rims alone tells the way round,
+/// and where both walls run seams the faces are read by each other.
+#[test]
+fn a_tube_rounded_over_at_both_ends_reads_valid() {
+    let middle = RADIUS - TUBE;
+    let section = 2.0 * TUBE * (HEIGHT - 2.0 * TUBE) + PI * TUBE * TUBE;
+    let truth = 2.0 * PI * middle * section;
+    for order in [[0, 1, 2, 3], [2, 3, 0, 1], [2, 0, 3, 1]] {
+        for flagged in [[false; 2], [true, false], [false, true], [true; 2]] {
+            for rims_alone in [true, false] {
+                let step = tube_rounded_over(order, flagged, rims_alone);
+                let what = format!("faces {order:?}, flagged {flagged:?}, rims {rims_alone}");
+                assert_reads_valid(&step, truth, &what);
+            }
+        }
     }
 }
