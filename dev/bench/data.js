@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797861655429,
+  "lastUpdate": 1797862911861,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -83861,6 +83861,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 17058175,
             "range": "± 1939712",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2bd1356c45c8bcbcd9b6c1dfa3f12e8c0b525a12",
+          "message": "fix(io): turn a seamed loop that runs against every neighbour (#3006)\n\n## Summary\n\nA loop on a curved face that runs its seam both ways closes either way\nround, so its direction comes from the bound's flag alone. Some writers\nflag such a bound reversed (`FACE_BOUND(..., .F.)`) even though the loop\nalready runs the way the face needs. One example is a rod's top rim\nrounded by a torus. Read with the flag, the torus uses the cap's rim and\nthe wall's rim in the same direction the cap and the wall do. The part\nthen fails `validate_solid` (\"2 shared edges have inconsistent face\norientations\"), and so does every operation on it, such as a chamfer of\nthe foot. Its volume still reads right. A reference kernel reads the\nsame file as valid.\n\nAfter a shell is read, `wind_seamed_loops_with_neighbours` turns the\nloops of a curved face that meets two conditions:\n- its outline runs a seam both ways;\n- it uses every edge it shares with another face in the same direction\nas that face does.\n\nA face that agrees with any neighbour is left as read, and so is every\nplane.\n\nOnly a neighbour whose own direction is known counts. A plane, a face\nwithout a seam and a seamed face that is already read each count. A\nseamed face whose neighbours are all unread waits for them, so the order\nof the faces in the file does not change the result.\n\nA wall that the file bounds by its two rims alone also counts. The\nreader adds a seam to such a wall, and it now finds the seamed faces\nbefore it adds that seam. If no plane or seamless face touches the\nseamed faces, the reader reads one of them from its own surface. That\nface then tells the others.\n\n## Tests\n\n`crates/io/tests/step_seamed_torus_bound.rs`: a hand-written rod with\nits top rim rounded, written as such writers write it.\n- **Bound flagged `.F.`:** it now reads valid at its closed-form volume.\nIt fails on main.\n- **Same loop unflagged:** it reads the same, before and after.\n- **Rod rounded at both ends:** it reads the same whatever face comes\nfirst in the file.\n- **Tube rounded over at both ends, which has no plane face:** it reads\nvalid at its closed-form volume. The test covers 24 variants of face\norder, flagged bounds and walls with or without a seam. It also cuts a\nbox from each part, and each cut is valid.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes the STEP reader misinterpreting seamed loops on curved faces whose\nbounds are flagged reversed, which made valid parts fail validation and\ndownstream operations like chamfering.\n\n- Adds `wind_seamed_loops_with_neighbours` to turn the loops of a curved\nface whose outline runs a seam both ways and uses every shared edge in\nthe same direction as its neighbor.\n- Only the turned face's own edges are flipped; a neighbor's copy of the\nsame edge keeps its own direction.\n- A seamed face defers its winding until its neighborhood resolves,\nreading direction only from faces whose own is known; where no neighbor\ntells it, one seamed face is read from its own surface and tells the\nothers, and a wall bounded by its rims alone keeps its say after gaining\na seam.\n- Leaves faces that agree with any neighbor, and all planes, as read.\n- Adds tests for a torus-rounded rod rim with flagged and unflagged\nbounds, a rod rounded at both ends in varying face orders, and a tube\nrounded over at both ends with seams, flags, and orders varied.\n\n<sup>Written for commit 88d74e66a40e1c239d8240663726cccf3773e431.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3006?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-12-21T06:16:59-08:00",
+          "tree_id": "6a3dda8797079c1bf4408534b2406d020e057c10",
+          "url": "https://github.com/andymai/brepkit/commit/2bd1356c45c8bcbcd9b6c1dfa3f12e8c0b525a12"
+        },
+        "date": 1797862901361,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1276571,
+            "range": "± 7082",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1354981,
+            "range": "± 15446",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 19724,
+            "range": "± 36",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 784903,
+            "range": "± 3422",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 29286094,
+            "range": "± 112358",
             "unit": "ns/iter"
           }
         ]
