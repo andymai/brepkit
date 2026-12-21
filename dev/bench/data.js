@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797839805265,
+  "lastUpdate": 1797841388945,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -82835,6 +82835,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 23014105,
             "range": "± 269192",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "cf2f3ecd62a42c828469522f5c960e823900a538",
+          "message": "fix(operations): read a tube's closing line from its surface when its knots are unclamped (#2987)\n\n## What\n\nA boolean of a tube and a block fell back to a mesh. The tube's wall is\none B-spline face that closes round u. Its knots across u are unclamped:\nthey start one knot before the clamp (`-1.0133, -1.0 ×5, …` at degree\n5), as some STEP writers write them.\n\n#2943's retry splits such a wall in two before trying the boolean again.\nThe split first proves that the wall's seam lies on the line where the\nsurface closes (`seam_on_closing_line`). It read that line as the first\nrow of control points. That row is the surface's boundary only where the\nknots across it are clamped, so an unclamped wall returned \"not proved\".\nThe wall was never split, and the intersect fell back to a mesh of 56\nplanes.\n\n## How\n\nThe closing line is now the surface's iso-curve at the start of the\nclosed direction's domain. Each column of control points across that\ndirection is blended, in homogeneous coordinates, with the basis\nfunctions there, and gives one control point of the line, with its\nweight. With clamped knots only the first basis function is non-zero,\nand the line is the first row, as before. The proof that follows is\nunchanged: the seam must still meet the line's ends and match it, as one\nstraight segment or the same B-spline.\n\n## Tests\n\n`crates/io/tests/unclamped_tube_intersect.rs` reads the tube and the\nblock from STEP. The files were written by brepkit's own writer, and the\nsurface keeps its unclamped knots. The test intersects them and checks:\n\n- the result keeps its B-spline face, its cylinder face and four planes\n(the mesh fallback leaves only planes);\n- its volume is within 1e-4 of a reference kernel's 3058.5076.\n\nWithout the change the test fails with \"fell back to a mesh\". Operations\nand io tests pass, and clippy and fmt are clean.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes boolean intersection falling back to a mesh for tube walls whose\nknots across the closing direction are unclamped, as some STEP writers\nemit them.\n\nBefore, the retry's seam proof read the closing line as the first row of\ncontrol points, which is only the surface's boundary where knots are\nclamped. The line is now the surface's iso-curve at the start of the\nclosed direction's domain, blending each control-point column in\nhomogeneous coordinates. With clamped knots the result is unchanged.\n\n**Tests**\n- New test loads a tube with unclamped knots and a block from STEP,\nintersects them, and checks the result keeps its B-spline wall, cylinder\nface, and four planes, with volume within 1e-4 of a reference kernel's\nvalue.\n\n<sup>Written for commit d579256447625b66c6c76832c2dd3d55c7d4a179.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/2987?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T00:18:18-08:00",
+          "tree_id": "8c0be3ada8ce992a42bef9c42c8d557ef0a11e66",
+          "url": "https://github.com/andymai/brepkit/commit/cf2f3ecd62a42c828469522f5c960e823900a538"
+        },
+        "date": 1797841373135,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1061658,
+            "range": "± 10239",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1133621,
+            "range": "± 10973",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 11516,
+            "range": "± 37",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 680905,
+            "range": "± 4675",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 22623003,
+            "range": "± 71533",
             "unit": "ns/iter"
           }
         ]
