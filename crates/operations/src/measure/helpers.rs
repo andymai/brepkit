@@ -409,6 +409,12 @@ pub(super) fn compute_angular_range(u_vals: &mut Vec<f64>) -> (f64, f64) {
 /// the `(ex, ey)` frame, plus its circular- and elliptic-arc edge count.
 /// `Ok(None)` when an edge is neither a line nor a conic arc, so the caller
 /// falls back to tessellation.
+///
+/// The segment between an arc and its chord is read in the arc's own plane
+/// and projected by the cosine between that plane and the frame's. Read in
+/// the frame, an arc seen edge on (a rim that bounds a narrow flat beside it)
+/// lies in line with its centre, and its sweep is half a turn or none by
+/// rounding.
 pub fn planar_wire_signed_area2(
     topo: &Topology,
     wire_id: brepkit_topology::wire::WireId,
@@ -453,12 +459,13 @@ pub fn planar_wire_signed_area2(
             if let brepkit_topology::edge::EdgeCurve::Ellipse(e) = edge.curve() {
                 // An ellipse is a circle stretched along its minor axis, so the
                 // segment between an arc and its chord is `a b / 2 (Δ − sin Δ)`
-                // over its parametric sweep Δ, counterclockwise about its normal.
+                // over its parametric sweep Δ, which runs from its u axis to its
+                // v axis: a curve's stored normal can point against that.
                 let nat_start = topo.vertex(edge.start())?.point();
                 let nat_end = topo.vertex(edge.end())?.point();
                 let (t0, t1) = edge.curve().domain_with_endpoints(nat_start, nat_end);
                 let sweep = t1 - t0;
-                let facing = e.normal().dot(ex.cross(ey)).signum();
+                let facing = e.u_axis().cross(e.v_axis()).normalize()?.dot(ex.cross(ey));
                 let turn = if oe.is_forward() { facing } else { -facing };
                 area2 += turn * e.semi_major() * e.semi_minor() * (sweep - sweep.sin());
                 arc_edges += 1;
@@ -475,22 +482,26 @@ pub fn planar_wire_signed_area2(
                 brepkit_topology::edge::EdgeCurve::Line => None,
                 // An ellipse took its bulge above.
                 brepkit_topology::edge::EdgeCurve::Ellipse(_) => None,
-                brepkit_topology::edge::EdgeCurve::Circle(c) => Some((c.center(), c.radius())),
+                brepkit_topology::edge::EdgeCurve::Circle(c) => Some((
+                    c.center(),
+                    c.radius(),
+                    c.u_axis().cross(c.v_axis()).normalize()?,
+                )),
                 brepkit_topology::edge::EdgeCurve::NurbsCurve(nc) => {
                     let tol = brepkit_math::tolerance::Tolerance::default().linear * 100.0;
                     match brepkit_geometry::convert::recognize_curve(nc, tol) {
                         brepkit_geometry::convert::RecognizedCurve::Circle {
                             center,
+                            normal,
                             radius,
-                            ..
-                        } => Some((center, radius)),
+                        } => Some((center, radius, normal)),
                         brepkit_geometry::convert::RecognizedCurve::Line { .. } => None,
                         _ => return Ok(None),
                     }
                 }
             };
 
-            if let Some((center, radius)) = arc {
+            if let Some((center, radius, normal)) = arc {
                 arc_edges += 1;
                 // The bulge correction (circular segment between the arc and its
                 // chord) is `sign·ρ²·(|α| − sin|α|)`. Compute the sweep in the
@@ -500,54 +511,113 @@ pub fn planar_wire_signed_area2(
                 // flip, a reversed inner rim of an annulus ADDS its segment instead
                 // of subtracting it (inflated area).
                 let nat_alpha = if is_closed_circle {
-                    // A full circle sweeps 2π counterclockwise about its own axis →
-                    // the bulge gives the disc area πρ², signed by how that axis
-                    // faces the frame. (The seam endpoint's antipode is NOT the
-                    // domain midpoint, so the open-arc disambiguation below does
-                    // not apply.)
-                    let facing = match edge.curve() {
-                        brepkit_topology::edge::EdgeCurve::Circle(c) => {
-                            c.normal().dot(ex.cross(ey)).signum()
-                        }
-                        brepkit_topology::edge::EdgeCurve::Line
-                        | brepkit_topology::edge::EdgeCurve::Ellipse(_)
-                        | brepkit_topology::edge::EdgeCurve::NurbsCurve(_) => 1.0,
-                    };
-                    std::f64::consts::TAU * facing
+                    // A full circle sweeps 2π counterclockwise about its own
+                    // axis → the bulge gives the disc area πρ². (The seam
+                    // endpoint's antipode is NOT the domain midpoint, so the
+                    // open-arc disambiguation below does not apply.)
+                    std::f64::consts::TAU
                 } else {
-                    // Sample the arc at its DOMAIN midpoint (the domain need not be
-                    // [0,1]) to disambiguate the signed sweep > π for a major arc.
                     let nat_start = topo.vertex(edge.start())?.point();
                     let nat_end = topo.vertex(edge.end())?.point();
-                    let (t0, t1) = edge.curve().domain_with_endpoints(nat_start, nat_end);
-                    let mid_pt = edge.curve().evaluate_with_endpoints(
-                        f64::midpoint(t0, t1),
-                        nat_start,
-                        nat_end,
-                    );
-                    let (cx, cy) = to_2d(center);
-                    let (sx, sy) = to_2d(nat_start);
-                    let (ex, ey) = to_2d(nat_end);
-                    let (mx, my) = to_2d(mid_pt);
-                    let va = (sx - cx, sy - cy);
-                    let vm = (mx - cx, my - cy);
-                    let vb = (ex - cx, ey - cy);
-                    // Signed sweep start→mid→end (each leg in (−π, π]).
-                    let ang = |u: (f64, f64), w: (f64, f64)| -> f64 {
-                        (u.0 * w.1 - u.1 * w.0).atan2(u.0 * w.0 + u.1 * w.1)
-                    };
-                    ang(va, vm) + ang(vm, vb)
+                    match edge.curve() {
+                        brepkit_topology::edge::EdgeCurve::NurbsCurve(nc) => {
+                            // A recognized arc's parameter is no angle.
+                            let walked = traversal_spans(edge, true, nat_start, nat_end);
+                            // A piece too short to place reads as the whole
+                            // curve, whose ends stand off the edge's own.
+                            let reaches = |t: Option<f64>, vertex: Point3| {
+                                t.is_some_and(|t| {
+                                    let reach = edge.tolerance().unwrap_or(0.0).max(1e-4);
+                                    let off = (nc.evaluate(t) - vertex).length();
+                                    off <= reach
+                                        .min(0.5 * (nat_start - nat_end).length())
+                                        .max(tol_lin)
+                                })
+                            };
+                            if !reaches(walked.first().map(|s| s.0), nat_start)
+                                || !reaches(walked.last().map(|s| s.1), nat_end)
+                            {
+                                return Ok(None);
+                            }
+                            let mut swept = 0.0;
+                            for (from, to) in walked {
+                                let (lo, hi) = (from.min(to), from.max(to));
+                                let Some(turn) = spline_arc_turn(nc, center, normal, lo, hi) else {
+                                    return Ok(None);
+                                };
+                                swept += if from < to { turn } else { -turn };
+                            }
+                            swept
+                        }
+                        // The edge's own range, which its mesh follows too.
+                        brepkit_topology::edge::EdgeCurve::Circle(_) => {
+                            let (t0, t1) = edge.curve().domain_with_endpoints(nat_start, nat_end);
+                            t1 - t0
+                        }
+                        brepkit_topology::edge::EdgeCurve::Line
+                        | brepkit_topology::edge::EdgeCurve::Ellipse(_) => 0.0,
+                    }
                 };
                 let alpha = if oe.is_forward() {
                     nat_alpha
                 } else {
                     -nat_alpha
                 };
-                area2 += alpha.signum() * radius * radius * (alpha.abs() - alpha.abs().sin());
+                let facing = normal.dot(ex.cross(ey));
+                area2 +=
+                    facing * alpha.signum() * radius * radius * (alpha.abs() - alpha.abs().sin());
             }
         }
     }
     Ok(Some((area2, arc_edges)))
+}
+
+/// How far a spline on a circle turns about its axis from parameter `lo` to
+/// `hi`, or `None` where that cannot be told.
+///
+/// The turn between two points is known only within half a turn either way, and
+/// a spline may take any part of its arc in any part of its parameters. A piece
+/// whose Bezier points all lie to one side of the centre stays there with them,
+/// so it turns less than half a turn: each knot span is halved until its pieces
+/// do. A spline no larger than its own error about the centre never gets there.
+fn spline_arc_turn(
+    curve: &brepkit_math::nurbs::NurbsCurve,
+    center: Point3,
+    normal: Vec3,
+    lo: f64,
+    hi: f64,
+) -> Option<f64> {
+    const PIECES_PER_SPAN: usize = 256;
+    let mut breaks = vec![lo];
+    breaks.extend(curve.knots().iter().copied().filter(|&k| k > lo && k < hi));
+    breaks.push(hi);
+    breaks.dedup_by(|a, b| *a <= *b);
+    let mut pieces: Vec<(f64, f64)> = breaks.windows(2).map(|w| (w[0], w[1])).collect();
+    let mut left = PIECES_PER_SPAN * pieces.len();
+    let mut turned = 0.0;
+    while let Some((from, to)) = pieces.pop() {
+        left = left.checked_sub(1)?;
+        let spokes: Option<Vec<Vec3>> =
+            brepkit_math::nurbs::decompose::curve_bezier_between(curve, from, to)
+                .ok()?
+                .into_iter()
+                .map(|[x, y, z, w]| (w > 0.0).then(|| Point3::new(x / w, y / w, z / w) - center))
+                .collect();
+        let one_sided = spokes.is_some_and(|spokes| {
+            let middle = spokes
+                .iter()
+                .fold(Vec3::new(0.0, 0.0, 0.0), |sum, &spoke| sum + spoke);
+            spokes.iter().all(|spoke| spoke.dot(middle) > 0.0)
+        });
+        if one_sided {
+            let (a, b) = (curve.evaluate(from) - center, curve.evaluate(to) - center);
+            turned += normal.dot(a.cross(b)).atan2(a.dot(b));
+        } else {
+            let middle = f64::midpoint(from, to);
+            pieces.extend([(from, middle), (middle, to)]);
+        }
+    }
+    Some(turned)
 }
 
 /// Parameter spans that walk `edge` from its traversal-start vertex to its
@@ -713,4 +783,413 @@ pub(super) fn torus_sector_u_range(
     } else {
         (hi, lo + TAU)
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use brepkit_math::curves::{Circle3D, Ellipse3D};
+    use brepkit_topology::edge::{Edge, EdgeCurve};
+    use brepkit_topology::vertex::Vertex;
+    use brepkit_topology::wire::{OrientedEdge, Wire};
+
+    use super::*;
+
+    const X: Vec3 = Vec3::new(1.0, 0.0, 0.0);
+    const Y: Vec3 = Vec3::new(0.0, 1.0, 0.0);
+    const ORIGIN: Point3 = Point3::new(0.0, 0.0, 0.0);
+
+    /// The doubled area, seen along z, of the arc of `curve` from `t0` to `t1`
+    /// closed by its chord, read from the wire.
+    fn area_read(curve: &EdgeCurve, t0: f64, t1: f64, forward: bool) -> f64 {
+        let at = |t: f64| curve.evaluate_with_endpoints(t, ORIGIN, ORIGIN);
+        let mut topo = Topology::new();
+        let a = topo.add_vertex(Vertex::new(at(t0), 1e-7));
+        let b = topo.add_vertex(Vertex::new(at(t1), 1e-7));
+        let arc = topo.add_edge(Edge::new(a, b, curve.clone()));
+        let chord = topo.add_edge(Edge::new(b, a, EdgeCurve::Line));
+        let mut edges = vec![
+            OrientedEdge::new(arc, forward),
+            OrientedEdge::new(chord, forward),
+        ];
+        if !forward {
+            edges.reverse();
+        }
+        let wire = topo.add_wire(Wire::new(edges, true).unwrap());
+        let (read, arcs) = planar_wire_signed_area2(&topo, wire, X, Y)
+            .unwrap()
+            .unwrap();
+        assert_eq!(arcs, 1);
+        read
+    }
+
+    /// The area [`area_read`] reads, summed over many short chords.
+    fn area_summed(curve: &EdgeCurve, t0: f64, t1: f64) -> f64 {
+        let at = |t: f64| curve.evaluate_with_endpoints(t, ORIGIN, ORIGIN) - ORIGIN;
+        let steps = 400_000_u32;
+        let mut summed = 0.0;
+        let start = at(t0);
+        let mut from = start;
+        for k in 1..=steps {
+            let to = at(t0 + (t1 - t0) * f64::from(k) / f64::from(steps));
+            summed += from.x() * to.y() - to.x() * from.y();
+            from = to;
+        }
+        summed + from.x() * start.y() - start.x() * from.y()
+    }
+
+    /// The axes of a plane leaning `lean` from the one seen, turned in itself.
+    fn leaning(lean: f64) -> (Vec3, Vec3, Vec3) {
+        let (u, w) = (X, Vec3::new(0.0, lean.cos(), lean.sin()));
+        let (s, c) = 0.4_f64.sin_cos();
+        let (u, v) = (u * c + w * s, w * c - u * s);
+        (u, v, u.cross(v))
+    }
+
+    #[test]
+    fn an_arc_in_a_leaning_plane_adds_the_area_seen() {
+        let quarter = std::f64::consts::FRAC_PI_2;
+        for lean in [0.0, 0.7, 1.4, quarter - 1e-9, quarter, quarter + 1e-9, 2.5] {
+            let (u, v, n) = leaning(lean);
+            // A frame may come with a normal a hair off unit length.
+            for stretch in [1.0, 1.0 + 9e-7] {
+                let circle = Circle3D::with_axes(ORIGIN, n * stretch, 3.0, u, v).unwrap();
+                let ellipse = Ellipse3D::with_axes(ORIGIN, n * stretch, 3.0, 1.2, u, v).unwrap();
+                for curve in [EdgeCurve::Circle(circle), EdgeCurve::Ellipse(ellipse)] {
+                    for (t0, t1) in [(0.2, 0.9), (1.0, 5.5), (2.0, 2.0 + 6.2)] {
+                        let along = area_summed(&curve, t0, t1);
+                        for forward in [true, false] {
+                            let read = area_read(&curve, t0, t1, forward);
+                            let summed = if forward { along } else { -along };
+                            assert!(
+                                (read - summed).abs() < 1e-8,
+                                "{} leaning {lean}, {t0} to {t1}, forward {forward}: \
+                                 {read} against {summed}",
+                                curve.type_tag()
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A recognized arc whose knots give most of it to one span, stored along
+    /// its edge and against it.
+    #[test]
+    fn a_spline_arc_with_uneven_knots_adds_the_area_seen() {
+        use brepkit_math::nurbs::curve::NurbsCurve;
+
+        let (u, v, n) = leaning(0.7);
+        let circle = Circle3D::with_axes(ORIGIN, n, 3.0, u, v).unwrap();
+        for sweep in [0.7, 3.0, 4.0, 5.5, 6.2] {
+            let even =
+                brepkit_geometry::convert::circle_to_nurbs(&circle, 0.3, 0.3 + sweep).unwrap();
+            let (lo, hi) = even.domain();
+            for power in [1, 4, 8] {
+                let knots = even
+                    .knots()
+                    .iter()
+                    .map(|k| ((k - lo) / (hi - lo)).powi(power));
+                let arc = NurbsCurve::new(
+                    even.degree(),
+                    knots.collect(),
+                    even.control_points().to_vec(),
+                    even.weights().to_vec(),
+                )
+                .unwrap();
+                for (t0, t1) in [(0.0, 1.0), (1.0, 0.0)] {
+                    for forward in [true, false] {
+                        let curve = EdgeCurve::NurbsCurve(arc.clone());
+                        let read = area_read(&curve, t0, t1, forward);
+                        let way = if forward == (t0 < t1) { 1.0 } else { -1.0 };
+                        let want = way * 9.0 * (sweep - sweep.sin()) * n.z();
+                        assert!(
+                            (read - want).abs() < 1e-8,
+                            "sweep {sweep}, knots to the {power}, {t0} to {t1}, \
+                             forward {forward}: {read} against {want}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// One Bezier piece of degree 4 that runs most of a circle, its weights
+    /// graded so that nearly all of it passes in a small part of its
+    /// parameters, at either end.
+    #[test]
+    fn a_spline_arc_run_in_a_small_part_of_its_parameters_adds_the_area_seen() {
+        use brepkit_math::nurbs::curve::NurbsCurve;
+
+        // With `s` the tangent of a quarter of the angle, the circle is a
+        // quartic over a quartic in `s`: here its terms from `s^0` on.
+        let [cosine, sine, weight] = [
+            [1.0, 0.0, -6.0, 0.0, 1.0],
+            [0.0, 4.0, 0.0, -4.0, 0.0],
+            [1.0, 0.0, 2.0, 0.0, 1.0],
+        ];
+        let (u, v, n) = leaning(0.7);
+        for sweep in [2.0_f64, 4.0, 5.5, 6.2] {
+            let end = (sweep / 8.0).tan();
+            // Bezier point `j` takes `4 - j` of its arguments from the start.
+            let blossom = |terms: [f64; 5], j: usize| -> f64 {
+                let mut symmetric = [1.0, 0.0, 0.0, 0.0, 0.0];
+                for k in 0..4 {
+                    let s = if k < 4 - j { -end } else { end };
+                    for d in (1..5).rev() {
+                        symmetric[d] += s * symmetric[d - 1];
+                    }
+                }
+                let ways = [1.0, 4.0, 6.0, 4.0, 1.0];
+                (0..5).map(|d| terms[d] * symmetric[d] / ways[d]).sum()
+            };
+            for grade in [1.0_f64, 100.0, 1e4, 1e-4] {
+                let (mut points, mut weights) = (Vec::new(), Vec::new());
+                let mut scale = 1.0;
+                for j in 0..5 {
+                    let w = blossom(weight, j);
+                    let (x, y) = (blossom(cosine, j) / w, blossom(sine, j) / w);
+                    points.push(ORIGIN + u * (3.0 * x) + v * (3.0 * y));
+                    weights.push(w * scale);
+                    scale *= grade;
+                }
+                let knots = [vec![0.0; 5], vec![1.0; 5]].concat();
+                let arc = NurbsCurve::new(4, knots, points, weights).unwrap();
+                for (t0, t1) in [(0.0, 1.0), (1.0, 0.0)] {
+                    let curve = EdgeCurve::NurbsCurve(arc.clone());
+                    let read = area_read(&curve, t0, t1, true);
+                    let way = if t0 < t1 { 1.0 } else { -1.0 };
+                    let want = way * 9.0 * (sweep - sweep.sin()) * n.z();
+                    assert!(
+                        (read - want).abs() < 1e-8,
+                        "sweep {sweep}, weights graded by {grade}, {t0} to {t1}: \
+                         {read} against {want}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// A curve whose stored normal points against its own way round: its
+    /// parameter runs from its u axis to its v axis all the same.
+    #[test]
+    fn an_arc_with_its_normal_turned_over_adds_the_area_seen() {
+        let down = X.cross(Y) * -1.0;
+        let circle = Circle3D::with_axes(ORIGIN, down, 3.0, X, Y).unwrap();
+        let ellipse = Ellipse3D::with_axes(ORIGIN, down, 3.0, 2.0, X, Y).unwrap();
+        for curve in [EdgeCurve::Circle(circle), EdgeCurve::Ellipse(ellipse)] {
+            for (t0, t1) in [(0.3, 1.4), (0.3, 5.0)] {
+                let expected = area_summed(&curve, t0, t1);
+                for (forward, sign) in [(true, 1.0), (false, -1.0)] {
+                    let read = area_read(&curve, t0, t1, forward);
+                    assert!(
+                        (read - sign * expected).abs() < 1e-6,
+                        "{} from {t0} to {t1}, forward {forward}: {read} for {expected}",
+                        curve.type_tag()
+                    );
+                }
+            }
+        }
+    }
+
+    /// An edge on so small a part of a spline that its ends cannot be placed on
+    /// it reads as the whole curve, which is no reason to add its disc.
+    #[test]
+    fn a_spline_arc_too_short_to_place_is_not_read_as_the_whole_curve() {
+        let circle = Circle3D::with_axes(ORIGIN, X.cross(Y), 1.0, X, Y).unwrap();
+        let spline =
+            brepkit_geometry::convert::circle_to_nurbs(&circle, 0.0, std::f64::consts::TAU)
+                .unwrap();
+        let mut topo = Topology::new();
+        let a = topo.add_vertex(Vertex::new(spline.evaluate(0.3), 1e-7));
+        let b = topo.add_vertex(Vertex::new(spline.evaluate(0.3 + 1e-7), 1e-7));
+        let arc = topo.add_edge(Edge::new(a, b, EdgeCurve::NurbsCurve(spline)));
+        let chord = topo.add_edge(Edge::new(b, a, EdgeCurve::Line));
+        let edges = vec![OrientedEdge::new(arc, true), OrientedEdge::new(chord, true)];
+        let wire = topo.add_wire(Wire::new(edges, true).unwrap());
+        if let Some((area2, _)) = planar_wire_signed_area2(&topo, wire, X, Y).unwrap() {
+            assert!(area2.abs() < 1e-6, "{area2}");
+        }
+    }
+
+    /// A spline whose every piece runs round the centre has no turn to tell:
+    /// the search for pieces that stay to one side of it ends.
+    #[test]
+    fn a_spline_through_the_centre_has_no_turn() {
+        use brepkit_math::nurbs::curve::NurbsCurve;
+
+        let points = [-1.0, 0.0, 1.0].map(|x| Point3::new(x, 0.0, 0.0)).to_vec();
+        let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        let line = NurbsCurve::new(2, knots, points, vec![1.0; 3]).unwrap();
+        assert_eq!(spline_arc_turn(&line, ORIGIN, X.cross(Y), 0.0, 1.0), None);
+        let beside = spline_arc_turn(&line, ORIGIN, X.cross(Y), 0.6, 1.0).unwrap();
+        let tol = brepkit_math::tolerance::Tolerance::default();
+        assert!(tol.approx_eq(beside, 0.0), "{beside}");
+    }
+
+    /// Two points half a micron apart on a circle a kilometre wide: the arc
+    /// between them is as good as its chord, not a whole turn.
+    #[test]
+    fn a_short_arc_of_a_wide_circle_is_no_whole_turn() {
+        let wide = 1e6;
+        let circle = Circle3D::with_axes(ORIGIN, X.cross(Y), wide, X, Y).unwrap();
+        let ellipse = Ellipse3D::with_axes(ORIGIN, X.cross(Y), wide, 0.9 * wide, X, Y).unwrap();
+        for curve in [EdgeCurve::Circle(circle), EdgeCurve::Ellipse(ellipse)] {
+            for start in [0.0, 1e-13] {
+                let at = |t: f64| curve.evaluate_with_endpoints(t, ORIGIN, ORIGIN);
+                let mut topo = Topology::new();
+                let a = topo.add_vertex(Vertex::new(at(start), 1e-7));
+                let b = topo.add_vertex(Vertex::new(at(start + 5e-13), 1e-7));
+                let arc = topo.add_edge(Edge::new(a, b, curve.clone()));
+                let chord = topo.add_edge(Edge::new(b, a, EdgeCurve::Line));
+                let edges = [arc, chord].map(|e| OrientedEdge::new(e, true));
+                let wire = topo.add_wire(Wire::new(edges.to_vec(), true).unwrap());
+                let (read, _) = planar_wire_signed_area2(&topo, wire, X, Y)
+                    .unwrap()
+                    .unwrap();
+                assert!(
+                    read.abs() < 1e-3,
+                    "{} from {start}: {read}",
+                    curve.type_tag()
+                );
+            }
+        }
+    }
+
+    /// A vertex on the curve and one a tolerance off it, square across, lie at
+    /// one angle of it within rounding: the edge between them is the whole
+    /// curve, whichever comes first.
+    #[test]
+    fn two_ends_at_one_angle_bound_the_whole_curve() {
+        for center in [ORIGIN, Point3::new(70.0, -30.0, 0.0)] {
+            let circle = Circle3D::with_axes(center, X.cross(Y), 3.0, X, Y).unwrap();
+            let ellipse = Ellipse3D::with_axes(center, X.cross(Y), 3.0, 2.0, X, Y).unwrap();
+            for (curve, across) in [
+                (EdgeCurve::Circle(circle), 3.0),
+                (EdgeCurve::Ellipse(ellipse), 2.0),
+            ] {
+                for k in 0..1000 {
+                    let at = std::f64::consts::TAU * f64::from(k) / 1000.0;
+                    let on = curve.evaluate_with_endpoints(at, ORIGIN, ORIGIN);
+                    let along = curve.tangent_with_endpoints(at, ORIGIN, ORIGIN);
+                    let off = on + along.cross(X.cross(Y)).normalize().unwrap() * 1e-6;
+                    for (start, end) in [(on, off), (off, on)] {
+                        let mut topo = Topology::new();
+                        let a = topo.add_vertex(Vertex::new(start, 1e-6));
+                        let b = topo.add_vertex(Vertex::new(end, 1e-6));
+                        let round = topo.add_edge(Edge::new(a, b, curve.clone()));
+                        let gap = topo.add_edge(Edge::new(b, a, EdgeCurve::Line));
+                        let edges = [round, gap].map(|e| OrientedEdge::new(e, true));
+                        let wire = topo.add_wire(Wire::new(edges.to_vec(), true).unwrap());
+                        let (read, _) = planar_wire_signed_area2(&topo, wire, X, Y)
+                            .unwrap()
+                            .unwrap();
+                        let want = std::f64::consts::TAU * 3.0 * across;
+                        assert!(
+                            (read - want).abs() < 1e-3,
+                            "{} about {center:?} at {k}: {read} against {want}",
+                            curve.type_tag()
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Two ends close together bound a short arc or the whole curve, and the
+    /// area goes by the edge's own range, which the mesh follows: also where
+    /// rounding far from the origin moves one end past the other.
+    #[test]
+    fn an_arc_between_close_ends_reads_by_its_edge_s_range() {
+        let (mut arcs, mut wholes) = (0, 0);
+        for (center, near) in [
+            (ORIGIN, true),
+            (Point3::new(0.0, 0.0, 1e8), true),
+            (Point3::new(1e8, 0.0, 0.0), false),
+            (Point3::new(0.0, -1e9, 0.0), false),
+        ] {
+            let circle = Circle3D::with_axes(center, X.cross(Y), 3.0, X, Y).unwrap();
+            let ellipse = Ellipse3D::with_axes(center, X.cross(Y), 3.0, 2.0, X, Y).unwrap();
+            for (curve, across) in [
+                (EdgeCurve::Circle(circle), 3.0),
+                (EdgeCurve::Ellipse(ellipse), 2.0),
+            ] {
+                for start in [0.0, 0.00314, 0.2, 2.5] {
+                    let at = |t: f64, off: f64| {
+                        let on = curve.evaluate_with_endpoints(t, ORIGIN, ORIGIN);
+                        let along = curve.tangent_with_endpoints(t, ORIGIN, ORIGIN);
+                        on + along.cross(X.cross(Y)).normalize().unwrap() * off
+                    };
+                    let ends = [at(start, 0.0), at(start + 3e-8, 1e-6)];
+                    let mut topo = Topology::new();
+                    let [a, b] = ends.map(|p| topo.add_vertex(Vertex::new(p, 1e-6)));
+                    let arc = topo.add_edge(Edge::new(a, b, curve.clone()));
+                    let chord = topo.add_edge(Edge::new(b, a, EdgeCurve::Line));
+                    let edges = [arc, chord].map(|e| OrientedEdge::new(e, true));
+                    let wire = topo.add_wire(Wire::new(edges.to_vec(), true).unwrap());
+                    let (read, _) = planar_wire_signed_area2(&topo, wire, X, Y)
+                        .unwrap()
+                        .unwrap();
+                    let (t0, t1) = curve.domain_with_endpoints(ends[0], ends[1]);
+                    let want = 3.0 * across * ((t1 - t0) - (t1 - t0).sin());
+                    let case = format!("{} about {center:?} from {start}", curve.type_tag());
+                    assert!((read - want).abs() < 1e-5, "{case}: {read} against {want}");
+                    assert!(!near || read < 1e-5, "{case}: {read}");
+                    if read < 1.0 {
+                        arcs += 1;
+                    } else {
+                        wholes += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            arcs > 0 && wholes > 0,
+            "{arcs} arcs and {wholes} whole turns"
+        );
+    }
+
+    /// An arc just short of a whole turn bounds its circle but for a sliver.
+    #[test]
+    fn an_arc_just_short_of_a_whole_turn_bounds_nearly_the_disc() {
+        let turn = std::f64::consts::TAU;
+        for start in [0.0, 0.3, 1.1, 2.7, 4.0] {
+            for short in [1e-6, 1e-7, 4e-8] {
+                for lean in [0.0, 0.7, 2.5] {
+                    let (u, v, n) = leaning(lean);
+                    let circle = Circle3D::with_axes(ORIGIN, n, 3.0, u, v).unwrap();
+                    let want = 2.0 * 9.0 * std::f64::consts::PI * n.z();
+                    let end = start + turn - short;
+                    let spline =
+                        brepkit_geometry::convert::circle_to_nurbs(&circle, start, end).unwrap();
+                    for (curve, t0, t1) in [
+                        (EdgeCurve::Circle(circle.clone()), start, end),
+                        (
+                            EdgeCurve::NurbsCurve(spline.clone()),
+                            spline.domain().0,
+                            spline.domain().1,
+                        ),
+                        (
+                            EdgeCurve::NurbsCurve(spline.clone()),
+                            spline.domain().1,
+                            spline.domain().0,
+                        ),
+                    ] {
+                        for forward in [true, false] {
+                            let want = if forward == (t0 < t1) { want } else { -want };
+                            let read = area_read(&curve, t0, t1, forward);
+                            assert!(
+                                (read - want).abs() < 1e-8,
+                                "{} from {start}, {short} short, leaning {lean}: \
+                                 {read} against {want}",
+                                curve.type_tag()
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

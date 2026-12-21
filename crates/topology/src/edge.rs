@@ -198,6 +198,22 @@ impl EdgeCurve {
         // How far a file's vertex may stand off its edge's curve and still
         // bound a piece of it: a file's edge tolerance.
         const FILE_EPS: f64 = 1e-4;
+        // Two ends at one angle bound the whole curve, unless the sweep between
+        // them, on a curve this wide, is what sets them apart. Far from the
+        // origin, their coordinates' own rounding can look like such a sweep.
+        let turn = |delta: f64, radius: f64| {
+            let rounding = [start, end]
+                .iter()
+                .flat_map(|p| [p.x(), p.y(), p.z()])
+                .fold(0.0_f64, |most, x| most.max(x.abs()))
+                * (4.0 * f64::EPSILON);
+            let set_apart = (0.5 * (start - end).length()).max(rounding);
+            if delta < 1e-12 && radius * delta < set_apart {
+                TAU
+            } else {
+                delta
+            }
+        };
         match self {
             Self::Line => (0.0, 1.0),
             Self::Circle(c) => {
@@ -206,8 +222,7 @@ impl EdgeCurve {
                 } else {
                     let a0 = c.project(start);
                     let delta = (c.project(end) - a0).rem_euclid(TAU);
-                    let delta = if delta < 1e-12 { TAU } else { delta };
-                    (a0, a0 + delta)
+                    (a0, a0 + turn(delta, c.radius()))
                 }
             }
             Self::Ellipse(e) => {
@@ -220,8 +235,7 @@ impl EdgeCurve {
                 } else {
                     let a0 = e.project(start);
                     let delta = (e.project(end) - a0).rem_euclid(TAU);
-                    let delta = if delta < 1e-12 { TAU } else { delta };
-                    (a0, a0 + delta)
+                    (a0, a0 + turn(delta, e.semi_major().max(e.semi_minor())))
                 }
             }
             Self::NurbsCurve(n) => {
@@ -953,6 +967,50 @@ mod tests {
             let b = Point3::new(0.001_99 * s, 0.0, 4e-5 * s);
             assert_eq!(curve.domain_with_endpoints(a, b), (0.0, 1.0), "scale {s}");
             assert_eq!(curve.domain_with_endpoints(b, a), (0.0, 1.0), "scale {s}");
+        }
+    }
+
+    /// Half a micron along a circle a kilometre wide is a turn of 5e-13: a
+    /// short arc, where a vertex as far off the curve bounds the whole of it.
+    #[test]
+    fn a_tiny_turn_of_a_wide_conic_is_no_whole_one() {
+        const TAU: f64 = std::f64::consts::TAU;
+        let (o, z) = (Point3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0));
+        let circle = EdgeCurve::Circle(Circle3D::new(o, z, 1e6).unwrap());
+        let ellipse = EdgeCurve::Ellipse(Ellipse3D::new(o, z, 1e6, 9e5).unwrap());
+        for curve in [circle, ellipse] {
+            let at = |t: f64| curve.evaluate_with_endpoints(t, o, o);
+            let start = at(0.0);
+            let (t0, t1) = curve.domain_with_endpoints(start, at(5e-13));
+            assert!(t1 - t0 < 1e-12, "{}: {}", curve.type_tag(), t1 - t0);
+            let off = start + (start - o) * 5e-13;
+            let (t0, t1) = curve.domain_with_endpoints(start, off);
+            assert!(
+                (t1 - t0 - TAU).abs() < 1e-9,
+                "{}: {}",
+                curve.type_tag(),
+                t1 - t0
+            );
+        }
+    }
+
+    /// Far from the origin, two vertices at one angle can project a rounding
+    /// apart: they still bound the whole circle.
+    #[test]
+    fn rounding_far_from_the_origin_is_no_tiny_turn() {
+        const TAU: f64 = std::f64::consts::TAU;
+        let (o, z) = (Point3::new(1e9, 1e9, 0.0), Vec3::new(0.0, 0.0, 1.0));
+        let circle = EdgeCurve::Circle(Circle3D::new(o, z, 1e6).unwrap());
+        let ellipse = EdgeCurve::Ellipse(Ellipse3D::new(o, z, 1e6, 9e5).unwrap());
+        for k in 0..1000 {
+            let angle = TAU * f64::from(k) / 1000.0;
+            for (curve, minor) in [(&circle, 1e6), (&ellipse, 9e5)] {
+                let out = Vec3::new(1e6 * angle.cos(), minor * angle.sin(), 0.0);
+                let (outer, inner) = (o + out * (1.0 + 5e-14), o + out * (1.0 - 5e-14));
+                let (t0, t1) = curve.domain_with_endpoints(outer, inner);
+                let turn = t1 - t0;
+                assert!(turn > 1.0, "{} at {angle}: {turn:e}", curve.type_tag());
+            }
         }
     }
 
