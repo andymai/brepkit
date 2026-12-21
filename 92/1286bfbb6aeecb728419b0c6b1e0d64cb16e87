@@ -1,0 +1,24 @@
+crates/io/tests/revolved_ellipse_spheroid.rs
+  s_be435f458ce2bf::t_feea56f6f93171 22-27,30-43,45
+crates/io/src/step/reader.rs
+  s_be435f458ce2bf::t_67720a2651d9ae 2136-2142
+crates/io/src/step/revolution.rs
+  s_be435f458ce2bf::t_67720a2651d9ae 211-214,234-236,766-785
+  s_be435f458ce2bf::t_033a8c9ded4922 786-787
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "921286bfbb6aeecb728419b0c6b1e0d64cb16e87",
+  "prompts": {},
+  "sessions": {
+    "s_be435f458ce2bf": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2a33ada1-42c7-4d20-be13-e33a2e0505a4",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
