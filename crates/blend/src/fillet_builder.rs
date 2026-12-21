@@ -4524,7 +4524,8 @@ fn build_in_place(
     let whole =
         |r: &Result<BlendResult, BlendError>| r.as_ref().is_ok_and(|made| made.failed.is_empty());
     let mut result = result;
-    if kinks <= 0.0 && !whole(&result) {
+    let picks: Vec<EdgeId> = laws.iter().flat_map(|(edges, _)| edges.clone()).collect();
+    if kinks <= 0.0 && !whole(&result) && run_on_at_a_kink(topo, &picks)? {
         for &degrees in &KINK_STEPS {
             let again = topo.transaction(|topo| {
                 let made = FilletBuilder {
@@ -4570,6 +4571,47 @@ fn build_in_place(
 /// over at, smallest first: a wider one takes corners a narrower one builds
 /// as they are, and can spoil them.
 pub const KINK_STEPS: [f64; 2] = [2.0, 12.0];
+
+/// Whether two of `edges` run on into each other at a common end, turning by
+/// no more than the widest of [`KINK_STEPS`].
+///
+/// Only there do rounds hand over at a kink: without such a corner, a fillet
+/// asked to hand over builds as it does unasked. A closed edge counts where it
+/// meets itself at such an angle.
+///
+/// # Errors
+///
+/// Returns an error if a topology lookup fails.
+pub fn run_on_at_a_kink(topo: &Topology, edges: &[EdgeId]) -> Result<bool, BlendError> {
+    const SMOOTH: f64 = 1.0 - 1e-6;
+    let widest = KINK_STEPS
+        .iter()
+        .fold(0.0_f64, |a, &b| a.max(b))
+        .to_radians();
+    let mut ends: Vec<(EdgeId, Point3, Vec3)> = Vec::with_capacity(2 * edges.len());
+    for &id in edges {
+        let edge = topo.edge(id)?;
+        let (a, b) = (
+            topo.vertex(edge.start())?.point(),
+            topo.vertex(edge.end())?.point(),
+        );
+        let (t0, t1) = edge.curve().domain_with_endpoints(a, b);
+        let way = if t0 <= t1 { 1.0 } else { -1.0 };
+        for (at, t, out) in [(a, t0, -way), (b, t1, way)] {
+            // An end with no tangent to read may run on.
+            let Ok(tangent) = edge.curve().tangent_with_endpoints(t, a, b).normalize() else {
+                return Ok(true);
+            };
+            ends.push((id, at, tangent * out));
+        }
+    }
+    Ok(ends.iter().enumerate().any(|(i, &(e, p, u))| {
+        ends[i + 1..].iter().any(|&(f, q, v)| {
+            let on = -u.dot(v);
+            (p - q).length() <= 1e-6 && on >= widest.cos() - 1e-9 && (e != f || on < SMOOTH)
+        })
+    }))
+}
 
 /// The fillet of `shared` built in place on `solid` after `join` edits its
 /// shell, with `solid` then put back as `snapshot` holds it. `join` returns

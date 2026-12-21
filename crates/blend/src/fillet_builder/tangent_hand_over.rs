@@ -304,7 +304,11 @@ fn straight_rebuilt(
     let plane = |face: FaceId| -> Result<Option<Vec3>, BlendError> {
         Ok(match topo.face(face)?.surface() {
             FaceSurface::Plane { normal, .. } => Some(*normal),
-            _ => None,
+            FaceSurface::Cylinder(_)
+            | FaceSurface::Cone(_)
+            | FaceSurface::Sphere(_)
+            | FaceSurface::Torus(_)
+            | FaceSurface::Nurbs(_) => None,
         })
     };
     let (Some(n1), Some(n2)) = (plane(s.face1)?, plane(s.face2)?) else {

@@ -191,11 +191,13 @@ pub fn fillet_v2(
     // Rounds along walls meeting at a slight kink, each ended on its own
     // section, can leave a face whose outline crosses itself; made again
     // ending on one section through the walls' edge, kept where it is whole.
-    for &degrees in &brepkit_blend::fillet_builder::KINK_STEPS {
-        if let Ok(result) = fillet_built(topo, solid, edges, radius, degrees)
-            && result.failed.is_empty()
-        {
-            return Ok(result);
+    if brepkit_blend::fillet_builder::run_on_at_a_kink(topo, edges)? {
+        for &degrees in &brepkit_blend::fillet_builder::KINK_STEPS {
+            if let Ok(result) = fillet_built(topo, solid, edges, radius, degrees)
+                && result.failed.is_empty()
+            {
+                return Ok(result);
+            }
         }
     }
     direct
