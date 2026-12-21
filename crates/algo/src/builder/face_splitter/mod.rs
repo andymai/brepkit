@@ -12806,8 +12806,11 @@ fn split_face_2d_chart(
     // A loop along the outline and a section bounds a piece only where it
     // winds as the outline does: one that runs against it closes round the
     // rest of the surface.
+    // Each curved edge is read at 64 points: the lune of a ball between two
+    // rims a tenth of a degree apart is thinner than the chords of eight
+    // points cut off one long side, and read that way its area changes sign.
     let winds_with_outline = |wl: &[OrientedPCurveEdge]| -> bool {
-        let pts = sample_wire_loop_uv_periodic(wl, u_per_opt, v_per_opt);
+        let pts = sampling::sample_wire_loop_uv_periodic_with(wl, u_per_opt, v_per_opt, 64);
         let area = signed_area_2d(&pts);
         let perimeter: f64 = pts
             .iter()
