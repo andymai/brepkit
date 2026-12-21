@@ -2491,31 +2491,60 @@ fn seam_on_closing_line(
     within: f64,
 ) -> bool {
     use brepkit_math::nurbs::curve::NurbsCurve;
-    // The first row of control points is the surface's own boundary only
-    // where the knots across it are clamped.
+    // The line where the surface closes is its iso-curve at the start of the
+    // closed direction's domain: there each column of control points across
+    // that direction blends to one control point of the line, in
+    // homogeneous coordinates. With clamped knots it is the first row
+    // itself; a file's unclamped knots (one knot before the clamp) need the
+    // blend.
     let (across, degree) = if along_u {
         (surface.knots_u(), surface.degree_u())
     } else {
         (surface.knots_v(), surface.degree_v())
     };
-    #[allow(clippy::float_cmp)]
-    if across.iter().take(degree + 1).any(|&k| k != across[0]) {
-        return false;
-    }
     let rows = surface.control_points();
+    let weights = surface.weights();
+    let count = if along_u { rows.len() } else { rows[0].len() };
+    let at = across[degree];
+    let span = brepkit_math::nurbs::basis::find_span(count, degree, at, across);
+    let basis = brepkit_math::nurbs::basis::basis_funs(span, at, degree, across);
+    let length = if along_u { rows[0].len() } else { rows.len() };
+    let (mut points, mut line_weights) = (Vec::with_capacity(length), Vec::with_capacity(length));
+    for j in 0..length {
+        let (mut sum, mut weight) = (Vec3::new(0.0, 0.0, 0.0), 0.0);
+        for (k, &n) in basis.iter().enumerate() {
+            let i = span - degree + k;
+            let (p, w) = if along_u {
+                (rows[i][j], weights[i][j])
+            } else {
+                (rows[j][i], weights[j][i])
+            };
+            sum += Vec3::new(p.x(), p.y(), p.z()) * (n * w);
+            weight += n * w;
+        }
+        if weight <= 0.0 {
+            return false;
+        }
+        points.push(Point3::new(
+            sum.x() / weight,
+            sum.y() / weight,
+            sum.z() / weight,
+        ));
+        line_weights.push(weight);
+    }
     let line = if along_u {
         NurbsCurve::new(
             surface.degree_v(),
             surface.knots_v().to_vec(),
-            rows[0].clone(),
-            surface.weights()[0].clone(),
+            points,
+            line_weights,
         )
     } else {
         NurbsCurve::new(
             surface.degree_u(),
             surface.knots_u().to_vec(),
-            rows.iter().map(|r| r[0]).collect(),
-            surface.weights().iter().map(|r| r[0]).collect(),
+            points,
+            line_weights,
         )
     };
     let Ok(line) = line else {
