@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797843088374,
+  "lastUpdate": 1797845958314,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -82997,6 +82997,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 22635796,
             "range": "± 40332",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hi@andymai.com",
+            "name": "Andy Aragon",
+            "username": "andymai"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "566ff89e87a0c7481d8ac49d0c94b01df8665bac",
+          "message": "fix(operations): split a closed B-spline wall in two where a notch across its seam comes out invalid (#3046)\n\n## What\n\nOn `main`, a notch cut across the seam of a closed B-spline wall returns\nan invalid solid as `Ok`. A file can write the side of a prism as one\nsuch wall: one B-spline face that closes on itself along a seam.\n`validate_solid` rejects the result, and its mesh is open.\n\nWith this change, the cut is exact, valid and watertight. A box cut or\nfused right through the wall on both sides is now exact too. On `main`\nit needed the mesh fallback.\n\n| Box cut from the prism | `main` | With this change |\n|---|---|---|\n| Across the seam, between the caps | Invalid, open mesh | Exact, valid,\nwatertight |\n| Through both sides, between the caps | Mesh, volume 0.54% low | Exact,\nvalid, watertight |\n\nCloses #2972\n\n## Why it failed\n\nThe face splitter reads each B-spline surface as an open patch. A notch\nround the seam then comes out as a hole that crosses the outline of the\nwall.\n\n`boolean` already has a retry for such walls: it splits the wall into\ntwo open halves and runs again. But the retry ran only when the engine\nreturned an error. Here the engine returned a solid. Its count of faces,\nedges and vertices balances, and that gate only logs the errors that\n`validate_solid` finds.\n\n## The fix\n\nThe changes are in `boolean/mod.rs` and `heal.rs`:\n\n- An exact result must pass `validate_solid` when an operand has a\nB-spline wall with a seam. The check applies only if both operands are\nvalid, so a file with older faults still gets its result.\n- If the result does not pass, the boolean splits the wall and runs\nagain.\n- If it cannot split the wall, the boolean takes the mesh result. That\nresult must be valid, and it must keep at least half of the volume that\nthe two solids share. The shared volume must also be larger than the\nrounding error of the mesh volumes. If not, the boolean keeps the exact\nresult, as `main` does. With the mesh fallback off, it returns an error.\n- The retry also runs after an exact result that another gate declines.\n- The same check applies to `boolean_with_evolution`, which also reports\nwhere each face comes from. It applies to pieces that only touch, to\n`fuse_cluster`, and to the result of the retry.\n- `boolean_with_evolution` also runs again on the two halves. It names\neach face of the result by the face of the input that it comes from.\n- Where `boolean_with_evolution` falls back to the standard boolean, it\nmatches faces by their normals and centres. Its map now also holds the\nfaces of cavities. The normals now point out of the solid, so a wall of\na cavity does not match the outer wall beside it. The normal of a curved\nface now comes from its surface. It came from the rim's plane before, so\na cylinder's wall could match the cap.\n\n## How verified\n\n- `closed_bspline_wall_cut.rs` gets three boxes between the caps: across\nthe seam, across the middle of the wall, and through both. Each cut\nmatches the same cut of the extruded prism, for each way that the file\nwrites the rims and the surface.\n- `a_notch_across_the_seam_cuts_exactly_in_every_pose` (new) runs the\nthree boxes turned and mirrored, with the mesh fallback off. The volume\nis within 1e-9 of the extruded prism's.\n- `a_notch_across_the_seam_cuts_exactly_with_its_evolution` (new) runs\nall nine boxes through `boolean_with_evolution`. Each face of the result\ncomes from one input face.\n`a_notch_in_a_hollow_prism_tracks_the_cavity_s_faces` (new) cuts a prism\nwith a cavity and keeps the outer faces and the cavity's faces apart.\n`a_hollow_box_s_walls_and_cavity_keep_apart_in_its_evolution` (new) does\nthe same for the fallback.\n`a_contained_cut_s_evolution_names_the_cavity_after_the_tool` (new) cuts\na cavity with a box and with a cylinder, and each face of the tool\nbecomes one face of the cavity.\n`a_ball_s_halves_keep_apart_in_its_evolution` (new) and\n`a_ring_s_outer_and_inner_halves_have_opposite_normals` (new) cover two\nhalves with the same outline.\n-\n`a_mesh_that_misses_a_thin_overlap_does_not_stand_for_the_exact_result`\n(new) cuts and fuses a box that overlaps the wall by a volume of 0.22.\nThe mesh keeps 0.00005 of it.\n`a_small_overlap_is_seen_beside_a_far_larger_solid` (new) reads an\noverlap of 4 beside a solid of volume 4e10.\n- Each of these tests fails without its part of the fix.\n- I compared the fallback's matches with the engine's own face origins\nfor 9 bodies, 4 tools and 3 operations in 12 poses. The wrong matches\nfall from 2,827 to 1,118. The right ones go from 6,874 to 7,279.\n- `a_box_fused_through_a_closed_bspline_wall_stays_exact` (new) fuses\nthe same nine boxes.\n`a_cluster_across_a_tube_s_seam_refuses_an_invalid_one_pass_fuse` (new)\nfuses three solids in one pass and refuses the invalid result.\n-\n`a_notch_in_a_wall_that_cannot_be_split_falls_back_to_a_valid_mesh_alone`\n(new) pins the three other outcomes: an error, a valid mesh, and the\nexact result. It also reads the counters of the mesh fallback.\n- I ran 576 booleans against `main`: 8 ways to write the wall, 9 boxes,\n4 operations, and the fallback on and off. 30 results become exact and\nvalid: 12 were invalid, 9 were a mesh, and 9 were errors. 2 invalid\nresults become a valid mesh. 8 become errors, all with the fallback off.\nNo result gets worse.\n- I also ran 144 cuts and fuses through `boolean_with_evolution`. 8\ninvalid results become valid: 6 are exact and 2 are a mesh. 2 mesh\nresults become exact.\n- The suites of `operations`, `io` and `wasm` pass: 3,934 passed, 33\nskipped. The pose sweep and the truth audit print the same as on `main`.\n\n## Not in this change\n\nThe code cannot split a wall whose seam bows away from the line where\nits surface closes. A notch across that seam can still be invalid, as on\n`main`. With the fallback off, each cut of such a wall is now either\nright or an error.\n\nIf the notch crosses that line and not the seam, the cut is exact and\nvalid, but its mesh is open. The mesher is at fault there. #3053 tracks\nit, and the ignored test\n`a_hole_across_a_closed_wall_s_closing_line_meshes_closed` reproduces\nit. The test file builds such walls, and I have no real file with one.",
+          "timestamp": "2026-12-21T01:34:10-08:00",
+          "tree_id": "704019c545dfbb1591f1897a1929a3c9ccb49ec9",
+          "url": "https://github.com/andymai/brepkit/commit/566ff89e87a0c7481d8ac49d0c94b01df8665bac"
+        },
+        "date": 1797845941731,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1297434,
+            "range": "± 13718",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1379081,
+            "range": "± 7936",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 16833,
+            "range": "± 54",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 800876,
+            "range": "± 3434",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 29372363,
+            "range": "± 87939",
             "unit": "ns/iter"
           }
         ]
