@@ -1258,9 +1258,10 @@ fn split_sections_at_boundary_crossings(
 
     /// A crossing this near a section's end is that end.
     const WELD: f64 = 1e-5;
-    /// A crossing's vertex, its rank, and whether its edge bounds a hole of
-    /// a plane face it belongs to.
-    type Crossing = (VertexId, usize, bool);
+    /// The vertex a crossing's edge keeps, its rank, whether that edge bounds
+    /// a hole of a plane face it belongs to, and the crossing's own point:
+    /// the vertex kept may stand farther off the section.
+    type Crossing = (VertexId, usize, bool, brepkit_math::vec::Point3);
 
     let pair = |a: FaceId, b: FaceId| (a.index().min(b.index()), a.index().max(b.index()));
     let same = make_blocks::same_vertex;
@@ -1289,6 +1290,7 @@ fn split_sections_at_boundary_crossings(
             continue;
         };
         let vertex = arena.resolve_vertex(*vertex);
+        let crossing = topo.vertex(vertex)?.point();
         let kept = arena
             .edge_pave_blocks
             .get(edge)
@@ -1306,7 +1308,7 @@ fn split_sections_at_boundary_crossings(
             .unwrap_or((vertex, 1));
         for owner in topo.faces_of_edge(*edge) {
             if owner != *face {
-                let entry = (kept.0, kept.1, hole_of_plane(topo, *edge, owner));
+                let entry = (kept.0, kept.1, hole_of_plane(topo, *edge, owner), crossing);
                 let list = crossings.entry(pair(owner, *face)).or_default();
                 if !list.contains(&entry) {
                     list.push(entry);
@@ -1353,11 +1355,10 @@ fn split_sections_at_boundary_crossings(
         // earliest rank and then the lowest index keeps, as the rim pass
         // does: no piece is shorter than the linear tolerance.
         let mut cuts: Vec<(f64, VertexId, usize)> = Vec::new();
-        for &(vertex, rank, hole) in list {
+        for &(vertex, rank, hole, p) in list {
             if on_plane && !hole {
                 continue;
             }
-            let p = topo.vertex(vertex)?.point();
             if (p - a).length() <= WELD || (p - b).length() <= WELD {
                 continue;
             }

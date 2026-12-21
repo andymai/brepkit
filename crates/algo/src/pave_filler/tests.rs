@@ -3247,9 +3247,16 @@ fn section_piece_vertices(
 /// One edge of a wall crosses two faces of the other solid where they meet:
 /// the two crossings, 2e-8 apart, are one place on the edge, and the edge
 /// keeps the first along it. The section of the wall and the second face
-/// is cut at that vertex, not at its own crossing's.
+/// is cut at that vertex, not at its own crossing's, also where the vertex
+/// kept stands off the section by more than the linear tolerance.
 #[test]
 fn a_section_is_cut_at_the_vertex_its_boundary_edge_keeps() {
+    for (kept, later) in [(0.0, 2e-8), (-1.5e-7, 0.0)] {
+        assert_section_cut_at_the_first_of(kept, later);
+    }
+}
+
+fn assert_section_cut_at_the_first_of(kept_y: f64, later_y: f64) {
     use crate::ds::{Interference, Pave, PaveBlock};
     let mut topo = Topology::new();
     let mut arena = GfaArena::new();
@@ -3261,11 +3268,13 @@ fn a_section_is_cut_at_the_vertex_its_boundary_edge_keeps() {
     let wall = wall_face(&mut topo, &[edge]);
     let first_other = wall_face(&mut topo, &[]);
     let second_other = wall_face(&mut topo, &[]);
-    let kept = topo.add_vertex(Vertex::new(Point3::new(5.0, 0.0, 0.0), 1e-7));
-    let later = topo.add_vertex(Vertex::new(Point3::new(5.0, 2e-8, 0.0), 1e-7));
+    let kept = topo.add_vertex(Vertex::new(Point3::new(5.0, kept_y, 0.0), 1e-7));
+    let later = topo.add_vertex(Vertex::new(Point3::new(5.0, later_y, 0.0), 1e-7));
     let mut block = PaveBlock::new(edge, Pave::new(e0, 0.0), Pave::new(e1, 1.0));
-    block.extra_paves.push(Pave::new(later, 0.5 + 2e-9));
-    block.extra_paves.push(Pave::new(kept, 0.5));
+    block
+        .extra_paves
+        .push(Pave::new(later, 0.5 + 0.1 * later_y));
+    block.extra_paves.push(Pave::new(kept, 0.5 + 0.1 * kept_y));
     let block = arena.pave_blocks.alloc(block);
     arena.edge_pave_blocks.insert(edge, vec![block]);
     for (face, vertex) in [(first_other, kept), (second_other, later)] {
