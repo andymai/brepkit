@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797857590969,
+  "lastUpdate": 1797857959897,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -83591,6 +83591,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 16087945,
             "range": "± 76037",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6a002142e6877f568fca94f06e59b2650e1d2398",
+          "message": "fix(algo): leave out a section's blocks that lie off its B-spline face's trim (#2993)\n\nStacked on #2992 (`fix/coplanar-run-along-partner-spline`): on `main`\nalone this fuse falls back for the reason that PR fixes first.\n\n## What\n\nA bar fused into a mount fell back to a mesh, and so did the cut of the\nbar by the mount.\n\nThe bar's end is one B-spline face. The mount is cut off along a slanted\nplane past the bar's end. Where that plane leaves a corner of the end\nstanding, the mount carries a small face of the same surface: a triangle\nat the end's top corner, and its mirror at the bottom. The bar and the\nmount also share their flat sides.\n\nPhase FF intersects the bar's flat side with the top triangle's whole\nsurface. The section runs the length of the bar's rounded end, though\nthe triangle holds only its top tenth. The piece past the triangle runs\nalong the bar's own end edge, but it is paved only where it leaves the\ntriangle, so it is no block of that edge. The bar's flat side took it as\na new edge and split along it. The fuse then lost the side's piece\nbeyond the mount, and was refused for free edges.\n\nA B-spline face's box covers its whole control net, so the box checks\nkeep the section. On a plane or an analytic face the section is bounded\nby the face's extent, but on a B-spline face nothing trims it.\n\n## How\n\n- **Off-face blocks.** After the blocks are made, `fill_face_info` takes\neach section's leaf blocks and reads each block's middle against the\ntrim of each B-spline face of the section's pair. A block whose middle\nlies off one of them is listed in `GfaArena::section_blocks_off_face`.\nIt goes into neither face's sections. The builder's section runs leave\nit out, as they leave out a piece along the face's own edge, and so do\nline sections fed block by block.\n- **The test.** `NurbsFaceTrim::holds` cannot say \"off\" where an edge is\na B-spline: it bounds how far each pcurve's image stands from its edge,\nand it reads no such bound for B-spline edges. So\n`NurbsFaceTrim::lies_clear_of` asks for the same proof with a clearance\nin place of that bound. A point is off where all of these hold:\n  - its parameters lie outside the loops;\n- it lies farther than each edge's reach, the clearance and its distance\nfrom the surface from every edge;\n  - it lies off the loops' joints;\n  - the surface over the loops is proved clear of it (`clear_of`).\n\nThe clearance is a thousand linear tolerances, or 1e-4 of the point's\nsize where that is more. A block is dropped only on a proof, never on a\nmissing one.\n\n## Tests\n\n`crates/io/tests/bar_on_mount_fuse.rs` reads the bar and the mount from\nSTEP. The files were written by brepkit's own writer. The test fuses\nthem, and cuts the bar by the mount, and checks:\n\n- both results are valid, with their B-spline faces (none after a mesh\nfallback);\n- the fuse's volume is the mount's plus what the cut leaves of the bar,\nwithin 1e-6.\n\nWithout the change, the fuse falls back to a mesh and the face counts\nfail.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes two bugs that caused fusions involving B-spline faces to fall back\nto meshes instead of retaining analytic faces. Sections no longer\ninclude blocks that lie off a face's trim, and coplanar runs along a\npartner's own B-spline edge are skipped.\n\n- Added `NurbsFaceTrim::lies_clear_of` to detect and drop section blocks\nwhose midpoint lies off the face's trim, applied to both paved and line\nsection runs.\n- Added a check in the coplanar phase to skip pieces whose curve point\nlies on a B-spline edge of the partner, preventing false splits.\n- Added a regression test for a bar fused into a mount, reading STEP\nfiles.\n\n<sup>Written for commit 55fe36a047009430870b1d6de5dd524e55c9bbf6.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/2993?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-12-21T04:55:09-08:00",
+          "tree_id": "3a7dc568f113e20f57b4c254dc321b1c5fcfbc4c",
+          "url": "https://github.com/andymai/brepkit/commit/6a002142e6877f568fca94f06e59b2650e1d2398"
+        },
+        "date": 1797857947527,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 770419,
+            "range": "± 12002",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 796776,
+            "range": "± 13673",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 12266,
+            "range": "± 172",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 484857,
+            "range": "± 3437",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 17294462,
+            "range": "± 67117",
             "unit": "ns/iter"
           }
         ]
