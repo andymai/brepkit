@@ -4051,8 +4051,8 @@ fn a_faceted_tangent_join_stays_smooth() {
 }
 
 /// A plate with one hole that touches its rim and one a hundredth short of it:
-/// the first asks for no finer rim, and the second still gets one, so no chord
-/// of the rim runs across it.
+/// the first asks for no finer rim, though its vertex stands where it touches,
+/// and the second still gets one, so no chord of the rim runs across it.
 #[test]
 fn a_hole_on_the_rim_leaves_the_rim_clear_of_another() {
     let up = Vec3::new(0.0, 0.0, 1.0);
@@ -4060,7 +4060,10 @@ fn a_hole_on_the_rim_leaves_the_rim_clear_of_another() {
         let mut topo = Topology::new();
         let round = |topo: &mut Topology, x: f64, radius: f64| {
             let center = Point3::new(x, 0.0, 0.0);
-            let edge = brepkit_topology::builder::make_circle_edge(topo, center, up, radius, 1e-7);
+            let seam = Vec3::new(1.0, 0.0, 0.0);
+            let edge = brepkit_topology::builder::make_circle_edge_with_ref(
+                topo, center, up, radius, seam, 1e-7,
+            );
             topo.add_wire(Wire::new(vec![OrientedEdge::new(edge.unwrap(), true)], true).unwrap())
         };
         let outline = round(&mut topo, 0.0, 10.0);
@@ -4078,6 +4081,8 @@ fn a_hole_on_the_rim_leaves_the_rim_clear_of_another() {
         for deflection in [0.5, 0.1, 0.01] {
             let mesh = tessellate_solid(&topo, solid, deflection).unwrap();
             assert!(is_watertight(&mesh), "deflection {deflection}, {touching}");
+            let triangles = mesh.indices.len() / 3;
+            assert!(triangles < 2000, "deflection {deflection}: {triangles}");
             // Each round loses at most its sag all along it.
             let origin = Point3::new(0.0, 0.0, 0.0);
             let volume: f64 = mesh
