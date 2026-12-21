@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797862911861,
+  "lastUpdate": 1797863182038,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -83915,6 +83915,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 29286094,
             "range": "± 112358",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hi@andymai.com",
+            "name": "Andy Aragon",
+            "username": "andymai"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0dff4f81e7df1ea448a9a70ef9ca4c5eaa538d70",
+          "message": "fix(operations): mesh a plane face pinched away from its vertices closed (#3050)\n\n## What\n\nOn `main`, a solid can mesh open where a hole or a notch touches a side\nof a plane face away from its vertices. The solid itself is exact and\nvalid. The same occurs where the hole or the notch stops a hair short of\nthe side. A second fault is in a disc whose hole touches the rim with\none corner. A chord of the rim can then cut across another corner of\nthat hole.\n\nWith this change, each of these solids meshes closed.\n\n| Solid | `main` | This change |\n|---|---|---|\n| Block less a square hole, its corner 1e-5 from a side, 120 meshes | 72\nopen | 0 open |\n| Block less a round hole, its rim 1e-5 from a side, 120 meshes | 15\nopen | 0 open |\n| Plate with a V notch to its far side, gap 0, 1e-6 or 1e-5, 180 meshes\n| 180 open | 0 open |\n\nCloses #2909\n\n## Why it failed\n\nThe triangulation of a plane face runs a side through each vertex that\nlies within a millionth of the side's length of it. So the pinched face\nput the touch point on its side. The face across that side did not have\nthe point and kept the side whole. The mesh opened along the side.\n\nThe second fault has a different cause. The mesher refines a rim until\nits chords pass a hole beside it. Since #2986, it leaves out a hole that\ntouches the rim, because no finer sampling can clear the touch point. It\nleaves out the whole hole, so the hole's other corners get no clearance.\n\n## The fix\n\n- `share_points_on_chords` in the new file `tessellate/touches.rs` is a\npass over the edge samples that all faces share. For each plane face, it\nfinds each point at which the triangulation would break a side, by the\ntriangulation's own rule. It gives the side a vertex at the foot of that\npoint. Then both faces at the side have the vertex, and the side stays\nstraight.\n- The mesh keeps a gap of more than 1e-7 at its true width. Within 1e-7,\nthe side takes the point itself.\n  - When a side changes, the pass reads both faces at the side again.\n- It leaves a triangle without holes alone, because the mesher uses such\na face as it is.\n- The rim refinement leaves out only the hole's samples that lie on the\nrim, because a later pass gives the rim those samples. The hole's other\nsamples keep their clearance. The later pass leaves out a sample less\nthan 1e-6 from the rim's vertex, so the rim now takes such a sample\nbefore that pass.\n\n## How verified\n\n- The new test file `faces_pinched_off_vertices_mesh.rs` has twelve\ntests, and nine of them fail on `main` with #2986. They mesh each solid\nin upright and turned poses, most of them at deflections 0.1, 0.01 and\n0.001. Each mesh edge must run the same number of times in each\ndirection, and the mesh must hold the solid's volume.\n- Four of the nine mesh the solids in the table and a hole in a slanted\ntop.\n- Two cover a hole that touches a rim beside the rim's vertex. One\ncovers a side with three notches. One covers a notch in the same spline\nedge as the side. One covers a hole that touches the rim with one corner\nand stops 0.01 short of it with another.\n- Two of the tests that pass on `main` make sure that a prism on a thin\ntriangle or a thin quadrilateral keeps its two ends. The third meshes\nthe disc that #2986 repairs, in 24 variants.\n- The notched plate's mesh holds the volume within 1e-9 of it, so the\nside does not bend to the notch.\n- All 6,703 workspace tests pass.\n- The pose sweep and the truth audit give the same output as `main`.\n- Eight captured solids give the same meshes as `main`, bit for bit.\nTheir mesh times show no clear change. A plate with one side cut into\n10,000 parts takes 100 to 109 ms, and 99 to 104 ms on `main`.\n\n## Not in this change\n\nTwo solids can still mesh open in some turned poses:\n\n- A disc whose rim has its vertex 5e-7 from the point where a hole\ntouches the rim. The mesher compares triangles on a grid of 1e-6, which\nis wider than the strip between the two points.\n- A plate whose outline is one spline that passes 1e-6 from itself. The\nwall's mesher finds a point on the wall to within 1e-6, and can take the\nwrong part of it.\n\n---------\n\nCo-authored-by: Eric Vaughan <eric.d.vaughan@gmail.com>\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T06:17:30-08:00",
+          "tree_id": "68e99b405bcc316c4aa66316cf6c08a6d468734a",
+          "url": "https://github.com/andymai/brepkit/commit/0dff4f81e7df1ea448a9a70ef9ca4c5eaa538d70"
+        },
+        "date": 1797863170480,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 923187,
+            "range": "± 17176",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1016062,
+            "range": "± 12499",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 14510,
+            "range": "± 430",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 576105,
+            "range": "± 9750",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 21240842,
+            "range": "± 71519",
             "unit": "ns/iter"
           }
         ]
