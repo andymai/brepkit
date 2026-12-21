@@ -1,21 +1,16 @@
 crates/io/tests/fillet_slot_face_onto_its_corner_arcs.rs
-  s_be435f458ce2bf::t_f89ae09c914f0c 8-9,56-58
+  h_b755e1950659f4 8-9,56-58
 crates/operations/src/blend_ops.rs
-  s_be435f458ce2bf::t_c83a9b3a7a8e64 252-256
+  h_b755e1950659f4 252-256
 ---
 {
   "schema_version": "authorship/3.0.0",
   "git_ai_version": "1.7.8",
   "base_commit_sha": "1c523f73ee3df66eb3800522c93e89bd82db865f",
   "prompts": {},
-  "sessions": {
-    "s_be435f458ce2bf": {
-      "agent_id": {
-        "tool": "claude",
-        "id": "2a33ada1-42c7-4d20-be13-e33a2e0505a4",
-        "model": "claude-opus-5-5"
-      },
-      "human_author": "Andy Aragon <hi@andymai.com>"
+  "humans": {
+    "h_b755e1950659f4": {
+      "author": "Andy Aragon <hi@andymai.com>"
     }
   }
 }
