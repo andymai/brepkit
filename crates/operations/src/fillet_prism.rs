@@ -450,11 +450,15 @@ fn prism(
     // The corner a little outside, so the cut leaves no film along the
     // edge; each side runs from a contact along the face's tangent there to
     // where it meets the face's tangent at the corner, outside a face that
-    // bulges.
-    let Ok(out) = (n1 + n2).normalize() else {
-        return Ok(None);
+    // bulges. A plane face's side stays on its plane, off whatever stands on
+    // the face: the corner moves along the plane, or not at all between two.
+    let out = match (t1, t2) {
+        (Trace::Line { .. }, Trace::Line { .. }) => Vec3::new(0.0, 0.0, 0.0),
+        (Trace::Line { .. }, Trace::Circle { .. }) => a - p1,
+        (Trace::Circle { .. }, Trace::Line { .. }) => a - p2,
+        (Trace::Circle { .. }, Trace::Circle { .. }) => n1 + n2,
     };
-    let corner = a + out * (1e-3 * r);
+    let corner = a + out.normalize().unwrap_or(out) * (1e-3 * r);
     let side = |t: Trace, p: Point3| -> Option<Option<Point3>> {
         match t {
             Trace::Line { .. } => Some(None),
@@ -549,6 +553,14 @@ fn prism(
             } else {
                 (reach[k].max(t), short_of[k].min(t))
             };
+        }
+    }
+    clips.retain(|clip| clip.hi > reach[0] + 1e-9 * r && clip.lo < reach[1] - 1e-9 * r);
+    for (face, t, p) in [(f1, t1, p1), (f2, t2, p2)] {
+        if let Trace::Line { normal } = t
+            && wall_across_band(topo, adjacency, face, normal, [a, p], along, reach, &clips)?
+        {
+            return Ok(None);
         }
     }
     // A wall's part of the prism ends square to the edge. Where it reaches an
@@ -738,6 +750,88 @@ fn runs_down(
                         }
                     }
                 }
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Whether a wall standing on the plane `face` (outward `normal`) crosses
+/// the strip between the edge (through `a`, along `along`) and its contact
+/// `p` over the run from `t0` to `t1`, where none of the `clips` cuts the
+/// round off: a wall aslant to the edge, or a curved one, which the round
+/// would cut into.
+#[allow(clippy::too_many_arguments)]
+fn wall_across_band(
+    topo: &Topology,
+    adjacency: &brepkit_topology::adjacency::AdjacencyIndex,
+    face: FaceId,
+    normal: Vec3,
+    [a, p]: [Point3; 2],
+    along: Vec3,
+    [t0, t1]: [f64; 2],
+    clips: &[Clip],
+) -> Result<bool, crate::OperationsError> {
+    const SAMPLES: u32 = 256;
+    let reach = (p - a).length();
+    let Ok(towards) = (p - a).normalize() else {
+        return Ok(false);
+    };
+    let near = 1e-7 * reach.max(1.0);
+    for oe in topo.wire(topo.face(face)?.outer_wire())?.edges() {
+        let edge = topo.edge(oe.edge())?;
+        let (s, e) = (
+            topo.vertex(edge.start())?.point(),
+            topo.vertex(edge.end())?.point(),
+        );
+        let (k0, k1) = edge.curve().domain_with_endpoints(s, e);
+        let crosses = (0..=SAMPLES).any(|k| {
+            let k = k0 + (k1 - k0) * f64::from(k) / f64::from(SAMPLES);
+            let q = edge.curve().evaluate_with_endpoints(k, s, e);
+            let (across, run) = ((q - a).dot(towards), (q - a).dot(along));
+            across > near
+                && across < reach - near
+                && run > t0 + near
+                && run < t1 - near
+                && !clips.iter().any(|clip| {
+                    (clip.lo - near..=clip.hi + near).contains(&run)
+                        && (clip.point - a).dot(towards) <= across + near
+                })
+        });
+        if !crosses {
+            continue;
+        }
+        for &wall in adjacency.faces_for_edge(oe.edge()) {
+            if wall != face && stands_over(topo, wall, normal, a, near)? {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Whether the face `wall` reaches more than `near` over the plane through
+/// `a` with outward `normal`.
+fn stands_over(
+    topo: &Topology,
+    wall: FaceId,
+    normal: Vec3,
+    a: Point3,
+    near: f64,
+) -> Result<bool, crate::OperationsError> {
+    const SAMPLES: u32 = 8;
+    for oe in topo.wire(topo.face(wall)?.outer_wire())?.edges() {
+        let edge = topo.edge(oe.edge())?;
+        let (s, e) = (
+            topo.vertex(edge.start())?.point(),
+            topo.vertex(edge.end())?.point(),
+        );
+        let (k0, k1) = edge.curve().domain_with_endpoints(s, e);
+        for k in 0..=SAMPLES {
+            let k = k0 + (k1 - k0) * f64::from(k) / f64::from(SAMPLES);
+            let q = edge.curve().evaluate_with_endpoints(k, s, e);
+            if (q - a).dot(normal) > near {
+                return Ok(true);
             }
         }
     }
@@ -961,30 +1055,23 @@ pub fn fillet_by_prisms(
     let mut left = before;
     for p in &prisms {
         let base = section_face(topo, p)?;
-        let tool = crate::extrude::extrude(topo, base, p.along, p.run)?;
-        // What each wall keeps of the prism, fused back after the cut: no
-        // more than the part holds there (a hole through it stays open).
-        let mut kept = Vec::new();
+        let mut tool = crate::extrude::extrude(topo, base, p.along, p.run)?;
+        // The prism stops at each wall's plane, over the wall's stretch.
         for clip in &p.clips {
             let block = wall_block(topo, p, clip, radius)?;
-            let mut piece = crate::copy::copy_solid(topo, tool)?;
-            let part = crate::copy::copy_solid(topo, result)?;
-            for other in [block, part] {
-                match crate::boolean::boolean_with_options(
-                    topo,
-                    crate::boolean::BooleanOp::Intersect,
-                    piece,
-                    other,
-                    opts,
-                ) {
-                    Ok(within) => piece = within,
-                    Err(e) => {
-                        log::debug!("fillet by prisms: a wall's clip failed: {e}");
-                        return Ok(None);
-                    }
+            match crate::boolean::boolean_with_options(
+                topo,
+                crate::boolean::BooleanOp::Cut,
+                tool,
+                block,
+                opts,
+            ) {
+                Ok(outside) => tool = outside,
+                Err(e) => {
+                    log::debug!("fillet by prisms: a wall's clip failed: {e}");
+                    return Ok(None);
                 }
             }
-            kept.push(piece);
         }
         match crate::boolean::boolean_with_options(
             topo,
@@ -997,21 +1084,6 @@ pub fn fillet_by_prisms(
             Err(e) => {
                 log::debug!("fillet by prisms: a cut failed: {e}");
                 return Ok(None);
-            }
-        }
-        for piece in kept {
-            match crate::boolean::boolean_with_options(
-                topo,
-                crate::boolean::BooleanOp::Fuse,
-                result,
-                piece,
-                opts,
-            ) {
-                Ok(fused) => result = fused,
-                Err(e) => {
-                    log::debug!("fillet by prisms: a wall's piece failed to fuse: {e}");
-                    return Ok(None);
-                }
             }
         }
         let after = crate::measure::solid_volume(topo, result, 1e-3 * radius)?;

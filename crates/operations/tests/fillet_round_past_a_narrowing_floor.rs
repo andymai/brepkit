@@ -197,3 +197,56 @@ fn rounds_on_separate_stretches_leave_each_other_be() {
         );
     }
 }
+
+/// The block's side wall runs aslant to the edge under the round. No plane
+/// along the edge cuts the round off there, so it is refused.
+#[test]
+fn a_round_that_would_cut_into_a_wall_aslant_to_its_edge_is_refused() {
+    for (near, far) in [(0.2, 0.5), (0.5, 0.2)] {
+        let mut topo = Topology::new();
+        let body = box_at(&mut topo, [0.0, -3.0, -14.0], [LENGTH, 10.0, 14.0]);
+        let corners = [
+            (BLOCK_START, near),
+            (LENGTH, far),
+            (LENGTH, 28.5),
+            (BLOCK_START, 28.5),
+        ]
+        .map(|(x, in_from_side)| Point3::new(x, -10.0, -14.0 + in_from_side));
+        let outline = make_polygon_wire(&mut topo, &corners, 1e-7).unwrap();
+        let foot = make_planar_face_from_wire(&mut topo, outline).unwrap();
+        let block = extrude(&mut topo, foot, Vec3::new(0.0, 1.0, 0.0), 7.0).unwrap();
+        let part = boolean(&mut topo, BooleanOp::Fuse, body, block).unwrap();
+        let edge = bottom_side_edge(&topo, part);
+        if let Ok(result) = fillet_v2(&mut topo, part, &[edge], 1.0) {
+            assert_eq!(result.failed.len(), 1);
+        }
+    }
+}
+
+/// A boss on the bottom stands half over the round. The round runs under its
+/// foot and takes nothing off the boss.
+#[test]
+fn a_boss_half_over_the_round_stays_whole() {
+    let r = 4.0;
+    for from_side in [3.5, 4.0, 4.5] {
+        let mut topo = Topology::new();
+        let body = box_at(&mut topo, [0.0, -3.0, -14.0], [LENGTH, 10.0, 14.0]);
+        let boss = make_cylinder(&mut topo, 1.0, 5.0).unwrap();
+        let at = Mat4::translation(15.0, -3.0, -14.0 + from_side)
+            * Mat4::rotation_x(std::f64::consts::FRAC_PI_2);
+        transform_solid(&mut topo, boss, &at).unwrap();
+        let part = boolean(&mut topo, BooleanOp::Fuse, body, boss).unwrap();
+        let before = solid_volume(&topo, part, 1e-3).unwrap();
+        let edge = bottom_side_edge(&topo, part);
+        let result = fillet_v2(&mut topo, part, &[edge], r).unwrap();
+        assert!(result.failed.is_empty(), "{:?}", result.failed);
+        assert!(validate_solid(&topo, result.solid).unwrap().is_valid());
+        let taken = LENGTH * (1.0 - FRAC_PI_4) * r * r;
+        let after = solid_volume(&topo, result.solid, 1e-3).unwrap();
+        assert!(
+            (before - after - taken).abs() < 1e-9 * before,
+            "took off {} where the closed form takes off {taken}",
+            before - after
+        );
+    }
+}

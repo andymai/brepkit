@@ -297,9 +297,8 @@ fn a_pin_under_a_round_is_kept() {
             .is_err(),
         "a round over the pin is refused"
     );
-    // `fillet_v2` cuts the strip by prisms: it takes off the strip and the
-    // pin's stub inside the wall's corner, at most the stub's whole length
-    // to the wall, and keeps the pin across the slot.
+    // `fillet_v2` cuts the strip by prisms: it takes off the strip alone and
+    // keeps the pin across the slot whole.
     let before = solid_volume(&topo, solid, 0.01).unwrap();
     let result = fillet_v2(&mut topo, solid, &[edge], 4.0)
         .and_then(all_blended)
@@ -311,7 +310,7 @@ fn a_pin_under_a_round_is_kept() {
     let removed = before - solid_volume(&topo, result, 0.01).unwrap();
     let strip = 16.0 * (1.0 - FRAC_PI_4) * WIDTH;
     assert!(
-        removed > strip && removed < strip + PI * 1.5 * 1.5 * 1.0,
+        (removed - strip).abs() <= 1e-9 * before,
         "removed {removed}, the strip alone {strip}"
     );
 }
