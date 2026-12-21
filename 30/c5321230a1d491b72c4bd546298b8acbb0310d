@@ -1,0 +1,18 @@
+CLAUDE.md
+  h_b755e1950659f4 341-342
+crates/operations/src/fillet_prism.rs
+  h_b755e1950659f4 23,122-125,502-505,514-515,530-531,533,537-550,884-887,903-919,941,992-1001,1003,1017-1022
+crates/operations/tests/fillet_prisms_refused.rs
+  h_b755e1950659f4 1-118
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "30c5321230a1d491b72c4bd546298b8acbb0310d",
+  "prompts": {},
+  "humans": {
+    "h_b755e1950659f4": {
+      "author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
