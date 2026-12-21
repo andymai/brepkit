@@ -2532,6 +2532,50 @@ fn long_piece(
     trimmer::edge_curve_for_span(edge.curve(), from, to).ok()
 }
 
+/// The holes of `face` in the region that `outline`, a loop on it, bounds.
+/// `None` where the face is not plane, or no vertex of a hole lies clear of
+/// the loop.
+fn holes_in_loop(
+    topo: &mut Topology,
+    face: FaceId,
+    outline: &[OrientedEdge],
+) -> Result<Option<Vec<WireId>>, BlendError> {
+    const CLEAR: f64 = 1e-7;
+    let holes = topo.face(face)?.inner_wires().to_vec();
+    if holes.is_empty() {
+        return Ok(Some(holes));
+    }
+    let FaceSurface::Plane { normal, .. } = *topo.face(face)?.surface() else {
+        return Ok(None);
+    };
+    let origin = topo.vertex(topo.edge(outline[0].edge())?.start())?.point();
+    let frame = brepkit_math::frame::Frame3::from_normal(origin, normal)?;
+    let wire = topo.add_wire(Wire::new(outline.to_vec(), true)?);
+    let Some(region) =
+        brepkit_topology::planar::wire_region_2d(topo, wire, origin, frame.x, frame.y, CLEAR)?
+    else {
+        return Ok(None);
+    };
+    let mut inside = Vec::new();
+    for hole in holes {
+        let mut side = None;
+        for oe in topo.wire(hole)?.edges() {
+            let p = topo.vertex(topo.edge(oe.edge())?.start())?.point() - origin;
+            let flat = brepkit_math::vec::Point2::new(p.dot(frame.x), p.dot(frame.y));
+            side = region.side(flat, CLEAR);
+            if side.is_some() {
+                break;
+            }
+        }
+        match side {
+            Some(true) => inside.push(hole),
+            Some(false) => {}
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(inside))
+}
+
 /// Split a face pinched along a contact that runs over one of the face's
 /// own edges in its middle.
 ///
@@ -2548,7 +2592,8 @@ fn long_piece(
 /// along it; the side face's wire, then running the step's edge both
 /// ways, is cut there into its two regions, each a face of its own. This
 /// is the spur `fold_spoke_spurs` folds, with the short edge inside the
-/// long one rather than at its end.
+/// long one rather than at its end. Each of the face's other holes goes with
+/// the region it lies in.
 ///
 /// The edge may lie in one of the face's holes instead: a wall with a
 /// window exactly a radius below its rounded rim keeps only a strip of no
@@ -2635,10 +2680,9 @@ fn split_pinched_faces(
                         {
                             continue;
                         }
-                        // A hole joins the outline: the contact must be on
-                        // the outline. A split face keeps no holes to share
-                        // out.
-                        if (ws == wl && wires.len() > 1) || (ws != wl && (wl != 0 || ws == 0)) {
+                        // A hole joins the outline, or the outline is cut in
+                        // two: the contact must be on the outline.
+                        if wl != 0 {
                             continue;
                         }
                         // The contact is shared with one other face, the
@@ -2706,7 +2750,7 @@ fn split_pinched_faces(
                         };
                         // Where the short edge runs a to b in the cycle.
                         let at = i + 1;
-                        let regions = if ws == wl {
+                        let (regions, moved) = if ws == wl {
                             // Cut where it runs the short edge both ways.
                             let Some(back) = cycle
                                 .iter()
@@ -2720,7 +2764,10 @@ fn split_pinched_faces(
                             if one.len() < least || two.len() < least {
                                 continue;
                             }
-                            vec![one, two]
+                            let Some(moved) = holes_in_loop(topo, face_id, &two)? else {
+                                continue;
+                            };
+                            (vec![one, two], moved)
                         } else {
                             // The hole from the short edge round to it again
                             // takes the middle's place.
@@ -2734,7 +2781,7 @@ fn split_pinched_faces(
                             merged.extend_from_slice(&cycle[..at]);
                             merged.extend(detour);
                             merged.extend_from_slice(&cycle[at + 1..]);
-                            vec![merged]
+                            (vec![merged], Vec::new())
                         };
                         log::debug!(
                             "pinched face {face_id:?}: {:?} inside {:?}, {}",
@@ -2774,13 +2821,16 @@ fn split_pinched_faces(
                                 .retain(|&w| w != wires[ws]);
                         }
                         for two in regions {
+                            topo.face_mut(face_id)?
+                                .inner_wires_mut()
+                                .retain(|w| !moved.contains(w));
                             let second_wire = topo.add_wire(Wire::new(two, true)?);
                             let face = topo.face(face_id)?;
                             let surface = face.surface().clone();
                             let twin = if face.is_reversed() {
-                                Face::new_reversed(second_wire, Vec::new(), surface)
+                                Face::new_reversed(second_wire, moved.clone(), surface)
                             } else {
-                                Face::new(second_wire, Vec::new(), surface)
+                                Face::new(second_wire, moved.clone(), surface)
                             };
                             let twin_id = topo.add_face(twin);
                             faces.push(twin_id);
