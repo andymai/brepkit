@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797856103817,
+  "lastUpdate": 1797856493834,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -83483,6 +83483,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 20847563,
             "range": "± 85594",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "067eb18875a0a5344ff3f907e47d1d4f1abe8d50",
+          "message": "fix(tessellate): leave a hole touching a round outline unrefined against (#2986)\n\n## What\n\nThe mesher samples a plane face's outer arc more finely where a hole\ncomes nearer the arc than its chords sag, so the outline clears the\nhole. When a hole actually touches the arc, no amount of sampling clears\nit. The mesher asked for the impossible and gave up.\n\nThe part that showed it is a plate whose round outline a hole touches:\nthey meet 5e-11 of the radius apart. It asked for about 1.4e6 samples,\npast the mesher's limit of 1e6, so the part did not mesh at all (\"a rim\nbeside a hole would take about 1.4e6 mesh samples\").\n\n## How\n\nIn `tessellate_solid_core`, the outer-arc refinement now skips a hole\nwhose clearance from the arc is within the linear tolerance. It used to\nskip only a clearance of zero or less.\n\n## Tests\n\n`crates/io/tests/rim_touching_a_hole_meshes.rs` reads the plate from\nSTEP. The file was written by brepkit's own writer. The test meshes the\nplate at deflections 0.5, 0.1 and 0.01, and each mesh must be\nwatertight. Without the change it fails at 0.5 with the error above.\n\nOperations and io tests pass, and clippy and fmt are clean.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes tessellation of a plate whose round outline touches a hole; the\npart previously failed to mesh at all.\n\n- The mesher refines a plane face's outer arc where a hole comes near it\nso the outline clears the hole, but a touching hole can't be cleared by\nany sampling—refinement asked for ~1.4 million samples, over the\nmesher's limit. Outer-arc refinement now skips holes whose clearance\nfrom the arc is within the linear tolerance instead of only those with\nzero or negative clearance. Clearance is computed per hole, so a\ntouching hole no longer suppresses refinement that another hole still\nneeds.\n- Adds a STEP file test that meshes the plate at deflections 0.5, 0.1,\nand 0.01 and checks each mesh is watertight, plus a unit test verifying\na hole on the rim leaves another hole clear of the outline.\n\n<sup>Written for commit 51d23336dbf2488ce0cc1cbe64241bfa9d8746e3.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/2986?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-12-21T04:30:33-08:00",
+          "tree_id": "4fe7f0682c6fa54162a6c5ec5fff893c59b777a1",
+          "url": "https://github.com/andymai/brepkit/commit/067eb18875a0a5344ff3f907e47d1d4f1abe8d50"
+        },
+        "date": 1797856480944,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 958627,
+            "range": "± 28558",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1004006,
+            "range": "± 26987",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 14298,
+            "range": "± 61",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 581158,
+            "range": "± 11723",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 20823421,
+            "range": "± 88878",
             "unit": "ns/iter"
           }
         ]
