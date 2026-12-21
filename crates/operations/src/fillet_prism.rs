@@ -20,7 +20,7 @@
 //! it: over that edge's run the cut keeps what lies on the wall's material
 //! side.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use brepkit_math::curves::Circle3D;
 use brepkit_math::vec::{Point3, Vec3};
@@ -119,7 +119,10 @@ fn trace(topo: &Topology, face: FaceId, a: Point3, along: Vec3) -> Option<Trace>
                 inside: n.dot(radial) > 0.0,
             })
         }
-        _ => None,
+        FaceSurface::Cone(_)
+        | FaceSurface::Sphere(_)
+        | FaceSurface::Torus(_)
+        | FaceSurface::Nurbs(_) => None,
     }
 }
 
@@ -496,6 +499,10 @@ fn prism(
     let mut along_at = [0.0; 2];
     let mut reach = [0.0_f64; 2];
     let mut stops = [false; 2];
+    // Whether each end lies square to the edge, and where along the edge the
+    // section first comes to it.
+    let mut square = [false; 2];
+    let mut short_of = [f64::NEG_INFINITY, f64::INFINITY];
     for (k, (vertex, dir)) in [(start, -along), (end, along)].into_iter().enumerate() {
         let Some(end_kind) = end_plane(topo, faces, vertex, [f1, f2], dir)? else {
             return Ok(None);
@@ -504,7 +511,8 @@ fn prism(
         // A wall the material runs on past, or an end face square to the
         // edge: the cut stops on its plane (run on, it would cut a step
         // just past the end).
-        stops[k] = matches!(end_kind, End::Wall(..)) || 1.0 - n.dot(along).abs() <= 1e-9;
+        square[k] = 1.0 - n.dot(along).abs() <= 1e-9;
+        stops[k] = matches!(end_kind, End::Wall(..)) || square[k];
         // Along the edge from `a` to the end plane through a point `p` of
         // the section.
         let hit = |p: Point3| -> Option<f64> {
@@ -519,11 +527,25 @@ fn prism(
             let Some(t) = hit(p) else {
                 return Ok(None);
             };
-            reach[k] = if k == 0 {
-                reach[k].min(t)
+            (reach[k], short_of[k]) = if k == 0 {
+                (reach[k].min(t), short_of[k].max(t))
             } else {
-                reach[k].max(t)
+                (reach[k].max(t), short_of[k].min(t))
             };
+        }
+    }
+    // A wall's part of the prism ends square to the edge. Where it reaches an
+    // end the material leaves aslant, it would stand out past the part there.
+    for (k, inner) in short_of.into_iter().enumerate() {
+        let reaches = |clip: &Clip| {
+            if k == 0 {
+                clip.lo < inner
+            } else {
+                clip.hi > inner
+            }
+        };
+        if !square[k] && clips.iter().any(reaches) {
+            return Ok(None);
         }
     }
     // Past an end the material runs out at, on by a margin; at a wall, to
@@ -859,9 +881,10 @@ fn wall_block(
 
 /// Rounds `edges` at `radius` by cutting away each one's prism (see the
 /// module docs). `None` unless every edge is a straight convex edge between
-/// planes and cylinders along it ending on plane faces, or when a cut
-/// fails, the material taken off is more than the prisms hold or less than
-/// the largest, or the result is not valid.
+/// planes and cylinders along it ending on plane faces, no three of them
+/// meeting at a corner, or when a cut fails or takes nothing off, the
+/// material taken off is more than the prisms hold or less than the largest,
+/// or the result is not valid or falls into more pieces than the part.
 ///
 /// # Errors
 ///
@@ -877,6 +900,23 @@ pub fn fillet_by_prisms(
     }
     let faces = brepkit_topology::explorer::solid_faces(topo, solid)?;
     let adjacency = brepkit_topology::adjacency::AdjacencyIndex::build_from_faces(topo, &faces)?;
+    // Three rounds meeting at a corner close on a ball there, which their
+    // prisms do not cut.
+    let mut meeting: HashMap<brepkit_topology::vertex::VertexId, usize> = HashMap::new();
+    let mut read: HashSet<EdgeId> = HashSet::new();
+    for &edge in edges {
+        if !read.insert(edge) {
+            continue;
+        }
+        let edge = topo.edge(edge)?;
+        for vertex in [edge.start(), edge.end()] {
+            let count = meeting.entry(vertex).or_default();
+            *count += 1;
+            if *count > 2 {
+                return Ok(None);
+            }
+        }
+    }
     let mut prisms = Vec::with_capacity(edges.len());
     let mut seen: HashSet<EdgeId> = HashSet::new();
     for &edge in edges {
@@ -898,6 +938,7 @@ pub fn fillet_by_prisms(
     };
     let before = crate::measure::solid_volume(topo, solid, 1e-3 * radius)?;
     let mut result = solid;
+    let mut left = before;
     for p in &prisms {
         let base = section_face(topo, p)?;
         let tool = crate::extrude::extrude(topo, base, p.along, p.run)?;
@@ -948,9 +989,18 @@ pub fn fillet_by_prisms(
                 }
             }
         }
+        let after = crate::measure::solid_volume(topo, result, 1e-3 * radius)?;
+        if left - after <= 1e-3 * p.volume {
+            log::debug!(
+                "fillet by prisms: a cut took off {}, its prism holds {}",
+                left - after,
+                p.volume
+            );
+            return Ok(None);
+        }
+        left = after;
     }
-    let after = crate::measure::solid_volume(topo, result, 1e-3 * radius)?;
-    let removed = before - after;
+    let removed = before - left;
     let total: f64 = prisms.iter().map(|p| p.volume).sum();
     let largest = prisms.iter().map(|p| p.volume).fold(0.0, f64::max);
     let tol = 1e-3 * total;
@@ -962,6 +1012,12 @@ pub fn fillet_by_prisms(
     }
     if !crate::validate::validate_solid(topo, result)?.is_valid() {
         log::debug!("fillet by prisms: the result is not valid");
+        return Ok(None);
+    }
+    // A boss whose whole foot lies on the strip is cut free of the part.
+    let pieces = crate::compound_ops::solid_pieces(topo, result)?.len();
+    if pieces > 1 && pieces > crate::compound_ops::solid_pieces(topo, solid)?.len() {
+        log::debug!("fillet by prisms: the cut parts the solid");
         return Ok(None);
     }
     Ok(Some(result))
