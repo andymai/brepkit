@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797841388945,
+  "lastUpdate": 1797842477411,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -82889,6 +82889,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 22623003,
             "range": "± 71533",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4a96396152efdd2e2c92aa61ef3b4fde6b1148cd",
+          "message": "fix(algo): drop a coplanar run along the partner's own B-spline edge (#2992)\n\n## What\n\nA bar fused into a plate fell back to a mesh. The bar is flush with the\nplate on both sides, and its rounded end stands out through the plate's\nslanted face.\n\nOn one of the flush sides, the plate's outline already follows the bar's\nrounded end. Two of its B-spline edges are spans of the bar's end curve,\nup to where the slanted face cuts across it.\n\nThe coplanar phase reads a B-spline edge by its chords. In\n`clip_to_region`, a piece of such an edge is kept as a section where its\nchord's middle lies inside the partner face. The bar's end bulges out,\nso its chords along those two spans lie inside the plate. Where the two\nsampled curves nearly coincide, their samples cross each other many\ntimes. So the bar's end came out as a run of short lines a hair off both\nedges. The bar's side split into slivers along them, and the result was\nrefused (\"misplaced hole\") and fell back to a mesh.\n\n## How\n\n`runs_along_partner_spline` takes the point of the edge's own B-spline\nnearest the piece's chord middle. It checks whether that point lies on\none of the partner's B-spline boundary edges, within the linear\ntolerance and inside that edge's span. Such a piece is no section: the\ntwo edges share it, and the regular phases join them. `clip_to_region`\nskips it.\n\n## Tests\n\n`crates/io/tests/flush_bar_fuse.rs` reads the plate and the bar from\nSTEP. The files were written by brepkit's own writer. The test fuses\nthem and checks:\n\n- the result is valid, with seven B-spline faces (none after a mesh\nfallback);\n- its volume is the plate's plus the bar's, less their common volume,\nwithin 1e-6.\n\nWithout the change, the fuse falls back to a mesh and the face counts\nfail.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes the coplanar phase misreading a run along the partner's own\nB-spline edge as a section, which made fusing a bar flush with a plate\nfall back to a mesh.\n\n`clip_to_region` now skips a piece when the point of the edge's own\nB-spline nearest its chord middle lies on a B-spline boundary edge of\nthe partner, within tolerance and that edge's span. The two edges share\nthe run, so the regular phases join them instead of cutting the bar's\nside into slivers.\n\nAdds an integration test that fuses a bar and a plate read from STEP\ndata and checks the result is a valid solid with seven B-spline faces\nand the expected volume; before the fix the fuse returned a mesh and the\nface counts failed.\n\n<sup>Written for commit 53545a72afc1ae251ef55a404630485977972cc2.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/2992?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T00:22:35-08:00",
+          "tree_id": "a2998a6b3f2e80cf3d3a54582948fdbe080d1c2c",
+          "url": "https://github.com/andymai/brepkit/commit/4a96396152efdd2e2c92aa61ef3b4fde6b1148cd"
+        },
+        "date": 1797842466210,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1383217,
+            "range": "± 8914",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1370892,
+            "range": "± 95465",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 16643,
+            "range": "± 577",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 778885,
+            "range": "± 3672",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 28478235,
+            "range": "± 182861",
             "unit": "ns/iter"
           }
         ]
