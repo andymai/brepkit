@@ -10,8 +10,8 @@ use super::{IntersectionPoint, MAX_BRANCHES_PER_DIRECTION};
 
 /// Steps a march may take each way. A section across a large B-spline face
 /// can take hundreds of steps at the step its curvature allows; stopped at
-/// 200, it ended partway across both faces and dangled there. Runaway
-/// marches stop on their evaluation budget and turning points first.
+/// 200, it ended partway across both faces and dangled there. The budget of
+/// evaluations a march gets grows with it, three to a step.
 const MAX_MARCH_STEPS: usize = 2000;
 
 /// March along an intersection curve, detecting branch points.
