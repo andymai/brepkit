@@ -1,0 +1,21 @@
+crates/io/tests/slotted_bore_end_fuse.rs
+  s_be435f458ce2bf::t_153d6fa7655b2f 107
+crates/io/tests/plane_face_samples.rs
+  s_be435f458ce2bf::t_153d6fa7655b2f 24-28
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8cb626ff9c9d2310f4d3d1f33c0b7b6df4593040",
+  "prompts": {},
+  "sessions": {
+    "s_be435f458ce2bf": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2a33ada1-42c7-4d20-be13-e33a2e0505a4",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
