@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797849517690,
+  "lastUpdate": 1797850166270,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -83321,6 +83321,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 29022553,
             "range": "± 194928",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a5a0561d40b802082f04fec4114b54118ea87659",
+          "message": "fix(io): read a face on a revolved closed profile on the profile's one half (#3003)\n\n## Summary\n\nA STEP face on a `SURFACE_OF_REVOLUTION` whose profile is a closed curve\ncrossing the axis twice (an ellipse turned about one of its own axes: a\nspheroid) was read on the wrong part of its surface.\n\nThe whole closed profile sweeps the surface twice, once from each side\nof the axis, with opposite normals. The B-spline surface built from the\nwhole profile carried both sheets, and the face's boundary was read on\neither. A spheroid's band between two circles read 6% light; a small cap\nround a spheroid's pole read as most of the spheroid. On production\nparts this made a valid solid of the wrong volume (about a tenth of the\nreal one), with nothing reporting a problem.\n\n## Change\n\n- `revolution`: before building the B-spline surface, `one_sheet` cuts\nthe profile to its piece between its two axis crossings on the side the\nface's edges along the profile run on. The piece keeps the profile's own\nparameters; a crossing a hair off a knot (an ellipse's quarter arcs meet\non the axis) is taken as the knot, so the split leaves no zero-length\nspan. Where the profile does not cross the axis twice, the face has no\nedge along it, or the piece would run across the ends of the profile's\ndomain, the surface is built as before.\n- A crossing counts only where the profile meets the axis itself. A\nprofile that passes beside the axis is swept whole, as before.\n- `same_circle`: a seam written as another `ELLIPSE` entity of the same\nellipse (same centre, normal, semi-axes and major axis either way) now\ncounts as running along the profile, as a re-written `CIRCLE` already\ndid. Some writers give each seam its own copy of the profile ellipse,\nand without this the face had no edge along the profile to read its side\nfrom.\nThe major axis is compared in the ellipse's own plane, because a file\ncan give it a slanted reference direction.\n\n## Tests\n\n`crates/io/tests/revolved_ellipse_spheroid.rs` (new): a hand-written\nSTEP file of a spheroid band (semi-axes 34, 19, 19) between two circles\non the surface of revolution of the whole ellipse, its seam a separate\n`ELLIPSE` entity, closed by two plane discs. Without the change it reads\n47,795 against the closed-form 50,783; it now reads within 1e-4 of the\nclosed form, and the band's area within 1e-3 of a reference kernel's.\n\nTwo more tests cover a profile that passes beside the axis and a seam\nwith a slanted reference direction.\n\nNot covered: a face reaching the pole without pcurves in the file still\nreads wrong; that is a separate issue.\n\n`cargo test -p brepkit-io` passes on this branch (608 tests) but for\n`spline_wall_volume_settles::a_spline_walled_part_measures_promptly`,\nwhich ran past its 60 s on a loaded machine in a debug build, on\nupstream main without this change as well. Clippy with `-D warnings` and\nfmt pass.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes STEP faces on surfaces of revolution with closed profiles that\ncross the axis twice (an ellipse revolved about one of its own axes)\nbeing read on the wrong sheet of the double-swept surface, which\nsilently produced solids with wrong volumes: a spheroid band read 6%\nlight, a small cap round the pole as most of the spheroid.\n\n**Key changes**\n- The B-spline surface is built only from the profile's piece between\nits two axis crossings on the side the face's seam runs along.\n- A profile that only passes beside the axis, through a plane through it\nwithout crossing it, is swept whole.\n- Profile samples that land exactly on the axis are passed over, since\nthey lie on neither side; an ellipse revolved about its short axis now\ntakes only its own half.\n- A seam written as its own `ELLIPSE` entity of the same ellipse now\ncounts as running along the profile — with a slanted reference direction\ntoo — as a rewritten `CIRCLE` already did.\n- Adds a hand-written STEP test of a spheroid band; volume now matches\nthe closed form within 1e-4 and band area within 1e-3 of a reference\nkernel.\n\nNot covered: a face reaching the pole without pcurves in the file still\nreads wrong; that's a separate issue.\n\n<sup>Written for commit 921286bfbb6aeecb728419b0c6b1e0d64cb16e87.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3003?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-12-21T02:44:19-08:00",
+          "tree_id": "2427233521d5c09ef252e85a50119e40038f1ab3",
+          "url": "https://github.com/andymai/brepkit/commit/a5a0561d40b802082f04fec4114b54118ea87659"
+        },
+        "date": 1797850152803,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1276807,
+            "range": "± 17829",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1344268,
+            "range": "± 28172",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 18517,
+            "range": "± 139",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 813511,
+            "range": "± 7571",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 27325551,
+            "range": "± 82658",
             "unit": "ns/iter"
           }
         ]
