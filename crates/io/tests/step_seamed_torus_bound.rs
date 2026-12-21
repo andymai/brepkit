@@ -14,9 +14,14 @@ mod step_text;
 use std::f64::consts::PI;
 
 use brepkit_io::step::reader::read_step;
+use brepkit_math::mat::Mat4;
+use brepkit_operations::boolean::{BooleanOp, boolean};
 use brepkit_operations::measure::solid_volume;
+use brepkit_operations::primitives::make_box;
+use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
+use brepkit_topology::solid::SolidId;
 use step_text::StepText;
 
 /// The rod's radius, the round's radius and the rod's height, along -y from
@@ -222,7 +227,7 @@ fn closed_form(rounds: f64) -> f64 {
     PI * RADIUS * RADIUS * HEIGHT - rounds * 2.0 * PI * (RADIUS - from_corner) * ring
 }
 
-fn assert_reads_valid(step: &str, truth: f64, what: &str) {
+fn assert_reads_valid(step: &str, truth: f64, what: &str) -> (Topology, SolidId) {
     let mut topo = Topology::new();
     let solids = read_step(step, &mut topo).unwrap();
     assert_eq!(solids.len(), 1, "{what}");
@@ -241,6 +246,7 @@ fn assert_reads_valid(step: &str, truth: f64, what: &str) {
         (volume - truth).abs() < 1e-3 * truth,
         "{what}: volume {volume} for {truth}"
     );
+    (topo, solids[0])
 }
 
 #[test]
@@ -271,7 +277,9 @@ fn a_rod_rounded_at_both_ends_reads_the_same_whatever_face_comes_first() {
 }
 
 /// With no plane face, a wall bounded by its rims alone tells the way round,
-/// and where both walls run seams the faces are read by each other.
+/// and where both walls run seams one face is read from its own surface. A
+/// shell with every loop the wrong way round is valid too, so a box is cut
+/// from each part: that cut is valid only where the loops run the right way.
 #[test]
 fn a_tube_rounded_over_at_both_ends_reads_valid() {
     let middle = RADIUS - TUBE;
@@ -282,7 +290,13 @@ fn a_tube_rounded_over_at_both_ends_reads_valid() {
             for rims_alone in [true, false] {
                 let step = tube_rounded_over(order, flagged, rims_alone);
                 let what = format!("faces {order:?}, flagged {flagged:?}, rims {rims_alone}");
-                assert_reads_valid(&step, truth, &what);
+                let (mut topo, tube) = assert_reads_valid(&step, truth, &what);
+                let tool = make_box(&mut topo, 5.0, 5.0, 30.0).unwrap();
+                let at = Mat4::translation(4.0, -9.0, -15.0);
+                transform_solid(&mut topo, tool, &at).unwrap();
+                let cut = boolean(&mut topo, BooleanOp::Cut, tube, tool).unwrap();
+                let report = validate_solid(&topo, cut).unwrap();
+                assert!(report.is_valid(), "{what}, cut: {:?}", report.issues);
             }
         }
     }

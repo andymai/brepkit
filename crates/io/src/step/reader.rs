@@ -414,8 +414,9 @@ impl<'a> StepBuilder<'a> {
     /// Only a neighbour whose own way round is known tells: a plane, whose
     /// loops read theirs from the plane, a face without a seam, or a seamed
     /// one read before. A rod's wall between two such rounds waits for them.
-    /// Seamed faces that meet no such neighbour read each other. A face that
-    /// agrees with any neighbour it reads is left as it is.
+    /// Where seamed faces meet no such neighbour, one of them is read from its
+    /// own surface and tells the others. A face that agrees with any neighbour
+    /// it reads is left as it is.
     fn wind_seamed_loops_with_neighbours(
         &mut self,
         faces: &[brepkit_topology::face::FaceId],
@@ -436,22 +437,91 @@ impl<'a> StepBuilder<'a> {
             }
         }
         let mut unread: std::collections::HashSet<_> = seamed.iter().copied().collect();
-        let mut read_one = true;
-        while read_one {
-            read_one = false;
-            for &face in seamed {
-                if unread.contains(&face) && self.wind_with_neighbours(face, &mut uses, &unread)? {
-                    unread.remove(&face);
-                    read_one = true;
+        loop {
+            let mut read_one = true;
+            while read_one {
+                read_one = false;
+                for &face in seamed {
+                    if unread.contains(&face)
+                        && self.wind_with_neighbours(face, &mut uses, &unread)?
+                    {
+                        unread.remove(&face);
+                        read_one = true;
+                    }
                 }
             }
+            let mut first = None;
+            for &face in seamed {
+                if unread.contains(&face)
+                    && let Some(way) = self.outline_runs_with_its_surface(face)?
+                {
+                    first = Some((face, way));
+                    break;
+                }
+            }
+            let Some((face, way)) = first else {
+                return Ok(());
+            };
+            if !way {
+                self.turn_loops(face, &mut uses)?;
+            }
+            unread.remove(&face);
         }
-        for &face in seamed {
-            if unread.contains(&face) {
-                self.wind_with_neighbours(face, &mut uses, &std::collections::HashSet::new())?;
+    }
+
+    /// Whether the outline of `face` runs counter-clockwise about its
+    /// surface's normal, read in the surface's own parameters: the seam says
+    /// which part of the surface the outline goes round. `None` for a surface
+    /// that is not analytic, and for an outline that does not close there (it
+    /// runs through a cone's apex or a sphere's pole).
+    fn outline_runs_with_its_surface(
+        &self,
+        face: brepkit_topology::face::FaceId,
+    ) -> Result<Option<bool>, IoError> {
+        use std::f64::consts::TAU;
+        const SAMPLES: u32 = 16;
+        let f = self.topo.face(face)?;
+        let surface = f.surface();
+        let tube = match surface {
+            FaceSurface::Cylinder(_) | FaceSurface::Cone(_) | FaceSurface::Sphere(_) => false,
+            FaceSurface::Torus(_) => true,
+            FaceSurface::Plane { .. } | FaceSurface::Nurbs(_) => return Ok(None),
+        };
+        let near = |x: f64, last: f64| x - TAU * ((x - last) / TAU).round();
+        let mut path: Vec<(f64, f64)> = Vec::new();
+        for oe in self.topo.wire(f.outer_wire())?.edges() {
+            let edge = self.topo.edge(oe.edge())?;
+            let start = self.topo.vertex(edge.start())?.point();
+            let end = self.topo.vertex(edge.end())?.point();
+            let (t0, t1) = edge.curve().domain_with_endpoints(start, end);
+            for k in 0..=SAMPLES {
+                let k = if oe.is_forward() { k } else { SAMPLES - k };
+                let t = (t1 - t0).madd(f64::from(k) / f64::from(SAMPLES), t0);
+                let p = edge.curve().evaluate_with_endpoints(t, start, end);
+                let Some((u, v)) = surface.project_point(p) else {
+                    return Ok(None);
+                };
+                path.push(match path.last() {
+                    Some(&(lu, lv)) => (near(u, lu), if tube { near(v, lv) } else { v }),
+                    None => (u, v),
+                });
             }
         }
-        Ok(())
+        let (Some(&(u0, v0)), Some(&(u1, v1))) = (path.first(), path.last()) else {
+            return Ok(None);
+        };
+        if (u1 - u0).abs() > 1e-3 || (v1 - v0).abs() > 1e-3 * (1.0 + v0.abs()) {
+            return Ok(None);
+        }
+        let area: f64 = path
+            .windows(2)
+            .map(|w| (w[0].0 - u0).madd(w[1].1 - v0, -(w[1].0 - u0) * (w[0].1 - v0)))
+            .sum();
+        let (Some(du), Some(dv)) = (surface.partial_u(u0, v0), surface.partial_v(u0, v0)) else {
+            return Ok(None);
+        };
+        let way = area * du.cross(dv).dot(surface.normal(u0, v0));
+        Ok((way != 0.0).then_some(way > 0.0))
     }
 
     fn wires_of(
@@ -472,12 +542,9 @@ impl<'a> StepBuilder<'a> {
         uses: &mut EdgeUses,
         unread: &std::collections::HashSet<brepkit_topology::face::FaceId>,
     ) -> Result<bool, IoError> {
-        let wires = self.wires_of(face)?;
         let (mut same, mut opposite) = (0_usize, 0_usize);
-        let mut own = std::collections::HashSet::new();
-        for &wire in &wires {
+        for wire in self.wires_of(face)? {
             for oe in self.topo.wire(wire)?.edges() {
-                own.insert(oe.edge());
                 let Some(&[(fa, sa), (fb, sb)]) = uses.get(&oe.edge()).map(Vec::as_slice) else {
                     continue;
                 };
@@ -491,11 +558,23 @@ impl<'a> StepBuilder<'a> {
                 }
             }
         }
-        if same == 0 || opposite > 0 {
-            return Ok(same + opposite > 0);
+        if same > 0 && opposite == 0 {
+            self.turn_loops(face, uses)?;
         }
+        Ok(same + opposite > 0)
+    }
+
+    /// Runs every loop of `face` the other way round.
+    fn turn_loops(
+        &mut self,
+        face: brepkit_topology::face::FaceId,
+        uses: &mut EdgeUses,
+    ) -> Result<(), IoError> {
+        let wires = self.wires_of(face)?;
+        let mut own = std::collections::HashSet::new();
         let mut turned = Vec::with_capacity(wires.len());
         for &wire in &wires {
+            own.extend(self.topo.wire(wire)?.edges().iter().map(OrientedEdge::edge));
             let edges: Vec<OrientedEdge> = self
                 .topo
                 .wire(wire)?
@@ -520,7 +599,7 @@ impl<'a> StepBuilder<'a> {
                 }
             }
         }
-        Ok(true)
+        Ok(())
     }
 
     /// A whole sphere written as one face bounded only by a VERTEX_LOOP (a
