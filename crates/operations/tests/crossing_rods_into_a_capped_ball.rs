@@ -236,8 +236,6 @@ mod tests {
     /// lies at `x = 0.95`, and the ball's one face holds both poles of its
     /// own chart.
     #[test]
-    #[ignore = "open: the ball's face takes no section from the rod, and the fuse needs the \
-                mesh fallback; with the cap above, the same rod fuses exactly"]
     fn a_rod_into_a_ball_less_a_cap_turned_to_x_fuses() {
         let faults = faults(CAP_PLANE, 1, &Mat4::rotation_y(FRAC_PI_2));
         assert!(faults.is_empty(), "{}", faults.join("\n"));

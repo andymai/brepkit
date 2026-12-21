@@ -21,10 +21,11 @@
 //! axis 0.77 off the notch's (its rim's arc in the gap is kept on the plate's
 //! sixteen-chord outline, and the fuse depends on it).
 //!
-//! Two ignored: they pass only where the loop sampler reads a reversed edge
-//! by its flag, against the end points it runs between. A fuse whose
-//! sections' pcurves wander past their B-spline face's parameter box, and a
-//! peg whose B-spline wall closes round its axis but is laid out as open.
+//! A fuse whose sections' pcurves wander past their B-spline face's parameter
+//! box.
+//!
+//! One ignored: a peg whose B-spline wall closes round its axis but is laid
+//! out as open.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::path::Path;
@@ -119,7 +120,6 @@ fn a_drum_fused_into_an_offset_notch_is_exact() {
 }
 
 #[test]
-#[ignore = "falls back: section pcurves outside their B-spline face's parameter box"]
 fn a_fuse_with_section_pcurves_against_their_flags_is_exact() {
     check(
         BooleanOp::Fuse,
