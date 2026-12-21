@@ -247,7 +247,167 @@ fn fillet_built(
     // edges throughout, and the faces the fillet did not touch are known by
     // the input's edges they keep.
     let built = valid_fillet(topo, solid, built)?;
-    own_cavities(topo, solid, built, "fillet")
+    let built = own_cavities(topo, solid, built, "fillet")?;
+    merge_planes_the_fillet_left_apart(topo, solid, built.solid)?;
+    Ok(built)
+}
+
+/// Merge plane faces of a fillet's result that lie in one plane, facing one
+/// way, across an edge the fillet made between them.
+///
+/// A round ending on its own section across a corner where its end plane is
+/// carried on by two faces (a pocket's wall below, a block's foot above)
+/// closes its end with a patch in that plane between them: the part takes
+/// that plane as one face there. A straight edge between two such faces is
+/// merged away only where it lies on no input edge whose own two faces
+/// already lay in one plane (a flat seam the input kept is kept).
+fn merge_planes_the_fillet_left_apart(
+    topo: &mut Topology,
+    input: SolidId,
+    result: SolidId,
+) -> Result<(), OperationsError> {
+    use brepkit_heal::upgrade::unify_same_domain::{UnifyOptions, unify_face_groups};
+    use brepkit_topology::face::FaceSurface;
+    let tol = Tolerance::new();
+    let plane_of = |topo: &Topology, face: FaceId| -> Option<(Vec3, f64)> {
+        let face = topo.face(face).ok()?;
+        match face.surface() {
+            FaceSurface::Plane { normal, d } => Some(if face.is_reversed() {
+                (-*normal, -*d)
+            } else {
+                (*normal, *d)
+            }),
+            FaceSurface::Cylinder(_)
+            | FaceSurface::Cone(_)
+            | FaceSurface::Sphere(_)
+            | FaceSurface::Torus(_)
+            | FaceSurface::Nurbs(_) => None,
+        }
+    };
+    let one_plane = |a: (Vec3, f64), b: (Vec3, f64)| {
+        // The cross product reads the angle itself: a crease of 1e-6 rad
+        // passes a test of the dot product.
+        a.0.dot(b.0) > 0.0
+            && a.0.cross(b.0).length() <= tol.angular
+            && (a.1 - b.1).abs() < tol.linear
+    };
+    // The input's flat seams: straight edges between two faces of one plane.
+    let input_uses = brepkit_topology::explorer::edge_to_face_map(topo, input)?;
+    let by_index = |edges: Vec<EdgeId>| -> HashMap<usize, EdgeId> {
+        edges.into_iter().map(|edge| (edge.index(), edge)).collect()
+    };
+    let input_edges = by_index(brepkit_topology::explorer::solid_edges(topo, input)?);
+    let mut seams: Vec<(Point3, Point3)> = Vec::new();
+    for (&edge_index, faces) in &input_uses {
+        let &[f1, f2] = faces.as_slice() else {
+            continue;
+        };
+        let (Some(a), Some(b)) = (plane_of(topo, f1), plane_of(topo, f2)) else {
+            continue;
+        };
+        if !one_plane(a, b) {
+            continue;
+        }
+        let Some(&edge) = input_edges.get(&edge_index) else {
+            continue;
+        };
+        let edge = topo.edge(edge)?;
+        if !matches!(edge.curve(), EdgeCurve::Line) {
+            continue;
+        }
+        seams.push((
+            topo.vertex(edge.start())?.point(),
+            topo.vertex(edge.end())?.point(),
+        ));
+    }
+    // An edge from `p` to `q` that runs along a seam: its middle on the seam,
+    // its ends on the seam's line. One that only crosses it is no part of it.
+    let along_a_seam = |p: Point3, q: Point3| {
+        seams.iter().any(|&(a, b)| {
+            let ab = b - a;
+            let along = |x: Point3| (x - a).dot(ab) / ab.dot(ab);
+            let off = |x: Point3, t: f64| (a + ab * t - x).length();
+            let middle = p + (q - p) * 0.5;
+            off(middle, along(middle).clamp(0.0, 1.0)) <= 1e-6
+                && off(p, along(p)) <= 1e-6
+                && off(q, along(q)) <= 1e-6
+        })
+    };
+    let uses = brepkit_topology::explorer::edge_to_face_map(topo, result)?;
+    let order = solid_faces(topo, result)?;
+    // Pairs of faces to join, and pairs an edge to keep runs between: a
+    // group's faces lose every edge between them, so no two of the latter
+    // may come into one group, not even by way of a third face.
+    let mut joined: Vec<(FaceId, FaceId)> = Vec::new();
+    let mut apart: HashSet<(FaceId, FaceId)> = HashSet::new();
+    let mut edges: Vec<_> = uses.iter().collect();
+    edges.sort_by_key(|(index, _)| **index);
+    let result_edges = by_index(brepkit_topology::explorer::solid_edges(topo, result)?);
+    for (&edge_index, faces) in edges {
+        let &[f1, f2] = faces.as_slice() else {
+            continue;
+        };
+        if f1 == f2 {
+            continue;
+        }
+        let (Some(a), Some(b)) = (plane_of(topo, f1), plane_of(topo, f2)) else {
+            continue;
+        };
+        if !one_plane(a, b) {
+            continue;
+        }
+        let Some(&edge) = result_edges.get(&edge_index) else {
+            continue;
+        };
+        let data = topo.edge(edge)?;
+        let (p, q) = (
+            topo.vertex(data.start())?.point(),
+            topo.vertex(data.end())?.point(),
+        );
+        // Only a straight edge: a round's end patch meets the faces it
+        // carries on along the spoke and the cap's edge, both straight.
+        if !matches!(data.curve(), EdgeCurve::Line) || along_a_seam(p, q) {
+            apart.extend([(f1, f2), (f2, f1)]);
+        } else {
+            joined.push((f1, f2));
+        }
+    }
+    let mut group_of: HashMap<FaceId, usize> = HashMap::new();
+    let mut groups: Vec<Vec<FaceId>> = Vec::new();
+    for (f1, f2) in joined {
+        let [g, h] = [f1, f2].map(|face| {
+            *group_of.entry(face).or_insert_with(|| {
+                groups.push(vec![face]);
+                groups.len() - 1
+            })
+        });
+        let kept_between = groups[g]
+            .iter()
+            .any(|&a| groups[h].iter().any(|&b| apart.contains(&(a, b))));
+        if g == h || kept_between {
+            continue;
+        }
+        let moved = std::mem::take(&mut groups[h]);
+        for &face in &moved {
+            group_of.insert(face, g);
+        }
+        groups[g].extend(moved);
+    }
+    groups.retain(|group| group.len() > 1);
+    if groups.is_empty() {
+        return Ok(());
+    }
+    for group in &mut groups {
+        group.sort_by_key(|face| order.iter().position(|f| f == face));
+    }
+    let merged =
+        unify_face_groups(topo, result, &groups, &UnifyOptions::default()).map_err(|e| {
+            OperationsError::InvalidInput {
+                reason: format!("joining a fillet's faces of one plane: {e}"),
+            }
+        })?;
+    log::debug!("fillet: {merged} faces of one plane merged");
+    Ok(())
 }
 
 /// `edges` rounded on a copy of `solid` with the flat seams at the picks
@@ -1977,7 +2137,9 @@ fn fillet_by_laws(
     }
     let built = builder.build()?;
     let built = valid_fillet(topo, solid, built)?;
-    own_cavities(topo, solid, built, "fillet")
+    let built = own_cavities(topo, solid, built, "fillet")?;
+    merge_planes_the_fillet_left_apart(topo, solid, built.solid)?;
+    Ok(built)
 }
 
 /// Whether `cand` shares an endpoint with some chain edge and meets it
@@ -2058,6 +2220,44 @@ mod tests {
             topo.add_vertex(Vertex::new(b, 1e-7))
         };
         topo.add_edge(Edge::new(a, b, curve))
+    }
+
+    /// A block whose top a flat seam halves, and the same block with a strip
+    /// across both halves: the strip joins one of them, and the seam between
+    /// the two stays.
+    #[test]
+    fn a_face_beside_two_halves_of_a_plane_keeps_the_seam_between_them() {
+        use crate::imprint::{ImprintTool, imprint_faces};
+        let mut topo = Topology::new();
+        let block = crate::primitives::make_box(&mut topo, 10.0, 10.0, 5.0).unwrap();
+        let across = |topo: &mut Topology, solid, a: [f64; 2], b: [f64; 2]| {
+            let [a, b] = [a, b].map(|[x, y]| Point3::new(x, y, 5.0));
+            let mark = edge(topo, a, b, EdgeCurve::Line);
+            imprint_faces(topo, solid, &[ImprintTool::Edge(mark)]).unwrap()
+        };
+        let halved = across(&mut topo, block, [5.0, 0.0], [5.0, 10.0]);
+        let strip = across(&mut topo, block, [0.0, 4.0], [10.0, 4.0]);
+        let result = across(&mut topo, strip, [5.0, 4.0], [5.0, 10.0]);
+        let faces = |topo: &Topology, solid| super::solid_faces(topo, solid).unwrap().len();
+        assert_eq!((faces(&topo, halved), faces(&topo, result)), (7, 8));
+        super::merge_planes_the_fillet_left_apart(&mut topo, halved, result).unwrap();
+        assert_eq!(faces(&topo, result), 7);
+        super::merge_planes_the_fillet_left_apart(&mut topo, block, result).unwrap();
+        assert_eq!(faces(&topo, result), 6);
+        // The strip's own edge crosses the seam at the middle of both.
+        super::merge_planes_the_fillet_left_apart(&mut topo, halved, strip).unwrap();
+        assert_eq!(faces(&topo, strip), 6);
+        // A seam along an arc is no seam along the arc's chord.
+        let (from, to) = (Point3::new(5.0, 10.0, 5.0), Point3::new(5.0, 0.0, 5.0));
+        let center = Point3::new(10.0, 5.0, 5.0);
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        let out = from - center;
+        let circle = Circle3D::new_with_ref(center, up, out.length(), out).unwrap();
+        let arc = edge(&mut topo, from, to, EdgeCurve::Circle(circle));
+        let arced = imprint_faces(&mut topo, block, &[ImprintTool::Edge(arc)]).unwrap();
+        assert_eq!(faces(&topo, arced), 7);
+        super::merge_planes_the_fillet_left_apart(&mut topo, arced, halved).unwrap();
+        assert_eq!(faces(&topo, halved), 6);
     }
 
     fn assert_nearest(topo: &Topology, edge: EdgeId, point: [f64; 2], want: [f64; 2]) {
