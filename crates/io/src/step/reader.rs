@@ -460,8 +460,13 @@ impl<'a> StepBuilder<'a> {
             face_mut.set_outer_wire(turned[0]);
             *face_mut.inner_wires_mut() = turned[1..].to_vec();
             // The turned face's uses now oppose its neighbours'.
-            for list in uses.values_mut() {
-                for (f, sense) in list.iter_mut() {
+            let mut edges: Vec<EdgeId> = Vec::new();
+            for &wire in &wires {
+                edges.extend(self.topo.wire(wire)?.edges().iter().map(OrientedEdge::edge));
+            }
+            let own: std::collections::HashSet<EdgeId> = edges.into_iter().collect();
+            for edge in own {
+                for (f, sense) in uses.get_mut(&edge).into_iter().flatten() {
                     if *f == face {
                         *sense = !*sense;
                     }
