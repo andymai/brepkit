@@ -391,8 +391,9 @@ fn offset_loop(
 /// rebuild closes. `None` unless the edges are every edge of one hole of a
 /// plane face, straight, the hole convex, its walls planes square to the
 /// face and at least `wall` deep, each edge taking `d1` on the same side
-/// (its reference face) and `d2` on the other; or when the cut fails, takes
-/// off other than the frustum less the hole, or leaves an invalid solid.
+/// (its reference face) and `d2` on the other, and nothing else on the face
+/// where the bevels take it; or when the cut fails, takes off other than the
+/// frustum less the hole, or leaves an invalid solid.
 ///
 /// # Errors
 ///
@@ -498,6 +499,12 @@ pub fn chamfer_hole_rim(
     if turns.unsigned_abs() as usize != n {
         return Ok(None);
     }
+    let (Some(at_face), Some(midway)) = (
+        offset_loop(&hole, &out, normal, top, 0.0),
+        offset_loop(&hole, &out, normal, 0.5 * top, 0.0),
+    ) else {
+        return Ok(None);
+    };
     // Each wall reaches at least `wall` down from the face.
     let level = normal.dot(Vec3::new(hole[0].x(), hole[0].y(), hole[0].z()));
     for &w in &walls {
@@ -514,6 +521,23 @@ pub fn chamfer_hole_rim(
             return Ok(None);
         }
     }
+    // Nothing else stands or opens on the face where the bevels take it: the
+    // frustum's rise above the face would part a boss there from the solid.
+    for (i, oe) in uses.iter().enumerate() {
+        let side = hole[(i + 1) % n] - hole[i];
+        let Ok(along) = side.normalize() else {
+            return Ok(None);
+        };
+        let (from, to) = (at_face[i], at_face[(i + 1) % n]);
+        let (lo, hi) = (
+            (from - hole[i]).dot(along).min(0.0),
+            (to - hole[i]).dot(along).max(side.length()),
+        );
+        let origin = hole[i] + along * lo;
+        if !strip_clear(topo, face, oe.edge(), origin, along, hi - lo, out[i], top)? {
+            return Ok(None);
+        }
+    }
     // The frustum, run a little past the face above and past `wall` below,
     // along the bevels, so the cut meets no face of the solid on its own
     // plane.
@@ -521,12 +545,6 @@ pub fn chamfer_hole_rim(
     let (Some(upper), Some(lower)) = (
         offset_loop(&hole, &out, normal, top * (wall + h) / wall, h),
         offset_loop(&hole, &out, normal, -top * h / wall, -(wall + h)),
-    ) else {
-        return Ok(None);
-    };
-    let (Some(at_face), Some(midway)) = (
-        offset_loop(&hole, &out, normal, top, 0.0),
-        offset_loop(&hole, &out, normal, 0.5 * top, 0.0),
     ) else {
         return Ok(None);
     };
