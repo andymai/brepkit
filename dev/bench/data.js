@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797849190795,
+  "lastUpdate": 1797849517690,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -83267,6 +83267,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 28753364,
             "range": "± 100925",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hi@andymai.com",
+            "name": "Andy Aragon",
+            "username": "andymai"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ecc7ac63cf4f382dd553217f767b5f87a3d1a756",
+          "message": "fix(operations): measure an arc a plane face sees edge on (#3047)\n\n## What\n\nTake a rod, and cut off a block whose side lies a hair inside the rod's\nwall, across the rod's seam. On `main`, `solid_volume` reads that result\nup to 68% too large when the parts are turned or mirrored. The result is\nvalid and its mesh is closed, so nothing shows the error.\n\nThe solid itself is right. Only its volume and the area of its narrow\nflat are read wrong. With this change they are right in each pose.\n\n| Rod radius | Pose | Volume on `main` | With this change | Exact |\n|---|---|---|---|---|\n| 25 | turned | 20730.525 | 19634.954 | 19634.954 |\n| 25 | mirrored | 33014.613 | 19634.954 | 19634.954 |\n| 7 | mirrored | 1828.494 | 1539.380 | 1539.380 |\n| 3 | turned | 288.820 | 282.743 | 282.743 |\n\n## Why it failed\n\nThe cut leaves a flat 0.01 wide on the rod. Two arcs of the rod's rim\nbound it at each end. These arcs run in a plane square to the flat, so\nthe flat sees them edge on.\n\n`planar_wire_signed_area2` finds the area of a plane face from its\nedges. For an arc, it adds the area between the arc and its chord. It\nread the angle of the arc in the plane of the face. Seen edge on, the\ntwo ends of the arc and its centre are in one line. The angle is then 0\nor half a turn, and rounding decides which. Half a turn adds half of the\nrim's disc to the flat.\n\n## The fix\n\nThe function now reads the angle in the arc's own plane. Then it scales\nthe area by the cosine between that plane and the face's plane. For an\narc that lies in the face, the cosine is 1 and the area is the same as\nbefore. For an arc seen edge on, the cosine is 0 and the arc adds\nnothing. Ellipses used only the sign of this cosine, and now use its\nvalue.\n\nThe same function also misread a B-spline arc with uneven knots. It\nsplit the arc at its middle parameter and added the two angles. Such an\narc can cover more than half a turn in one half of its parameters, and\nthen the angle comes out wrong. For one arc of 4 radians, twice the area\nbetween the arc and its chord came out as -10.5. The right value is\n32.7.\n\nThe function now halves each knot span until each piece turns less than\nhalf a turn, and adds the angles of the pieces. The Bezier points of a\npiece prove this: they all lie to one side of the centre. If the\nfunction cannot prove it, the caller measures the face another way.\n\nThe function also reads the ends of a B-spline arc. If they do not lie\non the ends of the edge, the caller measures the face another way. An\nedge too short to place on its spline read as the whole curve before.\n\nFor a circle or an ellipse, the function takes the angle from\n`domain_with_endpoints`, which the mesh also uses. The way round comes\nfrom the axes of the curve. The stored normal can point against them,\nbecause the face splitter turns it over on some arcs.\n\n`domain_with_endpoints` reads two ends at one angle as the whole curve.\nOn a wide circle, a short arc can also have its two ends at almost one\nangle. The edge now stays an arc if the length between the ends along\nthe curve is at least half of the gap between them. That length must\nalso be larger than the rounding of the coordinates.\n\n## How verified\n\n- `a_sliver_cut_off_a_rod_across_its_seam_measures_right` cuts the three\nrods of #2965 in three poses, with the seam at the flat and away from\nit. Each volume is within 1e-9 of the exact one, relative to its size.\nThe area of each flat is within 1e-8. The test fails on `main`.\n- Ten unit tests in `measure/helpers.rs` measure one arc directly. They\ncover:\n  - circles and ellipses in planes at seven angles to the face\n  - B-spline arcs with uneven knots and with uneven weights\n  - arcs almost a whole turn long, in both directions\n  - an arc 0.5 µm long on a circle with a radius of 1 km\n- two ends 1e-6 apart at one angle, at 1,000 angles, which bound the\nwhole curve\n- an arc shorter than its ends stand off the curve, which stays an arc,\nalso when the circle lies 1e8 above the origin\n  - a spline through the centre, which has no angle\n- a circle and an ellipse whose stored normal points against their axes\n- an edge 1e-7 long in the parameters of a spline circle, which does not\nadd the disc\n- Two unit tests in `topology/src/edge.rs` cover\n`domain_with_endpoints`. One reads an arc of 5e-13 radians on a circle\nwith a radius of 1e6. The other reads two ends at one angle on a circle\n1e9 from the origin.\n- The suites of `operations`, `io` and `wasm` pass.\n- The pose sweep prints the same as on `main`. The truth audit changes\nonly in its last digits, and each changed error is below 1e-14 on both\nsides.\n\n## Not in this change\n\n- With the seam at the flat, the rod's two plane ends keep the sliver,\nwhich is 5e-7 deep. The boolean joins two edges that are closer than\n1e-5. The volume is then 1.1e-8 over for the rod of radius 25.\n- The same parts at other sizes need the mesh fallback (#2973).\n\nCloses #2965",
+          "timestamp": "2026-12-21T02:28:37-08:00",
+          "tree_id": "457f52519dd3eeb54f65c53bbb181b7e34ca656c",
+          "url": "https://github.com/andymai/brepkit/commit/ecc7ac63cf4f382dd553217f767b5f87a3d1a756"
+        },
+        "date": 1797849502952,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1242637,
+            "range": "± 23543",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1317870,
+            "range": "± 7205",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 19425,
+            "range": "± 48",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 772036,
+            "range": "± 2349",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 29022553,
+            "range": "± 194928",
             "unit": "ns/iter"
           }
         ]
