@@ -140,23 +140,44 @@ pub fn boolean(
     a: SolidId,
     b: SolidId,
 ) -> Result<SolidId, crate::OperationsError> {
+    let held = inputs_vertex_tolerance(topo, &[a, b]);
     let result = boolean_inner(topo, op, a, b);
     if LAST_USED_MESH_FALLBACK.with(std::cell::Cell::take) {
         MESH_FALLBACK_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
     let result = result?;
-    cover_fitted_end_gaps(topo, result)?;
+    cover_fitted_end_gaps(topo, result, held)?;
     Ok(result)
 }
 
-/// Raises each vertex of `solid` that a B-spline edge's curve ends off to
-/// that gap, where the gap is under a ten-thousandth of the edge. A fitted
-/// section's pieces end where the pave filler merged their vertices, a
-/// fitting error away (6e-5 off a piece 8 long), and the vertex kept the
-/// linear tolerance. A larger gap is a fault, not a fit, and stays.
+/// The largest tolerance any vertex of `solids` holds: the precision the
+/// inputs already work to (a file's vertex run onto its curve keeps the
+/// gap). Zero where a solid cannot be read.
+fn inputs_vertex_tolerance(topo: &Topology, solids: &[SolidId]) -> f64 {
+    solids
+        .iter()
+        .filter_map(|&s| brepkit_topology::explorer::solid_vertices(topo, s).ok())
+        .flatten()
+        .filter_map(|v| {
+            topo.vertex(v)
+                .ok()
+                .map(brepkit_topology::vertex::Vertex::tolerance)
+        })
+        .fold(0.0, f64::max)
+}
+
+/// Raises each vertex of `solid` that an edge's curve ends off to that gap,
+/// where the gap is within `held`, the largest tolerance an input vertex
+/// held, or, for a B-spline edge, under a ten-thousandth of the edge. A
+/// fitted section's pieces end where the pave filler merged their vertices,
+/// a fitting error away (6e-5 off a piece 8 long), and an input's edges keep
+/// gaps their vertices covered (2.7e-4, read from a file), while the
+/// result's vertices took the linear tolerance. A larger gap is a fault,
+/// not a fit, and stays.
 fn cover_fitted_end_gaps(
     topo: &mut Topology,
     solid: SolidId,
+    held: f64,
 ) -> Result<(), crate::OperationsError> {
     const PART_OF_EDGE: f64 = 1e-4;
     let linear = brepkit_math::tolerance::Tolerance::new().linear;
@@ -164,9 +185,10 @@ fn cover_fitted_end_gaps(
         std::collections::HashMap::new();
     for eid in brepkit_topology::explorer::solid_edges(topo, solid)? {
         let edge = topo.edge(eid)?;
-        if !matches!(edge.curve(), EdgeCurve::NurbsCurve(_)) || edge.start() == edge.end() {
+        if edge.start() == edge.end() {
             continue;
         }
+        let fitted = matches!(edge.curve(), EdgeCurve::NurbsCurve(_));
         let (start, end) = (edge.start(), edge.end());
         let size = (topo.vertex(end)?.point() - topo.vertex(start)?.point()).length();
         for vid in [start, end] {
@@ -177,7 +199,12 @@ fn cover_fitted_end_gaps(
             let Some(gap) = found.first().and_then(|issue| issue.deviation) else {
                 continue;
             };
-            if gap <= topo.vertex(vid)?.tolerance() || gap >= PART_OF_EDGE * size {
+            let allowed = if fitted {
+                held.max(PART_OF_EDGE * size)
+            } else {
+                held
+            };
+            if gap <= topo.vertex(vid)?.tolerance() || gap > allowed {
                 continue;
             }
             let entry = raise.entry(vid).or_insert(0.0);
