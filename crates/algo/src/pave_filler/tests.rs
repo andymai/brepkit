@@ -3310,6 +3310,51 @@ fn assert_section_cut_at_the_first_of(kept_y: f64, later_y: f64) {
     assert!(edge_vertices.contains(&pieces[0][1]), "{edge_vertices:?}");
 }
 
+/// An edge crosses a section 2e-5 past its start, and keeps the section's own
+/// start vertex there, within the tolerances of both. The section is not cut:
+/// a piece of it would run from that vertex to itself.
+#[test]
+fn a_crossing_kept_at_a_section_s_own_end_does_not_cut_it() {
+    use crate::ds::{Interference, Pave, PaveBlock};
+    const OFF: f64 = 2e-5;
+    let mut topo = Topology::new();
+    let mut arena = GfaArena::new();
+    let (e0, e1) = (
+        topo.add_vertex(Vertex::new(Point3::new(OFF, -5.0, 0.0), 1e-7)),
+        topo.add_vertex(Vertex::new(Point3::new(OFF, 5.0, 0.0), 1e-7)),
+    );
+    let edge = topo.add_edge(Edge::new(e0, e1, EdgeCurve::Line));
+    let wall = wall_face(&mut topo, &[edge]);
+    let other = wall_face(&mut topo, &[]);
+    let section = section_along_x(&mut topo, &mut arena, wall, other);
+    let block = arena.curves[section].pave_blocks[0];
+    let start = arena.pave_blocks.get(block).unwrap().start.vertex;
+    topo.vertex_mut(start).unwrap().set_tolerance(1.5e-5);
+    let crossing = topo.add_vertex(Vertex::new(Point3::new(OFF, 0.0, 0.0), 1.5e-5));
+    let mut block = PaveBlock::new(edge, Pave::new(e0, 0.0), Pave::new(e1, 1.0));
+    block.extra_paves.push(Pave::new(start, 0.5));
+    block.extra_paves.push(Pave::new(crossing, 0.5));
+    let block = arena.pave_blocks.alloc(block);
+    arena.edge_pave_blocks.insert(edge, vec![block]);
+    arena.interference.ef.push(Interference::EF {
+        edge,
+        face: other,
+        new_vertex: Some(crossing),
+        parameter: None,
+        run: None,
+    });
+
+    super::split_sections_at_boundary_crossings(
+        &mut topo,
+        brepkit_math::tolerance::Tolerance::new(),
+        &mut arena,
+    )
+    .unwrap();
+
+    let pieces = section_piece_vertices(&arena, (wall.index(), other.index()));
+    assert_eq!(pieces.len(), 1, "{pieces:?}");
+}
+
 /// Two edges of a wall meet beside a section, and each crosses the other
 /// face 5e-8 from where the other does: one place. The section is cut there
 /// once, and no piece of it is shorter than the linear tolerance.

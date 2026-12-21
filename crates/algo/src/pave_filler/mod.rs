@@ -1362,7 +1362,12 @@ fn split_sections_at_boundary_crossings(
             if on_plane && !hole {
                 continue;
             }
-            if (p - a).length() <= WELD || (p - b).length() <= WELD {
+            let at_an_end =
+                |q: brepkit_math::vec::Point3| (q - a).length() <= WELD || (q - b).length() <= WELD;
+            let is_an_end = [start, end]
+                .iter()
+                .any(|pave| arena.resolve_vertex(pave.vertex) == vertex);
+            if is_an_end || at_an_end(p) || at_an_end(topo.vertex(vertex)?.point()) {
                 continue;
             }
             let (at, foot) = match &original.curve {
