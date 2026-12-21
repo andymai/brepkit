@@ -31,7 +31,7 @@ jobs:
           app-id: ${{ secrets.BREPKIT_BOT_APP_ID }}
           private-key: ${{ secrets.BREPKIT_BOT_PRIVATE_KEY }}
 
-      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+      - uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
         id: release
         # release-please can fail with "duplicate tag" (release already exists)
         # or "issue is locked" (can't comment on auto-merged PR). Both are
@@ -89,9 +89,9 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
 
       # rust-toolchain.toml provides the pinned Rust version + wasm32 target
-      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
+      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
 
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.62.30
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.62.30
         with:
           tool: wasm-pack
 
@@ -186,7 +186,7 @@ jobs:
           ref: ${{ env.TAG_NAME }}
 
       # rust-toolchain.toml provides the pinned Rust version
-      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
+      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
 
       # Belt and braces now that the checkout is tag-pinned: catches a tag whose
       # Cargo.toml somehow disagrees with the tag name.
