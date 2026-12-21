@@ -1,0 +1,16 @@
+crates/operations/src/chamfer_prism.rs
+  h_b755e1950659f4 394-396,502-507,524-540
+crates/operations/tests/chamfer_hole_rim_beside_a_boss.rs
+  h_b755e1950659f4 1-78
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7dca82edc079dddcdeecc194a6a78044543aa0e0",
+  "prompts": {},
+  "humans": {
+    "h_b755e1950659f4": {
+      "author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
