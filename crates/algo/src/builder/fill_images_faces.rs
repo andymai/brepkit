@@ -50,7 +50,7 @@ use crate::ds::{GfaArena, PaveBlockId, Rank};
 use super::SubFace;
 use super::face_class::FaceClass;
 use super::face_splitter::{split_face_2d, split_plane_into_cells};
-use super::split_types::{SectionEdge, SurfaceInfo};
+use super::split_types::{OrientedPCurveEdge, SectionEdge, SplitSubFace, SurfaceInfo};
 
 /// Build sub-faces for all faces that have intersection data.
 ///
@@ -485,6 +485,7 @@ pub fn fill_images_faces<S: BuildHasher, S2: BuildHasher>(
                 Some(&mut section_split_registry),
             )
         });
+        let split_results = split_pieces_at_rings(split_results, tol.linear);
 
         if std::env::var("BK_SPLITW").is_ok_and(|v| v == format!("{}", face_id.index())) {
             if let Ok(face) = topo.face(face_id)
@@ -1829,43 +1830,86 @@ fn seam_crossings_of_contractible_loop(
             .project_point(nurbs.evaluate(t))
             .map(|(u, _)| wrap(u - seam_u))
     };
-    let param = |k: u32| t0 + (t1 - t0) * f64::from(k) / f64::from(SAMPLES);
-    let Some(samples) = (0..=SAMPLES)
-        .map(|k| delta(param(k)))
-        .collect::<Option<Vec<f64>>>()
+    let param = |k: f64| t0 + (t1 - t0) * k / f64::from(SAMPLES);
+    let fold = |t: f64| {
+        if t < t0 || t >= t1 {
+            t0 + (t - t0).rem_euclid(t1 - t0)
+        } else {
+            t
+        }
+    };
+    // A sample within the tolerance of the seam meridian is snapped to the
+    // seam: its angle is float noise of either sign. A loop that starts on
+    // the seam reads alike at both ends of its domain, so the noise there
+    // would drop the crossing at its start or count it twice.
+    let read = |t: f64| {
+        let p = nurbs.evaluate(t);
+        let (u, v) = surface.project_point(p)?;
+        let snapped = surface
+            .evaluate(seam_u, v)
+            .is_some_and(|q| (q - p).length() <= SEAM_ON_CIRCLE_TOL);
+        Some((wrap(u - seam_u), snapped))
+    };
+    let Some(reads) = (0..=SAMPLES)
+        .map(|k| read(param(f64::from(k))))
+        .collect::<Option<Vec<(f64, bool)>>>()
     else {
         return Vec::new();
     };
-    let winding: f64 = samples.windows(2).map(|w| wrap(w[1] - w[0])).sum();
+    let raw: Vec<f64> = reads.iter().map(|&(d, _)| d).collect();
+    let snapped: Vec<bool> = reads.iter().map(|&(_, s)| s).collect();
+    let level: Vec<f64> = reads
+        .iter()
+        .map(|&(d, s)| if s { 0.0 } else { d })
+        .collect();
+    let winding: f64 = level.windows(2).map(|w| wrap(w[1] - w[0])).sum();
     if winding.abs() > 0.5 {
         return Vec::new();
     }
-    let mut crossings = Vec::new();
-    for k in 1..=SAMPLES {
-        let (prev, d) = (samples[k as usize - 1], samples[k as usize]);
-        // A crossing exactly at a sample reads zero there: it belongs to the
-        // step that reaches it, when the loop goes on to the other side (the
-        // next sample; the loop's last sample is its first).
-        let crosses = if d == 0.0 {
-            let next = samples[if k == SAMPLES { 1 } else { k as usize + 1 }];
-            prev * next < 0.0
-        } else {
-            prev * d < 0.0
-        };
-        if !crosses || (prev - d).abs() >= PI {
-            continue;
-        }
-        let (mut lo, mut hi) = (param(k - 1), param(k));
+    // The loop's samples form a ring of `SAMPLES`: its last sample is its
+    // first. `side` is the sign of the raw angle that the root leaves behind.
+    let n = SAMPLES as usize;
+    let root = |from: f64, to: f64, side: f64| {
+        let (mut lo, mut hi) = (from, to);
         for _ in 0..60 {
             let tm = 0.5 * (lo + hi);
-            match delta(tm) {
-                Some(dm) if (dm > 0.0) == (prev > 0.0) => lo = tm,
+            match delta(fold(tm)) {
+                Some(dm) if (dm > 0.0) == (side > 0.0) => lo = tm,
                 Some(_) => hi = tm,
                 None => break,
             }
         }
-        crossings.push(0.5 * (lo + hi));
+        fold(0.5 * (lo + hi))
+    };
+    let mut crossings = Vec::new();
+    for k in 0..n {
+        let next = (k + 1) % n;
+        let (prev, d) = (level[k], level[next]);
+        if !snapped[k] && !snapped[next] && prev * d < 0.0 && (prev - d).abs() < PI {
+            let from = k as f64;
+            crossings.push(root(param(from), param(from + 1.0), prev));
+        }
     }
+    // A run of snapped samples is one crossing when the loop leaves it on the
+    // other side from where it came. The root lies where the raw angle first
+    // changes sign along the run, found on the step that holds the change; a
+    // run at the ring's seam gives a step that starts before the domain.
+    for first in 0..n {
+        if !snapped[first] || snapped[(first + n - 1) % n] {
+            continue;
+        }
+        let len = (0..n).take_while(|&i| snapped[(first + i) % n]).count();
+        let (before, after) = (level[(first + n - 1) % n], level[(first + len) % n]);
+        if before * after >= 0.0 || (before - after).abs() >= PI {
+            continue;
+        }
+        let across =
+            (1..=len + 1).find(|&m| (raw[(first + m + n - 1) % n] > 0.0) != (before > 0.0));
+        let Some(m) = across else { continue };
+        let from = (first + m) as f64 - 2.0;
+        crossings.push(root(param(from), param(from + 1.0), before));
+    }
+    crossings.sort_by(f64::total_cmp);
     crossings
 }
 
@@ -7919,6 +7963,157 @@ mod clip_tests {
 }
 
 #[cfg(test)]
+mod seam_run_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::seam_crossings_of_contractible_loop;
+    use brepkit_math::curves::Circle3D;
+    use brepkit_math::nurbs::curve::NurbsCurve;
+    use brepkit_math::surfaces::CylindricalSurface;
+    use brepkit_math::vec::{Point3, Vec3};
+    use brepkit_topology::edge::{Edge, EdgeCurve};
+    use brepkit_topology::face::{Face, FaceSurface};
+    use brepkit_topology::topology::Topology;
+    use brepkit_topology::vertex::Vertex;
+    use brepkit_topology::wire::{OrientedEdge, Wire};
+
+    /// Where a loop crosses the seam of a wall of radius 5 and height 10, as
+    /// `(y, h)`: `y` across the seam and `h` along it. The loop's `corners`
+    /// are `(y, h, t)` in the plane that touches the wall along its seam,
+    /// where a point at `y` is `y` from the seam meridian. Straight runs
+    /// join the corners, and the last corner is the first.
+    fn crossings_of(corners: &[(f64, f64, f64)]) -> Vec<(f64, f64)> {
+        let mut topo = Topology::new();
+        let z = Vec3::new(0.0, 0.0, 1.0);
+        let wall = CylindricalSurface::new(Point3::new(0.0, 0.0, 0.0), z, 5.0).unwrap();
+        let (bottom, top) = (
+            topo.add_vertex(Vertex::new(wall.evaluate(0.0, 0.0), 1e-7)),
+            topo.add_vertex(Vertex::new(wall.evaluate(0.0, 10.0), 1e-7)),
+        );
+        let rim = |topo: &mut Topology, h: f64, v| {
+            let circle = Circle3D::new(Point3::new(0.0, 0.0, h), z, 5.0).unwrap();
+            topo.add_edge(Edge::new(v, v, EdgeCurve::Circle(circle)))
+        };
+        let (low, high) = (rim(&mut topo, 0.0, bottom), rim(&mut topo, 10.0, top));
+        let seam = topo.add_edge(Edge::new(bottom, top, EdgeCurve::Line));
+        let wire = topo.add_wire(
+            Wire::new(
+                vec![
+                    OrientedEdge::new(low, true),
+                    OrientedEdge::new(seam, true),
+                    OrientedEdge::new(high, false),
+                    OrientedEdge::new(seam, false),
+                ],
+                true,
+            )
+            .unwrap(),
+        );
+        let face_id = topo.add_face(Face::new(wire, vec![], FaceSurface::Cylinder(wall.clone())));
+        let base = wall.origin() + wall.x_axis() * wall.radius();
+        let at = |y: f64, h: f64| base + wall.y_axis() * y + wall.axis() * h;
+        let points: Vec<Point3> = corners.iter().map(|&(y, h, _)| at(y, h)).collect();
+        let first = corners[0].2;
+        let last = corners[corners.len() - 1].2;
+        let knots: Vec<f64> = std::iter::once(first)
+            .chain(corners.iter().map(|c| c.2))
+            .chain(std::iter::once(last))
+            .collect();
+        let lp = NurbsCurve::new(1, knots, points, vec![1.0; corners.len()]).unwrap();
+        let face = topo.face(face_id).unwrap();
+        seam_crossings_of_contractible_loop(&topo, face, &lp)
+            .into_iter()
+            .map(|t| {
+                assert!((first..last).contains(&t), "crossing {t} off the domain");
+                let p = lp.evaluate(t);
+                ((p - base).dot(wall.y_axis()), (p - base).dot(wall.axis()))
+            })
+            .collect()
+    }
+
+    /// A loop runs along the seam for a quarter of its length, from the left
+    /// of the seam to the right of it: many samples in a row are on the seam.
+    /// It crosses once there, and once more at its far end.
+    #[test]
+    fn a_run_along_the_seam_is_one_crossing() {
+        let got = crossings_of(&[
+            (-1.0, 2.0, 0.0),
+            (0.0, 2.0, 0.15),
+            (0.0, 8.0, 0.4),
+            (1.0, 8.0, 0.5),
+            (1.0, 0.0, 0.7),
+            (-1.0, 0.0, 0.85),
+            (-1.0, 2.0, 1.0),
+        ]);
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!(got.iter().all(|&(y, _)| y.abs() < 1e-9), "{got:?}");
+        assert!(got.iter().any(|&(_, h)| h.abs() < 1e-9), "{got:?}");
+        assert!(
+            got.iter().any(|&(_, h)| (2.0..=8.0).contains(&h)),
+            "{got:?}"
+        );
+    }
+
+    /// The same run, with the loop's domain starting in the middle of it.
+    #[test]
+    fn a_run_along_the_seam_over_the_loops_start_is_one_crossing() {
+        let got = crossings_of(&[
+            (0.0, 5.0, 0.0),
+            (0.0, 8.0, 0.1),
+            (1.0, 8.0, 0.2),
+            (1.0, 0.0, 0.4),
+            (-1.0, 0.0, 0.55),
+            (-1.0, 2.0, 0.8),
+            (0.0, 2.0, 0.9),
+            (0.0, 5.0, 1.0),
+        ]);
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!(got.iter().all(|&(y, _)| y.abs() < 1e-9), "{got:?}");
+        assert!(got.iter().any(|&(_, h)| h.abs() < 1e-9), "{got:?}");
+        assert!(
+            got.iter().any(|&(_, h)| (2.0..=8.0).contains(&h)),
+            "{got:?}"
+        );
+    }
+
+    /// A loop that lies along the seam and goes back to the side it came
+    /// from does not cross it.
+    #[test]
+    fn a_run_along_the_seam_that_returns_is_no_crossing() {
+        let got = crossings_of(&[
+            (-1.0, 2.0, 0.0),
+            (0.0, 2.0, 0.2),
+            (0.0, 8.0, 0.5),
+            (-1.0, 8.0, 0.7),
+            (-1.0, 2.0, 1.0),
+        ]);
+        assert!(got.is_empty(), "{got:?}");
+    }
+
+    /// A side of a loop crosses the seam half a micron from a sample, so
+    /// that sample is on the seam: the crossing is found where it is, whether
+    /// it comes before that sample or after it and whichever way the loop
+    /// runs.
+    #[test]
+    fn a_crossing_next_to_a_snapped_sample_is_found_where_it_is() {
+        for mirror in [1.0, -1.0] {
+            for tip in [-1e-6, 1e-6] {
+                let got = crossings_of(&[
+                    (-mirror, 2.0, 0.0),
+                    (-mirror, 8.0, 0.25),
+                    (mirror * (1.0 + tip), 8.0, 0.5),
+                    (mirror, 2.0, 0.7),
+                    (-mirror, 2.0, 1.0),
+                ]);
+                assert_eq!(got.len(), 2, "mirror {mirror}, tip {tip}: {got:?}");
+                assert!(
+                    got.iter().all(|&(y, _)| y.abs() < 1e-9),
+                    "mirror {mirror}, tip {tip}: {got:?}"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
@@ -11077,4 +11272,96 @@ mod side_point_tests {
             assert!(((x - Point3::new(0.0, 0.0, 0.0)).length() - 2.0).abs() < 1e-9);
         }
     }
+}
+
+/// Splits each piece whose outer wire runs a ring round a closed face as a
+/// detour, the ring kept again as a hole of the same piece, into the two
+/// bands the ring parts.
+///
+/// A closed section winding once round a periodic face and touching its seam
+/// at a vertex (where the surface of a socket's mouth crosses a pin's wall
+/// right round it) was walked into the outer wire from one copy of that
+/// vertex to the other, a period along, and left as a hole too: each of its
+/// edges used twice by one face. The band on one side of the ring takes the
+/// wire from the ring's end round to where it reaches the ring's start, then
+/// the ring; the band on the other side takes the rest of the wire and the
+/// hole, which runs the ring the other way.
+fn split_pieces_at_rings(pieces: Vec<SplitSubFace>, linear: f64) -> Vec<SplitSubFace> {
+    let mut out = Vec::with_capacity(pieces.len());
+    for piece in pieces {
+        match split_at_ring(&piece, linear) {
+            Some([one, two]) => out.extend([one, two]),
+            None => out.push(piece),
+        }
+    }
+    out
+}
+
+/// The two bands of [`split_pieces_at_rings`], or `None` when `piece` is
+/// not such a piece.
+fn split_at_ring(piece: &SplitSubFace, linear: f64) -> Option<[SplitSubFace; 2]> {
+    let same = |a: Point3, b: Point3| (a - b).length() <= linear;
+    let meets = |a: brepkit_math::vec::Point2, b: brepkit_math::vec::Point2| {
+        (a.x() - b.x()).abs() <= 1e-9 && (a.y() - b.y()).abs() <= 1e-9
+    };
+    let twin = |o: &OrientedPCurveEdge, e: &OrientedPCurveEdge| {
+        o.forward != e.forward
+            && same(o.start_3d, e.end_3d)
+            && same(o.end_3d, e.start_3d)
+            && match (o.pave_block_id, e.pave_block_id) {
+                (Some(a), Some(b)) => a == b,
+                _ => o.source_edge_idx.is_some() && o.source_edge_idx == e.source_edge_idx,
+            }
+    };
+    // A piece with other holes is left whole: they would need placing.
+    let [hole] = piece.inner_wires.as_slice() else {
+        return None;
+    };
+    let outer = &piece.outer_wire;
+    let n = outer.len();
+    if hole.is_empty() || hole.len() >= n {
+        return None;
+    }
+    // The run of the outer wire that is the hole run backwards: the
+    // hole's last edge first.
+    let start = (0..n)
+        .find(|&i| (0..hole.len()).all(|k| twin(&outer[(i + k) % n], &hole[hole.len() - 1 - k])))?;
+    let ring: Vec<_> = (0..hole.len())
+        .map(|k| outer[(start + k) % n].clone())
+        .collect();
+    let (ring_start, ring_end) = (ring[0].start_uv, ring[ring.len() - 1].end_uv);
+    // A ring round the face starts and ends a period apart in (u, v).
+    if meets(ring_start, ring_end) {
+        return None;
+    }
+    let after = (start + hole.len()) % n;
+    let rest: Vec<_> = (0..n - hole.len())
+        .map(|k| outer[(after + k) % n].clone())
+        .collect();
+    // The first band runs from the ring's end until it reaches the
+    // ring's start, then along the ring.
+    let reach = rest.iter().position(|e| meets(e.end_uv, ring_start))?;
+    if reach + 1 == rest.len() {
+        return None;
+    }
+    let mut first: Vec<_> = rest[..=reach].to_vec();
+    first.extend(ring);
+    let mut second: Vec<_> = rest[reach + 1..].to_vec();
+    second.extend(hole.iter().cloned());
+    let closes = |wire: &[OrientedPCurveEdge]| {
+        (0..wire.len()).all(|k| meets(wire[k].end_uv, wire[(k + 1) % wire.len()].start_uv))
+    };
+    if !closes(&first) || !closes(&second) {
+        return None;
+    }
+    let band = |wire: Vec<OrientedPCurveEdge>| SplitSubFace {
+        surface: piece.surface.clone(),
+        outer_wire: wire,
+        inner_wires: Vec::new(),
+        reversed: piece.reversed,
+        parent: piece.parent,
+        rank: piece.rank,
+        precomputed_interior: None,
+    };
+    Some([band(first), band(second)])
 }

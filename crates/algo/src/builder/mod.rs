@@ -1380,6 +1380,11 @@ fn face_interior_candidates(
         return Ok(Vec::new());
     };
     let step = (loops.outer.len() / 12).max(1);
+    // An outline through a pole of the ball folds in `(u, v)`, and its
+    // polygon can hold points on the far side of the ball: the face's own
+    // wires tell.
+    let trim = classifier::SphereFaceTrim::new(topo, face_id)?;
+    let near = 10.0 * tol.linear;
     let mut candidates = Vec::new();
     // A thin face can lie within the tolerance of the opposing boundary
     // over most of its width and clear of it only near one of its edges: a
@@ -1402,6 +1407,7 @@ fn face_interior_candidates(
             }
             if let Some(p) = loops.to_3d(q)
                 && (p - sample).length() > tol.linear
+                && trim.as_ref().is_none_or(|t| t.holds_clear(p, near))
             {
                 candidates.push(p);
                 found += 1;
@@ -1410,6 +1416,16 @@ fn face_interior_candidates(
                 break;
             }
         }
+    }
+    if let Some(trim) = trim
+        && let brepkit_topology::face::FaceSurface::Sphere(ball) = topo.face(face_id)?.surface()
+    {
+        candidates.extend(
+            face_splitter::ball_spread(64)
+                .map(|d| ball.center() + d * ball.radius())
+                .filter(|&p| trim.holds_clear(p, near))
+                .take(8),
+        );
     }
     Ok(candidates)
 }
