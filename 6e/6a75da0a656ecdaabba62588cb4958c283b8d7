@@ -1,0 +1,22 @@
+crates/blend/src/fillet_builder.rs
+  s_be435f458ce2bf::t_f2ea32219f15bd 2535-2578,2595-2596,2683-2685,2753,2767-2770,2784,2824-2826,2831,2833
+crates/operations/tests/fillet_rim_over_a_window.rs
+  s_be435f458ce2bf::t_0a099147ca04e8 15-16,19,26-27,30-31,131-204
+  s_be435f458ce2bf::t_f2ea32219f15bd 205-252
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6e6a75da0a656ecdaabba62588cb4958c283b8d7",
+  "prompts": {},
+  "sessions": {
+    "s_be435f458ce2bf": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2a33ada1-42c7-4d20-be13-e33a2e0505a4",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
