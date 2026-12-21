@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797856493834,
+  "lastUpdate": 1797857590969,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -83537,6 +83537,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 20823421,
             "range": "± 88878",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2ad0e5b25996aa8442f7e1144c0d1ddb76fec994",
+          "message": "fix(algo): pave a shared edge where a section ends inside it (#2991)\n\n## What\n\nA short loft fused onto a long one, flush with it along one end cap,\nfell back to a mesh.\n\nThe two lofts share the end cap: the same plane outline, made of one\nB-spline edge and one line. Away from the cap, the short loft's wall\nparts from the long loft's wall and crosses it. That crossing reaches\nthe cap at a point inside the shared B-spline edge.\n\nA section usually ends where an edge of one face crosses the other face,\nand phase EF paves that edge there. Here each loft's cap edge lies on\nthe other loft's wall, so phase EF finds no crossing on either edge. The\nsection ended at a fresh vertex that no edge was paved at. The long\nloft's wall could not close its region through it and stood whole, and\nthe build refused it (\"cut by sections but split into nothing\").\n\n## How\n\n`pave_edges_at_section_ends` runs after phase FF in both pave fillers.\nFor each section, it takes the boundary edges of each of its two faces\nthat lie on the other face's surface. An edge lies on the surface when\neight interior points are within its tolerance of it. It runs phase VE's\nvertex-on-edge test for the section's ends against those edges.\n\n- **Which ends.** Only a section's own ends are paved: the vertices one\nof its blocks ends at, not the joints between its blocks. An end must be\nno vertex an edge already ends or is paved at, and not within 1e-5 of\none. An end there belongs to that vertex, and a pave beside it would\nleave a sliver.\n- **Sections along an edge.** A section whose blocks' middles lie on one\nof those edges is that edge, and the regular phases link it. Its ends\nare left alone. Without this, a box's flat bottom against a ring\nsector's inner wall cut the sector's rim at every joint of the section\nalong it, and the fuse in `stator_stack_fuse.rs` fell back.\n- **Projection.** Phase VE finds a vertex's foot by 32 samples and 20\nternary steps. That leaves the foot up to about 1e-5 of the edge's span\noff, and on this cap edge it read the end 3e-5 away.\n`check_vertex_edge_pairs_in` takes the number of steps; this pass uses\n80. Phase VE itself keeps 20.\n\n## Tests\n\n`crates/io/tests/flush_loft_fuse.rs` reads the two lofts from STEP. The\nfiles were written by brepkit's own writer. The test fuses them and\nchecks:\n\n- the result is valid, with three B-spline faces and five planes;\n- its volume is the long loft's plus the short loft cut by the long one,\nwithin 1e-6.\n\nWithout the change, the fuse falls back to a mesh and the face counts\nfail.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes a fuse that fell back to a mesh when two lofts share an end cap\nand their walls cross right on its shared edge. A new pass,\n`pave_edges_at_section_ends`, runs after phase FF and paves a section's\nown ends onto boundary edges that lie on the other face's surface, using\na projection with 80 steps instead of phase VE's 20.\n\n- Only ends not already at an existing vertex are paved; sections\nrunning along a shared edge are left alone.\n- Adds `flush_loft_fuse.rs` test with STEP data check that the fuse\nyields the expected faces and volume.\n\n<sup>Written for commit 16d7718e25c2fe0f368cfac575f713cb033e0d64.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/2991?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-12-21T04:49:12-08:00",
+          "tree_id": "fbdedcc193d2f643f56506d4d3df06d8b2c41abd",
+          "url": "https://github.com/andymai/brepkit/commit/2ad0e5b25996aa8442f7e1144c0d1ddb76fec994"
+        },
+        "date": 1797857574617,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 717093,
+            "range": "± 8771",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 759301,
+            "range": "± 3521",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 11524,
+            "range": "± 16",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 457853,
+            "range": "± 46348",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 16087945,
+            "range": "± 76037",
             "unit": "ns/iter"
           }
         ]
