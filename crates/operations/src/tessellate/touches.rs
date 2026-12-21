@@ -12,7 +12,7 @@ use brepkit_topology::Topology;
 use brepkit_topology::face::{FaceId, FaceSurface};
 
 use super::planar::project_by_normal;
-use super::{MERGE_GRID, PointPool, TriangleMesh, point_merge_key};
+use super::{MERGE_GRID, PointPool, TriangleMesh, check_count, check_total, point_merge_key};
 
 /// How far beside a chord, in parts of its length, the triangulation still
 /// breaks it at a point. A hair over its own millionth, so that no point it
@@ -36,6 +36,12 @@ const ONE_PLACE: f64 = 1e-8;
 /// point's foot on the chord: the point then lies beside an end of both parts,
 /// and the triangulation leaves them straight. The edges' lists are shared, so
 /// the face across takes the vertex too, and is read again with it.
+///
+/// # Errors
+///
+/// Returns [`crate::OperationsError::TooManySamples`] if the sides of holes
+/// that lie along each other would take more vertices than one edge or one face
+/// may hold: each side takes a vertex beside each point of all the others.
 pub(super) fn share_points_on_chords<'a>(
     topo: &Topology,
     faces: &[FaceId],
@@ -43,7 +49,9 @@ pub(super) fn share_points_on_chords<'a>(
     edge_global_indices: &mut DetHashMap<usize, Vec<u32>>,
     mesh: &mut TriangleMesh,
     pool: &mut PointPool,
+    deflection: f64,
 ) -> Result<(), crate::OperationsError> {
+    let held = mesh.positions.len();
     let mut queue: VecDeque<FaceId> = faces.iter().copied().collect();
     let mut waiting: DetHashSet<usize> = faces.iter().map(|f| f.index()).collect();
     let mut edges: Vec<usize> = Vec::new();
@@ -75,7 +83,15 @@ pub(super) fn share_points_on_chords<'a>(
             let Some(ids) = edge_global_indices.get(&edge) else {
                 continue;
             };
-            let Some(broken) = broken_at(ids, &points, *normal, mesh, pool) else {
+            let Some(broken) = broken_at(ids, &points, *normal, mesh, pool, |along_edge, all| {
+                check_count("an edge beside other sides", along_edge, deflection)?;
+                check_total(
+                    "the sides beside each other",
+                    (all - held) as u64,
+                    deflection,
+                )
+            })?
+            else {
                 continue;
             };
             edge_global_indices.insert(edge, broken);
@@ -100,14 +116,16 @@ fn flat(positions: &[Point3], normal: Vec3, id: u32) -> Flat {
 
 /// The chords of `ids` with a vertex wherever the triangulation would break
 /// them: each beside all the points within its band, then each part by its
-/// own. `None` where they stay as they are.
+/// own. `None` where they stay as they are. Before each new vertex, `check` is
+/// asked whether the chords may hold so many and the mesh so many.
 fn broken_at(
     ids: &[u32],
     points: &PointTree,
     normal: Vec3,
     mesh: &mut TriangleMesh,
     pool: &mut PointPool,
-) -> Option<Vec<u32>> {
+    check: impl Fn(usize, usize) -> Result<(), crate::OperationsError>,
+) -> Result<Option<Vec<u32>>, crate::OperationsError> {
     let mut broken: Vec<u32> = Vec::new();
     let mut parts: Vec<(u32, u32)> = Vec::new();
     // Each point within the band: how far along the chord its foot lies, how
@@ -142,6 +160,10 @@ fn broken_at(
                 let Some(&nearest) = place.iter().min_by(|a, b| a.1.total_cmp(&b.1)) else {
                     continue;
                 };
+                check(
+                    broken.len() + parts.len() + stops.len(),
+                    mesh.positions.len() + 1,
+                )?;
                 let stop = vertex_at((from, to), nearest, mesh, pool);
                 if stop != from && stop != to && stops.last() != Some(&stop) {
                     stops.push(stop);
@@ -164,7 +186,7 @@ fn broken_at(
             parts.push((from, end));
         }
     }
-    (!broken.is_empty()).then_some(broken)
+    Ok((!broken.is_empty()).then_some(broken))
 }
 
 /// The vertex that keeps the chord between two mesh points straight beside the
@@ -284,6 +306,8 @@ impl PointTree {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use super::*;
 
     /// `count` points round a circle of radius `radius` about `(9, 11)`, and
@@ -313,6 +337,45 @@ mod tests {
             tree.each_beside(a, b, 1e-6 * (b.0 - a.0).hypot(b.1 - a.1), |_| reads += 1);
         }
         assert!(reads < 100 * 10_000, "{reads} reads");
+    }
+
+    /// A long side beside a hundred points, each a micron off it: the chord
+    /// takes a vertex at each one's foot, and none past what it may hold.
+    #[test]
+    fn a_chord_takes_no_more_vertices_than_it_may_hold() {
+        let refused = || crate::OperationsError::InvalidInput {
+            reason: "past the limit".into(),
+        };
+        for (along_edge, in_all, holds) in [(200, 200, true), (10, 200, false), (200, 10, false)] {
+            let mut mesh = TriangleMesh::default();
+            mesh.positions.push(Point3::new(0.0, 0.0, 0.0));
+            mesh.positions.push(Point3::new(101.0, 0.0, 0.0));
+            for k in 1..=100 {
+                mesh.positions.push(Point3::new(f64::from(k), 1e-6, 0.0));
+            }
+            mesh.normals = vec![Vec3::new(0.0, 0.0, 0.0); mesh.positions.len()];
+            let held = mesh.positions.len();
+            let up = Vec3::new(0.0, 0.0, 1.0);
+            let mut points = PointTree::default();
+            points.lay_out((0..102).map(|id| flat(&mesh.positions, up, id)));
+            let mut pool = PointPool::default();
+            let check = |edge: usize, all: usize| {
+                if edge <= along_edge && all - held <= in_all {
+                    Ok(())
+                } else {
+                    Err(refused())
+                }
+            };
+            let broken = broken_at(&[0, 1], &points, up, &mut mesh, &mut pool, check);
+            let added = mesh.positions.len() - held;
+            if holds {
+                assert_eq!(broken.unwrap().unwrap().len(), 102);
+                assert_eq!(added, 100);
+            } else {
+                assert!(broken.is_err());
+                assert!(added <= 11, "{added}");
+            }
+        }
     }
 
     #[test]

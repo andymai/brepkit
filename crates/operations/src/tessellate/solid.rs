@@ -1816,6 +1816,7 @@ pub(super) fn tessellate_solid_core(
         &mut edge_global_indices,
         &mut merged,
         &mut point_to_global,
+        deflection,
     )?;
     phase("circle_refine_scan", &mut phase_t);
     // When tracking, `tri_faces` runs parallel to the mesh triangles:
