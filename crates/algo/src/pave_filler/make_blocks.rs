@@ -6,7 +6,7 @@
 
 use brepkit_math::vec::Point3;
 use brepkit_topology::Topology;
-use brepkit_topology::vertex::Vertex;
+use brepkit_topology::vertex::{Vertex, VertexId};
 
 use crate::ds::{GfaArena, Pave};
 use crate::error::AlgoError;
@@ -27,13 +27,22 @@ fn same_pave(topo: &Topology, arena: &GfaArena, a: Pave, b: Pave) -> bool {
     if (a.parameter - b.parameter).abs() < 1e-10 {
         return true;
     }
-    let (va, vb) = (
+    same_vertex(
+        topo,
         arena.resolve_vertex(a.vertex),
         arena.resolve_vertex(b.vertex),
-    );
-    va == vb
+    )
+}
+
+/// Two vertices mark the same point of an edge: they are one, or lie within
+/// their tolerances of each other (or the linear tolerance, if that is more).
+///
+/// A pass that must name the vertex MakeBlocks keeps where paves coincide
+/// reads them by this rule too.
+pub(super) fn same_vertex(topo: &Topology, a: VertexId, b: VertexId) -> bool {
+    a == b
         || matches!(
-            (topo.vertex(va), topo.vertex(vb)),
+            (topo.vertex(a), topo.vertex(b)),
             (Ok(p), Ok(q)) if (p.point() - q.point()).length()
                 <= (p.tolerance() + q.tolerance())
                     .max(brepkit_math::tolerance::Tolerance::new().linear)

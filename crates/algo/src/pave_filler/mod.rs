@@ -1047,7 +1047,7 @@ fn split_sections_at_rim_vertices(
         // Each candidate carries the rank MakeBlocks gives it on its rim: a
         // block's own ends stay, and of waiting paves that coincide it keeps
         // the first along the block. Coincident candidates here take the
-        // same one, by the same test (`make_blocks::same_pave`), so that each
+        // same one, by the same test (`make_blocks::same_vertex`), so that each
         // cut is a vertex of the rim's pieces.
         let mut candidates: Vec<(VertexId, usize)> = Vec::new();
         for face_id in [original.face_a, original.face_b] {
@@ -1085,14 +1085,7 @@ fn split_sections_at_rim_vertices(
                 }
             }
         }
-        let linear = tol.linear;
-        let same = |topo: &Topology, a: VertexId, b: VertexId| {
-            a == b
-                || matches!(
-                    (topo.vertex(a), topo.vertex(b)),
-                    (Ok(p), Ok(q)) if (p.point() - q.point()).length() <= linear
-                )
-        };
+        let same = make_blocks::same_vertex;
         let mut cuts: Vec<(f64, VertexId, usize)> = Vec::new();
         for (vertex, rank) in candidates {
             let vid = arena.resolve_vertex(vertex);
@@ -1270,14 +1263,7 @@ fn split_sections_at_boundary_crossings(
     type Crossing = (VertexId, usize, bool);
 
     let pair = |a: FaceId, b: FaceId| (a.index().min(b.index()), a.index().max(b.index()));
-    let linear = tol.linear;
-    let same = |topo: &Topology, a: VertexId, b: VertexId| {
-        a == b
-            || matches!(
-                (topo.vertex(a), topo.vertex(b)),
-                (Ok(p), Ok(q)) if (p.point() - q.point()).length() <= linear
-            )
-    };
+    let same = make_blocks::same_vertex;
     // Each crossing stands for the vertex its edge keeps there once
     // MakeBlocks splits it: of the paves that coincide on a block it keeps
     // one, and the section must end at that same vertex. The rank is the
