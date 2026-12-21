@@ -284,6 +284,9 @@ fn merge_planes_the_fillet_left_apart(
             continue;
         };
         let edge = topo.edge(edge)?;
+        if !matches!(edge.curve(), EdgeCurve::Line) {
+            continue;
+        }
         seams.push((
             topo.vertex(edge.start())?.point(),
             topo.vertex(edge.end())?.point(),
@@ -2216,6 +2219,17 @@ mod tests {
         // The strip's own edge crosses the seam at the middle of both.
         super::merge_planes_the_fillet_left_apart(&mut topo, halved, strip).unwrap();
         assert_eq!(faces(&topo, strip), 6);
+        // A seam along an arc is no seam along the arc's chord.
+        let (from, to) = (Point3::new(5.0, 10.0, 5.0), Point3::new(5.0, 0.0, 5.0));
+        let center = Point3::new(10.0, 5.0, 5.0);
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        let out = from - center;
+        let circle = Circle3D::new_with_ref(center, up, out.length(), out).unwrap();
+        let arc = edge(&mut topo, from, to, EdgeCurve::Circle(circle));
+        let arced = imprint_faces(&mut topo, block, &[ImprintTool::Edge(arc)]).unwrap();
+        assert_eq!(faces(&topo, arced), 7);
+        super::merge_planes_the_fillet_left_apart(&mut topo, arced, halved).unwrap();
+        assert_eq!(faces(&topo, halved), 6);
     }
 
     fn assert_nearest(topo: &Topology, edge: EdgeId, point: [f64; 2], want: [f64; 2]) {
