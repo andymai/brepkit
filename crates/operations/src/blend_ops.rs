@@ -240,7 +240,7 @@ fn merge_planes_the_fillet_left_apart(
 ) -> Result<(), OperationsError> {
     use brepkit_heal::upgrade::unify_same_domain::{UnifyOptions, unify_face_groups};
     use brepkit_topology::face::FaceSurface;
-    const TOL: f64 = 1e-7;
+    let tol = Tolerance::new();
     let plane_of = |topo: &Topology, face: FaceId| -> Option<(Vec3, f64)> {
         let face = topo.face(face).ok()?;
         match face.surface() {
@@ -257,10 +257,18 @@ fn merge_planes_the_fillet_left_apart(
         }
     };
     let one_plane = |a: (Vec3, f64), b: (Vec3, f64)| {
-        a.0.dot(b.0) > 1.0 - 1e-12 && (a.1 - b.1).abs() <= TOL * a.1.abs().max(1.0)
+        // The cross product reads the angle itself: a crease of 1e-6 rad
+        // passes a test of the dot product.
+        a.0.dot(b.0) > 0.0
+            && a.0.cross(b.0).length() <= tol.angular
+            && (a.1 - b.1).abs() < tol.linear
     };
     // The input's flat seams: straight edges between two faces of one plane.
     let input_uses = brepkit_topology::explorer::edge_to_face_map(topo, input)?;
+    let by_index = |edges: Vec<EdgeId>| -> HashMap<usize, EdgeId> {
+        edges.into_iter().map(|edge| (edge.index(), edge)).collect()
+    };
+    let input_edges = by_index(brepkit_topology::explorer::solid_edges(topo, input)?);
     let mut seams: Vec<(Point3, Point3)> = Vec::new();
     for (&edge_index, faces) in &input_uses {
         let &[f1, f2] = faces.as_slice() else {
@@ -272,10 +280,7 @@ fn merge_planes_the_fillet_left_apart(
         if !one_plane(a, b) {
             continue;
         }
-        let Some(edge) = brepkit_topology::explorer::solid_edges(topo, input)?
-            .into_iter()
-            .find(|edge| edge.index() == edge_index)
-        else {
+        let Some(&edge) = input_edges.get(&edge_index) else {
             continue;
         };
         let edge = topo.edge(edge)?;
@@ -288,16 +293,19 @@ fn merge_planes_the_fillet_left_apart(
         seams.iter().any(|&(a, b)| {
             let ab = b - a;
             let t = ((p - a).dot(ab) / ab.dot(ab)).clamp(0.0, 1.0);
-            (a + ab * t - p).length() <= TOL.max(1e-6)
+            (a + ab * t - p).length() <= 1e-6
         })
     };
     let uses = brepkit_topology::explorer::edge_to_face_map(topo, result)?;
     let order = solid_faces(topo, result)?;
-    let mut group_of: HashMap<FaceId, usize> = HashMap::new();
-    let mut groups: Vec<Vec<FaceId>> = Vec::new();
+    // Pairs of faces to join, and pairs an edge to keep runs between: a
+    // group's faces lose every edge between them, so no two of the latter
+    // may come into one group, not even by way of a third face.
+    let mut joined: Vec<(FaceId, FaceId)> = Vec::new();
+    let mut apart: HashSet<(FaceId, FaceId)> = HashSet::new();
     let mut edges: Vec<_> = uses.iter().collect();
     edges.sort_by_key(|(index, _)| **index);
-    let result_edges = brepkit_topology::explorer::solid_edges(topo, result)?;
+    let result_edges = by_index(brepkit_topology::explorer::solid_edges(topo, result)?);
     for (&edge_index, faces) in edges {
         let &[f1, f2] = faces.as_slice() else {
             continue;
@@ -311,7 +319,7 @@ fn merge_planes_the_fillet_left_apart(
         if !one_plane(a, b) {
             continue;
         }
-        let Some(&edge) = result_edges.iter().find(|edge| edge.index() == edge_index) else {
+        let Some(&edge) = result_edges.get(&edge_index) else {
             continue;
         };
         let data = topo.edge(edge)?;
@@ -322,33 +330,33 @@ fn merge_planes_the_fillet_left_apart(
         // Only a straight edge: a round's end patch meets the faces it
         // carries on along the spoke and the cap's edge, both straight.
         if !matches!(data.curve(), EdgeCurve::Line) || on_seam(p + (q - p) * 0.5) {
-            continue;
-        }
-        match (group_of.get(&f1).copied(), group_of.get(&f2).copied()) {
-            (None, None) => {
-                group_of.insert(f1, groups.len());
-                group_of.insert(f2, groups.len());
-                groups.push(vec![f1, f2]);
-            }
-            (Some(g), None) => {
-                group_of.insert(f2, g);
-                groups[g].push(f2);
-            }
-            (None, Some(g)) => {
-                group_of.insert(f1, g);
-                groups[g].push(f1);
-            }
-            (Some(g), Some(h)) if g != h => {
-                let moved = std::mem::take(&mut groups[h]);
-                for &face in &moved {
-                    group_of.insert(face, g);
-                }
-                groups[g].extend(moved);
-            }
-            _ => {}
+            apart.extend([(f1, f2), (f2, f1)]);
+        } else {
+            joined.push((f1, f2));
         }
     }
-    groups.retain(|group| !group.is_empty());
+    let mut group_of: HashMap<FaceId, usize> = HashMap::new();
+    let mut groups: Vec<Vec<FaceId>> = Vec::new();
+    for (f1, f2) in joined {
+        let [g, h] = [f1, f2].map(|face| {
+            *group_of.entry(face).or_insert_with(|| {
+                groups.push(vec![face]);
+                groups.len() - 1
+            })
+        });
+        let kept_between = groups[g]
+            .iter()
+            .any(|&a| groups[h].iter().any(|&b| apart.contains(&(a, b))));
+        if g == h || kept_between {
+            continue;
+        }
+        let moved = std::mem::take(&mut groups[h]);
+        for &face in &moved {
+            group_of.insert(face, g);
+        }
+        groups[g].extend(moved);
+    }
+    groups.retain(|group| group.len() > 1);
     if groups.is_empty() {
         return Ok(());
     }
@@ -2173,6 +2181,30 @@ mod tests {
             topo.add_vertex(Vertex::new(b, 1e-7))
         };
         topo.add_edge(Edge::new(a, b, curve))
+    }
+
+    /// A block whose top a flat seam halves, and the same block with a strip
+    /// across both halves: the strip joins one of them, and the seam between
+    /// the two stays.
+    #[test]
+    fn a_face_beside_two_halves_of_a_plane_keeps_the_seam_between_them() {
+        use crate::imprint::{ImprintTool, imprint_faces};
+        let mut topo = Topology::new();
+        let block = crate::primitives::make_box(&mut topo, 10.0, 10.0, 5.0).unwrap();
+        let across = |topo: &mut Topology, solid, a: [f64; 2], b: [f64; 2]| {
+            let [a, b] = [a, b].map(|[x, y]| Point3::new(x, y, 5.0));
+            let mark = edge(topo, a, b, EdgeCurve::Line);
+            imprint_faces(topo, solid, &[ImprintTool::Edge(mark)]).unwrap()
+        };
+        let halved = across(&mut topo, block, [5.0, 0.0], [5.0, 10.0]);
+        let strip = across(&mut topo, block, [0.0, 4.0], [10.0, 4.0]);
+        let result = across(&mut topo, strip, [5.0, 4.0], [5.0, 10.0]);
+        let faces = |topo: &Topology, solid| super::solid_faces(topo, solid).unwrap().len();
+        assert_eq!((faces(&topo, halved), faces(&topo, result)), (7, 8));
+        super::merge_planes_the_fillet_left_apart(&mut topo, halved, result).unwrap();
+        assert_eq!(faces(&topo, result), 7);
+        super::merge_planes_the_fillet_left_apart(&mut topo, block, result).unwrap();
+        assert_eq!(faces(&topo, result), 6);
     }
 
     fn assert_nearest(topo: &Topology, edge: EdgeId, point: [f64; 2], want: [f64; 2]) {
