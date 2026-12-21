@@ -269,6 +269,7 @@ impl Targets {
             format: DEPTH_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let id_texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("viewer id target"),
@@ -279,6 +280,7 @@ impl Targets {
             format: ID_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let pick_color = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("viewer pick scratch color"),
@@ -289,6 +291,7 @@ impl Targets {
             format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         Self {
             depth_view: depth_tex.create_view(&wgpu::TextureViewDescriptor::default()),
@@ -742,7 +745,7 @@ fn choose_surface_format(caps: &wgpu::SurfaceCapabilities) -> wgpu::TextureForma
     caps.formats
         .iter()
         .copied()
-        .find(wgpu::TextureFormat::is_srgb)
+        .find(wgpu::TextureFormat::has_srgb_suffix)
         .or_else(|| caps.formats.first().copied())
         .unwrap_or(wgpu::TextureFormat::Bgra8UnormSrgb)
 }

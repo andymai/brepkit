@@ -868,6 +868,7 @@ impl RenderTargets {
             format: pipeline::COLOR_FORMAT_OFFSCREEN,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let depth_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("depth target"),
@@ -878,6 +879,7 @@ impl RenderTargets {
             format: pipeline::DEPTH_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let id_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("id target"),
@@ -888,6 +890,7 @@ impl RenderTargets {
             format: pipeline::ID_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let color_view = color_tex.create_view(&wgpu::TextureViewDescriptor::default());
         let depth_view = depth_tex.create_view(&wgpu::TextureViewDescriptor::default());

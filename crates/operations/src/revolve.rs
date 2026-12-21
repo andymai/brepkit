@@ -251,16 +251,16 @@ fn nurbs_span(curve: &NurbsCurve, t0: f64, t1: f64) -> Result<NurbsCurve, brepki
 ///
 /// An end whose knot repeats `p` times or more is clamped without a cut: the
 /// knots and control points past the last `p` of that run do not shape the
-/// curve over its domain. Any other end is cut there.
+/// curve over its domain. Any other end is cut there. A knot inside the
+/// domain is none of that run, however near its end.
 fn clamped(curve: &NurbsCurve) -> Result<NurbsCurve, brepkit_math::MathError> {
-    // Knots count as one only where `curve_split` counts them so: a wider
-    // band would merge a narrow span next to an end into it.
+    // As `curve_split` counts knots as one.
     const SAME_KNOT: f64 = 1e-15;
     let p = curve.degree();
     let (d0, d1) = curve.domain();
     let mut curve = curve.clone();
 
-    let at_start = |k: &f64| (k - d0).abs() < SAME_KNOT;
+    let at_start = |k: &f64| *k <= d0 && d0 - k < SAME_KNOT;
     curve = match curve.knots().iter().rposition(at_start) {
         Some(last) if curve.knots().iter().filter(|k| at_start(k)).count() >= p => {
             let mut knots = vec![d0; p + 1];
@@ -275,7 +275,7 @@ fn clamped(curve: &NurbsCurve) -> Result<NurbsCurve, brepkit_math::MathError> {
         _ => brepkit_math::nurbs::knot_ops::curve_split(&curve, d0)?.1,
     };
 
-    let at_end = |k: &f64| (k - d1).abs() < SAME_KNOT;
+    let at_end = |k: &f64| *k >= d1 && k - d1 < SAME_KNOT;
     curve = match curve.knots().iter().position(at_end) {
         Some(first) if curve.knots().iter().filter(|k| at_end(k)).count() >= p => {
             let mut knots = curve.knots()[..first].to_vec();
@@ -292,26 +292,83 @@ fn clamped(curve: &NurbsCurve) -> Result<NurbsCurve, brepkit_math::MathError> {
     Ok(curve)
 }
 
-/// Points along `curve` in its own order, eight to each knot span, its two
-/// ends left out. A few samples across the whole curve can give a profile
-/// the wrong winding where narrow spans hold most of its shape.
-fn span_samples(curve: &NurbsCurve) -> Vec<Point3> {
-    const PER_SPAN: u32 = 8;
-    let (d0, d1) = curve.domain();
-    let mut samples = Vec::new();
+/// Points along `curve` in its own order, at its [`span_cuts`]. A few samples
+/// across the whole curve can give a profile the wrong winding where narrow
+/// spans hold most of its shape.
+pub(crate) fn span_samples(curve: &NurbsCurve) -> Vec<Point3> {
+    let cuts = span_cuts(curve, curve.domain());
+    cuts.into_iter().map(|t| curve.evaluate(t)).collect()
+}
+
+/// The parameters that cut `curve` from `d0` to `d1` into eight pieces to each
+/// knot span, in order, the two ends left out. Weights can crowd a span's
+/// shape towards one end, where even pieces miss it: a rational span is cut on
+/// until each piece bends little against the whole span, or against the
+/// rounding of its coordinates, in at most [`MOST_PIECES`] pieces.
+pub(crate) fn span_cuts(curve: &NurbsCurve, (d0, d1): (f64, f64)) -> Vec<f64> {
+    const HALVINGS: u32 = 3;
+    let rational = has_uneven_weights(curve);
+    let mut params = Vec::new();
     for w in curve.knots().windows(2) {
         let (a, b) = (w[0].max(d0), w[1].min(d1));
         if b <= a {
             continue;
         }
-        samples.extend(
-            (0..PER_SPAN)
-                .map(|j| (b - a).madd(f64::from(j) / f64::from(PER_SPAN), a))
-                .filter(|&t| t > d0)
-                .map(|t| curve.evaluate(t)),
-        );
+        let limit = if rational {
+            let from = curve.evaluate(a);
+            let reach = from.x().abs().max(from.y().abs()).max(from.z().abs());
+            (piece_bend(curve, a, b) / 64.0).max(1e3 * f64::EPSILON * (1.0 + reach))
+        } else {
+            f64::INFINITY
+        };
+        let mut pieces = vec![(a, b, 0)];
+        let mut cuts = 0;
+        while let Some((a, b, halvings)) = pieces.pop() {
+            let bent = || rational && cuts < MOST_PIECES && piece_bend(curve, a, b) > limit;
+            if halvings < HALVINGS || bent() {
+                cuts += 1;
+                let mid = 0.5 * (a + b);
+                pieces.push((mid, b, halvings + 1));
+                pieces.push((a, mid, halvings + 1));
+            } else if a > d0 {
+                params.push(a);
+            }
+        }
     }
-    samples
+    params
+}
+
+/// Whether the weights of `curve` shape it: ones all alike cancel out.
+pub(crate) fn has_uneven_weights(curve: &NurbsCurve) -> bool {
+    let (tol, weights) = (Tolerance::new(), curve.weights());
+    let alike = |&w: &f64| tol.approx_eq(w / weights[0], 1.0);
+    !weights.iter().all(alike)
+}
+
+/// The most pieces [`span_cuts`] cuts one knot span into.
+const MOST_PIECES: usize = 1024;
+
+/// How far the Bezier points of `curve` from `a` to `b` reach from the chord.
+fn piece_bend(curve: &NurbsCurve, a: f64, b: f64) -> f64 {
+    let Ok(piece) = brepkit_math::nurbs::decompose::curve_bezier_between(curve, a, b) else {
+        return 0.0;
+    };
+    let points: Vec<Point3> = piece
+        .iter()
+        .map(|[x, y, z, w]| Point3::new(x / w, y / w, z / w))
+        .collect();
+    let (from, to) = (points[0], points[points.len() - 1]);
+    let chord = to - from;
+    let square = chord.dot(chord);
+    points.iter().fold(0.0_f64, |bend, &point| {
+        let v = point - from;
+        let along = if square > 0.0 {
+            (v.dot(chord) / square).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        bend.max((v - chord * along).length())
+    })
 }
 
 /// `curve` traced the other way.
@@ -1844,9 +1901,10 @@ fn try_circle_revolution_torus(
     Ok(Some(topo.add_solid(Solid::new(shell_id, vec![]))))
 }
 
-/// A wire's vertices in traversal order, each curved edge adding three
-/// samples between its ends, so a boundary of arcs (a half ring, whose four
-/// vertices lie on one line) keeps its shape.
+/// A wire's vertices in traversal order, each curved edge adding samples
+/// between its ends, so a boundary of arcs (a half ring, whose four vertices
+/// lie on one line) keeps its shape: three for a conic, and for a spline
+/// [`span_samples`] over each knot span, however narrow.
 fn traversal_samples(
     topo: &Topology,
     oriented: &[OrientedEdge],
@@ -1856,27 +1914,30 @@ fn traversal_samples(
         let edge = topo.edge(oe.edge())?;
         let ns = topo.vertex(edge.start())?.point();
         let ne = topo.vertex(edge.end())?.point();
-        pts.push(if oe.is_forward() { ns } else { ne });
-        if !matches!(edge.curve(), EdgeCurve::Line) {
-            let curve = edge.curve();
-            let (t0, t1) = curve.domain_with_endpoints(ns, ne);
-            // Sample in the curve's NATURAL direction, then reverse to traversal
-            // order — sampling from traversal endpoints picks the CCW complement
-            // of a reversed arc. A NURBS edge may store its curve end first
-            // (its domain still comes back increasing), so the samples are
-            // first put in the edge's own order.
-            let mut interior: Vec<Point3> = [0.25, 0.5, 0.75]
-                .iter()
-                .map(|f| curve.evaluate_with_endpoints((t1 - t0).madd(*f, t0), ns, ne))
-                .collect();
-            let head = curve.evaluate_with_endpoints(t0, ns, ne);
-            if (head - ns).length() > (head - ne).length() {
-                interior.reverse();
+        let (from, to) = if oe.is_forward() { (ns, ne) } else { (ne, ns) };
+        pts.push(from);
+        let curve = edge.curve();
+        match curve {
+            EdgeCurve::Line => {}
+            EdgeCurve::NurbsCurve(_) => {
+                if let Some(along) = edge_span_nurbs(curve, oe.is_forward(), (from, to))? {
+                    pts.extend(span_samples(&along));
+                }
             }
-            if !oe.is_forward() {
-                interior.reverse();
+            // Sampled in the curve's NATURAL direction, then reversed to
+            // traversal order: sampling from traversal endpoints picks the CCW
+            // complement of a reversed arc.
+            EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_) => {
+                let (t0, t1) = curve.domain_with_endpoints(ns, ne);
+                let mut interior: Vec<Point3> = [0.25, 0.5, 0.75]
+                    .iter()
+                    .map(|f| curve.evaluate_with_endpoints((t1 - t0).madd(*f, t0), ns, ne))
+                    .collect();
+                if !oe.is_forward() {
+                    interior.reverse();
+                }
+                pts.extend(interior);
             }
-            pts.extend(interior);
         }
     }
     Ok(pts)
@@ -5174,6 +5235,70 @@ mod tests {
             let band =
                 revolution_sphere_band(centre, r, chord, origin, axis, PI / 2.0, mid).unwrap();
             assert_eq!(band.is_some(), sphere, "{off} off the axis");
+        }
+    }
+
+    /// A knot span at an end of the domain is the curve's own however narrow.
+    /// Both a span of only rounding, far from the origin, and one through a
+    /// weight of 0, whose pieces never run straight, take a bounded count.
+    #[test]
+    fn a_span_that_never_runs_straight_is_cut_a_bounded_number_of_times() {
+        let arc = |centre: f64, size: f64, weights: [f64; 3]| {
+            let at = |x: f64, y: f64| Point3::new(centre + x * size, centre + y * size, 0.0);
+            NurbsCurve::new(
+                2,
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                vec![at(1.0, 0.0), at(1.0, 1.0), at(0.0, 1.0)],
+                weights.to_vec(),
+            )
+            .unwrap()
+        };
+        let w = std::f64::consts::FRAC_1_SQRT_2;
+        assert_eq!(span_samples(&arc(0.0, 1.0, [1.0, w, 1.0])).len(), 7);
+        assert_eq!(span_samples(&arc(1e6, 1e-9, [1.0, w, 1.0])).len(), 7);
+        assert!(span_samples(&arc(0.0, 1.0, [1.0, -5.0, 1.0])).len() <= 2 * MOST_PIECES);
+    }
+
+    /// A shallow arch, drawn close to one end of its span by its weights, over
+    /// a floor that rises to half its height: the samples still turn the way
+    /// the outline does, since pieces are cut by the arch's own bend.
+    #[test]
+    fn a_shallow_arch_crowded_by_its_weights_keeps_its_winding() {
+        let at = |x: f64, y: f64| Point3::new(x, y, 0.0);
+        let arch = NurbsCurve::new(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![at(0.0, 0.0), at(0.5, 0.01), at(1.0, 0.0)],
+            vec![1.0, 1e6, 1e12],
+        )
+        .unwrap();
+        let mut outline = vec![at(0.0, 0.0)];
+        outline.extend(span_samples(&arch));
+        outline.extend(
+            [(1.0, 0.0), (0.75, 0.003), (0.5, 0.0045), (0.25, 0.003)].map(|p| at(p.0, p.1)),
+        );
+        let twice: f64 = (0..outline.len())
+            .map(|i| (outline[i], outline[(i + 1) % outline.len()]))
+            .map(|(a, b)| a.x() * b.y() - b.x() * a.y())
+            .sum();
+        assert!(twice < 0.0, "{twice}");
+    }
+
+    #[test]
+    fn clamping_keeps_the_narrowest_end_spans() {
+        let corners = [(0.0, 0.0), (4.0, 0.0), (1.0, 1.0), (0.0, 4.0)];
+        let points: Vec<Point3> = corners
+            .iter()
+            .map(|&(x, y)| Point3::new(x, y, 0.0))
+            .collect();
+        for inner in [[5e-16, 0.5], [0.5, 1.0 - 5e-16]] {
+            let mut knots = vec![0.0, 0.0];
+            knots.extend(inner);
+            knots.extend([1.0, 1.0]);
+            let curve = NurbsCurve::new(1, knots, points.clone(), vec![1.0; 4]).unwrap();
+            let got = clamped(&curve).unwrap();
+            assert_eq!(got.knots(), curve.knots());
+            assert_eq!(got.control_points().len(), 4);
         }
     }
 }

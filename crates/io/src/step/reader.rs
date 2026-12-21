@@ -135,6 +135,9 @@ struct StepBuilder<'a> {
     legacy_cones: bool,
     /// Millimetres per unit of the shape being built.
     unit: f64,
+    /// The length uncertainty the file states for the shape being built, in
+    /// the file's unit, or zero.
+    uncertainty: f64,
     /// Each vertex a B-spline edge's curve was cut and run onto, with its
     /// point and the foot of the widest such gap on the curve the file
     /// gives, in the file's unit.
@@ -160,6 +163,7 @@ impl<'a> StepBuilder<'a> {
             legacy_bounds,
             legacy_cones: false,
             unit: 1.0,
+            uncertainty: 0.0,
             run_onto: HashMap::new(),
         }
     }
@@ -180,6 +184,7 @@ impl<'a> StepBuilder<'a> {
         for shape_id in shape_ids {
             let instances = placements.instances(shape_id, &mut placed)?;
             self.unit = placements.unit_of(shape_id);
+            self.uncertainty = placements.uncertainty_of(shape_id);
             let built = match self.get_entity(shape_id)?.entity_type.as_str() {
                 "MANIFOLD_SOLID_BREP" | "BREP_WITH_VOIDS" => vec![self.build_solid(shape_id)?],
                 // A sheet the reader cannot build costs the file's solids
@@ -1415,16 +1420,87 @@ impl<'a> StepBuilder<'a> {
         };
         let curve = match curve {
             EdgeCurve::NurbsCurve(n) => {
+                let n = self.cut_from_closure(n, start_vp, end_vp)?;
                 EdgeCurve::NurbsCurve(self.trimmed_to_vertices_off_it(n, start_vp, end_vp)?)
             }
             other => other,
         };
+        if let EdgeCurve::NurbsCurve(n) = &curve {
+            self.cover_end_gaps_within_uncertainty(n, start_vp, end_vp)?;
+        }
 
         let edge_id = self.topo.add_edge(Edge::new(start_vp, end_vp, curve));
         brepkit_operations::heal::anchor_circle(self.topo, edge_id)?;
 
         self.edge_cache.insert(ec_ref, edge_id);
         Ok(edge_id)
+    }
+
+    /// A B-spline edge running from one of its closed curve's points round
+    /// to the curve's closure (or from the closure on): the curve cut to
+    /// that run. The edge runs its curve from start to end (`same_sense`
+    /// read already), so an edge ending at the closure runs on to the
+    /// curve's end, one starting there from the curve's start. Left whole,
+    /// its span would be read from its vertices, which a closed curve's
+    /// closure leaves two ways to take, and the shorter one is not always
+    /// the edge's (a wall's top edge running round the far side of a slot
+    /// cut into the wall read as running across the slot). A curve that is
+    /// not closed, or neither vertex at its closure, is left as it is.
+    fn cut_from_closure(
+        &self,
+        curve: brepkit_math::nurbs::NurbsCurve,
+        start: brepkit_topology::vertex::VertexId,
+        end: brepkit_topology::vertex::VertexId,
+    ) -> Result<brepkit_math::nurbs::NurbsCurve, IoError> {
+        use brepkit_math::nurbs::knot_ops::curve_split;
+        use brepkit_math::nurbs::projection::project_point_to_curve;
+        use brepkit_math::traits::ParametricCurve;
+        if start == end {
+            return Ok(curve);
+        }
+        let points = curve.control_points();
+        let (Some(&first), Some(&last)) = (points.first(), points.last()) else {
+            return Ok(curve);
+        };
+        let (p0, p1) = (
+            self.topo.vertex(start)?.point(),
+            self.topo.vertex(end)?.point(),
+        );
+        let span = (p1 - p0).length();
+        // Where the curve closes: its two ends one point, a vertex on it.
+        let close = 1e-9 * span.max(1.0);
+        let weld = (1e-6 * span).max(1e-7);
+        if (first - last).length() > close {
+            return Ok(curve);
+        }
+        let (at_start, at_end) = ((p0 - first).length() <= weld, (p1 - first).length() <= weld);
+        if at_start == at_end {
+            return Ok(curve);
+        }
+        let (d0, d1) = ParametricCurve::domain(&curve);
+        let other = if at_start { p1 } else { p0 };
+        let Ok(hit) = project_point_to_curve(&curve, other, 1e-12) else {
+            return Ok(curve);
+        };
+        let slack = 1e-9 * (d1 - d0);
+        if hit.distance > weld.max(1e-3 * span)
+            || hit.parameter <= d0 + slack
+            || hit.parameter >= d1 - slack
+        {
+            return Ok(curve);
+        }
+        // Ending at the closure: the run from the other vertex on to the
+        // curve's end. Starting there: from the curve's start to it.
+        Ok(match curve_split(&curve, hit.parameter) {
+            Ok((before, after)) => {
+                if at_end {
+                    after
+                } else {
+                    before
+                }
+            }
+            Err(_) => curve,
+        })
     }
 
     /// A B-spline edge's curve cut to the part between its vertices, where a
@@ -1436,8 +1512,9 @@ impl<'a> StepBuilder<'a> {
     /// gap as its tolerance: the vertex and its foot on the curve are kept,
     /// the foot placed with the solid, for `settle_tolerances`. A curve that both
     /// vertices lie on, a gap over a thousandth of the distance between the
-    /// vertices, and vertices that do not run along the curve from start to
-    /// end are left as they are.
+    /// vertices (or over the file's stated uncertainty, up to a hundredth of
+    /// that distance), and vertices that do not run along the curve from
+    /// start to end are left as they are.
     /// The weld band is in millimetres, the edge in the file's unit.
     fn trimmed_to_vertices_off_it(
         &mut self,
@@ -1470,7 +1547,11 @@ impl<'a> StepBuilder<'a> {
             return Ok(curve);
         };
         let (gap0, gap1) = (h0.distance, h1.distance);
-        if gap0.max(gap1) <= band || gap0.max(gap1) > 1e-3 * span {
+        // A gap the file's own uncertainty covers is the writer's rounding
+        // however short the edge (a 0.07 edge with its vertex 5.6e-4 off its
+        // curve, in a file stating 1e-3), up to a hundredth of the edge.
+        let allowed = (1e-3 * span).max(self.uncertainty.min(1e-2 * span));
+        if gap0.max(gap1) <= band || gap0.max(gap1) > allowed {
             return Ok(curve);
         }
         let (d0, d1) = ParametricCurve::domain(&curve);
@@ -1546,6 +1627,49 @@ impl<'a> StepBuilder<'a> {
             }
         }
         Ok(snapped)
+    }
+
+    /// Covers each gap between a B-spline edge's vertex and its curve's end
+    /// that the file's stated length uncertainty holds, as a cut end's gap
+    /// is covered: the vertex and the curve's end are kept for
+    /// `settle_tolerances`. An edge no longer than that uncertainty can stand
+    /// off its curve at both ends by nearly its own length (a 1.3e-3 edge
+    /// 1.27e-3 off its curve, in a file stating 2e-3), which no rule read
+    /// off the edge itself takes for the writer's rounding.
+    fn cover_end_gaps_within_uncertainty(
+        &mut self,
+        curve: &brepkit_math::nurbs::NurbsCurve,
+        start: brepkit_topology::vertex::VertexId,
+        end: brepkit_topology::vertex::VertexId,
+    ) -> Result<(), IoError> {
+        use brepkit_math::traits::ParametricCurve;
+        const WELD_BAND: f64 = 1e-5;
+        if self.uncertainty <= 0.0 {
+            return Ok(());
+        }
+        let unit = if self.unit.is_finite() && self.unit > 0.0 {
+            self.unit
+        } else {
+            1.0
+        };
+        let band = WELD_BAND / unit;
+        let (d0, d1) = ParametricCurve::domain(curve);
+        for (v, at) in [(start, d0), (end, d1)] {
+            let point = self.topo.vertex(v)?.point();
+            let foot = curve.evaluate(at);
+            let gap = (point - foot).length();
+            if gap <= band || gap > self.uncertainty {
+                continue;
+            }
+            let wider = self
+                .run_onto
+                .get(&v)
+                .is_none_or(|&(p, f)| (p - f).length() < gap);
+            if wider {
+                self.run_onto.insert(v, (point, foot));
+            }
+        }
+        Ok(())
     }
 
     /// The arc of an edge whose curve is a hyperbola or a parabola, from
