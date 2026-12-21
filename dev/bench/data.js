@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797845958314,
+  "lastUpdate": 1797847453205,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -83051,6 +83051,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 29372363,
             "range": "± 87939",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "96eef6fe130485607f7ffb60e0f9b8573cf25411",
+          "message": "perf(check): skip a trimmed B-spline face's sides along constant v in its volume (#3057)\n\n## Summary\n\nA trimmed B-spline face's exact volume is Green's theorem along its\nboundary: the integral of F dv, where F(u, v) integrates the surface\nfrom\nthe start of `u` through each knot span before the point. An edge that\nruns\nalong a line of constant `v` has dv = 0 all along it, so it adds\nnothing,\nwhatever F is. #2434 skips such an edge when it is the surface's own\nside\n(`v = 0` or `v = 1`); an edge that trims the face partway up, or a side\na\nfuse has cut into pieces, is not matched as a side, and each of its\nsample\npoints still worked out F across every span before it. On a wall of a\nfew\nhundred spans that is a minute of work for a sum of zeros.\n\nIn `nurbs_face_by_boundary`, a piece whose `dv` over its whole length is\nrounding alone (within 1e-12 of the domain's `v` range) now returns zero\nbefore F is computed.\n\n## Test\n\n`a_wall_trimmed_along_v_skips_what_adds_nothing` (in `boundary.rs`): a\nwall\nof 600 cubic spans along `u`, straight along `v`, trimmed at `v = 0.6`,\nits\nboundary running along `v` at the trim and at the top. Its volume is\nchecked against the closed form (Gauss-integrated per span) to 1e-9, and\nit\nmust finish within 1 s in release (10 s in debug). With the change it\ntakes\n0.07 s in release; without it, 6.3 s, and the test fails.\n\n`cargo test --release -p brepkit-check -p brepkit-operations` passes on\nthis branch, and clippy and fmt are clean.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nSkips constant-`v` boundary edges of a trimmed B-spline face when\ncomputing its volume: their `dv` is zero along the whole piece, so the\nantiderivative term adds nothing and is no longer evaluated.\n\n- Adds a test computing a 600-span wall trimmed at `v = 0.6` against its\nclosed form; runtime drops from 6.3 s to 0.07 s.\n\n<sup>Written for commit 59c2df3c9bc4a8fd213896293fd0029e2b5123e8.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3057?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-12-21T01:57:26-08:00",
+          "tree_id": "8f34c5b07ef53c295549e20a24ba44a1997796fa",
+          "url": "https://github.com/andymai/brepkit/commit/96eef6fe130485607f7ffb60e0f9b8573cf25411"
+        },
+        "date": 1797847436888,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 714995,
+            "range": "± 6492",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 758429,
+            "range": "± 31031",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 9270,
+            "range": "± 302",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 447318,
+            "range": "± 4194",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 16127637,
+            "range": "± 35882",
             "unit": "ns/iter"
           }
         ]
