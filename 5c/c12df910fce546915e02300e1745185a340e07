@@ -1,0 +1,22 @@
+crates/blend/src/builder_utils.rs
+  h_b755e1950659f4 1155-1164
+crates/blend/src/fillet_builder.rs
+  h_b755e1950659f4 4527-4528,4575-4615
+crates/blend/src/fillet_builder/tangent_hand_over.rs
+  h_b755e1950659f4 307-311
+crates/io/tests/fillet_walked_rounds_cut_to_caps.rs
+  h_b755e1950659f4 98,117
+crates/operations/src/blend_ops.rs
+  h_b755e1950659f4 194-200
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5cc12df910fce546915e02300e1745185a340e07",
+  "prompts": {},
+  "humans": {
+    "h_b755e1950659f4": {
+      "author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
