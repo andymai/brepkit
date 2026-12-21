@@ -366,7 +366,7 @@ pub fn try_analytic_chamfer(
 }
 
 /// Make a degree-1 NURBS line between two 3D points.
-fn nurbs_line(p0: Point3, p1: Point3) -> Result<NurbsCurve, BlendError> {
+pub fn nurbs_line(p0: Point3, p1: Point3) -> Result<NurbsCurve, BlendError> {
     let curve = NurbsCurve::new(1, vec![0.0, 0.0, 1.0, 1.0], vec![p0, p1], vec![1.0, 1.0])?;
     Ok(curve)
 }

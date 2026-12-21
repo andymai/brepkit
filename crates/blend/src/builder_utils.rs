@@ -1152,7 +1152,16 @@ pub fn pcurve_along_within(
             return Some(PCurve::new(Curve2D::Nurbs(pcurve), 0.0, 1.0));
         }
         if image_fallback && steps * 2 > LAST {
-            densest = Some((fractions, image));
+            // Between two samples the image runs straight, and the curve need
+            // not: a surface whose parameters bend there takes it off the
+            // edge. It may stray by 1e-5 of the curve's size and one more.
+            let between = fractions.windows(2).zip(image.windows(2)).all(|(f, uv)| {
+                let point = at(0.5 * (f[0] + f[1]));
+                (on(uv[0] + (uv[1] - uv[0]) * 0.5) - point).length() <= within_fit + 100.0 * fit
+            });
+            if between {
+                densest = Some((fractions, image));
+            }
         }
         steps *= 2;
     }

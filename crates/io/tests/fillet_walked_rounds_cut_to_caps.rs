@@ -95,6 +95,7 @@ fn walked_rounds_cut_back_to_their_caps_have_pcurves_on_their_edges() {
     .map(|p| edge_through(&topo, part, p, 1e-3))
     .collect();
     let result = fillet_v2(&mut topo, part, &picks, 0.2).unwrap();
+    assert!(result.failed.is_empty(), "{:?}", result.failed);
     let report = validate_solid(&topo, result.solid).unwrap();
     assert!(report.is_valid(), "{:?}", report.issues);
 }
@@ -113,6 +114,7 @@ fn contact_pieces_cut_at_a_wall_s_seam_have_pcurves_on_their_edges() {
     .map(|p| edge_through(&topo, part, p, 3.0))
     .collect();
     let result = fillet_v2(&mut topo, part, &picks, 20.0).unwrap();
+    assert!(result.failed.is_empty(), "{:?}", result.failed);
     let report = validate_solid(&topo, result.solid).unwrap();
     assert!(report.is_valid(), "{:?}", report.issues);
 }

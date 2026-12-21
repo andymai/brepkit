@@ -1,7 +1,6 @@
 //! Each gated entry point to the walking blend, given a pick that the
 //! fillet builder alone turns into an invalid solid with no failed edge:
-//! the sloped top rim of a box whose upright corner edge is rounded, a
-//! concave round over a bore's mouth, and a round over a bore that opens
+//! a concave round over a bore's mouth, and a round over a bore that opens
 //! onto a thin slit or a shelf between two slits.
 //!
 //! `fillet_v2`, `fillet_v2_variable`, `chamfer_v2`, `chamfer_v2_on` and
@@ -9,6 +8,13 @@
 //! back with every pick failed) or build a valid, watertight solid. A
 //! chamfer on the slit box with two distances, the longer down the wall,
 //! stays clear of the bore and builds to its closed form.
+//!
+//! The sloped top rim of a box whose upright corner edge is rounded was
+//! such a pick: the straight rounds of the rim met the walked round of its
+//! corner on the corner's section, past the side wall where it turns into
+//! the corner's cylinder, and the wall's outline crossed itself. The rounds
+//! now hand the ball over where their contact crosses onto the cylinder,
+//! and the builder rounds the rim.
 
 #[cfg(test)]
 mod tests {
@@ -182,12 +188,32 @@ mod tests {
 
     type Input = fn(&mut Topology) -> (SolidId, Vec<EdgeId>);
 
+    /// The sloped rim rounds to a valid, watertight solid, every pick
+    /// blended, in each pose, to a reference kernel's volume.
+    #[test]
+    fn the_sloped_rim_rounds() {
+        for (pose_name, pose) in poses() {
+            let mut topo = Topology::new();
+            let (solid, picks) = sloped_box(&mut topo);
+            transform_solid(&mut topo, solid, &pose).unwrap();
+            let label = format!("sloped rim, {pose_name}");
+            let got = fillet_v2(&mut topo, solid, &picks, 1.0);
+            let built = no_bad_solid(&label, &topo, solid, picks.len(), got)
+                .unwrap_or_else(|| panic!("{label}: refused"));
+            let volume = solid_volume(&topo, built, 0.01).unwrap();
+            // As a reference kernel rounds it: 3375.6169.
+            assert!(
+                (volume - 3_375.616_9).abs() < 1e-5 * 3_375.616_9,
+                "{label}: volume {volume}"
+            );
+        }
+    }
+
     /// The builder alone gives an invalid solid with no failed edge for each
     /// pick here, and each gated entry point gives none, in each pose.
     #[test]
     fn no_entry_point_returns_the_builders_bad_solid() {
-        let inputs: [(&str, Input, f64); 4] = [
-            ("sloped rim", sloped_box, 1.0),
+        let inputs: [(&str, Input, f64); 3] = [
             ("bracket", bracket, 6.0),
             ("thin slit", thin_slit, 7.0),
             ("shelf", shelf, 7.0),

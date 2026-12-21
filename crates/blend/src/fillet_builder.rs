@@ -79,6 +79,11 @@ pub struct FilletBuilder<'a> {
     /// Whether walked rounds are carried on to the plane walls of the rounds
     /// they meet (`junction_carry`), set when any is.
     wall_carry: Option<std::rc::Rc<std::cell::Cell<bool>>>,
+    /// The largest kink, in degrees, between walls the rounds along them
+    /// hand over at on one section through the walls' edge
+    /// (`tangent_hand_over`); `0` for none. Tried only when the fillet is not
+    /// made whole without it.
+    kink_hand_over: f64,
 }
 
 impl<'a> FilletBuilder<'a> {
@@ -90,6 +95,7 @@ impl<'a> FilletBuilder<'a> {
             solid,
             edge_sets: Vec::new(),
             wall_carry: None,
+            kink_hand_over: 0.0,
         }
     }
 
@@ -99,6 +105,17 @@ impl<'a> FilletBuilder<'a> {
     pub fn add_edges(&mut self, edges: &[EdgeId], radius: f64) -> &mut Self {
         self.edge_sets
             .push((distinct_edges(edges), RadiusLaw::Constant(radius)));
+        self
+    }
+
+    /// Have rounds meeting along walls at a kink of up to `max_degrees`
+    /// (as a drawn outline's pieces meet) end on one section through the
+    /// walls' edge, as rounds along tangent walls do. The builder tries
+    /// this by itself, at [`KINK_STEPS`], where the fillet is not made whole
+    /// without it; a caller that finds the result faulty otherwise can ask
+    /// for it outright.
+    pub fn hand_over_at_kinks(&mut self, max_degrees: f64) -> &mut Self {
+        self.kink_hand_over = max_degrees;
         self
     }
 
@@ -141,6 +158,7 @@ impl<'a> FilletBuilder<'a> {
             topo,
             solid,
             edge_sets,
+            kink_hand_over,
             ..
         } = self;
         // A rim on a wall lower than the radius near its ends, where the
@@ -170,7 +188,7 @@ impl<'a> FilletBuilder<'a> {
             .into_iter()
             .map(|(edges, law)| (edges, std::sync::Arc::new(law)))
             .collect();
-        let first = build_after_joins(topo, solid, &snapshot, &shared, |topo| {
+        let first = build_after_joins(topo, solid, &snapshot, &shared, kink_hand_over, |topo| {
             one_sphere::join_sphere_faces_the_rim_crosses(topo, solid, &picked).map(Some)
         })
         .and_then(|built| {
@@ -185,15 +203,17 @@ impl<'a> FilletBuilder<'a> {
         // the band's far loop in part is made again with the band and the
         // face beyond joined. It is kept only where it rounds every edge.
         let joined = topo.transaction(|topo| {
-            let built = build_after_joins(topo, solid, &snapshot, &shared, |topo| {
-                let bands = one_sphere::join_sphere_bands_at_picked_rims(topo, solid, &picked)?;
-                if bands.is_empty() {
-                    return Ok(None);
-                }
-                let mut gone = one_sphere::join_sphere_faces_the_rim_crosses(topo, solid, &picked)?;
-                gone.extend(bands);
-                Ok(Some(gone))
-            });
+            let built =
+                build_after_joins(topo, solid, &snapshot, &shared, kink_hand_over, |topo| {
+                    let bands = one_sphere::join_sphere_bands_at_picked_rims(topo, solid, &picked)?;
+                    if bands.is_empty() {
+                        return Ok(None);
+                    }
+                    let mut gone =
+                        one_sphere::join_sphere_faces_the_rim_crosses(topo, solid, &picked)?;
+                    gone.extend(bands);
+                    Ok(Some(gone))
+                });
             match built {
                 Ok(Some(result)) if result.failed.is_empty() => Ok(result),
                 _ => Err(()),
@@ -345,7 +365,7 @@ impl<'a> FilletBuilder<'a> {
             }
         }
         if let Some(plan) = plan.as_ref() {
-            tangent_hand_over::hand_over_at_tangent_walls(topo, plan, &mut stripe_results)?;
+            tangent_hand_over::hand_over_at_tangent_walls(topo, plan, &mut stripe_results, 0.0)?;
         }
         if stripe_results.is_empty() {
             return Ok(BlendResult {
@@ -399,6 +419,18 @@ impl<'a> FilletBuilder<'a> {
         } else {
             HashSet::new()
         };
+        // At a slight kink the rounds hand over after the corners are set
+        // back, so the set-back cuts the rounds as walked.
+        if self.kink_hand_over > 0.0
+            && let Some(plan) = plan.as_ref()
+        {
+            tangent_hand_over::hand_over_at_tangent_walls(
+                topo,
+                plan,
+                &mut stripe_results,
+                self.kink_hand_over,
+            )?;
+        }
         pivot_crossing_rounds(topo, &mut stripe_results, &pick_order)?;
         let mut carried_to_walls = HashSet::new();
         let tilted_caps = if let Some(plan) = plan.as_ref() {
@@ -4440,6 +4472,7 @@ fn build_in_place(
     topo: &mut Topology,
     solid: SolidId,
     mut edge_sets: Vec<(Vec<EdgeId>, RadiusLaw)>,
+    kinks: f64,
 ) -> Result<BlendResult, BlendError> {
     let scope = trimmer::SplitScope::of_solid(topo, solid)?;
     let pieces = crate::kinked_rim::split_kinked_rims(topo, &scope, solid, &mut edge_sets)?;
@@ -4466,6 +4499,7 @@ fn build_in_place(
             solid,
             edge_sets: edge_sets_again(),
             wall_carry: Some(std::rc::Rc::clone(&flag)),
+            kink_hand_over: kinks,
         }
         .build_in_place();
         if flag.get() && !result.as_ref().is_ok_and(|made| made.failed.is_empty()) {
@@ -4480,10 +4514,37 @@ fn build_in_place(
             solid,
             edge_sets: edge_sets_again(),
             wall_carry: None,
+            kink_hand_over: kinks,
         }
         .build_in_place(),
+    };
+    // Rounds along walls meeting at a slight kink, where the fillet is not
+    // made whole as it is: made again with them handed over on one section
+    // through the walls' edge, kept only where that rounds every edge.
+    let whole =
+        |r: &Result<BlendResult, BlendError>| r.as_ref().is_ok_and(|made| made.failed.is_empty());
+    let mut result = result;
+    let picks: Vec<EdgeId> = laws.iter().flat_map(|(edges, _)| edges.clone()).collect();
+    if kinks <= 0.0 && !whole(&result) && run_on_at_a_kink(topo, &picks)? {
+        for &degrees in &KINK_STEPS {
+            let again = topo.transaction(|topo| {
+                let made = FilletBuilder {
+                    topo,
+                    solid,
+                    edge_sets: edge_sets_again(),
+                    wall_carry: None,
+                    kink_hand_over: degrees,
+                }
+                .build_in_place();
+                if whole(&made) { Ok(made) } else { Err(()) }
+            });
+            if let Ok(made) = again {
+                result = made;
+                break;
+            }
+        }
     }
-    .map_err(by_pick)?;
+    let result = result.map_err(by_pick)?;
     let mut left_sharp = None;
     if !tips.is_empty() {
         if result.failed.is_empty() {
@@ -4506,6 +4567,52 @@ fn build_in_place(
     Ok(crate::kinked_rim::report_by_pick(result, &pieces))
 }
 
+/// The kinks, in degrees, the rounds along a kinked wall are tried handing
+/// over at, smallest first: a wider one takes corners a narrower one builds
+/// as they are, and can spoil them.
+pub const KINK_STEPS: [f64; 2] = [2.0, 12.0];
+
+/// Whether two of `edges` run on into each other at a common end, turning by
+/// no more than the widest of [`KINK_STEPS`].
+///
+/// Only there do rounds hand over at a kink: without such a corner, a fillet
+/// asked to hand over builds as it does unasked. A closed edge counts where it
+/// meets itself at such an angle.
+///
+/// # Errors
+///
+/// Returns an error if a topology lookup fails.
+pub fn run_on_at_a_kink(topo: &Topology, edges: &[EdgeId]) -> Result<bool, BlendError> {
+    const SMOOTH: f64 = 1.0 - 1e-6;
+    let widest = KINK_STEPS
+        .iter()
+        .fold(0.0_f64, |a, &b| a.max(b))
+        .to_radians();
+    let mut ends: Vec<(EdgeId, Point3, Vec3)> = Vec::with_capacity(2 * edges.len());
+    for &id in edges {
+        let edge = topo.edge(id)?;
+        let (a, b) = (
+            topo.vertex(edge.start())?.point(),
+            topo.vertex(edge.end())?.point(),
+        );
+        let (t0, t1) = edge.curve().domain_with_endpoints(a, b);
+        let way = if t0 <= t1 { 1.0 } else { -1.0 };
+        for (at, t, out) in [(a, t0, -way), (b, t1, way)] {
+            // An end with no tangent to read may run on.
+            let Ok(tangent) = edge.curve().tangent_with_endpoints(t, a, b).normalize() else {
+                return Ok(true);
+            };
+            ends.push((id, at, tangent * out));
+        }
+    }
+    Ok(ends.iter().enumerate().any(|(i, &(e, p, u))| {
+        ends[i + 1..].iter().any(|&(f, q, v)| {
+            let on = -u.dot(v);
+            (p - q).length() <= 1e-6 && on >= widest.cos() - 1e-9 && (e != f || on < SMOOTH)
+        })
+    }))
+}
+
 /// The fillet of `shared` built in place on `solid` after `join` edits its
 /// shell, with `solid` then put back as `snapshot` holds it. `join` returns
 /// the edges it took out of the shell, which lie between faces tangent along
@@ -4515,6 +4622,7 @@ fn build_after_joins(
     solid: SolidId,
     snapshot: &SolidSnapshot,
     shared: &[(Vec<EdgeId>, std::sync::Arc<RadiusLaw>)],
+    kinks: f64,
     join: impl FnOnce(&mut Topology) -> Result<Option<HashSet<EdgeId>>, BlendError>,
 ) -> Result<Option<BlendResult>, BlendError> {
     let built = join(topo).and_then(|gone| {
@@ -4532,7 +4640,7 @@ fn build_after_joins(
                 (edges, read_law(law))
             })
             .collect();
-        build_in_place(topo, solid, edge_sets).map(Some)
+        build_in_place(topo, solid, edge_sets, kinks).map(Some)
     });
     match built {
         Ok(Some(result)) => {
