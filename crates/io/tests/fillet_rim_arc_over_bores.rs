@@ -21,6 +21,7 @@ use std::path::Path;
 use brepkit_io::step::reader::read_step;
 use brepkit_math::vec::Point3;
 use brepkit_operations::blend_ops::fillet_v2;
+use brepkit_operations::classify::{PointClassification, classify_point};
 use brepkit_operations::measure::solid_volume;
 use brepkit_operations::tessellate::{is_watertight, tessellate_solid};
 use brepkit_operations::validate::validate_solid;
@@ -107,6 +108,24 @@ fn rim_arc_over_bores_rounds_as_a_ring_cut_back_by_them() {
             let p = topo.vertex(v).unwrap().point();
             assert!(p.z() < -3.0, "the band reaches the knuckle's top at {p:?}");
         }
+    }
+
+    // The boss's axis runs along y at z = -10.5. The corner under the rim is
+    // gone, the boss stands within the round, and the knuckle's top stands
+    // where the whole ring would cut it.
+    for (at, stands) in [
+        ([0.0, 0.7, -20.0], PointClassification::Outside),
+        ([0.0, 2.7, -18.0], PointClassification::Inside),
+        ([0.0, 5.9, -0.55], PointClassification::Inside),
+    ] {
+        let at = Point3::new(at[0], at[1], at[2]);
+        let inside = PointClassification::Inside;
+        assert_eq!(classify_point(&topo, part, at, 0.01, 1e-7).unwrap(), inside);
+        assert_eq!(
+            classify_point(&topo, solid, at, 0.01, 1e-7).unwrap(),
+            stands,
+            "{at:?}"
+        );
     }
 
     // Another kernel's volume for this round is 9093.01.

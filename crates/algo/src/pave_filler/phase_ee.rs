@@ -416,11 +416,6 @@ fn pass_within_file_gap(
             continue;
         };
         let d = (q - at(t)).length();
-        // The meeting lies on the spline's faces as well as on the circle:
-        // where the circle crosses the face it does not lie on (a bore
-        // through the boss), near its point nearest the spline.
-        let spline_id = if swap { eb_id } else { ea_id };
-        let (th, q) = onto_spline_faces(topo, spline_id, c, (th, q), gap, tol);
         if d <= tol.linear || d > gap {
             continue;
         }
@@ -435,6 +430,11 @@ fn pass_within_file_gap(
         if !(leaves(1) && leaves(-1)) {
             continue;
         }
+        // The meeting lies on the spline's faces as well as on the circle:
+        // where the circle crosses the face it does not lie on (a bore
+        // through the boss), near its point nearest the spline.
+        let spline_id = if swap { eb_id } else { ea_id };
+        let (th, q) = onto_spline_faces(topo, spline_id, c, (th, q), gap, tol);
         log::debug!(
             "EE: spline edge {:?} (gap {gap:.2e}) passes circle edge {:?} {d:.2e} off at {q:?}",
             if swap { eb_id } else { ea_id },
