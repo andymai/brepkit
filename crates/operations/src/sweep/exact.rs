@@ -43,9 +43,6 @@ const MAX_SEGMENTS: usize = 1024;
 /// parameter, the fit samples on its own.
 const MIN_SPAN: f64 = 1e-9;
 
-/// Samples along each edge for the profile's plane and winding.
-const EDGE_SAMPLES: usize = 16;
-
 /// One edge of a profile loop, in the order the loop runs it.
 struct LoopEdge {
     edge: OrientedEdge,
@@ -363,7 +360,18 @@ pub(super) fn sweep_exact(
             let next = &lp.edges[(i + 1) % count];
             let (ring_0, ring_1) = (ring_edges[0][li][i], ring_edges[1][li][i]);
             let (rail_a, rail_b) = (rail_edge[&le.start], rail_edge[&next.start]);
-            let edges = if reversed {
+            let corners = [
+                maps_0.mul_point(le.span.control_points()[0]),
+                maps_0.mul_point(le.span.control_points()[n_cp - 1]),
+                maps_1.mul_point(le.span.control_points()[0]),
+                maps_1.mul_point(le.span.control_points()[n_cp - 1]),
+            ];
+            let flat = (le.is_line && straight)
+                .then(|| plane_through(&corners, natural, tol.linear))
+                .flatten();
+            // A wire runs anticlockwise about its surface's own normal: a plane
+            // is built facing out, and a reversed wall keeps its surface.
+            let edges = if reversed && flat.is_some() {
                 vec![
                     OrientedEdge::new(rail_a, true),
                     ring_1,
@@ -380,15 +388,6 @@ pub(super) fn sweep_exact(
             };
             let wire = topo.add_wire(Wire::new(edges, true)?);
 
-            let corners = [
-                maps_0.mul_point(le.span.control_points()[0]),
-                maps_0.mul_point(le.span.control_points()[n_cp - 1]),
-                maps_1.mul_point(le.span.control_points()[0]),
-                maps_1.mul_point(le.span.control_points()[n_cp - 1]),
-            ];
-            let flat = (le.is_line && straight)
-                .then(|| plane_through(&corners, natural, tol.linear))
-                .flatten();
             let face = if let Some(normal) = flat {
                 let normal = if reversed { -normal } else { normal };
                 Face::new(
@@ -539,16 +538,14 @@ fn with_ends(
     )?)
 }
 
-/// Points along a loop in its order, each edge read along its own curve.
+/// Points along a loop in its order, each edge read along its own curve in
+/// each of its knot spans, however narrow.
 fn loop_samples(lp: &ProfileLoop) -> Vec<Point3> {
     let mut out = Vec::new();
     for le in &lp.edges {
-        let (t0, t1) = le.span.domain();
-        let n = if le.is_line { 1 } else { EDGE_SAMPLES };
-        for k in 0..n {
-            #[allow(clippy::cast_precision_loss)]
-            let f = k as f64 / n as f64;
-            out.push(le.span.evaluate((t1 - t0).madd(f, t0)));
+        out.push(le.span.evaluate(le.span.domain().0));
+        if !le.is_line {
+            out.extend(crate::revolve::span_samples(&le.span));
         }
     }
     out

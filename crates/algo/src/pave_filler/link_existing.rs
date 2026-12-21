@@ -209,9 +209,52 @@ pub fn perform(topo: &Topology, tol: Tolerance, arena: &mut GfaArena) -> Result<
                     &boundary_by_vertex,
                     section_pb_id,
                     &section_curve,
+                    None,
                 );
                 linked += pieces;
                 linked_this = pieces > 0;
+            }
+            if !linked_this && sv != ev && matches!(section_curve, EdgeCurve::NurbsCurve(_)) {
+                // The section's ends near a B-spline boundary edge's vertices
+                // but not on them, one past the linear tolerance (two parts'
+                // copies of one wall, to their files' digits).
+                let near = |p: brepkit_math::vec::Point3| -> Vec<VertexId> {
+                    let mut found: Vec<VertexId> = boundary_by_vertex
+                        .keys()
+                        .copied()
+                        .filter(|&v| {
+                            topo.vertex(v)
+                                .is_ok_and(|x| (x.point() - p).length() <= NEAR_ENDS)
+                        })
+                        .collect();
+                    found.sort_unstable_by_key(|v| v.index());
+                    found
+                };
+                'pairs: for a in near(sp) {
+                    for b in near(ep) {
+                        // Only ends that miss the edge's vertices: ends on
+                        // them were read by the passes above.
+                        let off = |v: VertexId, p: brepkit_math::vec::Point3| {
+                            topo.vertex(v).map_or(0.0, |x| (x.point() - p).length())
+                        };
+                        if a == b || off(a, sp).max(off(b, ep)) <= tol.linear {
+                            continue;
+                        }
+                        let pieces = link_along_split_spline(
+                            topo,
+                            tol,
+                            arena,
+                            &boundary_by_vertex,
+                            section_pb_id,
+                            &section_curve,
+                            Some((a, b)),
+                        );
+                        if pieces > 0 {
+                            linked += pieces;
+                            break 'pairs;
+                        }
+                    }
+                }
             }
 
             // Fallback for full closed circles: the endpoint-pair key uses
@@ -251,6 +294,15 @@ pub fn perform(topo: &Topology, tol: Tolerance, arena: &mut GfaArena) -> Result<
     Ok(())
 }
 
+/// How far apart a B-spline section's ends and a B-spline boundary edge's
+/// may lie and the two still be one edge: the distance at which two
+/// B-spline patches read as one surface
+/// (`same_domain::nurbs_patch_lies_on`). Two parts drawn from one profile
+/// and written to a file each share a wall only to their files' digits, and
+/// a section along one part's edge, on the other part's copy of the wall,
+/// ends that far from the edge's own vertices.
+const NEAR_ENDS: f64 = 1e-6;
+
 /// Most pieces of one boundary edge [`link_along_split_spline`] walks.
 const MOST_SPLINE_PIECES: usize = 64;
 
@@ -272,6 +324,7 @@ fn link_along_split_spline(
     boundary_by_vertex: &std::collections::HashMap<VertexId, Vec<PaveBlockId>>,
     section_pb_id: PaveBlockId,
     section_curve: &EdgeCurve,
+    near: Option<(VertexId, VertexId)>,
 ) -> usize {
     use brepkit_topology::edge::EdgeId;
     let EdgeCurve::NurbsCurve(curve) = section_curve else {
@@ -292,8 +345,11 @@ fn link_along_split_spline(
         return 0;
     };
     let rising = start.parameter < end.parameter;
+    // Walked from and to the section's own end vertices, or to vertices
+    // near them, the proof then widened by that nearness.
+    let ((from_v, to_v), extra) = near.map_or(((sv, ev), 0.0), |ends| (ends, NEAR_ENDS));
     let mut edges: Vec<EdgeId> = Vec::new();
-    for &pb_id in boundary_by_vertex.get(&sv).into_iter().flatten() {
+    for &pb_id in boundary_by_vertex.get(&from_v).into_iter().flatten() {
         if let Some(pb) = arena.pave_blocks.get(pb_id)
             && topo
                 .edge(pb.original_edge)
@@ -307,11 +363,12 @@ fn link_along_split_spline(
         let Ok(edge) = topo.edge(edge_id) else {
             continue;
         };
-        let within = section_tol.unwrap_or(0.0).max(tol.linear) + edge.tolerance().unwrap_or(0.0);
+        let within =
+            section_tol.unwrap_or(0.0).max(tol.linear) + edge.tolerance().unwrap_or(0.0) + extra;
         // The edge's pieces from the section's start vertex to its end.
         let mut chain: Vec<(PaveBlockId, VertexId)> = Vec::new();
-        let mut at = sv;
-        while at != ev && chain.len() < MOST_SPLINE_PIECES {
+        let mut at = from_v;
+        while at != to_v && chain.len() < MOST_SPLINE_PIECES {
             let next = boundary_by_vertex.get(&at).and_then(|pbs| {
                 pbs.iter().find_map(|&pb_id| {
                     let pb = arena.pave_blocks.get(pb_id)?;
@@ -331,7 +388,7 @@ fn link_along_split_spline(
             chain.push(step);
             at = step.1;
         }
-        if at != ev || chain.len() < 2 {
+        if at != to_v || chain.len() < if near.is_some() { 1 } else { 2 } {
             continue;
         }
         // The section's parameter at each inner vertex, in the edge's order,
@@ -397,6 +454,23 @@ fn link_along_split_spline(
             pb.children.clone_from(&children);
         }
         let mut linked = 0;
+        if near.is_some() {
+            // Proved one curve with the edge's pieces within the nearness:
+            // the section's ends are the edge's vertices.
+            for (theirs, ours) in [(from_v, sv), (to_v, ev)] {
+                if theirs != ours {
+                    arena.merge_vertices(theirs, ours);
+                }
+            }
+            for (child, &(_, _, partner)) in children.into_iter().zip(&pieces) {
+                join(arena, child, partner, within);
+                linked += 1;
+            }
+            log::debug!(
+                "link_existing: linked section PB {section_pb_id:?} along {linked} boundary piece(s), its ends within {NEAR_ENDS:e} of theirs"
+            );
+            return linked;
+        }
         for (child, &(_, _, partner)) in children.into_iter().zip(&pieces) {
             if try_link(topo, tol, arena, child, section_curve, partner) {
                 linked += 1;
@@ -683,6 +757,25 @@ fn try_link(
         "link_existing: linked section PB {section_pb_id:?} with boundary PB {boundary_pb_id:?}"
     );
     true
+}
+
+/// Joins a section block and a boundary block as one edge: the boundary
+/// block's common block takes the section's, or the two make one.
+fn join(
+    arena: &mut GfaArena,
+    section_pb_id: PaveBlockId,
+    boundary_pb_id: PaveBlockId,
+    within: f64,
+) {
+    if let Some(&cb_id) = arena.pb_to_cb.get(&boundary_pb_id) {
+        if let Some(cb) = arena.common_blocks.get_mut(cb_id) {
+            cb.pave_blocks.push(section_pb_id);
+            cb.tolerance = cb.tolerance.max(within);
+        }
+        arena.pb_to_cb.insert(section_pb_id, cb_id);
+    } else {
+        arena.create_common_block(vec![boundary_pb_id, section_pb_id], within);
+    }
 }
 
 /// Check if two edge curves are geometrically compatible.

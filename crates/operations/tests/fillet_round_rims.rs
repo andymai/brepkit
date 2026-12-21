@@ -727,3 +727,50 @@ fn a_rods_top_rim_rounds_off_above_a_bore_in_its_wall() {
     let (topo, solid, before) = round_a_sloped_rods_top(3.0, 0.5, 2.0).unwrap();
     assert_sound_and_changed_by(&topo, solid, before, -removed);
 }
+
+/// The sloped rod with a block fused on its side, standing on the rod's
+/// floor and reaching up to `top` where the rim is at 8.5: the wall's
+/// outline then runs up round the block's footprint, an opening in the
+/// wall reaching its bottom rim rather than a hole of it.
+fn round_a_sloped_rod_with_a_block(top: f64, r: f64) -> Result<(Topology, SolidId, f64), String> {
+    let mut topo = Topology::new();
+    let rod = sloped_rod(&mut topo, 0.0, 0.0);
+    let block = make_box(&mut topo, 4.0, 2.0, top).unwrap();
+    transform_solid(
+        &mut topo,
+        block,
+        &Mat4::translation(RADIUS - 1.0, -1.0, 0.0),
+    )
+    .unwrap();
+    let part = boolean(&mut topo, BooleanOp::Fuse, rod, block).unwrap();
+    let before = solid_volume(&topo, part, 0.001).unwrap();
+    let edge = sloped_rim(&topo, part);
+    match fillet_v2(&mut topo, part, &[edge], r) {
+        Err(e) => Err(e.to_string()),
+        Ok(result) if !result.failed.is_empty() => Err(format!("{:?}", result.failed)),
+        Ok(result) => Ok((topo, result.solid, before)),
+    }
+}
+
+/// A block on the wall reaching above where the round's contact runs (about
+/// r below the rim): the contact dips into the opening the block makes in
+/// the wall's outline, past the wall, so the round is refused, not built as
+/// a wall whose outline runs out over the block and back (closed in space,
+/// but not in the wall's parameters: a reference kernel reads it invalid).
+#[test]
+fn a_rods_top_rim_round_into_a_block_on_its_wall_is_refused() {
+    assert!(
+        round_a_sloped_rod_with_a_block(7.5, 2.0).is_err(),
+        "the round running into the block's opening built"
+    );
+}
+
+/// The same block wholly below the contact keeps the round: it takes off
+/// what it takes off the plain rod.
+#[test]
+fn a_rods_top_rim_rounds_off_above_a_block_on_its_wall() {
+    let (plain, plain_solid, plain_before) = round_a_sloped_rods_top(0.0, 0.0, 2.0).unwrap();
+    let removed = plain_before - solid_volume(&plain, plain_solid, 0.001).unwrap();
+    let (topo, solid, before) = round_a_sloped_rod_with_a_block(5.0, 2.0).unwrap();
+    assert_sound_and_changed_by(&topo, solid, before, -removed);
+}

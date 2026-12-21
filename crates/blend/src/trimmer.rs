@@ -946,12 +946,76 @@ fn edge_side_range(
 
 /// The range of `s0 + a cos t + b sin t` for `t` from `t0` to `t1`: its
 /// values at the ends and at the peak and trough angles inside the span.
+/// Whether the part of `curve` over `span` comes within `CONTACT_END_TOL` of
+/// a segment from `s`, read along the segment's `across` and `along`
+/// directions with `overlaps`: the part is split at its middle until each
+/// piece's control box (which holds it, its weights positive) clears the
+/// segment, or is too small to tell. A closed outline, whose whole box holds
+/// any segment on its face, is read so piece by piece.
+fn nurbs_meets_segment(
+    curve: &brepkit_math::nurbs::curve::NurbsCurve,
+    (t0, t1): (f64, f64),
+    s: Point3,
+    (across, along): (brepkit_math::vec::Vec3, brepkit_math::vec::Vec3),
+    overlaps: &dyn Fn((f64, f64), (f64, f64)) -> bool,
+) -> bool {
+    use brepkit_math::nurbs::knot_ops::curve_split;
+    use brepkit_math::traits::ParametricCurve;
+    if curve.weights().iter().any(|&w| !(w.is_finite() && w > 0.0)) {
+        return true;
+    }
+    let range = |piece: &brepkit_math::nurbs::curve::NurbsCurve, dir: brepkit_math::vec::Vec3| {
+        piece
+            .control_points()
+            .iter()
+            .map(|&p| dir.dot(p - s))
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| {
+                (lo.min(x), hi.max(x))
+            })
+    };
+    // The edge's own span of its curve.
+    let (lo, hi) = (t0.min(t1), t0.max(t1));
+    let (d0, d1) = ParametricCurve::domain(curve);
+    let slack = 1e-9 * (d1 - d0);
+    let mut span = curve.clone();
+    if lo > d0 + slack {
+        match curve_split(&span, lo) {
+            Ok((_, rest)) => span = rest,
+            Err(_) => return true,
+        }
+    }
+    if hi < d1 - slack {
+        match curve_split(&span, hi) {
+            Ok((kept, _)) => span = kept,
+            Err(_) => return true,
+        }
+    }
+    let mut pending = vec![span];
+    while let Some(piece) = pending.pop() {
+        let (a, b) = (range(&piece, across), range(&piece, along));
+        if !overlaps(a, b) {
+            continue;
+        }
+        if (a.1 - a.0).hypot(b.1 - b.0) <= CONTACT_END_TOL || pending.len() > 4096 {
+            return true;
+        }
+        let (p0, p1) = ParametricCurve::domain(&piece);
+        match curve_split(&piece, f64::midpoint(p0, p1)) {
+            Ok((first, second)) => {
+                pending.push(first);
+                pending.push(second);
+            }
+            Err(_) => return true,
+        }
+    }
+    false
+}
+
 /// Whether a boundary edge of a plane face comes within `CONTACT_END_TOL`
 /// of the segment `s`..`e` in that plane. A line is measured exactly. A
 /// circle or an ellipse is split along its span until each piece's box in
-/// the segment's frame clears the segment, or is too small to tell. Any
-/// other curve is read by the box of its control points, so a near miss
-/// reads as a meeting.
+/// the segment's frame clears the segment, or is too small to tell, and a
+/// B-spline likewise by its pieces' control boxes.
 fn edge_meets_segment(
     topo: &Topology,
     edge_id: EdgeId,
@@ -988,9 +1052,18 @@ fn edge_meets_segment(
         EdgeCurve::NurbsCurve(_) => None,
     };
     let Some((center, a_axis, b_axis)) = conic else {
-        return Ok(overlaps(
-            edge_side_range(topo, edge_id, s, across)?,
-            edge_side_range(topo, edge_id, s, along)?,
+        let EdgeCurve::NurbsCurve(curve) = edge.curve() else {
+            return Ok(overlaps(
+                edge_side_range(topo, edge_id, s, across)?,
+                edge_side_range(topo, edge_id, s, along)?,
+            ));
+        };
+        return Ok(nurbs_meets_segment(
+            curve,
+            edge.curve().domain_with_endpoints(sp, ep),
+            s,
+            (across, along),
+            &overlaps,
         ));
     };
     let range = |dir: brepkit_math::vec::Vec3, span: (f64, f64)| {
@@ -2237,8 +2310,11 @@ fn contact_crosses_own_seam(
                 continue;
             };
             let clear = 1e3 * VERTEX_TOL;
-            if (point - a).length() <= clear
-                || (point - b).length() <= clear
+            // A closed contact may run through the seam's foot (a round
+            // swallowing a ledge, its band meeting the wall beyond along the
+            // wall's rim): it is cut there all the same.
+            let closed = (cs - ce).length() <= VERTEX_TOL;
+            if (!closed && ((point - a).length() <= clear || (point - b).length() <= clear))
                 || (point - cs).length() <= clear
                 || (point - ce).length() <= clear
             {
@@ -2247,7 +2323,9 @@ fn contact_crosses_own_seam(
             if matches!(seam_curve, EdgeCurve::Line) {
                 // Past a line's ends its foot is off the seam.
                 let along = (point - a).dot(b - a);
-                if along <= 0.0 || along >= (b - a).length_squared() {
+                let at_end =
+                    closed && ((point - a).length() <= clear || (point - b).length() <= clear);
+                if !at_end && (along <= 0.0 || along >= (b - a).length_squared()) {
                     continue;
                 }
             }
@@ -2620,6 +2698,8 @@ fn rebuild_mapped_parametric_face(
         }
     }
     let source_vertices = known_vertices.clone();
+    let original_vertices: std::collections::HashSet<VertexId> =
+        known_vertices.iter().map(|&(_, vertex)| vertex).collect();
     // A restriction source edge may have been split into sub-edges by an
     // EARLIER face's fast path (the shared boundary with that face). Accept
     // the edge when its geometric span is covered by the face's current
@@ -3256,13 +3336,22 @@ fn rebuild_mapped_parametric_face(
                 let contact_edge = topo.edge(pieces[index].0.edge())?;
                 let contact_start = pieces[index].0.oriented_start(contact_edge);
                 let contact_end = pieces[index].0.oriented_end(contact_edge);
+                // A contact ending on one of the face's own vertices (not
+                // one a split minted) may pinch the face there: the run from
+                // the edge's end round to that vertex is then the face's own
+                // boundary (an ear beyond the round's end), kept with a
+                // connector ([`tail_is_ear`]).
                 let mut tail = Vec::new();
                 let mut cursor = (index + 1) % piece_count;
                 while cursor != index && !pieces[cursor].1 {
                     let edge = topo.edge(pieces[cursor].0.edge())?;
                     if pieces[cursor].0.oriented_start(edge) == contact_end {
-                        for &dropped in &tail {
-                            drop[dropped] = true;
+                        if !original_vertices.contains(&contact_end)
+                            || !tail_is_ear(topo, &pieces, &tail, contact_end, true)?
+                        {
+                            for &dropped in &tail {
+                                drop[dropped] = true;
+                            }
                         }
                         break;
                     }
@@ -3274,8 +3363,12 @@ fn rebuild_mapped_parametric_face(
                 while cursor != index && !pieces[cursor].1 {
                     let edge = topo.edge(pieces[cursor].0.edge())?;
                     if pieces[cursor].0.oriented_end(edge) == contact_start {
-                        for &dropped in &tail {
-                            drop[dropped] = true;
+                        if !original_vertices.contains(&contact_start)
+                            || !tail_is_ear(topo, &pieces, &tail, contact_start, false)?
+                        {
+                            for &dropped in &tail {
+                                drop[dropped] = true;
+                            }
                         }
                         break;
                     }
@@ -3555,6 +3648,48 @@ fn polylines_lie_on_each_other(a: &FlatPolyline, b: &FlatPolyline, margin: f64) 
         && !b.points.is_empty()
         && a.points.iter().all(|&p| near(p, b))
         && b.points.iter().all(|&p| near(p, a))
+}
+
+/// Whether the run `tail` (the pieces between a contact's end and the
+/// piece the walk resumes on, walked `forward` from the contact or back) is
+/// an ear of the face beyond the round's end rather than the far side of a
+/// split edge: it reaches out from the segment between its first vertex
+/// (the replaced edge's end) and the contact's end `to` farther than that
+/// segment is long. A split edge's far side runs along that segment.
+fn tail_is_ear(
+    topo: &Topology,
+    pieces: &[(OrientedEdge, bool)],
+    tail: &[usize],
+    to: VertexId,
+    forward: bool,
+) -> Result<bool, BlendError> {
+    if tail.len() < 2 {
+        return Ok(false);
+    }
+    let vertex_of = |index: usize, start: bool| -> Result<Point3, BlendError> {
+        let edge = topo.edge(pieces[index].0.edge())?;
+        let vertex = if start == forward {
+            pieces[index].0.oriented_start(edge)
+        } else {
+            pieces[index].0.oriented_end(edge)
+        };
+        Ok(topo.vertex(vertex)?.point())
+    };
+    let from = vertex_of(tail[0], true)?;
+    let to = topo.vertex(to)?.point();
+    let span = to - from;
+    let length = span.length();
+    if length <= VERTEX_TOL {
+        return Ok(false);
+    }
+    for &index in &tail[..tail.len() - 1] {
+        let p = vertex_of(index, false)?;
+        let along = ((p - from).dot(span) / (length * length)).clamp(0.0, 1.0);
+        if (from + span * along - p).length() > length {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Whether two closed polylines stay further than `margin` apart.
@@ -3873,10 +4008,22 @@ fn flat_length(a: Flat, b: Flat) -> f64 {
 }
 
 /// A curve sampled in space: its polyline, and how far the curve can stray
-/// from it, read as [`FlatPolyline`]'s is.
+/// from it, read as [`FlatPolyline`]'s is. A closed polyline runs on from
+/// its last point back to its first; an open one (a single edge) stops at
+/// its last point.
 struct SpacePolyline {
     points: Vec<Point3>,
     sag: f64,
+    closed: bool,
+}
+
+impl SpacePolyline {
+    /// The polyline's segments, the closing one included when it is closed.
+    fn segments(&self) -> impl Iterator<Item = (Point3, Point3)> + '_ {
+        let n = self.points.len();
+        let count = if self.closed { n } else { n.saturating_sub(1) };
+        (0..count).map(move |k| (self.points[k], self.points[(k + 1) % n]))
+    }
 }
 
 /// The distance between the segments `a0 a1` and `b0 b1` in space.
@@ -3918,8 +4065,6 @@ fn space_segment_distance(a0: Point3, a1: Point3, b0: Point3, b1: Point3) -> f64
 /// Whether two polylines (a closed one and any other) stay further than
 /// `margin` apart in space.
 fn space_polylines_clear_by(a: &SpacePolyline, b: &SpacePolyline, margin: f64) -> bool {
-    let span =
-        |line: &SpacePolyline, k: usize| (line.points[k], line.points[(k + 1) % line.points.len()]);
     let apart = |p0: Point3, p1: Point3, q0: Point3, q1: Point3| {
         p0.x().min(p1.x()) - margin > q0.x().max(q1.x())
             || q0.x().min(q1.x()) - margin > p0.x().max(p1.x())
@@ -3928,10 +4073,8 @@ fn space_polylines_clear_by(a: &SpacePolyline, b: &SpacePolyline, margin: f64) -
             || p0.z().min(p1.z()) - margin > q0.z().max(q1.z())
             || q0.z().min(q1.z()) - margin > p0.z().max(p1.z())
     };
-    for i in 0..a.points.len() {
-        let (a0, a1) = span(a, i);
-        for j in 0..b.points.len() {
-            let (b0, b1) = span(b, j);
+    for (a0, a1) in a.segments() {
+        for (b0, b1) in b.segments() {
             if !apart(a0, a1, b0, b1) && space_segment_distance(a0, a1, b0, b1) <= margin {
                 return false;
             }
@@ -4017,16 +4160,15 @@ fn same_side_on_wall(
 /// cross, or the hole would lie outside the outline. The curves are
 /// compared in space, each kept further apart than the two can stray from
 /// their polylines. Which side a hole lies on is read in the face's own
-/// parameters, on a cylinder or cone wall only.
+/// parameters, on a cylinder or cone wall only. The face's own outline is
+/// held clear of its closed contacts the same way, but for the rims they
+/// round, a seam the wire runs both ways, and an edge lying along a contact.
 fn check_holes_clear_in_space(
     topo: &Topology,
     face_id: FaceId,
     restrictions: &[ParametricRestriction],
 ) -> Result<(), BlendError> {
     let face = topo.face(face_id)?;
-    if face.inner_wires().is_empty() {
-        return Ok(());
-    }
     // Appends the curve from `a` to `b`, run forward or backward, without
     // its last point, which the next piece starts at.
     let sample = |curve: &EdgeCurve,
@@ -4063,6 +4205,7 @@ fn check_holes_clear_in_space(
         let mut line = SpacePolyline {
             points: Vec::new(),
             sag: 0.0,
+            closed: true,
         };
         sample(curve, (first, last), true, 16 * HOLE_SAMPLES, &mut line);
         let rounds: std::collections::HashSet<EdgeId> = r.source_edges.iter().copied().collect();
@@ -4075,6 +4218,7 @@ fn check_holes_clear_in_space(
         let mut line = SpacePolyline {
             points: Vec::new(),
             sag: 0.0,
+            closed: true,
         };
         let mut edges = std::collections::HashSet::new();
         for oe in topo.wire(hole)?.edges() {
@@ -4105,6 +4249,53 @@ fn check_holes_clear_in_space(
             if let TrimKeep::AwayFrom(rim) = *keep
                 && same_side_on_wall(face.surface(), &contact.points, probe, rim) == Some(true)
             {
+                return Err(BlendError::TrimmingFailure { face: face_id });
+            }
+        }
+    }
+    // The face's own outline. A closed contact that touches or crosses it
+    // runs off the face there (a round's contact on a wall dipping into an
+    // opening where another feature joins the wall), and the trim would cut
+    // the outline at the crossings and keep the stretch of contact beyond
+    // it, through the neighbour's material. Edges a contact of the face
+    // rounds are its own rims, and a seam the wire runs both ways is crossed
+    // by every contact round the wall.
+    let rounded: std::collections::HashSet<EdgeId> = restrictions
+        .iter()
+        .flat_map(|r| r.source_edges.iter().copied())
+        .collect();
+    let outline = topo.wire(face.outer_wire())?;
+    let mut uses: std::collections::HashMap<EdgeId, usize> = std::collections::HashMap::new();
+    for oe in outline.edges() {
+        *uses.entry(oe.edge()).or_default() += 1;
+    }
+    for oe in outline.edges() {
+        if rounded.contains(&oe.edge()) || uses.get(&oe.edge()).copied().unwrap_or(0) > 1 {
+            continue;
+        }
+        let edge = topo.edge(oe.edge())?;
+        let (a, b) = (
+            topo.vertex(edge.start())?.point(),
+            topo.vertex(edge.end())?.point(),
+        );
+        let mut line = SpacePolyline {
+            points: Vec::new(),
+            sag: 0.0,
+            closed: false,
+        };
+        sample(edge.curve(), (a, b), true, 16 * HOLE_SAMPLES, &mut line);
+        line.points.push(b);
+        for (contact, _, _) in &contacts {
+            let margin = line.sag + contact.sag + VERTEX_TOL;
+            // An edge lying along the contact (a full round's two contacts
+            // meeting on the line a wall is split along) is the contact's
+            // own path, not a crossing.
+            let along = line.points.iter().all(|&p| {
+                contact
+                    .segments()
+                    .any(|(q0, q1)| space_segment_distance(p, p, q0, q1) <= margin)
+            });
+            if !along && !space_polylines_clear_by(&line, contact, margin) {
                 return Err(BlendError::TrimmingFailure { face: face_id });
             }
         }

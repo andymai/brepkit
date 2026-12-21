@@ -1,5 +1,34 @@
 # Changelog
 
+## [4.12.11](https://github.com/andymai/brepkit/compare/v4.12.10...v4.12.11) (2026-12-16)
+
+
+### Bug Fixes
+
+* **algo:** drop section pieces that repeat each other after a split ([#3048](https://github.com/andymai/brepkit/issues/3048)) ([109170a](https://github.com/andymai/brepkit/commit/109170a8ae760334550e2bb6232c68d9e6a3da50)), closes [#2964](https://github.com/andymai/brepkit/issues/2964)
+
+## [4.12.10](https://github.com/andymai/brepkit/compare/v4.12.9...v4.12.10) (2026-12-16)
+
+
+### Bug Fixes
+
+* **operations:** read a spline's whole shape when a profile is swept ([#3045](https://github.com/andymai/brepkit/issues/3045)) ([312bc91](https://github.com/andymai/brepkit/commit/312bc91f1c2d23af4bbc234818190dfb3519cd86))
+
+## [4.12.9](https://github.com/andymai/brepkit/compare/v4.12.8...v4.12.9) (2026-12-11)
+
+
+### Bug Fixes
+
+* **algo:** fuse two opposite rods at one ball exactly ([#3019](https://github.com/andymai/brepkit/issues/3019)) ([8521a64](https://github.com/andymai/brepkit/commit/8521a647e3ca2d83fa628a8eed8382735fcbee36))
+
+## [4.12.8](https://github.com/andymai/brepkit/compare/v4.12.7...v4.12.8) (2026-12-09)
+
+
+### Bug Fixes
+
+* **algo:** count a closed section's start on a seam as one crossing ([#3000](https://github.com/andymai/brepkit/issues/3000)) ([4bde3ae](https://github.com/andymai/brepkit/commit/4bde3ae195938fb844a6fc2349fc6d7814880988))
+* **wasm:** let a varying fillet radius run to zero at one end ([#2999](https://github.com/andymai/brepkit/issues/2999)) ([84f43a8](https://github.com/andymai/brepkit/commit/84f43a8916bcd4add9db16c9c3d67a0464beea8b))
+
 ## [4.12.7](https://github.com/andymai/brepkit/compare/v4.12.6...v4.12.7) (2026-12-03)
 
 

@@ -3714,6 +3714,23 @@ fn split_arc_edges_at_collinear_vertices(
         })
         .collect();
 
+    // The whole rims, by their seam and the points a quarter, half and three
+    // quarters of a turn on.
+    let closed_rims: Vec<(EdgeId, Point3, [Point3; 3])> = arc_edges
+        .iter()
+        .filter(|(_, _, _, sp, ep, curve)| {
+            (*ep - *sp).length() < snap
+                && matches!(curve, EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_))
+        })
+        .map(|(eid, _, _, sp, ep, curve)| {
+            let seam = project_angle_on_curve(curve, *sp);
+            let on = [1.0, 2.0, 3.0].map(|k: f64| {
+                curve.evaluate_with_endpoints(k.madd(std::f64::consts::FRAC_PI_2, seam), *sp, *ep)
+            });
+            (*eid, *sp, on)
+        })
+        .collect();
+
     let mut replacements: HashMap<EdgeId, Vec<OrientedEdge>> = HashMap::new();
     for (eid, sv, ev, sp, ep, curve) in arc_edges {
         // A closed (full) circle/ellipse CAN be refined — at global vertices
@@ -3925,7 +3942,7 @@ fn split_arc_edges_at_collinear_vertices(
             }
             cuts.push((a_branch, vid));
         }
-        // A single cut halves a closed rim only where a mate rim already runs
+        // A single cut halves a closed rim where a mate rim already runs
         // as both halves, two arcs of this curve between its seam vertex and
         // the cut (a wall's rim split where a section ends on it, its cap's
         // rim whole). Split at any one vertex on it, a rim whose mate is cut
@@ -3952,7 +3969,32 @@ fn split_arc_edges_at_collinear_vertices(
             }
             halves.len() == 2
         };
-        if cuts.is_empty() || (is_closed && cuts.len() < 2 && !halved_mate()) {
+        // A single cut also halves it where the cut is the seam of another
+        // whole rim on the curve (two rods end to end, one turned about its
+        // axis): each is cut at the other's seam, into the same two arcs.
+        let rim_seamed_there = || {
+            let (_, cut_v) = cuts[0];
+            let Ok(cut) = topo
+                .vertex(cut_v)
+                .map(brepkit_topology::vertex::Vertex::point)
+            else {
+                return false;
+            };
+            closed_rims.iter().any(|(other, seam, on)| {
+                *other != eid
+                    && (*seam - cut).length() < snap
+                    && on.iter().all(|&p| {
+                        let here = curve.evaluate_with_endpoints(
+                            project_angle_on_curve(&curve, p),
+                            sp,
+                            ep,
+                        );
+                        (here - p).length() < snap
+                    })
+            })
+        };
+        if cuts.is_empty() || (is_closed && cuts.len() < 2 && !halved_mate() && !rim_seamed_there())
+        {
             continue;
         }
         // Total order: angle then vertex index (the `vert_at` HashMap iteration
