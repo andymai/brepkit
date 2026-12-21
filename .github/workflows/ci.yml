@@ -64,6 +64,10 @@ jobs:
   coverage:
     name: Coverage
     runs-on: ubuntu-latest
+    # Debug info is most of an instrumented test binary, and there are nearly
+    # 600 of them. The coverage report does not read it.
+    env:
+      CARGO_PROFILE_CI_DEBUG: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
@@ -71,10 +75,10 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.62.30
         with:
-          tool: cargo-llvm-cov
+          tool: cargo-llvm-cov,nextest
       - name: Generate coverage
         run: |
-          cargo llvm-cov --workspace --profile ci --no-report
+          cargo llvm-cov nextest --workspace --cargo-profile ci --no-report
           cargo llvm-cov report --profile ci --lcov --output-path lcov.info
           COVERAGE=$(cargo llvm-cov report --profile ci --json | jq -r '.data[0].totals.lines.percent // empty')
           if [ -z "$COVERAGE" ]; then
