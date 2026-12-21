@@ -1,0 +1,26 @@
+crates/io/tests/fillet_rim_arc_over_bores.rs
+  s_be435f458ce2bf::t_00eb618c2c0c0e 114-115,119
+  s_be435f458ce2bf::t_d55ccfd993e1d5 24,113,116-118,120-128
+  s_be435f458ce2bf::t_c121280766ee03 129-130
+crates/algo/src/pave_filler/phase_ff.rs
+  s_be435f458ce2bf::t_d55ccfd993e1d5 1814,1818-1826,1829,8069,8087-8088,15927-15950
+  s_be435f458ce2bf::t_1e6dca6e123901 15951-15952
+crates/algo/src/pave_filler/phase_ee.rs
+  s_be435f458ce2bf::t_d55ccfd993e1d5 433-437
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a21d4f1a9d40997cd20e299980ba965eaece5b6d",
+  "prompts": {},
+  "sessions": {
+    "s_be435f458ce2bf": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2a33ada1-42c7-4d20-be13-e33a2e0505a4",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
