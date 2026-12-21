@@ -104,9 +104,8 @@ fn a_box_over_a_slotted_bores_end_fuses_exactly() {
 }
 
 /// The bore's seam off the slot's floor, on its walls or over the bore: the
-/// wall's outline keeps the slot as a hole and the fuse still falls back.
+/// wall's outline keeps the slot as a hole.
 #[test]
-#[ignore = "falls back to the mesh boolean with the seam off the slot's floor"]
 fn a_box_over_a_slotted_bores_end_fuses_exactly_with_the_seam_elsewhere() {
     for turn in [0.0, 90.0, 180.0] {
         fuse_with_seam_turned(turn);

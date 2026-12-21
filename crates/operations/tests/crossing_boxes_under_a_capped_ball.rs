@@ -190,9 +190,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "open: the ball's face splits in ten, read about its pole, but holes cut in \
-                the second box's sides where the first box crosses them have 12 free edges; \
-                volume 4.195254 against 4.195609; fusing the boxes first is exact"]
     fn two_crossing_boxes_under_a_capped_ball_fuse_at_once() {
         let mut faults = Vec::new();
         for (name, pose) in [
