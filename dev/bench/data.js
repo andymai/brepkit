@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797848446578,
+  "lastUpdate": 1797849190795,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -83213,6 +83213,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 16606217,
             "range": "± 352269",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "33c3e03a5fdd819c905bacc00a51d32e4b87271f",
+          "message": "fix(math): let a B-spline march take up to 2000 steps (#3029)\n\n## What\n\nThe B-spline surface-surface marcher (`march_with_branches`) stopped\nevery march at 200 steps each way. A section across a large B-spline\nface can take more than that at the step its curvature allows. In a ball\nintersected with a large body skinned with B-spline faces, one section\nstopped at its 200th step partway across both faces. It dangled, a face\nwas \"cut by sections but split into nothing\", and the intersect fell\nback to a mesh.\n\nA march now takes up to 2000 steps each way (`MAX_MARCH_STEPS`). Runaway\nmarches still stop first on their evaluation budget (three evaluations a\nstep) and their turning-point limit.\n\n## Test\n\n`crates/io/tests/intersect_along_a_long_march.rs`: the ball and the\nbody, both written by brepkit's STEP writer. The intersect must succeed\nwithout the mesh fallback, be valid, and match a reference kernel's\nvolume (9633.127). At 200 steps it falls back.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nRaises the B-spline surface-surface marcher's step limit from 200 to\n2000 steps each way so a section across a large B-spline face can\ncomplete. Previously, a ball intersected with a large B-spline-skinned\nbody stopped partway across both faces, dangled, and the intersect fell\nback to a mesh. Runaway marches still stop first on their evaluation\nbudget and turning-point limit.\n\nAdds a regression test that intersects a ball with a large\nB-spline-skinned body, verifies the exact intersect succeeds without\nmesh fallback, and checks its volume against a reference kernel's\n9633.127.\n\n<sup>Written for commit bfb6add1aa677b328a6cec47a524cf00f8bdf93a.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3029?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-12-21T02:28:14-08:00",
+          "tree_id": "aaaa0e2c86ba9eeed66353615128d7ca5c5c1ac6",
+          "url": "https://github.com/andymai/brepkit/commit/33c3e03a5fdd819c905bacc00a51d32e4b87271f"
+        },
+        "date": 1797849176105,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1260033,
+            "range": "± 13246",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1334328,
+            "range": "± 9589",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 19594,
+            "range": "± 220",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 778888,
+            "range": "± 3538",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 28753364,
+            "range": "± 100925",
             "unit": "ns/iter"
           }
         ]
