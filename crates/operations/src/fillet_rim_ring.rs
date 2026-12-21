@@ -15,9 +15,11 @@
 //! picked rim through the part is cut: a part of the ring's material that
 //! the part's own faces cut off from the rim (a knuckle's top, under the
 //! same circle on the far side of the slot) is no part of the round, and is
-//! boxed off the ring before the cut. The cut is kept only when it builds
-//! exactly, takes off no more than the ring holds and something of it, and
-//! leaves a valid solid.
+//! boxed off the ring before the cut. The ball must rest on the cap and on the
+//! wall under the rim's middle, and the round must meet nothing standing on
+//! the cap or out from the wall, which the ring would cut a groove under. The
+//! cut is kept only when it builds exactly, takes off no more than the ring
+//! holds and something of it, and leaves a valid solid.
 
 use std::f64::consts::{PI, TAU};
 
@@ -27,7 +29,7 @@ use brepkit_math::madd::Madd;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{Edge, EdgeCurve, EdgeId};
-use brepkit_topology::face::FaceSurface;
+use brepkit_topology::face::{FaceId, FaceSurface};
 use brepkit_topology::solid::SolidId;
 use brepkit_topology::vertex::Vertex;
 use brepkit_topology::wire::{OrientedEdge, Wire};
@@ -44,6 +46,8 @@ struct Rim {
     span: f64,
     into: Vec3,
     radial: Vec3,
+    cap: FaceId,
+    wall: FaceId,
 }
 
 /// The picked edge as a convex rim (a whole circle or an arc of one) between
@@ -69,7 +73,7 @@ fn rim(topo: &Topology, edge_id: EdgeId) -> Result<Option<Rim>, crate::Operation
         return Ok(None);
     }
     let n = circle.normal();
-    let mut cap_out = None;
+    let mut cap = None;
     let mut wall_ok = false;
     for &f in &faces {
         let face = topo.face(f)?;
@@ -79,7 +83,7 @@ fn rim(topo: &Topology, edge_id: EdgeId) -> Result<Option<Rim>, crate::Operation
                 if 1.0 - normal.dot(n).abs() > PARALLEL_TOL {
                     return Ok(None);
                 }
-                cap_out = Some(*normal * sign);
+                cap = Some((f, *normal * sign));
             }
             FaceSurface::Cylinder(c) => {
                 let off = circle.center() - c.origin();
@@ -93,10 +97,13 @@ fn rim(topo: &Topology, edge_id: EdgeId) -> Result<Option<Rim>, crate::Operation
                 // The wall faces away from its axis: the material is inside.
                 wall_ok = sign > 0.0;
             }
-            _ => return Ok(None),
+            FaceSurface::Cone(_)
+            | FaceSurface::Sphere(_)
+            | FaceSurface::Torus(_)
+            | FaceSurface::Nurbs(_) => return Ok(None),
         }
     }
-    let Some(cap_out) = cap_out else {
+    let Some((cap, cap_out)) = cap else {
         return Ok(None);
     };
     if !wall_ok {
@@ -137,6 +144,8 @@ fn rim(topo: &Topology, edge_id: EdgeId) -> Result<Option<Rim>, crate::Operation
         span,
         into,
         radial,
+        cap,
+        wall,
     }))
 }
 
@@ -192,10 +201,7 @@ fn ring(
 }
 
 /// Points along every edge of `face`'s wires.
-fn edge_samples(
-    topo: &Topology,
-    face: brepkit_topology::face::FaceId,
-) -> Result<Vec<Point3>, crate::OperationsError> {
+fn edge_samples(topo: &Topology, face: FaceId) -> Result<Vec<Point3>, crate::OperationsError> {
     let face = topo.face(face)?;
     let mut points = Vec::new();
     for wire in std::iter::once(face.outer_wire()).chain(face.inner_wires().iter().copied()) {
@@ -230,6 +236,97 @@ fn root(group: &mut [usize], mut k: usize) -> usize {
     k
 }
 
+/// The faces of `solid` on the torus of `rim`'s round.
+fn round_faces(
+    topo: &Topology,
+    solid: SolidId,
+    rim: &Rim,
+    radius: f64,
+) -> Result<Vec<FaceId>, crate::OperationsError> {
+    let big = rim.circle.radius();
+    let centre = rim.circle.center() + rim.into * radius;
+    let reach = 1e-6 * big.max(1.0);
+    let mut found = Vec::new();
+    for face in brepkit_topology::explorer::solid_faces(topo, solid)? {
+        if let FaceSurface::Torus(t) = topo.face(face)?.surface()
+            && (t.center() - centre).length() <= reach
+            && (t.major_radius() - (big - radius)).abs() <= reach
+            && (t.minor_radius() - radius).abs() <= reach
+        {
+            found.push(face);
+        }
+    }
+    Ok(found)
+}
+
+/// Whether the ball under the middle of `rim` rests on its cap and its wall:
+/// past the end of either, or under something standing there, the round has
+/// no contact to end on.
+fn rests_under_its_middle(
+    topo: &Topology,
+    rim: &Rim,
+    radius: f64,
+) -> Result<bool, crate::OperationsError> {
+    let mid = radial_at(rim, turn_axis(rim), 0.5 * rim.span.abs());
+    let (o, big) = (rim.circle.center(), rim.circle.radius());
+    for (point, face) in [
+        (o + mid * (big - radius), rim.cap),
+        (o + mid * big + rim.into * radius, rim.wall),
+    ] {
+        if crate::distance::point_to_face(topo, point, face)?.distance > 1e-3 * radius {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Whether the ring cut a groove into something standing on the cap or out
+/// from the wall: the round then meets, in the cut's `result`, the groove's
+/// roof in the cap's plane or its side on the wall's cylinder, each facing
+/// back into the ring.
+fn grooves(
+    topo: &Topology,
+    result: SolidId,
+    rim: &Rim,
+    radius: f64,
+) -> Result<bool, crate::OperationsError> {
+    let (o, h, big) = (rim.circle.center(), rim.into, rim.circle.radius());
+    let reach = 1e-6 * big.max(1.0);
+    let uses = brepkit_topology::explorer::edge_to_face_map(topo, result)?;
+    for round in round_faces(topo, result, rim, radius)? {
+        let face = topo.face(round)?;
+        for wire in std::iter::once(face.outer_wire()).chain(face.inner_wires().iter().copied()) {
+            for oe in topo.wire(wire)?.edges() {
+                for &beside in uses.get(&oe.edge().index()).into_iter().flatten() {
+                    let face = topo.face(beside)?;
+                    let sign = if face.is_reversed() { -1.0 } else { 1.0 };
+                    let groove = match face.surface() {
+                        FaceSurface::Plane { normal, d } => {
+                            let on = normal.dot(Vec3::new(o.x(), o.y(), o.z())) - d;
+                            on.abs() <= reach && sign * normal.dot(h) > 1.0 - PARALLEL_TOL
+                        }
+                        FaceSurface::Cylinder(c) => {
+                            let off = c.origin() - o;
+                            sign < 0.0
+                                && 1.0 - c.axis().dot(h).abs() <= PARALLEL_TOL
+                                && (off - h * off.dot(h)).length() <= reach
+                                && (c.radius() - big).abs() <= reach
+                        }
+                        FaceSurface::Cone(_)
+                        | FaceSurface::Sphere(_)
+                        | FaceSurface::Torus(_)
+                        | FaceSurface::Nurbs(_) => false,
+                    };
+                    if groove {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// The boxes of the ring's pieces in `cut` (the part with the whole ring
 /// cut away) that the part's own faces keep apart from the round: the
 /// round's torus left in `cut` falls into pieces joined by edges, and the
@@ -245,21 +342,7 @@ fn stray_boxes(
     use std::collections::HashMap;
     let axis = turn_axis(rim);
     let (o, h, big) = (rim.circle.center(), rim.into, rim.circle.radius());
-    let reach = 1e-6 * big.max(1.0);
-    let on_round = |surface: &FaceSurface| match surface {
-        FaceSurface::Torus(t) => {
-            (t.center() - (o + h * radius)).length() <= reach
-                && (t.major_radius() - (big - radius)).abs() <= reach
-                && (t.minor_radius() - radius).abs() <= reach
-        }
-        _ => false,
-    };
-    let mut pieces = Vec::new();
-    for face in brepkit_topology::explorer::solid_faces(topo, cut)? {
-        if on_round(topo.face(face)?.surface()) {
-            pieces.push(face);
-        }
-    }
+    let pieces = round_faces(topo, cut, rim, radius)?;
     // Pieces sharing an edge are one.
     let mut group: Vec<usize> = (0..pieces.len()).collect();
     let mut by_edge: HashMap<EdgeId, usize> = HashMap::new();
@@ -356,6 +439,10 @@ pub fn fillet_rim_by_ring(
     if radius <= 0.0 || radius >= rim.circle.radius() {
         return Ok(None);
     }
+    if !rests_under_its_middle(topo, &rim, radius)? {
+        log::debug!("fillet rim by ring: the ball rests off the cap or the wall");
+        return Ok(None);
+    }
     let opts = crate::boolean::BooleanOptions {
         mesh_fallback: false,
         ..crate::boolean::BooleanOptions::default()
@@ -431,6 +518,10 @@ pub fn fillet_rim_by_ring(
     }
     if !crate::validate::validate_solid(topo, result)?.is_valid() {
         log::debug!("fillet rim by ring: the result is not valid");
+        return Ok(None);
+    }
+    if grooves(topo, result, &rim, radius)? {
+        log::debug!("fillet rim by ring: the ring cuts under what stands beside the rim");
         return Ok(None);
     }
     Ok(Some(result))
