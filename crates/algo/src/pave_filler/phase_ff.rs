@@ -3429,6 +3429,38 @@ fn restrict_curves_to_faces(
         {
             continue;
         }
+        // So does a piece of an ellipse or a marched section that lies, but
+        // for its ends, past one face's window: two rods that end at a ball's
+        // centre a tenth of a degree from opposite meet in an ellipse, and
+        // its half on the side of the ball's wedge runs up to 7e-4 past both
+        // rims, in the margin of both walls. Only what lies inside both exact
+        // windows, read finely, stays: between an end and the first sample,
+        // the piece can run inside both (rods that start a little past the
+        // centre).
+        let inner = if closed { 0..N } else { 1..N };
+        if !matches!(raw.curve, EdgeCurve::Circle(_))
+            && [&ext_a, &ext_b].iter().any(|ext| {
+                inner
+                    .clone()
+                    .all(|i| ext.clear_of(pt(i), 10.0 * tol.linear))
+            })
+        {
+            const FINE: usize = 4096;
+            let inb_exact: Vec<bool> = (0..=FINE)
+                .map(|i| {
+                    #[allow(clippy::cast_precision_loss)]
+                    let f = i as f64 / FINE as f64;
+                    let t = (raw.t_range.1 - raw.t_range.0).madd(f, raw.t_range.0);
+                    let p = raw.curve.evaluate_with_endpoints(t, raw.p_start, raw.p_end);
+                    ext_a.contains_strict(p, 0.0) && ext_b.contains_strict(p, 0.0)
+                })
+                .collect();
+            emit_curve_windows(
+                topo, fa, fb, &raw, ext_a, ext_b, &inb_exact, FINE, closed, tol, junctions,
+                &mut out,
+            );
+            continue;
+        }
         out.push(raw);
     }
     out

@@ -4114,10 +4114,20 @@ pub fn exact_sphere_cylinder(
         return Ok(Some(vec![]));
     }
     let z_sq = r_sphere * r_sphere - r_cyl * r_cyl;
-    if z_sq < 0.0 {
+    // Where the cylinder touches the sphere, `R² − r²` cancels to a few ulps
+    // of its terms, on either side of zero: that is a touch at the centre,
+    // not a miss, and not two circles a square root of the ulps apart (a
+    // rod of the ball's radius, turned, can come out an ulp narrower, and
+    // its two circles then lie 1.4e-8 either side of its rim).
+    let noise = 16.0 * f64::EPSILON * r_sphere.madd(r_sphere, r_cyl * r_cyl);
+    if z_sq < -noise {
         return Ok(Some(vec![]));
     }
-    let z = z_sq.sqrt();
+    // On a large ball those few ulps hold two circles far apart: they are one
+    // only where they lie within 1e-5 of the centre, or within the tolerance.
+    let lin_tol = Tolerance::new().linear;
+    let touch = noise.min(1e-10).max(lin_tol * lin_tol);
+    let z = if z_sq <= touch { 0.0 } else { z_sq.sqrt() };
 
     // The sphere center projected onto the axis is the midpoint of the two
     // section circles, each offset by ±z along the axis with radius `r_cyl`.
@@ -7880,6 +7890,88 @@ mod tests {
         zs.sort_by(f64::total_cmp);
         let z = 27.0_f64.sqrt();
         assert!((zs[0] + z).abs() < 1e-9 && (zs[1] - z).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_cylinder_an_ulp_off_a_balls_radius_touches_it_in_one_circle() {
+        // A rod of the ball's radius on an axis through its centre touches it
+        // along one great circle, whichever way the rod's radius rounds.
+        let sphere = SphericalSurface::new(Point3::new(0.0, 0.0, 0.0), 0.9).unwrap();
+        let ulps = |n: i64| f64::from_bits(0.9_f64.to_bits().wrapping_add_signed(n));
+        for r in [ulps(-2), ulps(-1), 0.9, ulps(1), ulps(2)] {
+            let cyl =
+                CylindricalSurface::new(Point3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0), r)
+                    .unwrap();
+            let circles = exact_sphere_cylinder(&sphere, &cyl).unwrap().unwrap();
+            let heights: Vec<f64> = circles
+                .iter()
+                .filter_map(|c| match c {
+                    ExactIntersectionCurve::Circle(circle) => Some(circle.center().z()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(circles.len(), 1, "radius {r:e}");
+            assert_eq!(heights.len(), 1, "radius {r:e}: not a circle");
+            assert!(heights[0].abs() < 1e-15, "radius {r:e}");
+        }
+    }
+
+    #[test]
+    fn a_rod_an_ulp_off_its_ball_s_radius_touches_it() {
+        // The rod's radius is the ball's, rounded either way by a turn.
+        let z = Vec3::new(0.0, 0.0, 1.0);
+        for r_ball in [0.01_f64, 1.0, 3.0, 10.0, 100.0] {
+            for ulps in [-1_i64, 0, 1] {
+                let r_rod = f64::from_bits(r_ball.to_bits().wrapping_add_signed(ulps));
+                let sphere = SphericalSurface::new(Point3::new(0.0, 0.0, 0.0), r_ball).unwrap();
+                let cyl = CylindricalSurface::new(Point3::new(0.0, 0.0, 0.0), z, r_rod).unwrap();
+                let circles = exact_sphere_cylinder(&sphere, &cyl).unwrap().unwrap();
+                let heights: Vec<f64> = circles
+                    .iter()
+                    .filter_map(|c| match c {
+                        ExactIntersectionCurve::Circle(circle) => Some(circle.center().z()),
+                        _ => None,
+                    })
+                    .collect();
+                assert!(
+                    heights.len() == 1 && heights[0].abs() < 1e-12,
+                    "ball {r_ball}, {ulps} ulps: {heights:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_large_ball_meets_a_cylinder_a_little_narrower_in_two_circles() {
+        // The circles lie far apart, though the radii differ by a few ulps,
+        // or their squares are near the largest float.
+        let z = Vec3::new(0.0, 0.0, 1.0);
+        let big = 2.0_f64.powi(30);
+        let below = |r: f64| f64::from_bits(r.to_bits() - 1);
+        for (r_ball, r_rod) in [
+            (big, big - 2.0_f64.powi(-20)),
+            (1e154, 9e153),
+            (2.0_f64.powi(20), below(2.0_f64.powi(20))),
+        ] {
+            let sphere = SphericalSurface::new(Point3::new(0.0, 0.0, 0.0), r_ball).unwrap();
+            let cyl = CylindricalSurface::new(Point3::new(0.0, 0.0, 0.0), z, r_rod).unwrap();
+            let circles = exact_sphere_cylinder(&sphere, &cyl).unwrap().unwrap();
+            let height = (r_ball * r_ball - r_rod * r_rod).sqrt();
+            let mut heights: Vec<f64> = circles
+                .iter()
+                .filter_map(|c| match c {
+                    ExactIntersectionCurve::Circle(circle) => Some(circle.center().z()),
+                    _ => None,
+                })
+                .collect();
+            heights.sort_by(f64::total_cmp);
+            assert_eq!(heights.len(), 2, "ball {r_ball:e}, rod {r_rod:e}");
+            assert!(
+                (heights[0] + height).abs() <= 1e-9 * height
+                    && (heights[1] - height).abs() <= 1e-9 * height,
+                "ball {r_ball:e}, rod {r_rod:e}: {heights:?}"
+            );
+        }
     }
 
     #[test]
