@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797847453205,
+  "lastUpdate": 1797848009252,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -83105,6 +83105,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 16127637,
             "range": "± 35882",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "665dfb7d97f5b967b3969be0dc1f12da5a950c15",
+          "message": "fix(algo): end a section at its crossing vertex within the vertex's tolerance (#3027)\n\n## What\n\nThis PR also lands #3008, which keeps the vertex gaps that a boolean's inputs already held. Without #3008, the cut that this PR fixes leaves three vertices off the curves of their edges.\n\n\nA section leaves each of its two faces through that face's boundary. Where a marched section reaches the boundary, phase FF ends it at the crossing of the boundary edge with the other face. `ef_crossing_vertex` does this when the crossing is within ten times its vertex's tolerance (or the weld band), and grows that tolerance to hold the section's end.\n\nThe face splitter takes a section's ends from `fill_images_faces::curve_endpoints`. That function uses the end vertices in place of the curve's own ends only within 1e-4, or within 1e-3 when the vertex is such a crossing. On a large B-spline wall, a marched section ended 4.3e-3 short of the crossing. Phase FF ended it at the crossing's vertex, and the vertex's tolerance grew to 4.3e-3. The splitter still read the curve's own end, which missed the boundary edge's split at the crossing. The section dangled, the wall was \"cut by sections but split into nothing\", and the cut fell back to a mesh.\n\n`curve_endpoints` now takes a crossing vertex within its own tolerance (or within 1e-3, if that is more) as the section's end.\n\n## Test\n\n`crates/io/tests/cut_ending_at_a_crossing.rs`: a body whose wall is a large B-spline face, cut by a cylinder-and-planes tool, both written by brepkit's STEP writer. The cut must succeed without the mesh fallback, be valid, and take off part of the tool's volume. Without the change it falls back.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\nfix(operations): keep the vertex gaps a boolean's inputs already held (#3008)",
+          "timestamp": "2026-12-21T02:08:31-08:00",
+          "tree_id": "4a9e4f986f2268f494107f409acd01775617c295",
+          "url": "https://github.com/andymai/brepkit/commit/665dfb7d97f5b967b3969be0dc1f12da5a950c15"
+        },
+        "date": 1797847995569,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1272667,
+            "range": "± 6213",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1345201,
+            "range": "± 75612",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 19687,
+            "range": "± 426",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 785226,
+            "range": "± 13301",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 28571111,
+            "range": "± 146122",
             "unit": "ns/iter"
           }
         ]
