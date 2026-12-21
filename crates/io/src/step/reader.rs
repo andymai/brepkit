@@ -2133,11 +2133,13 @@ impl<'a> StepBuilder<'a> {
                 return Ok(None);
             };
             let (center, normal, major) = self.build_axis2_placement(axis)?;
-            Ok(normal
-                .normalize()
-                .ok()
-                .zip(major.normalize().ok())
-                .map(|(normal, major)| (center, normal, major, radii)))
+            // The reference direction need not lie square to the axis: the
+            // major axis runs along its part that does.
+            Ok(normal.normalize().ok().map(|normal| {
+                let square = major - normal * major.dot(normal);
+                let major = square.normalize().unwrap_or(major);
+                (center, normal, major, radii)
+            }))
         };
         let (Some((ca, na, ma, ra)), Some((cb, nb, mb, rb))) = (conic(a)?, conic(b)?) else {
             return Ok(None);

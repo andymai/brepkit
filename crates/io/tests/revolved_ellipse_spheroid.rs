@@ -19,12 +19,30 @@ use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
 use brepkit_topology::explorer::solid_faces;
 
-#[test]
-fn a_band_on_a_revolved_ellipse_reads_on_one_sheet() {
-    let mut topo = Topology::new();
+fn band() -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/data/spheroid_band_on_revolved_ellipse.step");
-    let solid = read_step(&std::fs::read_to_string(path).unwrap(), &mut topo).unwrap()[0];
+    std::fs::read_to_string(path).unwrap()
+}
+
+#[test]
+fn a_band_on_a_revolved_ellipse_reads_on_one_sheet() {
+    assert_reads_as_the_band(&band());
+}
+
+/// The seam's own ellipse, its reference direction written aslant to its
+/// axis: the major axis is still the same.
+#[test]
+fn a_seam_whose_ellipse_has_a_slanted_reference_reads_the_same() {
+    let square = "#28 = DIRECTION('',(0.0,0.0,-1.0));";
+    let step = band();
+    assert_eq!(step.matches(square).count(), 1);
+    assert_reads_as_the_band(&step.replace(square, "#28 = DIRECTION('',(1.0,0.0,-1.0));"));
+}
+
+fn assert_reads_as_the_band(step: &str) {
+    let mut topo = Topology::new();
+    let solid = read_step(step, &mut topo).unwrap()[0];
     let report = validate_solid(&topo, solid).unwrap();
     assert!(report.is_valid(), "{:?}", report.issues);
     // The spheroid of semi-axes b, b and a between the planes a cos 0.5

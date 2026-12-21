@@ -208,6 +208,10 @@ fn one_sheet(
             }
         }
         let mut t = 0.5 * (lo + hi);
+        // A profile that only passes beside the axis there has one sheet.
+        if axis.foot(curve.evaluate(t)).1.length() > near.max(1e-5 * scale) {
+            return Ok(None);
+        }
         // A crossing a hair off a knot (an ellipse's quarter arcs meet on
         // the axis) is that knot: split beside it, the curve would keep a
         // span of no length.
@@ -227,7 +231,9 @@ fn one_sheet(
     }
     // A profile crossing exactly at its domain's ends (an ellipse starting
     // on the axis) counts those ends.
-    let ends_on_axis = values[0].abs() <= near && values[SAMPLES].abs() <= near;
+    let ends_on_axis = [d0, d1]
+        .iter()
+        .all(|&t| axis.foot(curve.evaluate(t)).1.length() <= near);
     let piece = match (crossings.as_slice(), ends_on_axis) {
         // Crosses inside once, starts and ends on the axis: two pieces.
         ([t], true) => {
@@ -755,6 +761,28 @@ mod tests {
             &Boundary::default(),
             &ring.sample_parameters(),
         );
+    }
+
+    /// A profile that runs across a plane through the axis, but beside the
+    /// axis itself, sweeps one sheet: no part of it is left out.
+    #[test]
+    fn a_profile_that_passes_beside_the_axis_is_swept_whole() {
+        let points = [[4.0, 0.0], [-2.0, 1.0], [-1.0, 3.0], [4.0, 0.0]];
+        for (beside, whole) in [(1.0, true), (0.0, false)] {
+            let curve = NurbsCurve::new(
+                1,
+                vec![0.0, 0.0, 1.0, 2.0, 3.0, 3.0],
+                points
+                    .iter()
+                    .map(|&[x, z]| Point3::new(x, beside, z))
+                    .collect(),
+                vec![1.0; 4],
+            )
+            .unwrap();
+            let profile = Profile::Spline(curve);
+            let piece = one_sheet(&profile, Z, &arc(&profile, 1.0, 1.5)).unwrap();
+            assert_eq!(piece.is_none(), whole, "{beside} beside the axis");
+        }
     }
 
     #[test]
