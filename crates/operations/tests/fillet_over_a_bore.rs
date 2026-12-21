@@ -257,7 +257,11 @@ fn round_as_the_direct_fillet(
 /// A pin across a slot meets each wall in a circle, as a bore meets its
 /// faces, but its material lies inside its wall: it is no bore, and a round
 /// of the slot's edge keeps it. Clear of the band, the round takes off its
-/// strip alone. Under the band, the round is refused.
+/// strip alone. Under the band, the walking engine refuses the round; the
+/// prism fallback cuts the round's strip out of the wall under the pin's
+/// foot (the cut lies inside the wall, the pin outside it), leaving the pin
+/// standing across the slot from its far wall, as a boss's foot is left
+/// over a round.
 #[test]
 fn a_pin_under_a_round_is_kept() {
     let mut topo = Topology::new();
@@ -280,8 +284,7 @@ fn a_pin_under_a_round_is_kept() {
     // Under the band, the pin's circle lies wholly between the rounded edge
     // and the round's contact on the wall: trimmed, the wall would keep it
     // as a loop outside its outline, the pin standing through the band. The
-    // round is refused, directly and as `fillet_v2`, as for any hole under
-    // an open round's band.
+    // walking engine refuses the round.
     let mut topo = Topology::new();
     let (solid, edge) = pinned_channel(&mut topo, 13.0);
     let mut builder = FilletBuilder::new(&mut topo, solid);
@@ -294,11 +297,21 @@ fn a_pin_under_a_round_is_kept() {
             .is_err(),
         "a round over the pin is refused"
     );
+    // `fillet_v2` cuts the strip by prisms: it takes off the strip alone and
+    // keeps the pin across the slot whole.
+    let before = solid_volume(&topo, solid, 0.01).unwrap();
+    let result = fillet_v2(&mut topo, solid, &[edge], 4.0)
+        .and_then(all_blended)
+        .unwrap();
+    assert!(validate_solid(&topo, result).unwrap().is_valid());
+    let mesh = tessellate_solid(&topo, result, 0.05).unwrap();
+    assert!(is_watertight(&mesh), "mesh not watertight");
+    assert!(inside(&topo, result, [15.0, 10.0, 13.0]), "pin lost");
+    let removed = before - solid_volume(&topo, result, 0.01).unwrap();
+    let strip = 16.0 * (1.0 - FRAC_PI_4) * WIDTH;
     assert!(
-        fillet_v2(&mut topo, solid, &[edge], 4.0)
-            .and_then(all_blended)
-            .is_err(),
-        "a round over the pin is refused"
+        (removed - strip).abs() <= 1e-9 * before,
+        "removed {removed}, the strip alone {strip}"
     );
 }
 

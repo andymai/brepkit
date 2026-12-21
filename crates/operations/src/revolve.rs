@@ -1019,6 +1019,55 @@ pub(crate) fn classify_profile_edge(
     }
 }
 
+/// The torus band an arc of a spindle torus sweeps, `start` to `end` as the
+/// edge stores it: an arc on the tube's outer half, on its centre's side of
+/// the axis and as far off as that centre or farther, which the tube never
+/// crosses back over. `None` for any other arc, and for a centre within a
+/// thousandth of the radius of the axis (its arc sweeps a sphere).
+fn outer_spindle_arc(
+    curve: &EdgeCurve,
+    start: Point3,
+    end: Point3,
+    axis_origin: Point3,
+    axis: Vec3,
+    lin: f64,
+) -> Option<RevEdge> {
+    let (center, minor) = profile_arc_center_radius(curve, start, end, axis_origin, axis)?;
+    let across = |p: Point3| (p - axis_origin) - axis * (p - axis_origin).dot(axis);
+    let major = across(center).length();
+    if major <= lin.max(1e-3 * minor) || major > minor + lin {
+        return None;
+    }
+    let out = across(center) * (1.0 / major);
+    let (t0, t1) = curve.domain_with_endpoints(start, end);
+    (0..=16)
+        .all(|k| {
+            let t = t0 + (t1 - t0) * f64::from(k) / 16.0;
+            across(curve.evaluate_with_endpoints(t, start, end)).dot(out) >= major - lin
+        })
+        .then_some(RevEdge::Torus {
+            center,
+            major,
+            minor,
+        })
+}
+
+/// `face` turned whole about the axis as [`revolve`] turns it, but an arc on
+/// the outer half of a spindle torus sweeps one torus face. The boolean
+/// engine cuts such a part by few others exactly, where the rational bands
+/// that [`revolve`] sweeps cut by any.
+pub(crate) fn revolve_with_spindle_bands(
+    topo: &mut Topology,
+    face: FaceId,
+    axis_origin: Point3,
+    axis: Vec3,
+) -> Result<SolidId, crate::OperationsError> {
+    if let Some(solid) = try_analytic_full_revolution(topo, face, axis_origin, axis, true, true)? {
+        return Ok(solid);
+    }
+    revolve(topo, face, axis_origin, axis, std::f64::consts::TAU)
+}
+
 /// The ball a half disc sweeps turned whole about its diameter, built as
 /// [`crate::primitives::make_sphere`] builds one, or `None` for any other
 /// profile. Its arc may be cut into pieces of one circle, all on one side of
@@ -1150,6 +1199,7 @@ fn try_analytic_full_revolution(
     axis_origin: Point3,
     axis: Vec3,
     is_full: bool,
+    spindle_bands: bool,
 ) -> Result<Option<SolidId>, crate::OperationsError> {
     if !is_full {
         return Ok(None);
@@ -1195,7 +1245,12 @@ fn try_analytic_full_revolution(
         let curve = edge.curve().clone();
         let ns = topo.vertex(edge.start())?.point();
         let ne = topo.vertex(edge.end())?.point();
-        let class = match classify_profile_edge(&curve, sp, ep, axis_origin, axis, lin) {
+        let class = classify_profile_edge(&curve, sp, ep, axis_origin, axis, lin).or_else(|| {
+            spindle_bands
+                .then(|| outer_spindle_arc(&curve, ns, ne, axis_origin, axis, lin))
+                .flatten()
+        });
+        let class = match class {
             Some(class) => class,
             // An ellipse or spline arc clear of the axis sweeps one wall of
             // its own; the lines and arcs beside it keep their exact faces.
@@ -2149,7 +2204,9 @@ pub fn revolve(
     // Fast exact path: a full revolution of a fully-analytic profile builds one
     // periodic face per profile edge (cylinder/cone/torus walls + planar disc
     // caps), matching the primitives — instead of the segmented NURBS bands.
-    if let Some(solid) = try_analytic_full_revolution(topo, face, axis_origin, axis, is_full)? {
+    if let Some(solid) =
+        try_analytic_full_revolution(topo, face, axis_origin, axis, is_full, false)?
+    {
         return Ok(solid);
     }
 
@@ -3447,6 +3504,61 @@ mod tests {
 
     use super::*;
 
+    /// A drum about z between two caps, its wall an arc of radius `radius`
+    /// about (`center`, 0) that ends at `half` radians either way, the arc's
+    /// edge stored up or (`down`) from its top end; and the drum's volume.
+    fn drum(
+        topo: &mut Topology,
+        (center, radius, half): (f64, f64, f64),
+        down: bool,
+    ) -> (FaceId, f64) {
+        let (r, z) = (center + radius * half.cos(), radius * half.sin());
+        let v = [(0.0, -z), (r, -z), (r, z), (0.0, z)]
+            .map(|(x, z)| topo.add_vertex(Vertex::new(Point3::new(x, 0.0, z), 1e-7)));
+        let up = Vec3::new(0.0, if down { 1.0 } else { -1.0 }, 0.0);
+        let circle = brepkit_math::curves::Circle3D::new(Point3::new(center, 0.0, 0.0), up, radius);
+        let arc = EdgeCurve::Circle(circle.unwrap());
+        let (from, to) = if down { (v[2], v[1]) } else { (v[1], v[2]) };
+        let edges = [
+            (topo.add_edge(Edge::new(v[0], v[1], EdgeCurve::Line)), true),
+            (topo.add_edge(Edge::new(from, to, arc)), !down),
+            (topo.add_edge(Edge::new(v[2], v[3], EdgeCurve::Line)), true),
+            (topo.add_edge(Edge::new(v[3], v[0], EdgeCurve::Line)), true),
+        ];
+        let edges = edges.map(|(e, forward)| OrientedEdge::new(e, forward));
+        let wire = topo.add_wire(Wire::new(edges.to_vec(), true).unwrap());
+        let face = brepkit_topology::builder::make_planar_face_from_wire(topo, wire).unwrap();
+        // Discs of radius c + sqrt(r^2 - z^2), summed over the height.
+        let under = radius * radius * (half + half.sin() * half.cos());
+        let squares = center * center + radius * radius - z * z / 3.0;
+        (face, PI * (2.0 * z * squares + 2.0 * center * under))
+    }
+
+    /// An arc on a spindle torus's outer half sweeps one torus band, whichever
+    /// end its edge starts at. A barrel's arc, its centre past the axis, is as
+    /// far off the axis but on the tube's far sheet: it sweeps rational bands.
+    #[test]
+    fn only_an_arc_on_its_centres_side_of_the_axis_sweeps_a_spindle_band() {
+        let (o, z) = (Point3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0));
+        for (arc, bands) in [((1.0, 3.0, 0.8), 1), ((-1.0, 6.0, PI / 6.0), 0)] {
+            for down in [false, true] {
+                let mut topo = Topology::new();
+                let (face, exact) = drum(&mut topo, arc, down);
+                let solid = revolve_with_spindle_bands(&mut topo, face, o, z).unwrap();
+                let faces = brepkit_topology::explorer::solid_faces(&topo, solid).unwrap();
+                let torus = |f: &&FaceId| {
+                    matches!(topo.face(**f).unwrap().surface(), FaceSurface::Torus(_))
+                };
+                assert_eq!(faces.iter().filter(torus).count(), bands, "{arc:?} {down}");
+                let volume = crate::measure::solid_volume(&topo, solid, 1e-3).unwrap();
+                assert!(
+                    (volume - exact).abs() < 1e-8 * exact,
+                    "{arc:?} {down}: {volume} for {exact}"
+                );
+            }
+        }
+    }
+
     /// A clamped spline whose first and last spans are 1e-13 wide: those
     /// spans hold two of its legs, and clamping keeps each knot and point.
     #[test]
@@ -3920,6 +4032,7 @@ mod tests {
             Point3::new(0.0, 0.0, 0.0),
             Vec3::new(0.0, 0.0, 1.0),
             true,
+            false,
         )
         .unwrap();
         assert!(

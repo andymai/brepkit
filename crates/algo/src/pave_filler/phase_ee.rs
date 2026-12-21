@@ -73,7 +73,11 @@ pub(super) fn check_edge_edge_pairs(
                 continue;
             }
 
-            let crossings = find_edge_edge_crossings(topo, ea_id, ea_data, eb_id, eb_data, tol)?;
+            let mut crossings =
+                find_edge_edge_crossings(topo, ea_id, ea_data, eb_id, eb_data, tol)?;
+            if crossings.is_empty() {
+                crossings = pass_within_file_gap(topo, (ea_id, ea_data), (eb_id, eb_data), tol)?;
+            }
 
             for (t_a, t_b, point) in crossings {
                 let existing = end_on_both(topo, arena, ea_id, eb_id, point, tol)?
@@ -334,6 +338,158 @@ fn collect_edge_data(topo: &Topology, edges: &[EdgeId]) -> Result<Vec<EdgeData>,
         });
     }
     Ok(data)
+}
+
+/// Where a B-spline edge read from a file, standing off its own faces by
+/// more than the tolerance (its recorded gap), passes an exact circle within
+/// that gap without meeting it: a boss's rim drawn coarsely, passing the
+/// circle where a ring round the boss runs tangent to it. The two meet
+/// there, at the circle's point nearest the spline; the spline's own place
+/// is only its fit error. Empty for other pairs, and where the spline runs
+/// along the circle.
+fn pass_within_file_gap(
+    topo: &Topology,
+    (ea_id, ea): (EdgeId, &EdgeData),
+    (eb_id, eb): (EdgeId, &EdgeData),
+    tol: Tolerance,
+) -> Result<Vec<(f64, f64, Point3)>, AlgoError> {
+    const SAMPLES: u32 = 256;
+    let (edge_a, edge_b) = (topo.edge(ea_id)?, topo.edge(eb_id)?);
+    let (spline, circle, swap) = match (edge_a.curve(), edge_b.curve()) {
+        (EdgeCurve::NurbsCurve(_), EdgeCurve::Circle(c)) => ((edge_a, ea), (c, eb), false),
+        (EdgeCurve::Circle(c), EdgeCurve::NurbsCurve(_)) => ((edge_b, eb), (c, ea), true),
+        _ => return Ok(Vec::new()),
+    };
+    let Some(gap) = spline.0.tolerance() else {
+        return Ok(Vec::new());
+    };
+    if gap <= tol.linear || gap > 1e-2 {
+        return Ok(Vec::new());
+    }
+    let (s, sd) = spline;
+    let (c, cd) = circle;
+    let at = |t: f64| {
+        s.curve()
+            .evaluate_with_endpoints(t, sd.start_pos, sd.end_pos)
+    };
+    // The circle's point nearest `p`, and that point's parameter on the
+    // circle edge when it lies on the edge's arc.
+    let foot = |p: Point3| -> Option<(f64, Point3)> {
+        let theta = c.project(p);
+        let q = c.evaluate(theta);
+        let (c0, c1) = (cd.t0.min(cd.t1), cd.t0.max(cd.t1));
+        let turn = std::f64::consts::TAU;
+        // Moved by whole turns up to the arc's start, then down to its end.
+        let th = if theta > c1 + tol.angular {
+            c1 + tol.angular - (c1 + tol.angular - theta).rem_euclid(turn)
+        } else {
+            c0 - tol.angular + (theta - (c0 - tol.angular)).rem_euclid(turn)
+        };
+        (th >= c0 - tol.angular && th <= c1 + tol.angular).then_some((th, q))
+    };
+    let dist = |t: f64| foot(at(t)).map(|(_, q)| (q - at(t)).length());
+    let param = |k: u32| sd.t0 + (sd.t1 - sd.t0) * f64::from(k) / f64::from(SAMPLES);
+    let ds: Vec<Option<f64>> = (0..=SAMPLES).map(|k| dist(param(k))).collect();
+    let mut out = Vec::new();
+    for k in 1..SAMPLES {
+        let (Some(d0), Some(d1), Some(d2)) =
+            (ds[k as usize - 1], ds[k as usize], ds[k as usize + 1])
+        else {
+            continue;
+        };
+        if !(d1 <= d0 && d1 < d2) {
+            continue;
+        }
+        // Golden-section search for the nearest approach.
+        let (mut lo, mut hi) = (param(k - 1), param(k + 1));
+        let g = 0.5 * (5f64.sqrt() - 1.0);
+        for _ in 0..80 {
+            let (m1, m2) = (hi - g * (hi - lo), lo + g * (hi - lo));
+            match (dist(m1), dist(m2)) {
+                (Some(a), Some(b)) if a < b => hi = m2,
+                (Some(_), Some(_)) => lo = m1,
+                _ => break,
+            }
+        }
+        let t = 0.5 * (lo + hi);
+        let Some((th, q)) = foot(at(t)) else {
+            continue;
+        };
+        let d = (q - at(t)).length();
+        if d <= tol.linear || d > gap {
+            continue;
+        }
+        // Not along the circle: the spline leaves the gap within a few
+        // samples either side.
+        let leaves = |step: i64| {
+            (1..=8).any(|j| {
+                let kk = i64::from(k) + step * j;
+                kk >= 0 && kk <= i64::from(SAMPLES) && ds[kk as usize].is_none_or(|dd| dd > gap)
+            })
+        };
+        if !(leaves(1) && leaves(-1)) {
+            continue;
+        }
+        // The meeting lies on the spline's faces as well as on the circle:
+        // where the circle crosses the face it does not lie on (a bore
+        // through the boss), near its point nearest the spline.
+        let spline_id = if swap { eb_id } else { ea_id };
+        let (th, q) = onto_spline_faces(topo, spline_id, c, (th, q), gap, tol);
+        log::debug!(
+            "EE: spline edge {:?} (gap {gap:.2e}) passes circle edge {:?} {d:.2e} off at {q:?}",
+            if swap { eb_id } else { ea_id },
+            if swap { ea_id } else { eb_id },
+        );
+        out.push(if swap { (th, t, q) } else { (t, th, q) });
+    }
+    Ok(out)
+}
+
+/// The circle's point near `(th, q)` lying on each face of `spline` the
+/// circle does not run on, within `reach` along the circle; `(th, q)` where
+/// there is none.
+pub(super) fn onto_spline_faces(
+    topo: &Topology,
+    spline: EdgeId,
+    circle: &brepkit_math::curves::Circle3D,
+    (th, q): (f64, Point3),
+    reach: f64,
+    tol: Tolerance,
+) -> (f64, Point3) {
+    let off = |surface: &brepkit_topology::face::FaceSurface, p: Point3| {
+        surface
+            .project_point(p)
+            .and_then(|(u, v)| surface.evaluate(u, v))
+            .map(|f| (f - p).length())
+    };
+    let faces = topo.faces_of_edge(spline);
+    let span = 50.0 * reach / circle.radius().max(tol.linear);
+    for fid in faces {
+        let Ok(face) = topo.face(fid) else { continue };
+        let surface = face.surface();
+        if off(surface, q).is_none_or(|d| d <= tol.linear) {
+            continue;
+        }
+        let (mut lo, mut hi) = (th - span, th + span);
+        let g = 0.5 * (5f64.sqrt() - 1.0);
+        for _ in 0..100 {
+            let (m1, m2) = (hi - g * (hi - lo), lo + g * (hi - lo));
+            match (
+                off(surface, circle.evaluate(m1)),
+                off(surface, circle.evaluate(m2)),
+            ) {
+                (Some(a), Some(b)) if a < b => hi = m2,
+                (Some(_), Some(_)) => lo = m1,
+                _ => break,
+            }
+        }
+        let t = 0.5 * (lo + hi);
+        let p = circle.evaluate(t);
+        if off(surface, p).is_some_and(|d| d <= tol.linear) && (p - q).length() <= 50.0 * reach {
+            return (t, p);
+        }
+    }
+    (th, q)
 }
 
 /// Check if two AABBs overlap with tolerance padding.

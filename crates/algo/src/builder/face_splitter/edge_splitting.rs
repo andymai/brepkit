@@ -316,6 +316,29 @@ fn split_edges_at_3d_points(
                     (edge.end_uv.x() - edge.start_uv.x()).madd(t, edge.start_uv.x()),
                     edge.start_uv.y(),
                 )
+            } else if let (EdgeCurve::Circle(circle), FaceSurface::Torus(torus)) =
+                (&edge.curve_3d, surface)
+                && (edge.end_uv.x() - edge.start_uv.x()).abs() <= 1e-9
+                && (edge.end_uv.y() - edge.start_uv.y()).abs() > 1e-9
+            {
+                // A meridian of a torus lies at one u: a split on a seam copy
+                // keeps that copy's u (projected, a split on the far copy
+                // would take the near copy's u, and its pieces would run
+                // across the whole turn). Its stored ends may read v a turn
+                // apart, so v is the start's and the angle run from there.
+                let from = circle.project(edge.start_3d);
+                let sense = if edge.forward { 1.0 } else { -1.0 };
+                let run =
+                    (sense * (circle.project(split_3d) - from)).rem_euclid(std::f64::consts::TAU);
+                let up = brepkit_math::traits::ParametricSurface::partial_v(
+                    torus,
+                    edge.start_uv.x(),
+                    edge.start_uv.y(),
+                );
+                brepkit_math::vec::Point2::new(
+                    edge.start_uv.x(),
+                    edge.start_uv.y() + run.copysign(sense * circle.tangent(from).dot(up)),
+                )
             } else if let (EdgeCurve::Line, FaceSurface::Cylinder(_)) = (&edge.curve_3d, surface) {
                 // A line on a cylinder is a ruling at one u: a split on a
                 // seam copy keeps that copy's u, and only v runs along it.
@@ -1453,6 +1476,62 @@ mod tests {
             forward: true,
             source_edge_idx: None,
             pave_block_id: None,
+        }
+    }
+
+    /// A torus's meridian on the seam's far copy, split part way: the split
+    /// stays at that copy's `u`, and its `v` is the start's and the angle run
+    /// from there, also where the meridian runs half a turn or more.
+    #[test]
+    fn a_split_on_a_torus_meridian_lies_where_the_meridian_runs() {
+        use std::f64::consts::{PI, TAU};
+        let axis = Vec3::new(0.0, 0.0, 1.0);
+        let torus =
+            brepkit_math::surfaces::ToroidalSurface::new(Point3::new(0.0, 0.0, 0.0), 5.0, 2.0)
+                .unwrap();
+        let at = |v: f64| Point3::new(5.0 + 2.0 * v.cos(), 0.0, 2.0 * v.sin());
+        let circle = brepkit_math::curves::Circle3D::new_with_ref(
+            Point3::new(5.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0).cross(axis),
+            2.0,
+            Vec3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap();
+        for (from, run) in [(-PI / 2.0, PI), (0.0, PI), (0.3, 4.0), (-0.4, 0.8)] {
+            for forward in [true, false] {
+                let (v0, v1) = if forward {
+                    (from, from + run)
+                } else {
+                    (from + run, from)
+                };
+                let edge = OrientedPCurveEdge {
+                    curve_3d: EdgeCurve::Circle(circle.clone()),
+                    pcurve: Curve2D::Line(
+                        Line2D::new(Point2::new(TAU, v0), Vec2::new(0.0, v1 - v0)).unwrap(),
+                    ),
+                    start_uv: Point2::new(TAU, v0),
+                    end_uv: Point2::new(TAU, v1),
+                    start_3d: at(v0),
+                    end_3d: at(v1),
+                    forward,
+                    source_edge_idx: None,
+                    pave_block_id: None,
+                };
+                let split = from + 0.4 * run;
+                let pieces = split_boundary_edges_at_3d_points(
+                    vec![edge],
+                    &[at(split)],
+                    None,
+                    &FaceSurface::Torus(torus.clone()),
+                    1e-7,
+                );
+                assert_eq!(pieces.len(), 2, "from {from} by {run}, {forward}");
+                let got = pieces[0].end_uv;
+                assert!(
+                    (got - Point2::new(TAU, split)).length() < 1e-9,
+                    "from {from} by {run}, {forward}: {got:?} for v {split}"
+                );
+            }
         }
     }
 

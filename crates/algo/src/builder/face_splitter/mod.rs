@@ -2122,7 +2122,13 @@ fn boundary_seam_u(
         _ => false,
     };
     for e in boundary_edges {
-        if !matches!(e.curve_3d, EdgeCurve::Line) || (e.start_3d - e.end_3d).length() <= tol {
+        // A torus band's seam is a meridian: an arc of the tube's circle
+        // at one `u`.
+        let seam_kind = match surface {
+            FaceSurface::Torus(_) => matches!(e.curve_3d, EdgeCurve::Circle(_)),
+            _ => matches!(e.curve_3d, EdgeCurve::Line),
+        };
+        if !seam_kind || (e.start_3d - e.end_3d).length() <= tol {
             continue;
         }
         if at_apex(e.start_3d) || at_apex(e.end_3d) {
@@ -9587,8 +9593,10 @@ fn split_face_2d_chart(
     let seam_anchored_sections: Vec<SectionEdge>;
     let sections: &[SectionEdge] = if !is_plane
         && super::pcurve_compute::surface_periods(&surface).0.is_some()
-        && (matches!(surface, FaceSurface::Cone(_) | FaceSurface::Cylinder(_))
-            || sections_form_winding_chain(sections, &surface, tol.linear))
+        && (matches!(
+            surface,
+            FaceSurface::Cone(_) | FaceSurface::Cylinder(_) | FaceSurface::Torus(_)
+        ) || sections_form_winding_chain(sections, &surface, tol.linear))
         && let Some(seam_u) = boundary_seam_u(&boundary_edges, &surface, tol.linear)
     {
         seam_anchored_sections =
