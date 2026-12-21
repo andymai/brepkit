@@ -199,9 +199,16 @@ impl EdgeCurve {
         // bound a piece of it: a file's edge tolerance.
         const FILE_EPS: f64 = 1e-4;
         // Two ends at one angle bound the whole curve, unless the sweep between
-        // them, on a curve this wide, is what sets them apart.
+        // them, on a curve this wide, is what sets them apart. Far from the
+        // origin, their coordinates' own rounding can look like such a sweep.
         let turn = |delta: f64, radius: f64| {
-            if delta < 1e-12 && radius * delta < 0.5 * (start - end).length() {
+            let rounding = [start, end]
+                .iter()
+                .flat_map(|p| [p.x(), p.y(), p.z()])
+                .fold(0.0_f64, |most, x| most.max(x.abs()))
+                * (4.0 * f64::EPSILON);
+            let set_apart = (0.5 * (start - end).length()).max(rounding);
+            if delta < 1e-12 && radius * delta < set_apart {
                 TAU
             } else {
                 delta
@@ -982,6 +989,26 @@ mod tests {
                 curve.type_tag(),
                 t1 - t0
             );
+        }
+    }
+
+    /// Far from the origin, two vertices at one angle can project a rounding
+    /// apart: they still bound the whole circle.
+    #[test]
+    fn rounding_far_from_the_origin_is_no_tiny_turn() {
+        const TAU: f64 = std::f64::consts::TAU;
+        let (o, z) = (Point3::new(1e9, 1e9, 0.0), Vec3::new(0.0, 0.0, 1.0));
+        let circle = EdgeCurve::Circle(Circle3D::new(o, z, 1e6).unwrap());
+        let ellipse = EdgeCurve::Ellipse(Ellipse3D::new(o, z, 1e6, 9e5).unwrap());
+        for k in 0..1000 {
+            let angle = TAU * f64::from(k) / 1000.0;
+            for (curve, minor) in [(&circle, 1e6), (&ellipse, 9e5)] {
+                let out = Vec3::new(1e6 * angle.cos(), minor * angle.sin(), 0.0);
+                let (outer, inner) = (o + out * (1.0 + 5e-14), o + out * (1.0 - 5e-14));
+                let (t0, t1) = curve.domain_with_endpoints(outer, inner);
+                let turn = t1 - t0;
+                assert!(turn > 1.0, "{} at {angle}: {turn:e}", curve.type_tag());
+            }
         }
     }
 

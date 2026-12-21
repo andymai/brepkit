@@ -459,12 +459,13 @@ pub fn planar_wire_signed_area2(
             if let brepkit_topology::edge::EdgeCurve::Ellipse(e) = edge.curve() {
                 // An ellipse is a circle stretched along its minor axis, so the
                 // segment between an arc and its chord is `a b / 2 (Δ − sin Δ)`
-                // over its parametric sweep Δ, counterclockwise about its normal.
+                // over its parametric sweep Δ, which runs from its u axis to its
+                // v axis: a curve's stored normal can point against that.
                 let nat_start = topo.vertex(edge.start())?.point();
                 let nat_end = topo.vertex(edge.end())?.point();
                 let (t0, t1) = edge.curve().domain_with_endpoints(nat_start, nat_end);
                 let sweep = t1 - t0;
-                let facing = e.normal().normalize()?.dot(ex.cross(ey));
+                let facing = e.u_axis().cross(e.v_axis()).normalize()?.dot(ex.cross(ey));
                 let turn = if oe.is_forward() { facing } else { -facing };
                 area2 += turn * e.semi_major() * e.semi_minor() * (sweep - sweep.sin());
                 arc_edges += 1;
@@ -481,9 +482,11 @@ pub fn planar_wire_signed_area2(
                 brepkit_topology::edge::EdgeCurve::Line => None,
                 // An ellipse took its bulge above.
                 brepkit_topology::edge::EdgeCurve::Ellipse(_) => None,
-                brepkit_topology::edge::EdgeCurve::Circle(c) => {
-                    Some((c.center(), c.radius(), c.normal().normalize()?))
-                }
+                brepkit_topology::edge::EdgeCurve::Circle(c) => Some((
+                    c.center(),
+                    c.radius(),
+                    c.u_axis().cross(c.v_axis()).normalize()?,
+                )),
                 brepkit_topology::edge::EdgeCurve::NurbsCurve(nc) => {
                     let tol = brepkit_math::tolerance::Tolerance::default().linear * 100.0;
                     match brepkit_geometry::convert::recognize_curve(nc, tol) {
@@ -520,6 +523,22 @@ pub fn planar_wire_signed_area2(
                         brepkit_topology::edge::EdgeCurve::NurbsCurve(nc) => {
                             // A recognized arc's parameter is no angle.
                             let walked = traversal_spans(edge, true, nat_start, nat_end);
+                            // A piece too short to place reads as the whole
+                            // curve, whose ends stand off the edge's own.
+                            let reaches = |t: Option<f64>, vertex: Point3| {
+                                t.is_some_and(|t| {
+                                    let reach = edge.tolerance().unwrap_or(0.0).max(1e-4);
+                                    let off = (nc.evaluate(t) - vertex).length();
+                                    off <= reach
+                                        .min(0.5 * (nat_start - nat_end).length())
+                                        .max(tol_lin)
+                                })
+                            };
+                            if !reaches(walked.first().map(|s| s.0), nat_start)
+                                || !reaches(walked.last().map(|s| s.1), nat_end)
+                            {
+                                return Ok(None);
+                            }
                             let mut swept = 0.0;
                             for (from, to) in walked {
                                 let (lo, hi) = (from.min(to), from.max(to));
@@ -950,6 +969,48 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// A curve whose stored normal points against its own way round: its
+    /// parameter runs from its u axis to its v axis all the same.
+    #[test]
+    fn an_arc_with_its_normal_turned_over_adds_the_area_seen() {
+        let down = X.cross(Y) * -1.0;
+        let circle = Circle3D::with_axes(ORIGIN, down, 3.0, X, Y).unwrap();
+        let ellipse = Ellipse3D::with_axes(ORIGIN, down, 3.0, 2.0, X, Y).unwrap();
+        for curve in [EdgeCurve::Circle(circle), EdgeCurve::Ellipse(ellipse)] {
+            for (t0, t1) in [(0.3, 1.4), (0.3, 5.0)] {
+                let expected = area_summed(&curve, t0, t1);
+                for (forward, sign) in [(true, 1.0), (false, -1.0)] {
+                    let read = area_read(&curve, t0, t1, forward);
+                    assert!(
+                        (read - sign * expected).abs() < 1e-6,
+                        "{} from {t0} to {t1}, forward {forward}: {read} for {expected}",
+                        curve.type_tag()
+                    );
+                }
+            }
+        }
+    }
+
+    /// An edge on so small a part of a spline that its ends cannot be placed on
+    /// it reads as the whole curve, which is no reason to add its disc.
+    #[test]
+    fn a_spline_arc_too_short_to_place_is_not_read_as_the_whole_curve() {
+        let circle = Circle3D::with_axes(ORIGIN, X.cross(Y), 1.0, X, Y).unwrap();
+        let spline =
+            brepkit_geometry::convert::circle_to_nurbs(&circle, 0.0, std::f64::consts::TAU)
+                .unwrap();
+        let mut topo = Topology::new();
+        let a = topo.add_vertex(Vertex::new(spline.evaluate(0.3), 1e-7));
+        let b = topo.add_vertex(Vertex::new(spline.evaluate(0.3 + 1e-7), 1e-7));
+        let arc = topo.add_edge(Edge::new(a, b, EdgeCurve::NurbsCurve(spline)));
+        let chord = topo.add_edge(Edge::new(b, a, EdgeCurve::Line));
+        let edges = vec![OrientedEdge::new(arc, true), OrientedEdge::new(chord, true)];
+        let wire = topo.add_wire(Wire::new(edges, true).unwrap());
+        if let Some((area2, _)) = planar_wire_signed_area2(&topo, wire, X, Y).unwrap() {
+            assert!(area2.abs() < 1e-6, "{area2}");
         }
     }
 
