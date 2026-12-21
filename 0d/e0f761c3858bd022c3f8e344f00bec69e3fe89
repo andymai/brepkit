@@ -1,0 +1,19 @@
+crates/operations/src/tessellate/touches.rs
+  s_be435f458ce2bf::t_fab9baabc717ac 163-171,348-349,355-360,367-368,373,382,385,389
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0de0f761c3858bd022c3f8e344f00bec69e3fe89",
+  "prompts": {},
+  "sessions": {
+    "s_be435f458ce2bf": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2a33ada1-42c7-4d20-be13-e33a2e0505a4",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
