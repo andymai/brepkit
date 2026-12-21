@@ -299,9 +299,11 @@ impl EdgeCurve {
                     // the piece's chord of that end, nearer it than the other
                     // end by more than the weld band, and its own projection
                     // lies on the piece. The curve runs on past the piece's
-                    // other end by more than a hundredth of the chord, so the
-                    // piece is not the whole curve run either way. Any other
-                    // such piece reads whole.
+                    // other end by more than a file's tolerance, so the piece
+                    // is not the whole curve run either way; a piece ending
+                    // just short of the curve's other end still runs that
+                    // way, and read whole it ran backwards. Any other such
+                    // piece reads whole.
                     let snap = FILE_EPS.max(1e-2 * chord);
                     let to_end = |on: f64, on_point: Point3, off: Point3, foot: f64| {
                         let (to0, to1) = ((off - p0).length(), (off - p1).length());
@@ -309,7 +311,7 @@ impl EdgeCurve {
                             return None;
                         }
                         let (t, other) = if to0 < to1 { (d0, p1) } else { (d1, p0) };
-                        let runs_on = (other - on_point).length() > 1e-2 * chord;
+                        let runs_on = (other - on_point).length() > FILE_EPS;
                         let foot_on_piece = (foot - on) * (foot - t) <= 0.0;
                         (runs_on && foot_on_piece && (t - on).abs() > 1e-6 * (d1 - d0)).then_some(t)
                     };
@@ -952,6 +954,31 @@ mod tests {
             assert_eq!(curve.domain_with_endpoints(a, b), (0.0, 1.0), "scale {s}");
             assert_eq!(curve.domain_with_endpoints(b, a), (0.0, 1.0), "scale {s}");
         }
+    }
+
+    /// A piece from a point on the curve just past its start to a vertex
+    /// standing off the curve's end past the weld band runs to that end: it
+    /// is not the whole curve, which would run back through the start.
+    #[test]
+    fn nurbs_piece_from_near_its_start_to_a_vertex_off_its_end() {
+        let curve = open_nurbs();
+        let EdgeCurve::NurbsCurve(n) = &curve else {
+            unreachable!()
+        };
+        let (d0, d1) = n.domain();
+        let t = d0 + 0.002 * (d1 - d0);
+        let start = n.evaluate(t);
+        let end = n.evaluate(d1) + Vec3::new(0.0, 0.0, 1e-3);
+        let (t0, t1) = curve.domain_with_endpoints(start, end);
+        assert!(
+            (t0 - t).abs() < 1e-9 && (t1 - d1).abs() < 1e-12,
+            "({t0}, {t1})"
+        );
+        let (t0, t1) = curve.domain_with_endpoints(end, start);
+        assert!(
+            (t0 - d1).abs() < 1e-12 && (t1 - t).abs() < 1e-9,
+            "({t0}, {t1})"
+        );
     }
 
     #[test]

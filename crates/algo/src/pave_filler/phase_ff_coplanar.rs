@@ -1353,6 +1353,35 @@ fn circle_circle(c1: Point2, r1: f64, c2: Point2, r2: f64, tol: f64) -> Vec<Poin
 /// the pieces inside. Each maximal in-region span between consecutive
 /// boundary crossings becomes one piece; a span running along the partner's
 /// boundary is not a section.
+/// Whether the point of `e`'s own B-spline nearest `chord_mid` lies on a
+/// B-spline edge of the partner's boundary, within that edge's span.
+fn runs_along_partner_spline(
+    e: &BoundaryEdge,
+    chord_mid: Point3,
+    target: &Region2,
+    tol: f64,
+) -> bool {
+    use brepkit_math::nurbs::projection::project_point_to_curve;
+    let EdgeCurve::NurbsCurve(own) = &e.own.0 else {
+        return false;
+    };
+    let Ok(on_own) = project_point_to_curve(own, chord_mid, 1e-3 * tol) else {
+        return false;
+    };
+    let p = on_own.point;
+    target.edges.iter().any(|t| {
+        let (EdgeCurve::NurbsCurve(theirs), a, b) = &t.own else {
+            return false;
+        };
+        let (t0, t1) = t.own.0.domain_with_endpoints(*a, *b);
+        project_point_to_curve(theirs, p, 1e-3 * tol).is_ok_and(|found| {
+            (found.point - p).length() <= tol
+                && t0.min(t1) <= found.parameter
+                && found.parameter <= t0.max(t1)
+        })
+    })
+}
+
 fn clip_to_region(
     e: &BoundaryEdge,
     (target_face, target): (FaceId, &Region2),
@@ -1505,6 +1534,13 @@ fn clip_to_region(
                     }
                     let mid = at(0.5 * (sa + sb));
                     if !target.holds(mid, tol) {
+                        continue;
+                    }
+                    // A run along a B-spline of the partner's boundary is
+                    // no section: the two edges share it, and its chords,
+                    // inside the partner where the curve bulges out, cut
+                    // the faces into slivers along it.
+                    if runs_along_partner_spline(e, frame.unproject(mid), target, tol) {
                         continue;
                     }
                     if sa <= 0.0

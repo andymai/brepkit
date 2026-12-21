@@ -1,0 +1,484 @@
+//! Two rounds handing the ball over where their walls meet tangentially.
+//!
+//! Two rounds meet at a corner of three faces, smoothly: round `A` between
+//! the face `F` they share and a wall `WA`, round `B` between `F` and a wall
+//! `WB`, the spines running on into each other without a kink and the edge
+//! `E` between `WA` and `WB` (the corner's third edge, left as it is) one
+//! along which the walls are tangent. The ball rolls on from `A` to `B`
+//! without a crease, its contact on the walls crossing `E` from `WA` to
+//! `WB`; but unless `E` lies in the corner's cross-section plane, it crosses
+//! there off the corner's section. Each round walked alone to the corner
+//! then ends on a different section, one of them with its wall contact past
+//! `E`, on its wall's surface carried on beyond the face (a B-spline wall's
+//! extension), and the two cannot be trimmed together.
+//!
+//! This moves the rounds' common end to the section through the crossing:
+//! the ball resting on `F` and on `E`, tangent to both walls there. The
+//! round reaching past it is cut back to it, and the other carried on to it
+//! through the sections it rolls through past its end ([`Stripe::beyond`]).
+//! Both then end on that one section, and the builder shares it between
+//! them as it does any two rounds meeting tangentially.
+
+use brepkit_math::vec::{Point3, Vec3};
+use brepkit_topology::Topology;
+use brepkit_topology::edge::EdgeId;
+use brepkit_topology::face::{FaceId, FaceSurface};
+
+use crate::BlendError;
+use crate::corner::shared_and_walls;
+use crate::fillet_plan::{CornerClassification, FilletPlan};
+use crate::section::CircSection;
+use crate::stripe::{Stripe, StripeResult};
+use crate::walker::interpolate_blend_surface;
+
+use super::junction_carry::plane_uv;
+use super::{band_side, outward_plane, spine_ends_at};
+
+/// Walls whose normals differ by less than this along their common edge
+/// meet tangentially there.
+const TANGENT_COS: f64 = 1.0 - 1e-6;
+
+/// The steps the search for the crossing takes out along the edge.
+const MARCH_STEPS: usize = 64;
+
+/// A point on a face's surface, its parameters there and the face's
+/// outward unit normal.
+type Foot = (Point3, (f64, f64), Vec3);
+
+/// The ball resting on a wall at a point of an edge and on a face: its
+/// contact on the edge, its centre, its contact on the face and the face's
+/// parameters there.
+type EdgeBall = (Point3, Point3, Point3, Uv);
+
+/// A surface's parameters.
+type Uv = (f64, f64);
+
+/// A face's outward unit normal at the foot of `p` on its surface, the foot
+/// and its parameters.
+fn foot(topo: &Topology, face_id: FaceId, p: Point3) -> Result<Option<Foot>, BlendError> {
+    let face = topo.face(face_id)?;
+    let surface = face.surface();
+    // A plane has no parameters of its own (see `plane_side_uv`).
+    if let Some((normal, level)) = outward_plane(topo, face_id)? {
+        let off = normal.dot(Vec3::new(p.x(), p.y(), p.z())) - level;
+        return Ok(Some((p - normal * off, (f64::NAN, f64::NAN), normal)));
+    }
+    let Some(uv) = surface.project_point(p) else {
+        return Ok(None);
+    };
+    let Some(at) = surface.evaluate(uv.0, uv.1) else {
+        return Ok(None);
+    };
+    let Ok(normal) = surface.normal(uv.0, uv.1).normalize() else {
+        return Ok(None);
+    };
+    Ok(Some((
+        at,
+        uv,
+        if face.is_reversed() { -normal } else { normal },
+    )))
+}
+
+/// The edge at `vertex` between `wa` and `wb` along which they are tangent
+/// at the vertex.
+fn tangent_edge(
+    topo: &Topology,
+    wa: FaceId,
+    wb: FaceId,
+    vertex: Point3,
+) -> Result<Option<EdgeId>, BlendError> {
+    let face = topo.face(wa)?;
+    let wires: Vec<_> = std::iter::once(face.outer_wire())
+        .chain(face.inner_wires().iter().copied())
+        .collect();
+    for wire in wires {
+        for oe in topo.wire(wire)?.edges().to_vec() {
+            let edge = topo.edge(oe.edge())?;
+            let ends = [
+                topo.vertex(edge.start())?.point(),
+                topo.vertex(edge.end())?.point(),
+            ];
+            if !ends.iter().any(|&p| (p - vertex).length() <= 1e-7) {
+                continue;
+            }
+            if !topo.faces_of_edge(oe.edge()).contains(&wb) {
+                continue;
+            }
+            let (Some((_, _, na)), Some((_, _, nb))) =
+                (foot(topo, wa, vertex)?, foot(topo, wb, vertex)?)
+            else {
+                continue;
+            };
+            if na.dot(nb) >= TANGENT_COS {
+                return Ok(Some(oe.edge()));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// The section of radius `radius` whose ball rests on `f` and on the edge
+/// `edge` (tangent to the wall `wall` there), its centre on the side
+/// `side_wall` of the wall's outward normal and `side_f` of `f`'s; searched
+/// along the edge out from `vertex` to four radii. Returns the contact on
+/// the edge, the centre, the contact on `f` and its parameters.
+#[allow(clippy::too_many_arguments)]
+fn ball_on_edge(
+    topo: &Topology,
+    f: FaceId,
+    wall: FaceId,
+    edge_id: EdgeId,
+    vertex: Point3,
+    radius: f64,
+    side_wall: f64,
+    side_f: f64,
+) -> Result<Option<EdgeBall>, BlendError> {
+    let edge = topo.edge(edge_id)?;
+    let (ps, pe) = (
+        topo.vertex(edge.start())?.point(),
+        topo.vertex(edge.end())?.point(),
+    );
+    let curve = edge.curve().clone();
+    let (t0, t1) = curve.domain_with_endpoints(ps, pe);
+    let (from, to) = if (ps - vertex).length() <= (pe - vertex).length() {
+        (t0, t1)
+    } else {
+        (t1, t0)
+    };
+    let at = |t: f64| curve.evaluate_with_endpoints(t, ps, pe);
+    // The ball tangent to the wall at the edge's point `q`, and how far its
+    // centre stands off `f` past the radius.
+    let ball = |t: f64| -> Result<Option<(f64, EdgeBall)>, BlendError> {
+        let q = at(t);
+        let Some((_, _, n)) = foot(topo, wall, q)? else {
+            return Ok(None);
+        };
+        let centre = q + n * (side_wall * radius);
+        let Some((on_f, uv_f, nf)) = foot(topo, f, centre)? else {
+            return Ok(None);
+        };
+        Ok(Some((
+            side_f * (centre - on_f).dot(nf) - radius,
+            (q, centre, on_f, uv_f),
+        )))
+    };
+    // March out along the edge to the first change of sign.
+    let length = (at(to) - at(from)).length().max(1e-12);
+    let reach = (4.0 * radius / length).min(1.0);
+    let Some(first) = ball(from)? else {
+        return Ok(None);
+    };
+    let (mut low, mut g_low) = (from, first.0);
+    let mut bracket = None;
+    for k in 1..=MARCH_STEPS {
+        #[allow(clippy::cast_precision_loss)]
+        let t = from + (to - from) * reach * (k as f64 / MARCH_STEPS as f64);
+        let Some(here) = ball(t)? else {
+            return Ok(None);
+        };
+        if here.0 == 0.0 || (here.0 > 0.0) != (g_low > 0.0) {
+            bracket = Some((low, g_low, t));
+            break;
+        }
+        (low, g_low) = (t, here.0);
+    }
+    let Some((mut a, mut ga, mut b)) = bracket else {
+        return Ok(None);
+    };
+    let tol = 1e-12 * radius.max(1.0);
+    for _ in 0..200 {
+        let mid = 0.5 * (a + b);
+        let Some(here) = ball(mid)? else {
+            return Ok(None);
+        };
+        if (here.0 > 0.0) == (ga > 0.0) {
+            (a, ga) = (mid, here.0);
+        } else {
+            b = mid;
+        }
+        if here.0.abs() <= tol || (b - a).abs() <= 1e-15 * (to - from).abs() {
+            break;
+        }
+    }
+    let Some((g, (q, centre, on_f, uv_f))) = ball(0.5 * (a + b))? else {
+        return Ok(None);
+    };
+    if g.abs() > 1e-7 * radius.max(1.0) {
+        return Ok(None);
+    }
+    Ok(Some((q, centre, on_f, uv_f)))
+}
+
+/// `uv` where it is a surface's parameters; on a plane, which has none of
+/// its own, the walk's parameters there, an affine frame on the plane read
+/// off three of the stripe's sections on that side (`first` for side 1).
+fn plane_side_uv(s: &Stripe, first: bool, point: Point3, uv: (f64, f64)) -> Option<(f64, f64)> {
+    if !uv.0.is_nan() {
+        return Some(uv);
+    }
+    let n = s.sections.len();
+    let known: Vec<(Point3, (f64, f64))> = [0, n / 2, n.saturating_sub(1)]
+        .iter()
+        .filter_map(|&i| s.sections.get(i))
+        .map(|c| if first { (c.p1, c.uv1) } else { (c.p2, c.uv2) })
+        .collect();
+    plane_uv(&known, point)
+}
+
+/// The stripe's band, contacts and sections rebuilt through `sections`.
+fn rebuilt(
+    stripe: &Stripe,
+    sections: Vec<CircSection>,
+    beyond: [Vec<CircSection>; 2],
+) -> Result<Option<Stripe>, BlendError> {
+    let Ok(surface) = interpolate_blend_surface(&sections) else {
+        return Ok(None);
+    };
+    let rows = surface.control_points().len();
+    if rows < 2 {
+        return Ok(None);
+    }
+    let mut out = stripe.clone();
+    out.contact1 = band_side(&surface, 0)?;
+    out.contact2 = band_side(&surface, rows - 1)?;
+    out.surface = FaceSurface::Nurbs(surface);
+    out.sections = sections;
+    out.beyond = beyond;
+    Ok(Some(out))
+}
+
+/// Move the common end of each two rounds meeting smoothly at a corner whose
+/// walls are tangent along its third edge to the section through the
+/// walls' crossing (see the module docs). Returns how many corners moved.
+pub(super) fn hand_over_at_tangent_walls(
+    topo: &Topology,
+    plan: &FilletPlan,
+    stripe_results: &mut [StripeResult],
+) -> Result<usize, BlendError> {
+    let mut moved = 0;
+    for junction in &plan.junctions {
+        if junction.classification != CornerClassification::Junction
+            || junction.incident_contours.len() != 2
+        {
+            continue;
+        }
+        let indices: Vec<usize> = junction
+            .incident_contours
+            .iter()
+            .filter_map(|&c| {
+                let contour = plan.contours.get(c)?;
+                stripe_results
+                    .iter()
+                    .position(|r| r.stripe.spine_edges() == contour.spine.edges())
+            })
+            .collect();
+        let &[i, j] = indices.as_slice() else {
+            continue;
+        };
+        if i == j {
+            continue;
+        }
+        let vertex = topo.vertex(junction.vertex)?.point();
+        if let Some([a, b]) = hand_over(
+            topo,
+            vertex,
+            &stripe_results[i].stripe,
+            &stripe_results[j].stripe,
+        )? {
+            log::debug!(
+                "junction {:?}: rounds hand over where their walls meet tangentially",
+                junction.vertex
+            );
+            stripe_results[i].stripe = a;
+            stripe_results[j].stripe = b;
+            moved += 1;
+        }
+    }
+    Ok(moved)
+}
+
+/// A stripe's end at the corner: which end, its section, and the outward
+/// direction of the spine there.
+struct RoundEnd<'s> {
+    which: usize,
+    section: &'s CircSection,
+    out: Vec3,
+}
+
+fn end_of<'s>(
+    topo: &Topology,
+    s: &'s Stripe,
+    vertex: Point3,
+) -> Result<Option<RoundEnd<'s>>, BlendError> {
+    let end = usize::from(spine_ends_at(topo, s, vertex)?);
+    let section = if end == 1 {
+        s.sections.last()
+    } else {
+        s.sections.first()
+    };
+    let Some(section) = section else {
+        return Ok(None);
+    };
+    let tangent = s
+        .spine
+        .tangent(topo, if end == 1 { s.spine.length() } else { 0.0 })?;
+    let Ok(tangent) = tangent.normalize() else {
+        return Ok(None);
+    };
+    Ok(Some(RoundEnd {
+        which: end,
+        section,
+        out: if end == 1 { tangent } else { -tangent },
+    }))
+}
+
+/// `a` and `b` rebuilt to end on the section through their walls' tangent
+/// crossing at `vertex`; `None` where the corner is not such a one, the
+/// section lies on the corner's own, or either round cannot reach it.
+fn hand_over(
+    topo: &Topology,
+    vertex: Point3,
+    a: &Stripe,
+    b: &Stripe,
+) -> Result<Option<[Stripe; 2]>, BlendError> {
+    let Some((f, wa, wb)) = shared_and_walls(a, b) else {
+        return Ok(None);
+    };
+    let Some(edge) = tangent_edge(topo, wa, wb, vertex)? else {
+        return Ok(None);
+    };
+    let (Some(ea), Some(eb)) = (end_of(topo, a, vertex)?, end_of(topo, b, vertex)?) else {
+        return Ok(None);
+    };
+    // The spines run on into each other.
+    if ea.out.dot(eb.out) > -TANGENT_COS {
+        return Ok(None);
+    }
+    let radius = ea.section.radius;
+    if (eb.section.radius - radius).abs() > 1e-9 * radius.max(1.0) {
+        return Ok(None);
+    }
+    let sides = |s: &Stripe,
+                 section: &CircSection,
+                 wall: FaceId|
+     -> Result<Option<(f64, f64)>, BlendError> {
+        let (on_f, on_w) = if s.face1 == f {
+            (section.p1, section.p2)
+        } else {
+            (section.p2, section.p1)
+        };
+        let (Some((_, _, nf)), Some((_, _, nw))) = (foot(topo, f, on_f)?, foot(topo, wall, on_w)?)
+        else {
+            return Ok(None);
+        };
+        let (sf, sw) = (
+            (section.center - on_f).dot(nf),
+            (section.center - on_w).dot(nw),
+        );
+        Ok((sf != 0.0 && sw != 0.0).then(|| (sf.signum(), sw.signum())))
+    };
+    let Some((side_f, side_w)) = sides(a, ea.section, wa)? else {
+        return Ok(None);
+    };
+    if sides(b, eb.section, wb)? != Some((side_f, side_w)) {
+        return Ok(None);
+    }
+    let Some((q, centre, on_f, uv_f)) =
+        ball_on_edge(topo, f, wa, edge, vertex, radius, side_w, side_f)?
+    else {
+        return Ok(None);
+    };
+    // How far past each round's end the crossing's centre lies.
+    let past_a = (centre - ea.section.center).dot(ea.out);
+    let past_b = (centre - eb.section.center).dot(eb.out);
+    let tol = 1e-9 * radius.max(1.0);
+    // A crossing on the corner's own section (to rounding) leaves the
+    // rounds ending together already.
+    let on_section = 1e-6 * radius.max(1.0);
+    if past_a.abs() <= on_section || past_b.abs() <= on_section {
+        return Ok(None);
+    }
+    if (past_a > 0.0) == (past_b > 0.0) {
+        return Ok(None);
+    }
+    let section_for =
+        |s: &Stripe, wall: FaceId, t: f64| -> Result<Option<CircSection>, BlendError> {
+            let Some((on_w, uv_w, _)) = foot(topo, wall, q)? else {
+                return Ok(None);
+            };
+            if (on_w - q).length() > 1e-3 * radius.max(1.0) {
+                return Ok(None);
+            }
+            let (Some(uv_f), Some(uv_w)) = (
+                plane_side_uv(s, s.face1 == f, on_f, uv_f),
+                plane_side_uv(s, s.face1 != f, q, uv_w),
+            ) else {
+                return Ok(None);
+            };
+            let (p1, p2, uv1, uv2) = if s.face1 == f {
+                (on_f, q, uv_f, uv_w)
+            } else {
+                (q, on_f, uv_w, uv_f)
+            };
+            Ok(Some(CircSection {
+                p1,
+                p2,
+                center: centre,
+                radius,
+                uv1,
+                uv2,
+                t,
+            }))
+        };
+    let mut out = Vec::with_capacity(2);
+    for (s, e, wall, past) in [(a, &ea, wa, past_a), (b, &eb, wb, past_b)] {
+        let ahead = |c: &CircSection| (c.center - centre).dot(e.out);
+        let mut sections = s.sections.clone();
+        let mut beyond = s.beyond.clone();
+        if e.which == 0 {
+            sections.reverse();
+        }
+        if past < 0.0 {
+            // Cut back: the sections past the crossing go to the run-on.
+            let keep = sections.iter().rposition(|c| ahead(c) < -tol);
+            let Some(keep) = keep else {
+                return Ok(None);
+            };
+            let dropped: Vec<CircSection> = sections.drain(keep + 1..).collect();
+            let (before, after) = (&sections[keep], dropped.first());
+            let t = after.map_or(before.t, |after| {
+                let (da, db) = (-ahead(before), ahead(after));
+                before.t + (after.t - before.t) * da / (da + db).max(1e-300)
+            });
+            let Some(last) = section_for(s, wall, t)? else {
+                return Ok(None);
+            };
+            sections.push(last);
+            let mut run_on: Vec<CircSection> =
+                dropped.into_iter().filter(|c| ahead(c) > tol).collect();
+            run_on.extend(beyond[e.which].iter().cloned());
+            beyond[e.which] = run_on;
+        } else {
+            // Carried on through the sections it rolls through past its end.
+            let run_on = std::mem::take(&mut beyond[e.which]);
+            let (on, rest): (Vec<_>, Vec<_>) = run_on.into_iter().partition(|c| ahead(c) < -tol);
+            sections.extend(on);
+            let Some(last) = section_for(s, wall, e.section.t)? else {
+                return Ok(None);
+            };
+            sections.push(last);
+            beyond[e.which] = rest;
+        }
+        if e.which == 0 {
+            sections.reverse();
+        }
+        let Some(stripe) = rebuilt(s, sections, beyond)? else {
+            return Ok(None);
+        };
+        out.push(stripe);
+    }
+    let (Some(b), Some(a)) = (out.pop(), out.pop()) else {
+        return Ok(None);
+    };
+    Ok(Some([a, b]))
+}

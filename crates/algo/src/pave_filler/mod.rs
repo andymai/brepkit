@@ -1259,9 +1259,9 @@ fn split_sections_at_boundary_crossings(
     /// A crossing this near a section's end is that end.
     const WELD: f64 = 1e-5;
     /// The vertex a crossing's edge keeps, its rank, whether that edge bounds
-    /// a hole of a plane face it belongs to, and the crossing's own point:
-    /// the vertex kept may stand farther off the section.
-    type Crossing = (VertexId, usize, bool, brepkit_math::vec::Point3);
+    /// a hole of a plane face it belongs to, and the crossing's own point and
+    /// tolerance: the vertex kept may stand farther off the section.
+    type Crossing = (VertexId, usize, bool, brepkit_math::vec::Point3, f64);
 
     let pair = |a: FaceId, b: FaceId| (a.index().min(b.index()), a.index().max(b.index()));
     let same = make_blocks::same_vertex;
@@ -1290,7 +1290,9 @@ fn split_sections_at_boundary_crossings(
             continue;
         };
         let vertex = arena.resolve_vertex(*vertex);
-        let crossing = topo.vertex(vertex)?.point();
+        let (at, reach) = topo
+            .vertex(vertex)
+            .map(|v| (v.point(), v.tolerance().max(tol.linear)))?;
         let kept = arena
             .edge_pave_blocks
             .get(edge)
@@ -1308,7 +1310,8 @@ fn split_sections_at_boundary_crossings(
             .unwrap_or((vertex, 1));
         for owner in topo.faces_of_edge(*edge) {
             if owner != *face {
-                let entry = (kept.0, kept.1, hole_of_plane(topo, *edge, owner), crossing);
+                let hole = hole_of_plane(topo, *edge, owner);
+                let entry = (kept.0, kept.1, hole, at, reach);
                 let list = crossings.entry(pair(owner, *face)).or_default();
                 if !list.contains(&entry) {
                     list.push(entry);
@@ -1355,7 +1358,7 @@ fn split_sections_at_boundary_crossings(
         // earliest rank and then the lowest index keeps, as the rim pass
         // does: no piece is shorter than the linear tolerance.
         let mut cuts: Vec<(f64, VertexId, usize)> = Vec::new();
-        for &(vertex, rank, hole, p) in list {
+        for &(vertex, rank, hole, p, reach) in list {
             if on_plane && !hole {
                 continue;
             }
@@ -1395,7 +1398,11 @@ fn split_sections_at_boundary_crossings(
                 }
                 EdgeCurve::NurbsCurve(_) => continue,
             };
-            if (foot - p).length() > tol.linear || !(lo < at && at < hi) {
+            // The crossing lies on its edge, which keeps to its faces only
+            // within its own tolerance: a wall's top edge, fitted apart from
+            // the wall, crosses a cylinder a little off the wall's exact
+            // ruling, inside the vertex's tolerance but past the linear one.
+            if (foot - p).length() > reach || !(lo < at && at < hi) {
                 continue;
             }
             match cuts.iter_mut().find(|c| same(topo, c.1, vertex)) {
