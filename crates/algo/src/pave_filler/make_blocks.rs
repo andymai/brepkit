@@ -6,32 +6,46 @@
 
 use brepkit_math::vec::Point3;
 use brepkit_topology::Topology;
-use brepkit_topology::vertex::Vertex;
+use brepkit_topology::vertex::{Vertex, VertexId};
 
 use crate::ds::{GfaArena, Pave};
 use crate::error::AlgoError;
 
 /// Two paves of one edge mark the same point: equal parameters, one
-/// vertex, or two vertices within the linear tolerance.
+/// vertex, or two vertices within their tolerances of each other (or the
+/// linear tolerance, if that is more).
 ///
 /// Separate interferences put their own vertices on an edge where it crosses
 /// two faces' shared boundary, and their parameters agree only to the curve
 /// projection's rounding (5e-14 natively, 1.3e-10 in wasm on a fillet
 /// material's corner): a parameter test alone leaves a zero-length block
-/// between them on one platform and not the other.
+/// between them on one platform and not the other. Where an edge of one
+/// solid crosses a B-spline edge of the other, the edge-edge crossing and
+/// the edge's crossings with the faces meeting along the other edge land
+/// up to 1.5e-7 apart: each within its vertex's tolerance of the crossing.
 fn same_pave(topo: &Topology, arena: &GfaArena, a: Pave, b: Pave) -> bool {
     if (a.parameter - b.parameter).abs() < 1e-10 {
         return true;
     }
-    let (va, vb) = (
+    same_vertex(
+        topo,
         arena.resolve_vertex(a.vertex),
         arena.resolve_vertex(b.vertex),
-    );
-    va == vb
+    )
+}
+
+/// Two vertices mark the same point of an edge: they are one, or lie within
+/// their tolerances of each other (or the linear tolerance, if that is more).
+///
+/// A pass that must name the vertex MakeBlocks keeps where paves coincide
+/// reads them by this rule too.
+pub(super) fn same_vertex(topo: &Topology, a: VertexId, b: VertexId) -> bool {
+    a == b
         || matches!(
-            (topo.vertex(va), topo.vertex(vb)),
+            (topo.vertex(a), topo.vertex(b)),
             (Ok(p), Ok(q)) if (p.point() - q.point()).length()
-                <= brepkit_math::tolerance::Tolerance::new().linear
+                <= (p.tolerance() + q.tolerance())
+                    .max(brepkit_math::tolerance::Tolerance::new().linear)
         )
 }
 

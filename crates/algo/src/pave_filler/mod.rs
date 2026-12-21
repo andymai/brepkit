@@ -1048,7 +1048,7 @@ fn split_sections_at_rim_vertices(
         // Each candidate carries the rank MakeBlocks gives it on its rim: a
         // block's own ends stay, and of waiting paves that coincide it keeps
         // the first along the block. Coincident candidates here take the
-        // same one, by the same test (`make_blocks::same_pave`), so that each
+        // same one, by the same test (`make_blocks::same_vertex`), so that each
         // cut is a vertex of the rim's pieces.
         let mut candidates: Vec<(VertexId, usize)> = Vec::new();
         for face_id in [original.face_a, original.face_b] {
@@ -1086,14 +1086,7 @@ fn split_sections_at_rim_vertices(
                 }
             }
         }
-        let linear = tol.linear;
-        let same = |topo: &Topology, a: VertexId, b: VertexId| {
-            a == b
-                || matches!(
-                    (topo.vertex(a), topo.vertex(b)),
-                    (Ok(p), Ok(q)) if (p.point() - q.point()).length() <= linear
-                )
-        };
+        let same = make_blocks::same_vertex;
         let mut cuts: Vec<(f64, VertexId, usize)> = Vec::new();
         for (vertex, rank) in candidates {
             let vid = arena.resolve_vertex(vertex);
@@ -1472,19 +1465,13 @@ fn split_sections_at_boundary_crossings(
 
     /// A crossing this near a section's end is that end.
     const WELD: f64 = 1e-5;
-    /// A crossing's vertex, its rank, and whether its edge bounds a hole of
-    /// a plane face it belongs to.
-    type Crossing = (VertexId, usize, bool);
+    /// The vertex a crossing's edge keeps, its rank, whether that edge bounds
+    /// a hole of a plane face it belongs to, and the crossing's own point and
+    /// tolerance: the vertex kept may stand farther off the section.
+    type Crossing = (VertexId, usize, bool, brepkit_math::vec::Point3, f64);
 
     let pair = |a: FaceId, b: FaceId| (a.index().min(b.index()), a.index().max(b.index()));
-    let linear = tol.linear;
-    let same = |topo: &Topology, a: VertexId, b: VertexId| {
-        a == b
-            || matches!(
-                (topo.vertex(a), topo.vertex(b)),
-                (Ok(p), Ok(q)) if (p.point() - q.point()).length() <= linear
-            )
-    };
+    let same = make_blocks::same_vertex;
     // Each crossing stands for the vertex its edge keeps there once
     // MakeBlocks splits it: of the paves that coincide on a block it keeps
     // one, and the section must end at that same vertex. The rank is the
@@ -1510,6 +1497,9 @@ fn split_sections_at_boundary_crossings(
             continue;
         };
         let vertex = arena.resolve_vertex(*vertex);
+        let (at, reach) = topo
+            .vertex(vertex)
+            .map(|v| (v.point(), v.tolerance().max(tol.linear)))?;
         let kept = arena
             .edge_pave_blocks
             .get(edge)
@@ -1527,7 +1517,8 @@ fn split_sections_at_boundary_crossings(
             .unwrap_or((vertex, 1));
         for owner in topo.faces_of_edge(*edge) {
             if owner != *face {
-                let entry = (kept.0, kept.1, hole_of_plane(topo, *edge, owner));
+                let hole = hole_of_plane(topo, *edge, owner);
+                let entry = (kept.0, kept.1, hole, at, reach);
                 let list = crossings.entry(pair(owner, *face)).or_default();
                 if !list.contains(&entry) {
                     list.push(entry);
@@ -1574,14 +1565,16 @@ fn split_sections_at_boundary_crossings(
         // earliest rank and then the lowest index keeps, as the rim pass
         // does: no piece is shorter than the linear tolerance.
         let mut cuts: Vec<(f64, VertexId, usize)> = Vec::new();
-        for &(vertex, rank, hole) in list {
+        for &(vertex, rank, hole, p, reach) in list {
             if on_plane && !hole {
                 continue;
             }
-            let (p, reach) = topo
-                .vertex(vertex)
-                .map(|v| (v.point(), v.tolerance().max(tol.linear)))?;
-            if (p - a).length() <= WELD || (p - b).length() <= WELD {
+            let at_an_end =
+                |q: brepkit_math::vec::Point3| (q - a).length() <= WELD || (q - b).length() <= WELD;
+            let is_an_end = [start, end]
+                .iter()
+                .any(|pave| arena.resolve_vertex(pave.vertex) == vertex);
+            if is_an_end || at_an_end(p) || at_an_end(topo.vertex(vertex)?.point()) {
                 continue;
             }
             let (at, foot) = match &original.curve {
