@@ -417,6 +417,36 @@ fn strip_wire_spurs(
     removed
 }
 
+/// The poles of a B-spline patch: each side of its control net that
+/// collapses to one point.
+fn nurbs_poles(surface: &brepkit_math::nurbs::surface::NurbsSurface) -> Vec<Point3> {
+    let rows = surface.control_points();
+    let scale = rows.iter().flatten().fold(1.0_f64, |m, p| {
+        m.max(p.x().abs()).max(p.y().abs()).max(p.z().abs())
+    });
+    let pole = |side: Vec<Point3>| {
+        let first = *side.first()?;
+        side.iter()
+            .all(|&p| (p - first).length() <= 1e-9 * scale)
+            .then_some(first)
+    };
+    let side = |last: bool| -> Vec<Point3> {
+        rows.iter()
+            .filter_map(|row| if last { row.last() } else { row.first() })
+            .copied()
+            .collect()
+    };
+    [
+        rows.first().cloned().unwrap_or_default(),
+        rows.last().cloned().unwrap_or_default(),
+        side(false),
+        side(true),
+    ]
+    .into_iter()
+    .filter_map(pole)
+    .collect()
+}
+
 /// A pointed cone face's seam: a line of its outer wire ending at the apex.
 fn pointed_cone_seam(
     topo: &Topology,
@@ -433,11 +463,16 @@ fn pointed_cone_seam(
             let pole = sphere.z_axis() * sphere.radius();
             vec![sphere.center() + pole, sphere.center() - pole]
         }
+        // A B-spline patch closing to a pole along one of its sides (a dome
+        // read from a file: its rim, and its seam run up to the pole and
+        // back), whatever curve the seam is.
+        FaceSurface::Nurbs(surface) => nurbs_poles(surface),
         _ => return Ok(None),
     };
+    let nurbs = matches!(face.surface(), FaceSurface::Nurbs(_));
     for oe in topo.wire(face.outer_wire())?.edges() {
         let edge = topo.edge(oe.edge())?;
-        if !matches!(edge.curve(), EdgeCurve::Line | EdgeCurve::Circle(_))
+        if !(nurbs || matches!(edge.curve(), EdgeCurve::Line | EdgeCurve::Circle(_)))
             || edge.start() == edge.end()
         {
             continue;
@@ -445,11 +480,70 @@ fn pointed_cone_seam(
         for vid in [edge.start(), edge.end()] {
             let at = topo.vertex(vid)?.point();
             if points.iter().any(|&p| (at - p).length() < 1e-7) {
+                // A B-spline dome's seam bounds the face only while the face
+                // reaches the pole. Cut through the pole (a pin drilled down
+                // the dome's axis), the seam is left running out across the
+                // hole round it and back: a spur, which goes.
+                if nurbs && crosses_a_hole(topo, face, oe.edge())? {
+                    return Ok(None);
+                }
                 return Ok(Some(oe.edge()));
             }
         }
     }
     Ok(None)
+}
+
+/// Whether one of `face`'s holes crosses the edge `seam`: a point of the
+/// hole's wire lies within the spacing of its samples of the edge's.
+fn crosses_a_hole(
+    topo: &Topology,
+    face: &brepkit_topology::face::Face,
+    seam: brepkit_topology::edge::EdgeId,
+) -> Result<bool, crate::OperationsError> {
+    const N: u32 = 256;
+    let samples =
+        |eid: brepkit_topology::edge::EdgeId| -> Result<Vec<Point3>, crate::OperationsError> {
+            let edge = topo.edge(eid)?;
+            let (sp, ep) = (
+                topo.vertex(edge.start())?.point(),
+                topo.vertex(edge.end())?.point(),
+            );
+            let (t0, t1) = edge.curve().domain_with_endpoints(sp, ep);
+            Ok((0..=N)
+                .map(|k| {
+                    let t = (t1 - t0).madd(f64::from(k) / f64::from(N), t0);
+                    edge.curve().evaluate_with_endpoints(t, sp, ep)
+                })
+                .collect())
+        };
+    let along = samples(seam)?;
+    let near = |p: Point3, spacing: f64| {
+        along.windows(2).any(|w| {
+            let (a, b) = (w[0], w[1]);
+            let ab = b - a;
+            let len2 = ab.dot(ab);
+            let t = if len2 > 0.0 {
+                ((p - a).dot(ab) / len2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            (p - (a + ab * t)).length() <= spacing
+        })
+    };
+    for &wid in face.inner_wires() {
+        for oe in topo.wire(wid)?.edges() {
+            let points = samples(oe.edge())?;
+            let spacing = points
+                .windows(2)
+                .map(|w| (w[1] - w[0]).length())
+                .fold(0.0_f64, f64::max);
+            if points.iter().any(|&p| near(p, spacing)) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// Fix plane faces whose normal disagrees with their outer wire.

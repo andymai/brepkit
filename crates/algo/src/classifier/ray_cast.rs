@@ -1650,10 +1650,11 @@ pub struct SpanTrim {
     /// How near the patch a point placed from a neighbour's `(u, v)` must
     /// come to stand placed.
     on_patch: f64,
-    /// The patch closes to a pole along its last `v` row and not its first:
-    /// [`Self::holds`] then casts its ray toward falling `v`, since a wire
-    /// running up its seam to the pole and back has no edge along the pole
-    /// for a ray toward it to cross.
+    /// The patch closes to a pole along its last `v` row, and the face
+    /// reaches it while it does not reach one along its first: [`Self::holds`]
+    /// then casts its ray toward falling `v`, since a wire running up its
+    /// seam to the pole and back has no edge along the pole for a ray toward
+    /// it to cross.
     ray_down: bool,
 }
 
@@ -1846,6 +1847,7 @@ impl SpanTrim {
                     .closest_point(surface, p)
                     .is_some_and(|(u, v, _)| on_border(&Point2::new(u, v)))
             });
+        let ray_down = ray_down(surface, &loops_3d, band + on_patch);
         Ok(Some(Self {
             surface: surface.clone(),
             index,
@@ -1854,7 +1856,7 @@ impl SpanTrim {
             trim: (!whole).then_some(loops_uv),
             periods,
             on_patch,
-            ray_down: pole_row(surface, true) && !pole_row(surface, false),
+            ray_down,
         }))
     }
 
@@ -1958,6 +1960,42 @@ impl SpanTrim {
             }
         }
         (crossings, suspicious)
+    }
+}
+
+/// Whether [`SpanTrim::holds`] casts its ray toward falling `v`: the patch
+/// closes to a pole along its last `v` row, and either not along its first,
+/// or (closing at both ends, as a whole ball's patch does) the face's wires
+/// reach the last pole within `near` and not the first. A ray toward a pole
+/// the face reaches meets no edge there, and a point on the face reads off
+/// it.
+fn ray_down(
+    surface: &brepkit_math::nurbs::surface::NurbsSurface,
+    loops: &[Vec<Point3>],
+    near: f64,
+) -> bool {
+    let reached = |last: bool| {
+        pole_point(surface, last)
+            .is_some_and(|pole| loops.iter().flatten().any(|&p| (p - pole).length() <= near))
+    };
+    match (pole_point(surface, false), pole_point(surface, true)) {
+        (None, Some(_)) => true,
+        (Some(_), Some(_)) => reached(true) && !reached(false),
+        _ => false,
+    }
+}
+
+/// The patch's pole along its last (`last`) or first `v` row, if that row
+/// collapses to a point.
+fn pole_point(surface: &brepkit_math::nurbs::surface::NurbsSurface, last: bool) -> Option<Point3> {
+    if !pole_row(surface, last) {
+        return None;
+    }
+    let row = surface.control_points().first()?;
+    if last {
+        row.last().copied()
+    } else {
+        row.first().copied()
     }
 }
 
