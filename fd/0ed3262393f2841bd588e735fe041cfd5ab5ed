@@ -1,0 +1,14 @@
+crates/io/src/step/reader.rs
+  h_b755e1950659f4 463-469
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "fd0ed3262393f2841bd588e735fe041cfd5ab5ed",
+  "prompts": {},
+  "humans": {
+    "h_b755e1950659f4": {
+      "author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
