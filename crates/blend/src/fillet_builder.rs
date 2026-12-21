@@ -219,7 +219,7 @@ impl<'a> FilletBuilder<'a> {
         // Build the immutable plan before any result topology is allocated.
         // Every valid request is represented by one ordered contour; the
         // contour spine is then used for one coherent stripe computation.
-        let plan = match FilletPlan::build(self.topo, self.solid, &self.edge_sets) {
+        let mut plan = match FilletPlan::build(self.topo, self.solid, &self.edge_sets) {
             Ok(plan) => Some(plan),
             Err(BlendError::PlanningFailure { reason })
                 if reason.starts_with("unsupported ordered junction valence") =>
@@ -729,6 +729,13 @@ impl<'a> FilletBuilder<'a> {
         // face and the cap adopts the cross-section arc. Any other terminal
         // keeps the runout closure, which expects the whole spoke. Without a
         // plan every source vertex is treated as an unsplit terminal.
+        if let Some(fillet_plan) = plan.as_mut() {
+            let stripes: Vec<&crate::stripe::Stripe> = regular_results
+                .iter()
+                .map(|result| &result.stripe)
+                .collect();
+            part_junctions_of_rounds_that_never_meet(topo, fillet_plan, &stripes)?;
+        }
         let mut unsplit_vertices: HashSet<VertexId> = HashSet::new();
         let mut notchable_vertices: HashSet<VertexId> = HashSet::new();
         if let Some(fillet_plan) = plan.as_ref() {
@@ -11863,6 +11870,146 @@ fn rebuild_closed_rim_loop_faces(
     }
 
     Ok((out, notches))
+}
+
+/// Whether the plane face `face` stops at the vertex whose ordered fan is
+/// `fan`: the face next to it round the fan, on the side away from `other`,
+/// is a plane turned from it. Any face not a plane reads as carrying on.
+fn turns_at_vertex(topo: &Topology, fan: &[FaceId], face: FaceId, other: FaceId) -> bool {
+    let n = fan.len();
+    let (Some(at), Some(other_at)) = (
+        fan.iter().position(|&f| f == face),
+        fan.iter().position(|&f| f == other),
+    ) else {
+        return false;
+    };
+    let beyond = if (at + 1) % n == other_at {
+        fan[(at + n - 1) % n]
+    } else if (other_at + 1) % n == at {
+        fan[(at + 1) % n]
+    } else {
+        return false;
+    };
+    let normal = |f: FaceId| {
+        topo.face(f)
+            .ok()
+            .and_then(brepkit_topology::face::Face::effective_plane_normal)
+    };
+    match (normal(face), normal(beyond)) {
+        (Some(a), Some(b)) => a.dot(b) < 1.0 - 1e-9,
+        _ => false,
+    }
+}
+
+/// Two rounds meeting at a vertex across a sharp edge between them, each
+/// ending there on its own: the end ball of each lies beyond the other's end,
+/// outside the span the other round takes off, and the two share no face (a
+/// pocket's top edges rounded at its inside corner, where a block stands on
+/// the rim beyond the corner). Neither round reaches the other, so the
+/// junction is two terminals, each closed as a lone round's end is.
+fn part_junctions_of_rounds_that_never_meet(
+    topo: &Topology,
+    plan: &mut crate::fillet_plan::FilletPlan,
+    stripes: &[&crate::stripe::Stripe],
+) -> Result<(), BlendError> {
+    use crate::fillet_plan::CornerClassification;
+    let mut parted = Vec::new();
+    for (index, junction) in plan.junctions.iter().enumerate() {
+        if junction.classification != CornerClassification::Junction
+            || junction.incident_contours.len() != 2
+        {
+            continue;
+        }
+        let vertex = topo.vertex(junction.vertex)?.point();
+        let mut ends = Vec::new();
+        for &contour in &junction.incident_contours {
+            let Some(contour) = plan.contours.get(contour) else {
+                break;
+            };
+            let Some(stripe) = stripes
+                .iter()
+                .find(|stripe| stripe.spine_edges() == contour.spine.edges())
+            else {
+                break;
+            };
+            let sections = &stripe.sections;
+            let (Some(first), Some(last)) = (sections.first(), sections.last()) else {
+                break;
+            };
+            if sections.len() < 2 {
+                break;
+            }
+            // The end at the vertex, and the way the round runs from it.
+            let (end, next) = if (first.center - vertex).length() <= (last.center - vertex).length()
+            {
+                (first, &sections[1])
+            } else {
+                (last, &sections[sections.len() - 2])
+            };
+            let Ok(along) = (next.center - end.center).normalize() else {
+                break;
+            };
+            ends.push((
+                end.center,
+                end.radius,
+                along,
+                [contour.side1, contour.side2],
+            ));
+        }
+        let [
+            (center_a, radius_a, along_a, faces_a),
+            (center_b, radius_b, along_b, faces_b),
+        ] = ends[..]
+        else {
+            continue;
+        };
+        if faces_a.iter().any(|face| faces_b.contains(face)) {
+            continue;
+        }
+        // Neither round's faces carry on past the vertex: round the fan, the
+        // face beyond each of a round's two faces (away from its other one)
+        // turns from it. A face carried on in its own plane (a top cut by a
+        // flat seam at an L's inside corner) leaves the corner beyond both
+        // ends open, and there the rounds meet.
+        if !faces_a
+            .iter()
+            .chain(faces_b.iter())
+            .zip([faces_a[1], faces_a[0], faces_b[1], faces_b[0]])
+            .all(|(&face, other)| turns_at_vertex(topo, &junction.face_fan, face, other))
+        {
+            continue;
+        }
+        let behind =
+            |center: Point3, radius: f64, along: Vec3| (center - vertex).dot(along) < -0.5 * radius;
+        if behind(center_a, radius_a, along_b) && behind(center_b, radius_b, along_a) {
+            parted.push(index);
+        }
+    }
+    for &index in parted.iter().rev() {
+        let junction = plan.junctions.remove(index);
+        for &contour in &junction.incident_contours {
+            if let Some(contour) = plan.contours.get_mut(contour)
+                && !contour.terminal_junctions.contains(&junction.vertex)
+            {
+                contour.terminal_junctions.push(junction.vertex);
+            }
+            log::debug!(
+                "junction {:?}: rounds never meet, contour {contour} ends there alone",
+                junction.vertex
+            );
+            plan.junctions.insert(
+                index,
+                crate::fillet_plan::VertexJunction {
+                    vertex: junction.vertex,
+                    incident_contours: vec![contour],
+                    unselected_sharp_edges: junction.unselected_sharp_edges.clone(),
+                    face_fan: junction.face_fan.clone(),
+                    classification: CornerClassification::Terminal,
+                },
+            );
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
