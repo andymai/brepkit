@@ -3546,6 +3546,18 @@ fn trim_torus_oval_to_box_face(
             }
             _ => return None,
         };
+    // The circle a plane square to the axis touches the tube's top along
+    // goes on whole to the exact circle split, which ends it at both faces'
+    // boundaries. Refitted here, an arc of it, which runs beside the torus
+    // face's own rim along that parallel (a pin's rounded end flush with a
+    // wall), is no edge the rim can be proved one with, and the face's walk
+    // read the two apart.
+    if let EdgeCurve::Circle(circle) = &raw.curve
+        && (circle.radius() - torus.major_radius()).abs() <= tol.linear
+        && circle.normal().cross(torus.z_axis()).length() <= tol.angular.max(1e-12)
+    {
+        return None;
+    }
 
     // The box face's straight boundary edges (its rectangle sides).
     let face = topo.face(plane_face).ok()?;
