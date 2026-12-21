@@ -1,0 +1,19 @@
+crates/io/src/step/revolution.rs
+  s_be435f458ce2bf::t_4a68d935f0742a 186-195,198,714-745
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "125d2ab136b9fb0d3d987511963ebecfe5199e22",
+  "prompts": {},
+  "sessions": {
+    "s_be435f458ce2bf": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2a33ada1-42c7-4d20-be13-e33a2e0505a4",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
