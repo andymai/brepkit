@@ -377,8 +377,10 @@ impl<'a> StepBuilder<'a> {
     /// bound reversed where the loop already runs as the face needs (a fan's
     /// torus round between a disc and a wall, its bound `.F.`, read with the
     /// disc's rim and the wall's rim each used the same way by both faces).
-    /// A face that agrees with any neighbour is left as it is, and so is a
-    /// plane, whose loops read their way round from the plane.
+    /// Only a neighbour whose own way round is known tells: a plane, whose
+    /// loops read theirs from the plane, a face without a seam, or a seamed
+    /// one read before. A rod's wall between two such rounds waits for them.
+    /// A face that agrees with any of these is left as it is.
     fn wind_seamed_loops_with_neighbours(
         &mut self,
         faces: &[brepkit_topology::face::FaceId],
@@ -402,20 +404,36 @@ impl<'a> StepBuilder<'a> {
                 }
             }
         }
+        let mut waiting: Vec<FaceId> = Vec::new();
         for &face in faces {
             let f = self.topo.face(face)?;
             if matches!(f.surface(), FaceSurface::Plane { .. }) {
                 continue;
             }
-            let outline = self.topo.wire(f.outer_wire())?.edges().to_vec();
-            let seamed = outline.iter().enumerate().any(|(i, a)| {
-                outline[i + 1..]
-                    .iter()
-                    .any(|b| a.edge() == b.edge() && a.is_forward() != b.is_forward())
+            let mut ways: HashMap<EdgeId, bool> = HashMap::new();
+            let seamed = self.topo.wire(f.outer_wire())?.edges().iter().any(|oe| {
+                let forward = oe.is_forward();
+                ways.insert(oe.edge(), forward)
+                    .is_some_and(|before| before != forward)
             });
-            if !seamed {
+            if seamed {
+                waiting.push(face);
+            }
+        }
+        let mut unread: std::collections::HashSet<FaceId> = waiting.iter().copied().collect();
+        let mut at = 0;
+        let mut read_in_pass = false;
+        while at < waiting.len() || read_in_pass {
+            // Each pass goes over the faces still unread, and the last one
+            // reads none.
+            if at == waiting.len() {
+                waiting.retain(|f| unread.contains(f));
+                (at, read_in_pass) = (0, false);
                 continue;
             }
+            let face = waiting[at];
+            at += 1;
+            let f = self.topo.face(face)?;
             let wires: Vec<_> = std::iter::once(f.outer_wire())
                 .chain(f.inner_wires().iter().copied())
                 .collect();
@@ -428,7 +446,8 @@ impl<'a> StepBuilder<'a> {
                     let [(fa, sa), (fb, sb)] = list[..] else {
                         continue;
                     };
-                    if fa == fb {
+                    let other = if fa == face { fb } else { fa };
+                    if unread.contains(&other) {
                         continue;
                     }
                     if sa == sb {
@@ -438,6 +457,11 @@ impl<'a> StepBuilder<'a> {
                     }
                 }
             }
+            if same + opposite == 0 {
+                continue;
+            }
+            unread.remove(&face);
+            read_in_pass = true;
             if same == 0 || opposite > 0 {
                 continue;
             }

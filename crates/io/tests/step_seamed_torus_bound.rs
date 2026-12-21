@@ -88,16 +88,75 @@ fn rounded_rod(plain: bool) -> String {
     s.finish()
 }
 
-/// The rod less the ring its rounded rim takes off: the square of side
-/// `ROUND` at the rim less a quarter disc, swept about the axis at the
-/// distance of its centroid.
-fn closed_form() -> f64 {
-    let ring = (1.0 - PI / 4.0) * ROUND * ROUND;
-    let from_corner = ROUND * (10.0 - 3.0 * PI) / (12.0 - 3.0 * PI);
-    PI * RADIUS * RADIUS * HEIGHT - 2.0 * PI * (RADIUS - from_corner) * ring
+/// The rod with both its rims rounded, each round's bound flagged reversed,
+/// its faces listed in `order`: cap, round, wall, round, cap.
+fn rod_rounded_at_both_ends(order: [usize; 5]) -> String {
+    let mut s = StepText::new();
+    let inner = RADIUS - ROUND;
+    let mut faces = Vec::new();
+    let mut rims = Vec::new();
+    // Each end: the level of its cap, and the way out of the rod there. The
+    // foot's is the top's turned half a turn about x.
+    for (level, up) in [(0.0, 1.0), (-HEIGHT, -1.0)] {
+        let low = level - up * ROUND;
+        let cap_v = s.vertex([inner, level, 0.0]);
+        let wall_v = s.vertex([RADIUS, low, 0.0]);
+        let cap_c = s.circle([0.0, level, 0.0], [0.0, up, 0.0], [1.0, 0.0, 0.0], inner);
+        let cap_rim = s.edge(cap_v, cap_v, cap_c);
+        let seam_c = s.circle([inner, low, 0.0], [0.0, 0.0, -up], [1.0, 0.0, 0.0], ROUND);
+        let seam = s.edge(cap_v, wall_v, seam_c);
+        let wall_c = s.circle([0.0, low, 0.0], [0.0, up, 0.0], [1.0, 0.0, 0.0], RADIUS);
+        let wall_rim = s.edge(wall_v, wall_v, wall_c);
+
+        let cap_plane = s.plane([0.0, level, 0.0], [0.0, up, 0.0], [0.0, 0.0, -up]);
+        let cap_loop = s.edge_loop(&[(cap_rim, true)]);
+        faces.push(s.face(&[cap_loop], cap_plane, true));
+
+        let torus_at = s.placement([0.0, low, 0.0], [0.0, -up, 0.0], [1.0, 0.0, 0.0]);
+        let torus = s.add(format!(
+            "TOROIDAL_SURFACE('',#{torus_at},{inner:?},{ROUND:?})"
+        ));
+        let round_loop = s.edge_loop(&[
+            (seam, false),
+            (cap_rim, false),
+            (seam, true),
+            (wall_rim, true),
+        ]);
+        let bound = s.add(format!("FACE_BOUND('',#{round_loop},.F.)"));
+        faces.push(s.add(format!("ADVANCED_FACE('',(#{bound}),#{torus},.T.)")));
+        rims.push((wall_v, wall_rim));
+    }
+    let [(top_v, top_rim), (foot_v, foot_rim)] = rims[..] else {
+        unreachable!()
+    };
+    let wall_l = s.line([RADIUS, -ROUND, 0.0], [0.0, -1.0, 0.0]);
+    let wall_seam = s.edge(top_v, foot_v, wall_l);
+    let wall_at = s.placement([0.0, 0.0, 0.0], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0]);
+    let wall_cyl = s.add(format!("CYLINDRICAL_SURFACE('',#{wall_at},{RADIUS:?})"));
+    let wall_loop = s.edge_loop(&[
+        (wall_seam, true),
+        (foot_rim, false),
+        (wall_seam, false),
+        (top_rim, false),
+    ]);
+    faces.insert(2, s.face(&[wall_loop], wall_cyl, true));
+
+    let solid = s.solid(&order.map(|k| faces[k]));
+    let origin = s.placement([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+    s.representation("ADVANCED_BREP_SHAPE_REPRESENTATION", &[origin, solid]);
+    s.finish()
 }
 
-fn assert_reads_valid(step: &str, what: &str) {
+/// The rod less the ring each of its `rounds` takes off: the square of side
+/// `ROUND` at the rim less a quarter disc, swept about the axis at the
+/// distance of its centroid.
+fn closed_form(rounds: f64) -> f64 {
+    let ring = (1.0 - PI / 4.0) * ROUND * ROUND;
+    let from_corner = ROUND * (10.0 - 3.0 * PI) / (12.0 - 3.0 * PI);
+    PI * RADIUS * RADIUS * HEIGHT - rounds * 2.0 * PI * (RADIUS - from_corner) * ring
+}
+
+fn assert_reads_valid(step: &str, rounds: f64, what: &str) {
     let mut topo = Topology::new();
     let solids = read_step(step, &mut topo).unwrap();
     assert_eq!(solids.len(), 1, "{what}");
@@ -112,7 +171,7 @@ fn assert_reads_valid(step: &str, what: &str) {
             .collect::<Vec<_>>()
     );
     let volume = solid_volume(&topo, solids[0], 0.01).unwrap();
-    let truth = closed_form();
+    let truth = closed_form(rounds);
     assert!(
         (volume - truth).abs() < 1e-3 * truth,
         "{what}: volume {volume} for {truth}"
@@ -121,10 +180,23 @@ fn assert_reads_valid(step: &str, what: &str) {
 
 #[test]
 fn a_torus_bound_flagged_reversed_reads_with_its_neighbours() {
-    assert_reads_valid(&rounded_rod(false), "the flagged bound");
+    assert_reads_valid(&rounded_rod(false), 1.0, "the flagged bound");
 }
 
 #[test]
 fn a_torus_bound_written_plainly_reads_the_same() {
-    assert_reads_valid(&rounded_rod(true), "the plain bound");
+    assert_reads_valid(&rounded_rod(true), 1.0, "the plain bound");
+}
+
+#[test]
+fn a_rod_rounded_at_both_ends_reads_the_same_whatever_face_comes_first() {
+    for order in [
+        [0, 1, 2, 3, 4],
+        [2, 0, 1, 3, 4],
+        [1, 3, 2, 0, 4],
+        [2, 1, 3, 4, 0],
+    ] {
+        let step = rod_rounded_at_both_ends(order);
+        assert_reads_valid(&step, 2.0, &format!("faces in the order {order:?}"));
+    }
 }
