@@ -47,6 +47,11 @@ use crate::OperationsError;
 /// How far two readings of one point or direction may differ at a join.
 const JOIN_TOL: f64 = 1e-7;
 
+/// How far two edges' directions may turn at a join they meet tangent at:
+/// a file's digits leave a line and an arc meeting tangent a kink of a few
+/// 1e-6 apart, too shallow a corner to mitre.
+const KINK_TOL: f64 = 1e-5;
+
 /// Samples along an edge when testing it against a chamfer's strip.
 const STRIP_SAMPLES: u32 = 32;
 
@@ -1566,7 +1571,7 @@ fn plan_pieces(
             [a, b] => {
                 let (first, second) = (&pieces[a], &pieces[b]);
                 let through = first.leaving(vertex)? + second.leaving(vertex)?;
-                if through.length() > JOIN_TOL {
+                if through.length() > KINK_TOL {
                     let Some(corner) = plan_corner(topo, &pieces, &piece_sections, a, b, vertex)?
                     else {
                         return Ok(None);
@@ -1582,8 +1587,10 @@ fn plan_pieces(
                     piece_sections[a][first.slot(vertex)],
                     piece_sections[b][second.slot(vertex)],
                 );
-                if (sa.cap - sb.cap).length() > JOIN_TOL || (sa.wall - sb.wall).length() > JOIN_TOL
-                {
+                // Edges tangent to a file's digits (a kink of 1e-6) leave
+                // their sections that far apart times the chamfer's size.
+                let apart = KINK_TOL * first.cap_d.max(first.wall_d).max(1.0);
+                if (sa.cap - sb.cap).length() > apart || (sa.wall - sb.wall).length() > apart {
                     return Ok(None);
                 }
                 sections.push((vertex, sa));

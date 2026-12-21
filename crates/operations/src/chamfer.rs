@@ -1423,8 +1423,8 @@ fn plain_wall(topo: &Topology, wall: FaceId, edge: EdgeId) -> Result<bool, crate
     Ok(circles + usize::from(arcs > 0) <= 1 && seams.len() == 1)
 }
 
-/// Whether every edge of `cap` is a line or a circle, whose distances from
-/// an axis [`radial_range`] bounds exactly.
+/// Whether every edge of `cap` is a line, a circle or a B-spline, whose
+/// distances from an axis [`radial_range`] bounds.
 fn cap_edges_bounded(topo: &Topology, cap: FaceId) -> Result<bool, crate::OperationsError> {
     use brepkit_topology::edge::EdgeCurve;
     let face = topo.face(cap)?;
@@ -1432,7 +1432,7 @@ fn cap_edges_bounded(topo: &Topology, cap: FaceId) -> Result<bool, crate::Operat
         for oe in topo.wire(wid)?.edges() {
             if !matches!(
                 topo.edge(oe.edge())?.curve(),
-                EdgeCurve::Line | EdgeCurve::Circle(_)
+                EdgeCurve::Line | EdgeCurve::Circle(_) | EdgeCurve::NurbsCurve(_)
             ) {
                 return Ok(false);
             }
@@ -1472,7 +1472,23 @@ fn radial_range(
             let off = flat(c.center()).length();
             Some(((off - c.radius()).abs(), off + c.radius()))
         }
-        EdgeCurve::Ellipse(_) | EdgeCurve::NurbsCurve(_) => None,
+        // A B-spline edge (a plate's drawn outline): its nearest point to
+        // the axis by projection onto its whole curve, which a part beyond
+        // the edge can only bring nearer, and its farthest no farther than
+        // its farthest control point.
+        EdgeCurve::NurbsCurve(n) => {
+            let Ok(hit) = brepkit_math::nurbs::projection::project_point_to_curve(n, center, 1e-12)
+            else {
+                return Ok(None);
+            };
+            let far = n
+                .control_points()
+                .iter()
+                .map(|&p| flat(p).length())
+                .fold(0.0_f64, f64::max);
+            Some((flat(hit.point).length(), far))
+        }
+        EdgeCurve::Ellipse(_) => None,
     })
 }
 
