@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797445295639,
+  "lastUpdate": 1797839805265,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -82781,6 +82781,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 24340082,
             "range": "± 413675",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hi@andymai.com",
+            "name": "Andy Aragon",
+            "username": "andymai"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "012a2c874f9bf010ca3c5a37c6a1981830243d6d",
+          "message": "fix(operations): measure a rod or cone whose wall a fused tool's outline notches (#3052)\n\n## What\n\nTake a rod, and fuse a tool into it whose end lies on the rod's wall.\nThe tool lies within the rod, so the fused solid holds the same volume\nas the rod. On `main`, `solid_volume` can read too much for it:\n\n| Fused into | Tool | Wall's seam | Volume on `main` | With this change\n|\n|---|---|---|---|---|\n| Rod, radius 5 | Leaning pad | Through the pad's outline | 3.3% too\nlarge | Right |\n| Rod, radius 5 | Pin, radius 1 | Through the pin's outline | 0.43% too\nlarge | Right |\n| Cone, radius 5 to 3 | Leaning pad | Through the pad's outline | 5.5%\ntoo large | Right |\n| Cone, radius 5 to 3 | Pin, radius 1 | Through the pin's outline |\n0.66% too large | Right |\n| Either | Either | Away from the outline | Right | Right |\n\nThe solid itself is right on `main`, and so is its mesh. Only the\nmeasured volume is wrong.\n\n## Why it failed\n\nThe fused solid keeps the tool's outline on the wall. Away from the\nseam, the outline is a hole in the wall, and the exact integrals read\nthat. Where the seam runs through the outline, the outline is part of\nthe wall's outer boundary instead.\n\n`analytic_revolution_solid_volume` gives a closed form for a solid whose\nfaces all share one axis. It reads each cylinder wall and each cone wall\nas a rectangle in the wall's own parameters. It tests for that only when\nthe solid also has a plane face parallel to the axis. This solid has no\nsuch face, so the function read the notched wall as a whole one.\n\n## The fix\n\nThe function now tests each cylinder wall and each cone wall with\n`ruled_wall_is_rectangle`. If a wall is not a rectangle, the function\ngives no answer, and `solid_volume` goes on to the exact face integrals.\n\nThe test now depends on the solid. Beside a plane face parallel to the\naxis it keeps its old rule. Each rim edge is a circle's arc of at most\nhalf a turn. Without such a face, a whole circle passes too, and so does\na B-spline arc that is a circle about the axis. A revolved solid can\nhave such rims, and it keeps its closed form.\n\nThe test proves the arc's height and its distance from the axis over\neach whole knot span. It reads them from the control points of the span\nand does not sample the arc. So the length of the arc and the size of\nits weights do not matter. The test refuses a B-spline of a degree above\n25, and the volume then comes from the face integrals.\n\n## How verified\n\n- `a_tool_within_a_body_up_to_its_wall_adds_nothing` fuses the pad and\nthe pin into a rod and a cone, at three seam angles each. The volume and\nthe area are within 1e-7 of the body's own, relative to their size. The\ncentre of mass is within 1e-3. The test fails on `main`.\n- `a_rod_with_spline_rims_takes_the_closed_form` reads a rod whose rims\nare B-spline arcs, some of them only 2e-6 and 2e-4 radians long.\n`a_wall_under_a_bowed_spline_rim_is_no_rectangle` covers a rim whose two\nends are level but whose middle is not.\n- `a_rim_keeps_its_radius_between_any_two_samples` covers a B-spline\nwith a weight of 1e10. It is on the circle at five even samples, and\nleaves the circle between them. The test also covers a B-spline of\ndegree 400.\n- I ran two wider sweeps of pads and pins on a rod's wall, as a cut, a\nfuse and an intersect. On `main`, 139 results had a wrong volume. With\nthis change, 9 do. Those 9 are cuts, and I describe them below.\n- The suites of `operations`, `io` and `wasm` pass: 3,926 passed, 32\nskipped.\n- The pose sweep and the truth audit print the same as on `main`.\n\n## Not in this change\n\nThe other 9 results are a different fault. There the cut itself returns\nthe whole rod, without the pin's hole. The measured volume is right for\nthat solid. It occurs where the seam only touches the pin's outline, or\nwhere the pin stops 1e-6 from the rod's end.",
+          "timestamp": "2026-12-20T23:52:06-08:00",
+          "tree_id": "9348b823daf9c731894547a65922931c5ceb1daa",
+          "url": "https://github.com/andymai/brepkit/commit/012a2c874f9bf010ca3c5a37c6a1981830243d6d"
+        },
+        "date": 1797839792544,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 999965,
+            "range": "± 5407",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1062243,
+            "range": "± 30662",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 11996,
+            "range": "± 375",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 621712,
+            "range": "± 5936",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 23014105,
+            "range": "± 269192",
             "unit": "ns/iter"
           }
         ]
