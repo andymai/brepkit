@@ -84,6 +84,9 @@ pub(super) struct Placements {
     owner: HashMap<u64, u64>,
     /// Millimetres per unit of each representation.
     scale: HashMap<u64, f64>,
+    /// The length uncertainty each representation's context states, in its
+    /// own unit.
+    uncertainty: HashMap<u64, f64>,
     /// The frame each representation shares with others, by union-find.
     frame: HashMap<u64, u64>,
     /// Each frame's placements in parent frames, as child-to-parent
@@ -105,6 +108,7 @@ impl Placements {
             .unwrap_or(1.0);
         let mut owner = HashMap::new();
         let mut scale = HashMap::new();
+        let mut uncertainty = HashMap::new();
         let mut holders: HashMap<u64, Vec<u64>> = HashMap::new();
         for &id in &ids {
             let Some((items, context)) = file.representation(id) else {
@@ -116,6 +120,9 @@ impl Placements {
             }
             let unit = context.and_then(|c| file.context_scale(c));
             scale.insert(id, unit.unwrap_or(default_scale));
+            if let Some(stated) = context.and_then(|c| file.context_uncertainty(c)) {
+                uncertainty.insert(id, stated);
+            }
         }
 
         let mut frames = UnionFind::default();
@@ -137,6 +144,7 @@ impl Placements {
         let mut placements = Self {
             owner,
             scale,
+            uncertainty,
             frame: HashMap::new(),
             parents: HashMap::new(),
             default_scale,
@@ -219,6 +227,16 @@ impl Placements {
             .and_then(|rep| self.scale.get(rep))
             .copied()
             .unwrap_or(self.default_scale)
+    }
+
+    /// The length uncertainty the context of the representation that holds
+    /// shape item `item` states, in that representation's unit, or zero.
+    pub(super) fn uncertainty_of(&self, item: u64) -> f64 {
+        self.owner
+            .get(&item)
+            .and_then(|rep| self.uncertainty.get(rep))
+            .copied()
+            .unwrap_or(0.0)
     }
 
     /// Every placement of shape item `item`, scaled to millimetres: one per
@@ -380,6 +398,29 @@ impl File<'_> {
         parse_refs(units)
             .into_iter()
             .find_map(|unit| self.length_scale(unit, 0))
+    }
+
+    /// The largest length uncertainty a representation context states, in
+    /// its own unit: the values of its `UNCERTAINTY_MEASURE_WITH_UNIT`s given
+    /// as `LENGTH_MEASURE`s.
+    fn context_uncertainty(&self, context: u64) -> Option<f64> {
+        if !self.mentions(context, "GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT") {
+            return None;
+        }
+        let measures = self.component(context, "GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT")?;
+        parse_refs(measures)
+            .into_iter()
+            .filter_map(|id| {
+                let body = self.component(id, "UNCERTAINTY_MEASURE_WITH_UNIT")?;
+                if !body.contains("LENGTH_MEASURE") {
+                    return None;
+                }
+                parse_floats(body)
+                    .first()
+                    .copied()
+                    .filter(|v| v.is_finite() && *v > 0.0)
+            })
+            .reduce(f64::max)
     }
 
     /// Millimetres per unit of a length unit.
