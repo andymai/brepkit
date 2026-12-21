@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797863182038,
+  "lastUpdate": 1797866514806,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -83969,6 +83969,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 21240842,
             "range": "± 71519",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1cf628c5faed0150d15d266a9cf3e26e28fd34f7",
+          "message": "fix(fillet): round a circular rim arc over bores by cutting its section's ring (#3049)\n\nThis PR also lands #3032 and #3040, which round straight edges that the blend engine refuses:\n- #3032 cuts each round's prism off the part. This rounds two edges whose rounds overlap.\n- #3040 cuts such a round off at the wall past a narrowing face. It also keeps a boss or a pin that stands over the round, and a hole by the wall stays open.\n\n## A circular rim arc over bores, rounded by cutting its section's ring\n\nA boss of radius 10 stands on a plane over two clearance bores (radius 15.2), with a knuckle (radius 15) in the slot between them. The bores cut the boss's bottom rim, so the rim on the plane is an arc of 124 degrees. Rounded at r = 7, the round runs on past the arc's ends until the bores cut it off, and its contact on the plane (radius 3 about the boss's axis) lies wholly in the slot, so it is a whole circle. The blend engine ended the round at the arc's ends, the plane's trimmed outline crossed itself, and the fillet was refused.\n\n### The fix\n\n**operations, `fillet_rim_ring.rs` (new).** A circle edge, whole or an arc, between a plane cap and a coaxial cylinder wall below it is rounded by cutting the ring its section sweeps about the wall's axis. The ring's pieces that the part's own faces keep apart from the round are boxed off the ring first. These are read from the whole ring's cut: the torus pieces not joined to the one under the rim's middle. The result must be valid, and it must take off no more than the ring holds. `fillet_v2` tries this after its other paths.\n\n**revolve.** The ring's section is an arc on a spindle torus's outer half (centre 3 from the axis, radius 7). The ring needs one torus face for it. `revolve_with_spindle_bands` sweeps that face, and only the ring cut calls it. The arc's centre must lie off the axis by more than a thousandth of its radius. Every point of the arc must lie on the centre's side of the axis, at least as far out as the centre.\n\n`revolve` itself does not change: it sweeps such an arc as rational bands. Slab cuts of a spindle part (centre 1, radius 3) are exact on those bands, and need the mesh fallback on the torus face.\n\n**algo**, so the ring's cut is exact:\n- A torus band's range of `v`, read from its boundary, is the shortest arc of the tube that holds it, when that arc is clearly under half a turn. A quarter-tube round across `v = 0` read as the whole tube. This applies to a band with a seam and to a patch inside its loop. A loop that bounds the rest of the torus keeps the whole range.\n- A torus meridian split on a seam copy keeps that copy's `u`. It reads `v` from the angle run from the meridian's start, so a run of half a turn or more is right too.\n- A torus band's seam is a meridian arc.\n- The boss's edge with the bores is a B-spline standing up to 3.3e-3 off its faces. Its crossings and pieces are read within that recorded gap:\n  - wobbles across a surface it lies on are not crossings;\n  - its meeting with an exact circle is landed on its other face;\n  - a piece whose vertex stands off the curve within the gap is cut to its paves, and runs from its first vertex.\n- A marched section stopping short of a corner on such an edge is carried on to it. An end that stands on a corner stays there.\n- A B-spline section re-tracing part of a longer one is dropped.\n\n**math.**\n- Projecting onto a torus within a `v` range now takes the copy of `v` nearest the range. It clamped the reading, so a point on a band across the tube's zero clamped to the band's far end, and the march followed the other part of the tube.\n- A spindle torus patch kept off the axis reads points of its far sheet as off the patch.\n\n### Tests\n\n- `crates/io/tests/fillet_rim_arc_over_bores.rs`: the part through the STEP writer. The result has 14 faces, one torus band, the radius 3 disc and an uncut knuckle top, is watertight and valid, and its volume is within 1e-3 of a reference kernel's 9093.01. Without the ring cut the fillet is refused.\n- `analytic_intersection::tests::torus_projection_turns_into_a_band_across_the_tube_s_zero`: fails without the wrap.\n- `revolve::tests::only_an_arc_on_its_centres_side_of_the_axis_sweeps_a_spindle_band`: a spindle arc sweeps one torus band, whichever end its edge starts at. A barrel's arc, with its centre past the axis, sweeps rational bands. Both volumes match their closed forms.\n- `edge_splitting::tests::a_split_on_a_torus_meridian_lies_where_the_meridian_runs`: four runs, two of them half a turn and one longer, each in both directions.\n- `phase_ff::tests::the_rest_of_a_torus_round_its_equator_spans_the_tube`: the patch and the rest of the torus have the same loop, and each reads its own range.\n- `phase_ff::tests::a_waving_side_of_a_torus_patch_is_within_its_range`: the range holds each crest of a side with eight waves.\n- `make_split_edges::tests::a_piece_cut_from_a_spline_runs_from_its_first_vertex`: a piece's ends match its vertices, whichever way its span runs.\n- `fillet_rim_ring::tests::a_face_of_another_part_on_the_rim_does_not_hide_it`: the rim's two faces come from the picked solid.\n- `crates/operations/tests/fillet_round_past_a_narrowing_floor.rs`: a hole by the wall stays open under the round. Two rounds on separate stretches of one face each take off their whole corner. A boss half over the round stays whole, to 1e-9 of the volume. A round that a wall crosses aslant is refused.\n\nAll 6,718 workspace tests pass on this branch, merged with `main` at 0632a3dba.\n\n### What is refused\n\nThe ring cut refuses these rounds, as `main` does. Without the gates, each one gave a wrong solid that passed validation:\n- a round whose ball does not rest on both the cap and the wall, for example under a post on the cap;\n- a round that meets something on the cap or out from the wall, because the ring cuts a groove under it;\n- a round whose cut frees a boss that stands wholly over it.\n\n`crates/operations/tests/fillet_rim_rings_refused.rs` covers a post on a drum, a shaft off the axis of the rim, and a boss over the round.\n\nThe prism cut refuses these rounds for the same reason:\n- a round whose cut frees a boss that stands wholly on its strip;\n- three rounds that meet at one corner, because they close on a ball that the prisms do not cut;\n- a round past a wall that reaches an end aslant to the edge, because the wall's piece stands out past the part;\n- a round that a wall on its plane face crosses aslant, because no one section cuts the round off there.\n\n`crates/operations/tests/fillet_prisms_refused.rs` covers the first three.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\nfix(operations): cut a straight round off at the wall past a narrowing face (#3040)\nfix(operations): round overlapping straight edges by cutting their prisms (#3032)",
+          "timestamp": "2026-12-21T07:17:40-08:00",
+          "tree_id": "451b8ad21aebe171ed37143774a375a548bad676",
+          "url": "https://github.com/andymai/brepkit/commit/1cf628c5faed0150d15d266a9cf3e26e28fd34f7"
+        },
+        "date": 1797866504284,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 789582,
+            "range": "± 12460",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 841507,
+            "range": "± 87138",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 12540,
+            "range": "± 125",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 508871,
+            "range": "± 5186",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 18739414,
+            "range": "± 227082",
             "unit": "ns/iter"
           }
         ]
