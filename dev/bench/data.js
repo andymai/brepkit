@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797858217536,
+  "lastUpdate": 1797858492448,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -83699,6 +83699,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 23516520,
             "range": "± 387393",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "60406445e177a0b878c6a1009f1a799f27a680b2",
+          "message": "build(deps-dev): bump prettier from 3.10.2 to 3.10.3 in the npm group (#3059)\n\nBumps the npm group with 1 update:\n[prettier](https://github.com/prettier/prettier).\n\nUpdates `prettier` from 3.10.2 to 3.10.3\n<details>\n<summary>Release notes</summary>\n<p><em>Sourced from <a\nhref=\"https://github.com/prettier/prettier/releases\">prettier's\nreleases</a>.</em></p>\n<blockquote>\n<h2>3.10.3</h2>\n<ul>\n<li>JavaScript: Fix extra semicolon after an ignored exported\ndeclaration (<a\nhref=\"https://redirect.github.com/prettier/prettier/pull/20716\">#20716</a>\nby <a\nhref=\"https://github.com/MIbtehajNasar\"><code>@​MIbtehajNasar</code></a>,\n<a\nhref=\"https://redirect.github.com/prettier/prettier/pull/20719\">#20719</a>\nby <a\nhref=\"https://github.com/ritvij-saxena\"><code>@​ritvij-saxena</code></a>)</li>\n</ul>\n<p>🔗 <a\nhref=\"https://github.com/prettier/prettier/blob/3.10.3/CHANGELOG.md#3103\">Changelog</a></p>\n</blockquote>\n</details>\n<details>\n<summary>Changelog</summary>\n<p><em>Sourced from <a\nhref=\"https://github.com/prettier/prettier/blob/main/CHANGELOG.md\">prettier's\nchangelog</a>.</em></p>\n<blockquote>\n<h1>3.10.3</h1>\n<p><a\nhref=\"https://github.com/prettier/prettier/compare/3.10.2...3.10.3\">diff</a></p>\n<h4>JavaScript: Fix extra semicolon after an ignored exported\ndeclaration (<a\nhref=\"https://redirect.github.com/prettier/prettier/pull/20716\">#20716</a>\nby <a\nhref=\"https://github.com/MIbtehajNasar\"><code>@​MIbtehajNasar</code></a>,\n<a\nhref=\"https://redirect.github.com/prettier/prettier/pull/20719\">#20719</a>\nby <a\nhref=\"https://github.com/ritvij-saxena\"><code>@​ritvij-saxena</code></a>)</h4>\n<!-- raw HTML omitted -->\n<pre lang=\"jsx\"><code>// Input\n// prettier-ignore\nexport function foo() {}\n<p>// Prettier 3.10.2<br />\n// prettier-ignore<br />\nexport function foo() {};</p>\n<p>// Prettier 3.10.3<br />\n// prettier-ignore<br />\nexport function foo() {}<br />\n</code></pre></p>\n</blockquote>\n</details>\n<details>\n<summary>Commits</summary>\n<ul>\n<li><a\nhref=\"https://github.com/prettier/prettier/commit/1e091656dc8fc802b8b555db8ce891fbdc130bca\"><code>1e09165</code></a>\nRelease 3.10.3</li>\n<li><a\nhref=\"https://github.com/prettier/prettier/commit/243c84f3721676c4a2c8003c468df2ef58624057\"><code>243c84f</code></a>\nRelease <code>@​prettier/plugin-oxc</code><a\nhref=\"https://github.com/0\"><code>@​0</code></a>.2.5 and\n<code>@​prettier/plugin-yuku</code><a\nhref=\"https://github.com/0\"><code>@​0</code></a>.0.4</li>\n<li><a\nhref=\"https://github.com/prettier/prettier/commit/dd49c7db1bf12098f10a085ec867e3b955582ed8\"><code>dd49c7d</code></a>\nFix the license badge links for the Oxc and Yuku plugins (<a\nhref=\"https://redirect.github.com/prettier/prettier/issues/20752\">#20752</a>)</li>\n<li><a\nhref=\"https://github.com/prettier/prettier/commit/0d6d8182d8bcc93fcc8e916714425845ca26f4ea\"><code>0d6d818</code></a>\nDon't add a semicolon after <code>prettier-ignore</code>d export\ndeclarations (<a\nhref=\"https://redirect.github.com/prettier/prettier/issues/20719\">#20719</a>)</li>\n<li><a\nhref=\"https://github.com/prettier/prettier/commit/24137b3000bffb0daefdbaabc68c6a76f33c184b\"><code>24137b3</code></a>\nFix semicolon added after <code>prettier-ignore</code>d export\ndeclarations (<a\nhref=\"https://redirect.github.com/prettier/prettier/issues/20716\">#20716</a>)</li>\n<li><a\nhref=\"https://github.com/prettier/prettier/commit/87a76a797af003c5eae948294f6636e2a45a6ebf\"><code>87a76a7</code></a>\nBump Prettier dependency to 3.10.2</li>\n<li><a\nhref=\"https://github.com/prettier/prettier/commit/4a2d46b44bca051ddd785247132e109cd40cb5fc\"><code>4a2d46b</code></a>\nClean changelog_unreleased</li>\n<li>See full diff in <a\nhref=\"https://github.com/prettier/prettier/compare/3.10.2...3.10.3\">compare\nview</a></li>\n</ul>\n</details>\n<br />\n\n\n[![Dependabot compatibility\nscore](https://dependabot-badges.githubapp.com/badges/compatibility_score?dependency-name=prettier&package-manager=npm_and_yarn&previous-version=3.10.2&new-version=3.10.3)](https://docs.github.com/en/github/managing-security-vulnerabilities/about-dependabot-security-updates#about-compatibility-scores)\n\nDependabot will resolve any conflicts with this PR as long as you don't\nalter it yourself. You can also trigger a rebase manually by commenting\n`@dependabot rebase`.\n\n[//]: # (dependabot-automerge-start)\n[//]: # (dependabot-automerge-end)\n\n---\n\n<details>\n<summary>Dependabot commands and options</summary>\n<br />\n\nYou can trigger Dependabot actions by commenting on this PR:\n- `@dependabot rebase` will rebase this PR\n- `@dependabot recreate` will recreate this PR, overwriting any edits\nthat have been made to it\n- `@dependabot show <dependency name> ignore conditions` will show all\nof the ignore conditions of the specified dependency\n- `@dependabot ignore <dependency name> major version` will close this\ngroup update PR and stop Dependabot creating any more for the specific\ndependency's major version (unless you unignore this specific\ndependency's major version or upgrade to it yourself)\n- `@dependabot ignore <dependency name> minor version` will close this\ngroup update PR and stop Dependabot creating any more for the specific\ndependency's minor version (unless you unignore this specific\ndependency's minor version or upgrade to it yourself)\n- `@dependabot ignore <dependency name>` will close this group update PR\nand stop Dependabot creating any more for the specific dependency\n(unless you unignore this specific dependency or upgrade to it yourself)\n- `@dependabot unignore <dependency name>` will remove all of the ignore\nconditions of the specified dependency\n- `@dependabot unignore <dependency name> <ignore condition>` will\nremove the ignore condition of the specified dependency and ignore\nconditions\n\n\n</details>\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nBumps `prettier` from 3.10.2 to 3.10.3 as a dev dependency. This patch\nrelease fixes a bug where an extra semicolon was added after a\n`prettier-ignore`d exported JavaScript declaration. No formatting\nchanges are expected for existing code.\n\n<sup>Written for commit 5e1f04dab4c3cea4b5acbf27a84be5afc64e4196.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3059?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n<a\nhref=\"https://www.cubic.dev/action/auto-fix/pr/andymai/brepkit/3059?returnTo=https%3A%2F%2Fgithub.com%2Fandymai%2Fbrepkit%2Fpull%2F3059&source=description\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/turn-on-auto-fix-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/turn-on-auto-fix-light.svg\"><img\nalt=\"Turn on auto-fix\"\nsrc=\"https://www.cubic.dev/buttons/turn-on-auto-fix-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-21T05:04:02-08:00",
+          "tree_id": "e0b7f20cccb31d5e4bb0c4ad40a9535a40bb15a1",
+          "url": "https://github.com/andymai/brepkit/commit/60406445e177a0b878c6a1009f1a799f27a680b2"
+        },
+        "date": 1797858478416,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1010789,
+            "range": "± 2284",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1077170,
+            "range": "± 3557",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 16352,
+            "range": "± 30",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 621837,
+            "range": "± 1718",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 22808435,
+            "range": "± 495000",
             "unit": "ns/iter"
           }
         ]
