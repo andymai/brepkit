@@ -14,6 +14,7 @@ use brepkit_operations::boolean::{BooleanOp, boolean};
 use brepkit_operations::chamfer::chamfer_two_on;
 use brepkit_operations::measure::solid_volume;
 use brepkit_operations::primitives::make_box;
+use brepkit_operations::tessellate::{is_watertight, tessellate_solid};
 use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
@@ -105,6 +106,11 @@ fn assert_takes_off(top: f64, wall: f64) {
     assert!(
         validate_solid(&topo, solid).unwrap().is_valid(),
         "top {top}, wall {wall}: invalid"
+    );
+    let mesh = tessellate_solid(&topo, solid, 0.05).unwrap();
+    assert!(
+        is_watertight(&mesh),
+        "top {top}, wall {wall}: mesh not watertight"
     );
     let taken = before - solid_volume(&topo, solid, 1e-3).unwrap();
     let truth = removed(top, wall);

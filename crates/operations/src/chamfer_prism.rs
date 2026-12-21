@@ -348,7 +348,7 @@ fn polygon_area(points: &[Point3], normal: Vec3) -> f64 {
     let mut sum = Vec3::new(0.0, 0.0, 0.0);
     for i in 0..n {
         let (p, q) = (points[i], points[(i + 1) % n]);
-        sum += Vec3::new(p.x(), p.y(), p.z()).cross(Vec3::new(q.x(), q.y(), q.z()));
+        sum += (p - points[0]).cross(q - points[0]);
     }
     0.5 * sum.dot(normal).abs()
 }
@@ -578,7 +578,11 @@ pub fn chamfer_hole_rim(
         }
     };
     let after = measured_volume(topo, result)?;
-    if !takes_off(before, after, removed) {
+    // Where the hole ends at the bevels' foot, the frustum's run past them
+    // takes a dent out of its floor: far less than a prism's shortfall, and
+    // more than the two volumes' own rounding.
+    let off = ((before.volume - after.volume) - removed).abs();
+    if !takes_off(before, after, removed) || off > before.spread + after.spread + 1e-8 * removed {
         log::debug!(
             "chamfer of a hole's rim: took off {}, the frustum less the hole holds {removed}",
             before.volume - after.volume
