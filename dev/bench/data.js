@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797848009252,
+  "lastUpdate": 1797848446578,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -83159,6 +83159,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 28571111,
             "range": "± 146122",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c7f94f4b108084647e44f186b0a1f881f579f2b0",
+          "message": "fix: read a B-spline dome closing to a pole at both ends of its patch (#3024)\n\n## What\n\nStacked on #3020 (the trim ray's turn at a pole at the last `v` row),\nwhich this builds on; its commit shows here until that lands.\n\n\nThis is about a dome whose wall is one B-spline face on a ball's patch.\nThe patch closes to a pole at both ends of `v`. The face runs from a rim\ncircle, where a plane cap closes the dome, down to the far pole, with\nits seam running up to that pole and back. Some STEP writers write a\nrevolved dome this way. Two things went wrong when a cut was made from\nit.\n\n**The face's trim ray.** `SpanTrim::holds` decides whether a point lies\non the face by casting a ray in `(u, v)`. Since the earlier pole fix,\nthe ray runs toward falling `v` only when the last `v` row is a pole and\nthe first is not. Here both rows are poles, so the ray ran toward\ngrowing `v`, which is the pole the face reaches. The wire has no edge\nalong that pole, so every point of the face read as off it. A disc lying\nwholly inside the dome was read as outside, and the cut came back as the\ndome unchanged: valid and wrong.\n\nThe ray now runs toward falling `v` when the last row is a pole and\neither the first is not, or the face's wires reach the last pole and not\nthe first.\n\n**The seam through the spur cleanup.** Once a disc through the dome's\nwall was cut, `remove_wire_spurs` took the seam for an out-and-back spur\nand stripped it. That seam runs from the rim out to the pole and back,\nalong one edge used both ways. The face was left bounded by its rim and\nthe hole. It then read as the patch's other side, and the result\nmeasured more than twice its volume.\n\n`pointed_cone_seam` already kept such a seam on a cone's apex or a\nsphere's poles. It now also keeps one on a B-spline patch whose control\nnet collapses to a point along a side, whatever the seam's curve.\n\n**A seam a hole crosses.** Keeping the seam went too far where a cut\ngoes through the pole: a pin drilled down a dome's axis leaves the face\nshort of the pole, and the seam, still running from the rim to the pole,\nnow runs out across the pin's hole and back, a spur after all. Kept, the\nhole's wire crossed it (\"inner wire crosses the outer wire\"). A B-spline\npatch's seam is now kept only where none of the face's holes crosses it.\n\n## Test\n\n`crates/io/tests/cut_from_a_ball_dome.rs` cuts two discs from such a\ndome. The dome and the discs were written by brepkit's STEP writer.\n\n- A disc wholly inside the dome must take off its own volume, leaving a\ncavity. Without the ray change, nothing is taken off.\n- A disc through the dome's wall must take off more than half of its own\nvolume and less than all of it. Without the ray change, nothing is taken\noff. With the ray change alone, the cut adds 3.7M.\n- A peg whose head is such a dome, cut by a pin down its axis through\nthe pole, must give a valid bore. Without the hole check, the result is\ninvalid.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-12-21T02:15:44-08:00",
+          "tree_id": "1b3279e1421c01da7840eee73e508dac4299e275",
+          "url": "https://github.com/andymai/brepkit/commit/c7f94f4b108084647e44f186b0a1f881f579f2b0"
+        },
+        "date": 1797848429378,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 734986,
+            "range": "± 12602",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 779160,
+            "range": "± 33039",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 11938,
+            "range": "± 228",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 465304,
+            "range": "± 4722",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 16606217,
+            "range": "± 352269",
             "unit": "ns/iter"
           }
         ]
