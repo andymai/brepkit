@@ -1650,6 +1650,11 @@ pub struct SpanTrim {
     /// How near the patch a point placed from a neighbour's `(u, v)` must
     /// come to stand placed.
     on_patch: f64,
+    /// The patch closes to a pole along its last `v` row and not its first:
+    /// [`Self::holds`] then casts its ray toward falling `v`, since a wire
+    /// running up its seam to the pole and back has no edge along the pole
+    /// for a ray toward it to cross.
+    ray_down: bool,
 }
 
 impl SpanTrim {
@@ -1849,6 +1854,7 @@ impl SpanTrim {
             trim: (!whole).then_some(loops_uv),
             periods,
             on_patch,
+            ray_down: pole_row(surface, true) && !pole_row(surface, false),
         }))
     }
 
@@ -1889,7 +1895,8 @@ impl SpanTrim {
                     continue;
                 }
                 let t = (at - a.x()) / du;
-                if t.madd(b.y() - a.y(), a.y()) > v {
+                let cross = t.madd(b.y() - a.y(), a.y());
+                if if self.ray_down { cross < v } else { cross > v } {
                     crossings += 1;
                 }
             }
@@ -1952,6 +1959,28 @@ impl SpanTrim {
         }
         (crossings, suspicious)
     }
+}
+
+/// Whether the patch's last (`last`) or first `v` row collapses to a point
+/// (a pole): every control point there one point.
+fn pole_row(surface: &brepkit_math::nurbs::surface::NurbsSurface, last: bool) -> bool {
+    let rows = surface.control_points();
+    let at = |row: &Vec<Point3>| -> Option<Point3> {
+        if last {
+            row.last().copied()
+        } else {
+            row.first().copied()
+        }
+    };
+    let Some(first) = rows.first().and_then(at) else {
+        return false;
+    };
+    let scale = rows.iter().flatten().fold(1.0_f64, |m, p| {
+        m.max(p.x().abs()).max(p.y().abs()).max(p.z().abs())
+    });
+    rows.iter()
+        .filter_map(at)
+        .all(|p| (p - first).length() <= 1e-9 * scale)
 }
 
 /// A NURBS face whose two control rows (or columns) differ by one vector:
