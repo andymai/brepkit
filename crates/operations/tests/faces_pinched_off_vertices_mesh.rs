@@ -507,3 +507,55 @@ fn a_spline_outline_that_passes_its_own_notch_meshes_closed() {
         }
     }
 }
+
+/// A three-sided hole touches a disc's rim with one corner and stops a
+/// hundredth short of it with another: the rim still bends round the second,
+/// so the disc's mesh is the rim's own outline less the hole.
+#[test]
+fn a_hole_touching_a_rim_with_one_corner_stays_clear_with_another() {
+    const TOUCH: f64 = 10.0 - 5e-8;
+    for step in 0..12 {
+        let mut topo = Topology::new();
+        let seam = 0.013 + 0.0342 * f64::from(step);
+        let rim = round_wire(&mut topo, Mat4::identity(), (0.0, 10.0, seam));
+        let corners = [(0.0, TOUCH), (9.99, 0.0), (0.0, 8.0)];
+        let hole = polygon(&mut topo, Mat4::identity(), &corners);
+        let hole = topo.face(hole).unwrap().outer_wire();
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        let disc = topo.add_face(Face::new(
+            rim,
+            vec![hole],
+            FaceSurface::Plane { normal: up, d: 0.0 },
+        ));
+        let plate = extrude(&mut topo, disc, up, 1.0).unwrap();
+        for deflection in [0.5, 0.1, 0.01] {
+            let what = format!("seam {seam}, deflection {deflection}");
+            let mesh = tessellate_solid(&topo, plate, deflection).unwrap();
+            let on_top = |p: &Point3| (p.z() - 1.0).abs() < 1e-9;
+            let mut covered = 0.0;
+            for t in mesh.indices.chunks(3) {
+                let [a, b, c] = [t[0], t[1], t[2]].map(|i| mesh.positions[i as usize]);
+                if [a, b, c].iter().all(on_top) {
+                    covered += 0.5 * (b - a).cross(c - a).length();
+                }
+            }
+            let mut turns: Vec<f64> = mesh
+                .positions
+                .iter()
+                .filter(|p| on_top(p) && p.x().hypot(p.y()) > 9.999)
+                .map(|p| p.y().atan2(p.x()))
+                .collect();
+            turns.sort_by(f64::total_cmp);
+            turns.dedup_by(|a, b| (*a - *b).abs() < 1e-7);
+            let outline: f64 = (0..turns.len())
+                .map(|k| 50.0 * (turns[(k + 1) % turns.len()] - turns[k]).sin())
+                .sum();
+            let want = outline - 0.5 * 9.99 * (TOUCH - 8.0);
+            assert!(
+                (covered - want).abs() < 1e-5,
+                "{what}: the mesh covers {covered}, the disc {want}"
+            );
+            assert!(mesh.indices.len() < 6000, "{what}: {}", mesh.indices.len());
+        }
+    }
+}
