@@ -183,12 +183,19 @@ fn one_sheet(
     // The profile's crossings of the axis, each refined by bisection.
     let values: Vec<f64> = ts.iter().map(|&t| side(curve.evaluate(t))).collect();
     let mut crossings = Vec::new();
-    for k in 0..SAMPLES {
-        let (a, b) = (values[k], values[k + 1]);
-        if a == 0.0 || a.signum() == b.signum() {
+    // A sample right on the axis is on neither side of it.
+    let off_axis: Vec<(f64, f64)> = ts
+        .iter()
+        .copied()
+        .zip(values.iter().copied())
+        .filter(|&(_, value)| value != 0.0)
+        .collect();
+    for pair in off_axis.windows(2) {
+        let ((t_a, a), (t_b, b)) = (pair[0], pair[1]);
+        if a.signum() == b.signum() {
             continue;
         }
-        let (mut lo, mut hi) = (ts[k], ts[k + 1]);
+        let (mut lo, mut hi) = (t_a, t_b);
         for _ in 0..200 {
             let mid = 0.5 * (lo + hi);
             if side(curve.evaluate(mid)).signum() == a.signum() {
@@ -701,6 +708,38 @@ mod tests {
             // A circle reaching over the axis sweeps a torus through itself.
             let spindle = circle([2.0, 0.0, 0.0], [0.0, s, 0.0], 3.0);
             assert_sense(&spindle, "nurbs", &Boundary::default(), &[]);
+        }
+    }
+
+    /// An ellipse turned about its short axis crosses that axis at its quarter
+    /// points, where a sample can lie right on it: the face on the far side
+    /// still takes only its own half.
+    #[test]
+    fn an_ellipse_across_its_short_axis_gives_one_sheet() {
+        for x in [0.0, 6.0, 10.0, -7.5] {
+            for turn in [1.0, -1.0] {
+                let e = Ellipse3D::new_with_ref(
+                    Point3::new(x, 0.0, 1.0),
+                    Vec3::new(0.0, turn, 0.0),
+                    3.0,
+                    1.5,
+                    Vec3::new(1.0, 0.0, 0.0),
+                )
+                .unwrap();
+                let axis = Axis {
+                    origin: Point3::new(x, 0.0, 0.0),
+                    direction: Vec3::new(0.0, 0.0, 1.0),
+                };
+                let profile = Profile::Spline(ellipse_profile(&e).unwrap());
+                let half = one_sheet(&profile, axis, &arc(&profile, 0.4, 0.6))
+                    .unwrap()
+                    .expect("the profile crosses its axis twice");
+                let (d0, d1) = half.domain();
+                assert!(
+                    (d0 - 0.25).abs() < 1e-9 && (d1 - 0.75).abs() < 1e-9,
+                    "about {x}, turn {turn}: {d0} to {d1}"
+                );
+            }
         }
     }
 
