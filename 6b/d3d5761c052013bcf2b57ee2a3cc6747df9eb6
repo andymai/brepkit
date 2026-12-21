@@ -1,0 +1,37 @@
+crates/algo/src/builder/face_splitter/edge_splitting.rs
+  s_be435f458ce2bf::t_26058abb5bdd28 319-321,324-332,338-341
+  s_be435f458ce2bf::t_f1e9c606ad8735 1482-1537
+  s_be435f458ce2bf::t_41627a00af354b 333-337
+crates/operations/src/fillet_prism.rs
+  s_be435f458ce2bf::t_4548e4da9b256b 965-966,970-984,987
+  s_be435f458ce2bf::t_26058abb5bdd28 83-85,355-379,381-383,945-948
+crates/operations/src/fillet_rim_ring.rs
+  s_be435f458ce2bf::t_f1e9c606ad8735 546-569
+  s_be435f458ce2bf::t_26058abb5bdd28 56-60,75,78,82,204,207-212,215,223-226,229-234,238,353,398,401,405-407,416-422,453
+  s_be435f458ce2bf::t_fc29e7a935ba34 76
+crates/operations/src/revolve.rs
+  s_be435f458ce2bf::t_26058abb5bdd28 989,1022-1070,1202,1248-1253,2207-2209
+  s_be435f458ce2bf::t_f1e9c606ad8735 3507-3561
+  s_be435f458ce2bf::t_41627a00af354b 4035
+crates/operations/tests/fillet_round_past_a_narrowing_floor.rs
+  s_be435f458ce2bf::t_f1e9c606ad8735 14,18,20,25,117-135,143-145,147-199
+  s_be435f458ce2bf::t_22735378b7c8c1 17,136-142,146
+crates/operations/tests/sheet_ops.rs
+  s_be435f458ce2bf::t_26058abb5bdd28 1333,1335,1352
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6bd3d5761c052013bcf2b57ee2a3cc6747df9eb6",
+  "prompts": {},
+  "sessions": {
+    "s_be435f458ce2bf": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2a33ada1-42c7-4d20-be13-e33a2e0505a4",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
