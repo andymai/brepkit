@@ -249,7 +249,11 @@ fn merge_planes_the_fillet_left_apart(
             } else {
                 (*normal, *d)
             }),
-            _ => None,
+            FaceSurface::Cylinder(_)
+            | FaceSurface::Cone(_)
+            | FaceSurface::Sphere(_)
+            | FaceSurface::Torus(_)
+            | FaceSurface::Nurbs(_) => None,
         }
     };
     let one_plane = |a: (Vec3, f64), b: (Vec3, f64)| {
