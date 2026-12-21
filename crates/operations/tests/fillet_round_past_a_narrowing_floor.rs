@@ -11,14 +11,18 @@
 use std::f64::consts::FRAC_PI_4;
 
 use brepkit_math::mat::Mat4;
+use brepkit_math::vec::{Point3, Vec3};
 use brepkit_operations::blend_ops::fillet_v2;
 use brepkit_operations::boolean::{BooleanOp, boolean};
+use brepkit_operations::classify::{PointClassification, classify_point};
+use brepkit_operations::extrude::extrude;
 use brepkit_operations::measure::solid_volume;
-use brepkit_operations::primitives::make_box;
+use brepkit_operations::primitives::{make_box, make_cylinder};
 use brepkit_operations::tessellate::{is_watertight, tessellate_solid};
 use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
+use brepkit_topology::builder::{make_planar_face_from_wire, make_polygon_wire};
 use brepkit_topology::edge::{EdgeCurve, EdgeId};
 use brepkit_topology::explorer::solid_edges;
 use brepkit_topology::solid::SolidId;
@@ -109,4 +113,87 @@ fn a_round_over_a_narrowing_floor_is_cut_at_the_wall() {
         "took off {} where the closed form takes off {taken}",
         before - after
     );
+}
+
+/// A hole down through the box and the block, close by the wall's plane and
+/// in reach of the round there: the round takes off what it takes off
+/// without the hole, and the hole stays open.
+#[test]
+fn a_hole_by_the_wall_stays_open_under_the_round() {
+    let mut topo = Topology::new();
+    let (part, _) = part(&mut topo);
+    let drill = make_cylinder(&mut topo, 0.24, 40.0).unwrap();
+    let at = Mat4::translation(25.0, 20.0, -14.0 + STEP + 0.3);
+    let down = at * Mat4::rotation_x(std::f64::consts::FRAC_PI_2);
+    transform_solid(&mut topo, drill, &down).unwrap();
+    let part = boolean(&mut topo, BooleanOp::Cut, part, drill).unwrap();
+    let before = solid_volume(&topo, part, 1e-3).unwrap();
+    let edge = bottom_side_edge(&topo, part);
+    let result = fillet_v2(&mut topo, part, &[edge], 1.0).unwrap();
+    assert!(result.failed.is_empty(), "{:?}", result.failed);
+    let report = validate_solid(&topo, result.solid).unwrap();
+    assert!(report.is_valid(), "{:?}", report.issues);
+    // Between the side and the round, 0.02 deep there, on the hole's axis.
+    let inside = Point3::new(25.0, -2.99, -14.0 + STEP + 0.3);
+    assert_eq!(
+        classify_point(&topo, result.solid, inside, 0.01, 1e-7).unwrap(),
+        PointClassification::Outside,
+        "the round fills the hole"
+    );
+    let taken = BLOCK_START * (1.0 - FRAC_PI_4) + (LENGTH - BLOCK_START) * clipped_section(1.0);
+    let after = solid_volume(&topo, result.solid, 1e-3).unwrap();
+    assert!(
+        (before - after - taken).abs() < 1e-8 * before,
+        "took off {} where the closed form takes off {taken}",
+        before - after
+    );
+}
+
+/// Two parallel edges of one face on stretches that do not overlap, each
+/// nearer the line of the other's round than its radius: the two rounds never
+/// meet, and each takes off the whole corner of its own edge.
+#[test]
+fn rounds_on_separate_stretches_leave_each_other_be() {
+    let r = 1.5;
+    let mut topo = Topology::new();
+    let outline = [
+        [0.0, 0.0],
+        [8.0, 0.0],
+        [8.0, 10.0],
+        [9.0, 10.0],
+        [9.0, 20.0],
+        [1.0, 20.0],
+        [1.0, 10.0],
+        [0.0, 10.0],
+    ]
+    .map(|[x, y]| Point3::new(x, y, 0.0));
+    let wire = make_polygon_wire(&mut topo, &outline, 1e-7).unwrap();
+    let base = make_planar_face_from_wire(&mut topo, wire).unwrap();
+    let part = extrude(&mut topo, base, Vec3::new(0.0, 0.0, 1.0), 5.0).unwrap();
+    let before = solid_volume(&topo, part, 1e-3).unwrap();
+    let picks: Vec<EdgeId> = solid_edges(&topo, part)
+        .unwrap()
+        .into_iter()
+        .filter(|&e| {
+            let edge = topo.edge(e).unwrap();
+            let ends = [edge.start(), edge.end()].map(|v| topo.vertex(v).unwrap().point());
+            let mid = ends[0] + (ends[1] - ends[0]) * 0.5;
+            [Point3::new(0.0, 5.0, 5.0), Point3::new(1.0, 15.0, 5.0)]
+                .iter()
+                .any(|&p| (mid - p).length() < 1e-9)
+        })
+        .collect();
+    assert_eq!(picks.len(), 2);
+    for picks in [[picks[0], picks[1]], [picks[1], picks[0]]] {
+        let result = fillet_v2(&mut topo, part, &picks, r).unwrap();
+        assert!(result.failed.is_empty(), "{:?}", result.failed);
+        assert!(validate_solid(&topo, result.solid).unwrap().is_valid());
+        let taken = 2.0 * 10.0 * (1.0 - FRAC_PI_4) * r * r;
+        let after = solid_volume(&topo, result.solid, 1e-3).unwrap();
+        assert!(
+            (before - after - taken).abs() < 1e-6 * before,
+            "took off {} where the closed form takes off {taken}",
+            before - after
+        );
+    }
 }

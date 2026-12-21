@@ -1330,11 +1330,9 @@ mod tests {
     }
 
     #[test]
-    fn an_arc_on_a_spindle_torus_s_outer_half_sweeps_one_torus_band() {
+    fn an_arc_too_near_its_axis_for_a_torus_sweeps_an_exact_rational_band() {
         // Circle of radius 2 centred 1 from the axis, the part beyond that
-        // centre: a spindle torus's outer half, which the tube never
-        // crosses back over, swept as one torus face. Pappus by slices
-        // gives 2 pi * 2 (pi + 4).
+        // centre: Pappus by slices gives 2 pi * 2 (pi + 4).
         let exact = 4.0 * PI * (PI + 4.0);
         for (name, pose) in poses() {
             let mut topo = Topology::new();
@@ -1351,9 +1349,7 @@ mod tests {
                 TAU,
             )
             .unwrap();
-            let torus = |f: &FaceSurface| matches!(f, FaceSurface::Torus(_));
-            assert_eq!(count(&topo, shell, torus), 1, "{name}");
-            assert_eq!(faces(&topo, shell).len(), 1, "{name}");
+            assert_eq!(count(&topo, shell, is_nurbs), 4, "{name}");
             check(&topo, shell, exact, 2.0, name);
         }
     }

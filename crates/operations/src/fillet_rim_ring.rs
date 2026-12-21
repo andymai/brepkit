@@ -53,7 +53,11 @@ struct Rim {
 /// The picked edge as a convex rim (a whole circle or an arc of one) between
 /// a plane cap square to the axis and a coaxial cylinder wall of the rim's
 /// radius under it, or `None`.
-fn rim(topo: &Topology, edge_id: EdgeId) -> Result<Option<Rim>, crate::OperationsError> {
+fn rim(
+    topo: &Topology,
+    solid: SolidId,
+    edge_id: EdgeId,
+) -> Result<Option<Rim>, crate::OperationsError> {
     let edge = topo.edge(edge_id)?;
     let EdgeCurve::Circle(circle) = edge.curve() else {
         return Ok(None);
@@ -68,14 +72,14 @@ fn rim(topo: &Topology, edge_id: EdgeId) -> Result<Option<Rim>, crate::Operation
     };
     let tol = brepkit_math::tolerance::Tolerance::new().linear;
     let reach = tol.max(edge.tolerance().unwrap_or(0.0));
-    let faces = topo.faces_of_edge(edge_id);
-    if faces.len() != 2 {
+    let uses = brepkit_topology::explorer::edge_to_face_map(topo, solid)?;
+    let Some(faces @ [_, _]) = uses.get(&edge_id.index()).map(|f| &f[..]) else {
         return Ok(None);
-    }
+    };
     let n = circle.normal();
     let mut cap = None;
     let mut wall_ok = false;
-    for &f in &faces {
+    for &f in faces {
         let face = topo.face(f)?;
         let sign = if face.is_reversed() { -1.0 } else { 1.0 };
         match face.surface() {
@@ -197,13 +201,18 @@ fn ring(
     )?;
     let wire = topo.add_wire(wire);
     let face = brepkit_topology::builder::make_planar_face_from_wire(topo, wire)?;
-    crate::revolve::revolve(topo, face, o, axis, TAU)
+    crate::revolve::revolve_with_spindle_bands(topo, face, o, axis)
 }
 
-/// Points along every edge of `face`'s wires.
-fn edge_samples(topo: &Topology, face: FaceId) -> Result<Vec<Point3>, crate::OperationsError> {
+/// Points along every edge of `face`'s wires, and the farthest an edge
+/// strays half way between two of them from the chord there.
+fn edge_samples(
+    topo: &Topology,
+    face: FaceId,
+) -> Result<(Vec<Point3>, f64), crate::OperationsError> {
     let face = topo.face(face)?;
     let mut points = Vec::new();
+    let mut stray = 0.0_f64;
     for wire in std::iter::once(face.outer_wire()).chain(face.inner_wires().iter().copied()) {
         for oe in topo.wire(wire)?.edges() {
             let edge = topo.edge(oe.edge())?;
@@ -211,20 +220,22 @@ fn edge_samples(topo: &Topology, face: FaceId) -> Result<Vec<Point3>, crate::Ope
                 topo.vertex(edge.start())?.point(),
                 topo.vertex(edge.end())?.point(),
             );
-            let (t0, t1) = if edge.start() == edge.end() && !matches!(edge.curve(), EdgeCurve::Line)
-            {
-                let (t0, _) = edge.curve().domain_with_endpoints(a, b);
-                (t0, t0 + TAU)
-            } else {
-                edge.curve().domain_with_endpoints(a, b)
+            let (t0, t1) = edge.curve().domain_with_endpoints(a, b);
+            let at = |x: f64| {
+                let t = (t1 - t0).madd(x / 16.0, t0);
+                edge.curve().evaluate_with_endpoints(t, a, b)
             };
             for k in 0..=16 {
-                let t = (t1 - t0).madd(f64::from(k) / 16.0, t0);
-                points.push(edge.curve().evaluate_with_endpoints(t, a, b));
+                let k = f64::from(k);
+                points.push(at(k));
+                if k > 0.0 {
+                    let (p, q) = (at(k - 1.0), at(k));
+                    stray = stray.max((at(k - 0.5) - (p + (q - p) * 0.5)).length());
+                }
             }
         }
     }
-    Ok(points)
+    Ok((points, stray))
 }
 
 /// The root of `k`'s set in a union-find forest.
@@ -339,7 +350,7 @@ fn stray_boxes(
     rim: &Rim,
     radius: f64,
 ) -> Result<Option<Vec<Aabb3>>, crate::OperationsError> {
-    use std::collections::HashMap;
+    use std::collections::{BTreeMap, HashMap};
     let axis = turn_axis(rim);
     let (o, h, big) = (rim.circle.center(), rim.into, rim.circle.radius());
     let pieces = round_faces(topo, cut, rim, radius)?;
@@ -384,15 +395,16 @@ fn stray_boxes(
     let round = root(&mut group, round);
     let mut boxes = Vec::new();
     let mut held = Vec::new();
-    let mut stray: HashMap<usize, Vec<Point3>> = HashMap::new();
+    let mut stray: BTreeMap<usize, (Vec<Point3>, f64)> = BTreeMap::new();
     for k in 0..pieces.len() {
         if root(&mut group, k) == round {
-            held.extend(samples[k].iter().copied());
+            held.extend(samples[k].0.iter().copied());
             continue;
         }
         // Each point with its run out to the wall at its height.
-        let points = stray.entry(root(&mut group, k)).or_default();
-        for &p in &samples[k] {
+        let (points, between) = stray.entry(root(&mut group, k)).or_default();
+        *between = between.max(samples[k].1);
+        for &p in &samples[k].0 {
             let off = p - o;
             let along = h * off.dot(h);
             if let Ok(out) = (off - along).normalize() {
@@ -401,8 +413,13 @@ fn stray_boxes(
             points.push(p);
         }
     }
-    for points in stray.values() {
-        boxes.push(Aabb3::from_points(points.iter().copied()).expanded(0.05 * radius));
+    // The ring's edges at the wall bend as those of the torus do, at most
+    // twice as far off their chords where the round is no more than half the
+    // wall's radius, and by the ratio of the two radii past that.
+    let widen = (big / (big - radius)).max(2.0);
+    for (points, between) in stray.values() {
+        let margin = 0.05f64.madd(radius, widen * between);
+        boxes.push(Aabb3::from_points(points.iter().copied()).expanded(margin));
     }
     if held
         .iter()
@@ -433,7 +450,7 @@ pub fn fillet_rim_by_ring(
     let [edge] = picked[..] else {
         return Ok(None);
     };
-    let Some(rim) = rim(topo, edge)? else {
+    let Some(rim) = rim(topo, solid, edge)? else {
         return Ok(None);
     };
     if radius <= 0.0 || radius >= rim.circle.radius() {
@@ -525,4 +542,28 @@ pub fn fillet_rim_by_ring(
         return Ok(None);
     }
     Ok(Some(result))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    /// A rim is read by the faces of the part it is picked on, whatever other
+    /// face in the topology shares its edge.
+    #[test]
+    fn a_face_of_another_part_on_the_rim_does_not_hide_it() {
+        let mut topo = Topology::new();
+        let drum = crate::primitives::make_cylinder(&mut topo, 5.0, 4.0).unwrap();
+        let edges = brepkit_topology::explorer::solid_edges(&topo, drum).unwrap();
+        let round = |e: &EdgeId| matches!(topo.edge(*e).unwrap().curve(), EdgeCurve::Circle(_));
+        let edge = edges.into_iter().find(round).unwrap();
+        assert!(rim(&topo, drum, edge).unwrap().is_some());
+        let wire = Wire::new(vec![OrientedEdge::new(edge, true)], true).unwrap();
+        let wire = topo.add_wire(wire);
+        brepkit_topology::builder::make_planar_face_from_wire(&mut topo, wire).unwrap();
+        assert!(topo.faces_of_edge(edge).len() > 2);
+        assert!(rim(&topo, drum, edge).unwrap().is_some());
+    }
 }

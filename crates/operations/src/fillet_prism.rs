@@ -80,9 +80,9 @@ struct Clip {
     hi: f64,
 }
 
-/// An earlier round's contact on a face: the face, a point of the line,
-/// and its direction.
-type ContactLine = (FaceId, Point3, Vec3);
+/// An earlier round's contact on a face: the face, a point of the line, its
+/// direction, and how far the round runs along it from that point.
+type ContactLine = (FaceId, Point3, Vec3, [f64; 2]);
 
 /// The outward normal of `face` at the foot of `p` on its surface.
 fn outward(topo: &Topology, face: FaceId, p: Point3) -> Option<Vec3> {
@@ -351,19 +351,36 @@ fn prism(
     // it, and the ball rolls over that line (a radius from it) and on the
     // other face.
     for (k, face) in [f1, f2].into_iter().enumerate() {
-        let Some(&(_, point, dir)) = earlier.iter().find(|line| line.0 == face) else {
+        let own = if k == 0 { p1 } else { p2 };
+        let mut crease = None;
+        for &(on, point, dir, run) in earlier {
+            if on != face || 1.0 - dir.dot(along).abs() > 1e-9 {
+                continue;
+            }
+            // The line's point in this section, and its run along this edge.
+            let q = point + along * (a - point).dot(along);
+            let [s, t] = run.map(|x| (point + dir * x - a).dot(along));
+            let (lo, hi) = (s.min(t), s.max(t));
+            // Past the earlier contact: farther from the edge along the face.
+            if (q - a).dot(own - a) <= 0.0
+                || (own - a).length() <= (q - a).length()
+                || hi <= 1e-9 * r
+                || lo >= length - 1e-9 * r
+            {
+                continue;
+            }
+            // Beside a part of the edge only, the two rounds meet there and
+            // this one ends on the face past it: no one section cuts both.
+            if lo > 1e-6 * r || hi < length - 1e-6 * r {
+                return Ok(None);
+            }
+            if crease.is_none_or(|c: Point3| (q - a).length() < (c - a).length()) {
+                crease = Some(q);
+            }
+        }
+        let Some(q) = crease else {
             continue;
         };
-        if 1.0 - dir.dot(along).abs() > 1e-9 {
-            continue;
-        }
-        // The line's point in this section.
-        let q = point + along * (a - point).dot(along);
-        let own = if k == 0 { p1 } else { p2 };
-        // Past the earlier contact: farther from the edge along the face.
-        if (own - a).length() <= (q - a).length() {
-            continue;
-        }
         let other = if k == 0 { &o2 } else { &o1 };
         let Some(moved) = centre(other, &Offset::Circle(q, r), a, along) else {
             return Ok(None);
@@ -925,7 +942,10 @@ pub fn fillet_by_prisms(
         }
         let earlier: Vec<ContactLine> = prisms
             .iter()
-            .flat_map(|p: &Prism| p.contacts.iter().map(move |&(f, q)| (f, q, p.along)))
+            .flat_map(|p: &Prism| {
+                let run = [-p.back, p.run - p.back];
+                p.contacts.iter().map(move |&(f, q)| (f, q, p.along, run))
+            })
             .collect();
         let Some(p) = prism(topo, &faces, &adjacency, edge, radius, &earlier)? else {
             return Ok(None);
@@ -942,24 +962,29 @@ pub fn fillet_by_prisms(
     for p in &prisms {
         let base = section_face(topo, p)?;
         let tool = crate::extrude::extrude(topo, base, p.along, p.run)?;
-        // What each wall keeps of the prism, fused back after the cut.
+        // What each wall keeps of the prism, fused back after the cut: no
+        // more than the part holds there (a hole through it stays open).
         let mut kept = Vec::new();
         for clip in &p.clips {
             let block = wall_block(topo, p, clip, radius)?;
-            let copy = crate::copy::copy_solid(topo, tool)?;
-            match crate::boolean::boolean_with_options(
-                topo,
-                crate::boolean::BooleanOp::Intersect,
-                copy,
-                block,
-                opts,
-            ) {
-                Ok(piece) => kept.push(piece),
-                Err(e) => {
-                    log::debug!("fillet by prisms: a wall's clip failed: {e}");
-                    return Ok(None);
+            let mut piece = crate::copy::copy_solid(topo, tool)?;
+            let part = crate::copy::copy_solid(topo, result)?;
+            for other in [block, part] {
+                match crate::boolean::boolean_with_options(
+                    topo,
+                    crate::boolean::BooleanOp::Intersect,
+                    piece,
+                    other,
+                    opts,
+                ) {
+                    Ok(within) => piece = within,
+                    Err(e) => {
+                        log::debug!("fillet by prisms: a wall's clip failed: {e}");
+                        return Ok(None);
+                    }
                 }
             }
+            kept.push(piece);
         }
         match crate::boolean::boolean_with_options(
             topo,
