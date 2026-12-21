@@ -87,6 +87,44 @@ mod tests {
         }
     }
 
+    /// A unit square under a parabola of area 2/3, drawn in the first
+    /// ten-thousandth of one spline's domain, its weights growing a million
+    /// times along it, and the square's right side in the rest.
+    #[test]
+    fn a_plane_face_counts_an_arch_crowded_by_its_weights() {
+        use brepkit_math::nurbs::curve::NurbsCurve;
+        use brepkit_math::vec::{Point3, Vec3};
+        use brepkit_topology::edge::{Edge, EdgeCurve};
+        use brepkit_topology::face::{Face, FaceSurface};
+        use brepkit_topology::vertex::Vertex;
+        use brepkit_topology::wire::{OrientedEdge, Wire};
+
+        let at = |x: f64, y: f64| Point3::new(x, y, 0.0);
+        let side = [at(0.0, 0.0), at(0.5, 2.0), at(1.0, 0.0), at(1.0, -0.5)];
+        let spline = NurbsCurve::new(
+            2,
+            vec![0.0, 0.0, 0.0, 1e-4, 1e-4, 1.0, 1.0, 1.0],
+            side.into_iter().chain([at(1.0, -1.0)]).collect(),
+            vec![1.0, 1e3, 1e6, 1e6, 1e6],
+        )
+        .unwrap();
+        let mut topo = Topology::new();
+        let [a, b, c] = [at(0.0, 0.0), at(1.0, -1.0), at(0.0, -1.0)]
+            .map(|p| topo.add_vertex(Vertex::new(p, 1e-7)));
+        let edges = [
+            Edge::new(a, b, EdgeCurve::NurbsCurve(spline)),
+            Edge::new(b, c, EdgeCurve::Line),
+            Edge::new(c, a, EdgeCurve::Line),
+        ]
+        .map(|edge| OrientedEdge::new(topo.add_edge(edge), true));
+        let wire = topo.add_wire(Wire::new(edges.to_vec(), true).unwrap());
+        let normal = Vec3::new(0.0, 0.0, 1.0);
+        let plane = FaceSurface::Plane { normal, d: 0.0 };
+        let face = topo.add_face(Face::new(wire, vec![], plane));
+        let area = face_area(&topo, face, 1e-3).unwrap();
+        assert_rel(area, 5.0 / 3.0, 1e-3, "square under an arch");
+    }
+
     /// Assert that `aabb` contains the box `[min_x..max_x, min_y..max_y, min_z..max_z]`
     /// within a 1e-6 slack on each bound.
     fn assert_aabb_contains(
