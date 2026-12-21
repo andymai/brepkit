@@ -1,0 +1,22 @@
+crates/operations/src/fillet_rim_ring.rs
+  s_be435f458ce2bf::t_296ad25fbe3bd7 49-50,76,86,100-103,106,147-148,204,239-329,345,442-445,523-524,526
+  s_be435f458ce2bf::t_6bcc53f1eea126 525
+crates/operations/tests/fillet_rim_rings_refused.rs
+  s_be435f458ce2bf::t_296ad25fbe3bd7 1-78
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "73f11da4b4de9580d7f872af5ccdf32ac97762d2",
+  "prompts": {},
+  "sessions": {
+    "s_be435f458ce2bf": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2a33ada1-42c7-4d20-be13-e33a2e0505a4",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
