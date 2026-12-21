@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797880555639,
+  "lastUpdate": 1797882594917,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -84185,6 +84185,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 29208040,
             "range": "± 185553",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hi@andymai.com",
+            "name": "Andy Aragon",
+            "username": "andymai"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "73430e18499116f8d37a69c6c7d6b704e551fb07",
+          "message": "ci: run the Coverage tests through nextest (#3064)\n\n## What\n\nThe Coverage job is the slowest job in CI, and `CI Pass` waits for it.\nOn #3063, which changes only test files, it took 102 minutes. The Test\njob took 20.\n\nThis change runs the coverage tests through nextest, as the Test job\ndoes. It also builds this one job without debug info. The tests, the 60%\nthreshold and the upload to Codecov stay the same.\n\n## Why it is slow\n\nIn that run, the tests took 87 of the 102 minutes. `cargo test` runs the\n581 test binaries one after another, so one slow test can hold up all\nthe others. nextest runs each test in its own process, and it runs tests\nfrom different binaries side by side.\n\nEach process writes its own profile file: 7,907 files, 15 GB in all.\nThis job ran out of disk once before. Debug info is about 80% of an\ninstrumented test binary, and the coverage report does not read it.\nWithout it, the build and the profiles together take less disk than the\nbuild alone takes now.\n\n## How verified\n\nI ran these on my machine, at the code of `main` at aaa29e8cf:\n\n| | Now | This change |\n|---|---|---|\n| Five slow test files on 4 cores | 527 s | 111 s |\n| Build, on disk | 76 GB | 21 GB |\n| Build and profiles, on disk | not measured | 36 GB |\n\n- All 6,743 tests pass through nextest, the same number that pass in the\nCoverage job of #3063.\n- With the library tests only, both runners give the same line coverage\nin each of the 391 source files.\n- With all the tests, the line coverage through nextest is 91.05%, with\ndebug info and without it.\n\nThe Coverage job of this PR gives the real time on a CI runner. Its\nfirst run builds the dependencies again, because the cache key changes\nwith the build settings.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nRuns the Coverage CI job through nextest so the slowest job in the\npipeline finishes in minutes instead of over an hour.\n\n- `cargo test` ran the 581 test binaries one after another, so one slow\ntest held up all the others; nextest runs tests across binaries side by\nside.\n- The job now disables debug info, which is most of an instrumented test\nbinary, cutting the build from 76 GB to 21 GB and avoiding the disk\nexhaustion seen before.\n- The number of passing tests, the 60% coverage threshold, and the\nCodecov upload are unchanged; line coverage is 91.05% either way.\n\n<sup>Written for commit 377e1460147a37ae7174c0a063cf83cb9f818d16.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3064?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n<a\nhref=\"https://www.cubic.dev/action/auto-fix/pr/andymai/brepkit/3064?returnTo=https%3A%2F%2Fgithub.com%2Fandymai%2Fbrepkit%2Fpull%2F3064&source=description\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/turn-on-auto-fix-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/turn-on-auto-fix-light.svg\"><img\nalt=\"Turn on auto-fix\"\nsrc=\"https://www.cubic.dev/buttons/turn-on-auto-fix-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T11:44:54-08:00",
+          "tree_id": "6e0c5f963afa6c205f2d490e6e4862d25d385d52",
+          "url": "https://github.com/andymai/brepkit/commit/73430e18499116f8d37a69c6c7d6b704e551fb07"
+        },
+        "date": 1797882580493,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1267061,
+            "range": "± 4207",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1343378,
+            "range": "± 8995",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 19341,
+            "range": "± 51",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 777382,
+            "range": "± 3110",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 28792236,
+            "range": "± 110452",
             "unit": "ns/iter"
           }
         ]
