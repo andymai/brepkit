@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797869763017,
+  "lastUpdate": 1797876452697,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -84077,6 +84077,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 21195067,
             "range": "± 119087",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hi@andymai.com",
+            "name": "Andy Aragon",
+            "username": "andymai"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "aaa29e8cf8ecfb823bb79c3667ff01a63199a97b",
+          "message": "test: turn on four boolean tests that now pass (#3063)\n\n## What\n\nFour boolean tests carry `#[ignore]` because their fuses needed the mesh\nfallback or gave a wrong solid. All four pass on `main` today, but CI\ndoes not run them. This change turns them on, so CI reports it if one of\nthese fuses breaks again. No library code changes.\n\n| Test | Passes since |\n|---|---|\n| `a_rod_into_a_ball_less_a_cap_turned_to_x_fuses` | #3025 |\n| `two_crossing_boxes_under_a_capped_ball_fuse_at_once` | 4.12.11 or\nearlier |\n| `a_box_over_a_slotted_bores_end_fuses_exactly_with_the_seam_elsewhere`\n| 4.12.11 or earlier |\n| `a_fuse_with_section_pcurves_against_their_flags_is_exact` | 4.12.11\nor earlier |\n\nI also corrected the comments that called two of these cases broken.\n\n## How verified\n\n- I ran each test 50 times, each time in a new process, because the\norder of the engine's hash maps can change between processes. All 200\nruns pass.\n- The four test files also pass with all of their tests in one process,\nas the Coverage job runs them.\n- A bisect over the commits since 4.12.11 gave #3025 for the first test.\nThe other three pass at the commit of that release.\n\n## Not in this change\n\n`a_peg_cut_across_its_closed_spline_wall_is_exact`, in\n`plane_face_samples.rs`, still falls back to the mesh, so it stays\nignored.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nRemoves the `#[ignore]` attributes from four boolean tests that now pass\non `main`, so CI can report if any of these fuses regresses. No library\ncode changes; comments that called two cases broken were corrected.\n\n- Verified each test 50 times in separate processes; all pass, as do the\nfull test files.\n- `a_peg_cut_across_its_closed_spline_wall_is_exact` still needs the\nmesh fallback and stays ignored.\n\n<sup>Written for commit 8cb626ff9c9d2310f4d3d1f33c0b7b6df4593040.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3063?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n<a\nhref=\"https://www.cubic.dev/action/auto-fix/pr/andymai/brepkit/3063?returnTo=https%3A%2F%2Fgithub.com%2Fandymai%2Fbrepkit%2Fpull%2F3063&source=description\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/turn-on-auto-fix-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/turn-on-auto-fix-light.svg\"><img\nalt=\"Turn on auto-fix\"\nsrc=\"https://www.cubic.dev/buttons/turn-on-auto-fix-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T10:02:14-08:00",
+          "tree_id": "0ea7bcdd40943583f49e35cddfe39cfd6d1f6fa5",
+          "url": "https://github.com/andymai/brepkit/commit/aaa29e8cf8ecfb823bb79c3667ff01a63199a97b"
+        },
+        "date": 1797876438775,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1279616,
+            "range": "± 8219",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1375118,
+            "range": "± 9609",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 19575,
+            "range": "± 431",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 816958,
+            "range": "± 33732",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 27802908,
+            "range": "± 111805",
             "unit": "ns/iter"
           }
         ]
