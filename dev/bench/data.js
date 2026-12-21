@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797857959897,
+  "lastUpdate": 1797858217536,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -83645,6 +83645,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 17294462,
             "range": "± 67117",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0476945ef5ccfcb39fcc59281bb569850ecf7ee1",
+          "message": "fix(operations): chamfer a hole's whole rim by the frustum its bevels bound (#3009)\n\n## Summary\n\nA two-distance chamfer of every edge of a hole's rim through a plane\nface has its bevels meet at the hole's inside corners. One example is a\nmold's rectangular opening, chamfered 3.35 into the face and 19 down its\nwalls. Neither the blend engine's chamfer nor the flat-bevel rebuild\ncloses those corners, so the chamfer was refused with \"trimming\nfailure\", even though each edge chamfers on its own.\n\nTogether the bevels take off the frustum they bound. It is the hole\nwidened by the face's distance at the face, narrowing to the hole itself\nthe wall's distance down.\n\n`chamfer_prism::chamfer_hole_rim` cuts that frustum when all of these\nhold:\n- the picked edges are every edge of one hole of a plane face;\n- the edges are straight and the hole is convex;\n- the walls are planes square to the face, at least the wall's distance\ndeep;\n- each edge takes its first distance on the same side.\n\nThe frustum is built as a loft between two offset polygons. It runs a\nlittle past both ends along the bevels, so the cut meets no face of the\nsolid on its own plane. The cut must take off the frustum less the hole,\nmeasured as a prismatoid, and leave a valid solid. Otherwise the prism\ncut and the refusal stand as before. When the wall's distance equals the\nplate's thickness, the walls are used up whole and the hole tapers\nthrough.\n\n`chamfer_two_on` tries it after the flat-bevel rebuild, for bodies of\nplanes.\n\n## Tests\n\n`crates/operations/tests/chamfer_hole_rim_two_distances.rs`: a 60 x 40 x\n10 plate with a 20 x 10 hole through it, its whole top rim chamfered:\n- 2 and 6, and 1.5 and 3, partway down;\n- 2 and 10, through.\n\nEach is checked for validity and for the closed-form volume, the\nprismatoid frustum less the hole, to 1e-6. Both tests fail on main.\n\n### What is refused\n\n`chamfer_hole_rim` also needs the face to be clear where the bevels take\nit. The frustum rises a little past the face. A boss that stands on that\nstrip would come free of the part. In that case the chamfer is refused,\nas on `main`.\n\n`crates/operations/tests/chamfer_hole_rim_beside_a_boss.rs` covers this\nwith a boss half a unit from a hole.\n\nThe frustum also runs a little past the foot of the bevels. Where a\nsmall pocket ends at that depth, this run cuts a dent into the pocket's\nfloor. The volume check now sees a dent of that size, and the chamfer is\nrefused. `crates/operations/tests/chamfer_blind_pocket_rim.rs` covers\nthis with a 2 x 2 pocket.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nChamfers a hole's entire rim with two distances even when the bevels\nmeet at the hole's inside corners, which previously failed with\n\"trimming failure\".\n\n**Changes**\n\n- `chamfer_hole_rim` applies when the picked edges are every straight\nedge of one convex hole of a plane face, with walls square to the face\nat least the wall distance deep and each edge taking the first distance\non the same side; it cuts the frustum the bevels bound — the hole\nwidened by the face distance at the face, narrowing to the hole itself\nthe wall distance down.\n- The cut must take off the frustum less the hole (measured as a\nprismatoid) and leave a valid solid, otherwise the previous prism cut\nand refusal stand; with a wall distance equal to the plate's thickness,\nthe hole tapers through.\n- The chamfer is refused when the frustum's rise above the face would\npart a separate boss from the solid, or where the frustum's run past the\nbevels' foot would dent a small pocket's floor.\n- Adds tests chamfering a rectangular plate hole's rim partway and\nthrough, checking validity and closed-form volume, plus tests that\nbevels beside a boss and over a pocket floor are refused; the positives\nfail on main.\n\n<sup>Written for commit 1b2ae9a4b1b1ce7e6c14c3b0c957113c604e4014.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3009?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-12-21T04:55:22-08:00",
+          "tree_id": "92cc1fe3204907c41e71685a5b63ebbbcd7bc60e",
+          "url": "https://github.com/andymai/brepkit/commit/0476945ef5ccfcb39fcc59281bb569850ecf7ee1"
+        },
+        "date": 1797858202596,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1017532,
+            "range": "± 4794",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1092724,
+            "range": "± 23939",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 16353,
+            "range": "± 408",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 645458,
+            "range": "± 23055",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 23516520,
+            "range": "± 387393",
             "unit": "ns/iter"
           }
         ]
