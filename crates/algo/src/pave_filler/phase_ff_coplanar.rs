@@ -1349,10 +1349,6 @@ fn circle_circle(c1: Point2, r1: f64, c2: Point2, r2: f64, tol: f64) -> Vec<Poin
     ]
 }
 
-/// Clip a boundary edge of one face to the other face's region and collect
-/// the pieces inside. Each maximal in-region span between consecutive
-/// boundary crossings becomes one piece; a span running along the partner's
-/// boundary is not a section.
 /// Whether the point of `e`'s own B-spline nearest `chord_mid` lies on a
 /// B-spline edge of the partner's boundary, within that edge's span.
 fn runs_along_partner_spline(
@@ -1382,6 +1378,10 @@ fn runs_along_partner_spline(
     })
 }
 
+/// Clip a boundary edge of one face to the other face's region and collect
+/// the pieces inside. Each maximal in-region span between consecutive
+/// boundary crossings becomes one piece; a span running along the partner's
+/// boundary is not a section.
 fn clip_to_region(
     e: &BoundaryEdge,
     (target_face, target): (FaceId, &Region2),
