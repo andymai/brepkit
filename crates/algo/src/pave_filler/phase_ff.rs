@@ -7725,6 +7725,15 @@ fn wire_all_degenerate(
         })
 }
 
+/// Twice the area of a polygon, positive where it runs counterclockwise.
+fn twice_signed_area(polygon: &[brepkit_math::vec::Point2]) -> f64 {
+    polygon
+        .iter()
+        .zip(polygon.iter().cycle().skip(1))
+        .map(|(a, b)| a.x() * b.y() - b.x() * a.y())
+        .sum()
+}
+
 /// A torus patch's wires drawn in its `(u, v)`, and how far inside its
 /// wires the polygon drawn from their samples may stray.
 struct TorusPatch {
@@ -7761,11 +7770,6 @@ fn torus_patch_loops(
     if outer.len() < 3 {
         return None;
     }
-    let twice_area: f64 = outer
-        .iter()
-        .zip(outer.iter().cycle().skip(1))
-        .map(|(a, b)| a.x() * b.y() - b.x() * a.y())
-        .sum();
     let span = |coord: fn(&brepkit_math::vec::Point2) -> f64| {
         let (lo, hi) = outer
             .iter()
@@ -7776,7 +7780,7 @@ fn torus_patch_loops(
         hi - lo
     };
     let turn = std::f64::consts::TAU - 1e-9;
-    if twice_area <= 0.0 || span(|p| p.x()) >= turn || span(|p| p.y()) >= turn {
+    if twice_signed_area(outer) <= 0.0 || span(|p| p.x()) >= turn || span(|p| p.y()) >= turn {
         return None;
     }
     // The polygon joins the wires' samples by chords; its farthest from the
@@ -8006,9 +8010,13 @@ fn face_v_range(topo: &Topology, face_id: FaceId, surface: &FaceSurface) -> Opti
     // A torus band across the tube's `v = 0` (a round's quarter from its
     // contact on a cap up to its contact on the wall) reads v near 0 and
     // near a turn, which as a range is nearly the whole tube. Its range is
-    // the shortest arc of the tube holding every boundary sample.
-    if let FaceSurface::Torus(_) = surface
+    // the shortest arc of the tube holding every boundary sample, where those
+    // reach across the face: along its seam, or round a patch on their left.
+    // A loop with the face on its other side bounds the rest of the torus, and
+    // a lone rim says nothing of how far the face goes from it.
+    if let FaceSurface::Torus(torus) = surface
         && v_max - v_min > std::f64::consts::PI
+        && (has_seam(wire) || bounds_a_patch(topo, face_id, torus))
         && let Some(arc) = torus_v_arc(topo, wire, surface)
     {
         (v_min, v_max) = arc;
@@ -8027,6 +8035,26 @@ fn face_v_range(topo: &Topology, face_id: FaceId, surface: &FaceSurface) -> Opti
         | FaceSurface::Cone(_) => v_min < v_max,
     };
     bounded.then_some((v_min, v_max))
+}
+
+/// Whether `wire` runs along one of its edges twice.
+fn has_seam(wire: &brepkit_topology::wire::Wire) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    wire.edges().iter().any(|oe| !seen.insert(oe.edge()))
+}
+
+/// Whether the outer wire of the torus face `face` turns round neither of
+/// the torus's angles and runs counterclockwise in `(u, v)`: the face lies
+/// within it.
+fn bounds_a_patch(
+    topo: &Topology,
+    face: FaceId,
+    torus: &brepkit_math::surfaces::ToroidalSurface,
+) -> bool {
+    topo.face(face)
+        .is_ok_and(|f| torus_wire_turns(topo, f.outer_wire(), torus) == Some((0, 0)))
+        && crate::classifier::FaceLoops2d::new(topo, face)
+            .is_ok_and(|loops| twice_signed_area(&loops.outer) > 0.0)
 }
 
 /// The shortest arc of a torus's `v` holding 16 samples along each edge of
@@ -15867,6 +15895,24 @@ mod tests {
         assert!(torus_patch_loops(&topo, face, false, Tolerance::new()).is_none());
         let left = patch_beyond_x_5(&mut topo, true);
         assert!(torus_patch_loops(&topo, left, false, Tolerance::new()).is_some());
+    }
+
+    /// The patch round the outer equator spans the short arc of the tube its
+    /// rim lies on. The rest of the torus has the same rim and spans the tube.
+    #[test]
+    fn the_rest_of_a_torus_round_its_equator_spans_the_tube() {
+        let surface = FaceSurface::Torus(ring_torus());
+        let top = (2.0_f64 / 3.0).acos();
+        let mut topo = Topology::new();
+        let patch = patch_beyond_x_5(&mut topo, true);
+        let (lo, hi) = face_v_range(&topo, patch, &surface).unwrap();
+        assert!(
+            (lo + top).abs() < 0.02 && (hi - top).abs() < 0.02,
+            "{lo}..{hi}"
+        );
+        let rest = patch_beyond_x_5(&mut topo, false);
+        let (lo, hi) = face_v_range(&topo, rest, &surface).unwrap();
+        assert!(lo < 0.1 && hi > std::f64::consts::TAU - 0.1, "{lo}..{hi}");
     }
 
     /// A strip winding twice round the axis, `0.1 u <= v <= 0.1 u + 0.1` for

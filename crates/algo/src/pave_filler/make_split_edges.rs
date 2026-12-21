@@ -181,7 +181,7 @@ fn create_split_edge(
                 topo.vertex(end_vertex)?.point(),
             );
             piece_of_spline(n, span, (a, b), tolerance.unwrap_or(0.0))
-                .map_or_else(|| original.curve().clone(), EdgeCurve::NurbsCurve)
+                .unwrap_or_else(|| original.curve().clone())
         }
         other => other.clone(),
     };
@@ -194,13 +194,14 @@ fn create_split_edge(
 /// read within (1e-4) but within the edge's own tolerance: a crossing a file's
 /// edge passes within its recorded gap is a vertex off the curve, and a piece
 /// keeping the whole curve, its ends read by projection, reads as the whole
-/// edge. Cut to the piece, the curve's own ends are its ends.
+/// edge. Cut to the piece, the curve's own ends are its ends, and it runs from
+/// `a`, also where the span runs down the curve.
 fn piece_of_spline(
     n: &brepkit_math::nurbs::curve::NurbsCurve,
     (t0, t1): (f64, f64),
     (a, b): (brepkit_math::vec::Point3, brepkit_math::vec::Point3),
     tolerance: f64,
-) -> Option<brepkit_math::nurbs::curve::NurbsCurve> {
+) -> Option<EdgeCurve> {
     const READ_BAND: f64 = 1e-4;
     let off = |p: brepkit_math::vec::Point3, t: f64| (n.evaluate(t) - p).length();
     let (oa, ob) = (off(a, t0), off(b, t1));
@@ -230,5 +231,47 @@ fn piece_of_spline(
     log::debug!(
         "MakeSplitEdges: B-spline piece [{lo:.6}, {hi:.6}] cut from its curve (ends {oa:.2e}, {ob:.2e} off it)"
     );
-    Some(piece)
+    let piece = EdgeCurve::NurbsCurve(piece);
+    if t0 > t1 {
+        piece.reversed().ok()
+    } else {
+        Some(piece)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+    use brepkit_math::nurbs::curve::NurbsCurve;
+    use brepkit_math::vec::{Point3, Vec3};
+
+    /// A piece whose two vertices both stand off its curve is read by the
+    /// curve's own ends alone: they run from the piece's first vertex to its
+    /// second, whichever way its span runs.
+    #[test]
+    fn a_piece_cut_from_a_spline_runs_from_its_first_vertex() {
+        let points = [(0.0, 0.0), (1.0, 2.0), (3.0, 2.0), (4.0, 0.0)];
+        let curve = NurbsCurve::new(
+            3,
+            vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            points.map(|(x, y)| Point3::new(x, y, 0.0)).to_vec(),
+            vec![1.0; 4],
+        )
+        .unwrap();
+        let off = Vec3::new(0.0, 0.0, 1e-3);
+        for (t0, t1) in [(0.2, 0.8), (0.8, 0.2)] {
+            let (a, b) = (curve.evaluate(t0) + off, curve.evaluate(t1) + off);
+            let piece = piece_of_spline(&curve, (t0, t1), (a, b), 2e-3).unwrap();
+            let (s0, s1) = piece.domain_with_endpoints(a, b);
+            for (s, p) in [(s0, a), (s1, b)] {
+                let gap = (piece.evaluate_with_endpoints(s, a, b) - p).length();
+                assert!(
+                    (gap - 1e-3).abs() < 1e-9,
+                    "{t0} to {t1}: {gap} off its vertex"
+                );
+            }
+        }
+    }
 }

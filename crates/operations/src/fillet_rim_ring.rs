@@ -260,6 +260,7 @@ fn round_faces(
     let mut found = Vec::new();
     for face in brepkit_topology::explorer::solid_faces(topo, solid)? {
         if let FaceSurface::Torus(t) = topo.face(face)?.surface()
+            && 1.0 - t.z_axis().dot(rim.into).abs() <= PARALLEL_TOL
             && (t.center() - centre).length() <= reach
             && (t.major_radius() - (big - radius)).abs() <= reach
             && (t.minor_radius() - radius).abs() <= reach
@@ -539,6 +540,12 @@ pub fn fillet_rim_by_ring(
     }
     if grooves(topo, result, &rim, radius)? {
         log::debug!("fillet rim by ring: the ring cuts under what stands beside the rim");
+        return Ok(None);
+    }
+    // A boss whose whole foot lies on the ring is cut free of the part.
+    let pieces = crate::compound_ops::solid_pieces(topo, result)?.len();
+    if pieces > 1 && pieces > crate::compound_ops::solid_pieces(topo, solid)?.len() {
+        log::debug!("fillet rim by ring: the cut parts the solid");
         return Ok(None);
     }
     Ok(Some(result))

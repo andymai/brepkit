@@ -73,6 +73,29 @@ fn a_rim_s_round_under_part_of_a_shaft_is_refused() {
                     if (c.radius() - 11.0).abs() < 1e-9 && (c.center().z() - 20.0).abs() < 1e-9)
             })
             .collect();
+        assert_eq!(rim.len(), 1, "offset {offset}");
         assert!(refused(&mut topo, part, &rim, radius), "offset {offset}");
+    }
+}
+
+/// A boss whose foot lies wholly over the round: neither of the round's
+/// contacts touches it, and the ring would cut it free of the drum.
+#[test]
+fn a_rim_s_round_that_would_cut_a_boss_free_is_refused() {
+    for (at, boss, radius) in [(8.0, 1.0, 3.5), (8.5, 0.6, 3.0)] {
+        let mut topo = Topology::new();
+        let drum = make_cylinder(&mut topo, 10.0, 20.0).unwrap();
+        let boss = rod_at(&mut topo, boss, 6.0, [at, 0.0, 18.0]);
+        let part = fused(&mut topo, drum, boss);
+        let rim: Vec<EdgeId> = solid_edges(&topo, part)
+            .unwrap()
+            .into_iter()
+            .filter(|&e| {
+                matches!(topo.edge(e).unwrap().curve(), EdgeCurve::Circle(c)
+                    if (c.radius() - 10.0).abs() < 1e-9 && (c.center().z() - 20.0).abs() < 1e-9)
+            })
+            .collect();
+        assert_eq!(rim.len(), 1, "boss at {at}");
+        assert!(refused(&mut topo, part, &rim, radius), "boss at {at}");
     }
 }
