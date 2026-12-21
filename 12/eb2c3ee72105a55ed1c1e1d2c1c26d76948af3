@@ -1,0 +1,21 @@
+crates/algo/src/pave_filler/make_blocks.rs
+  s_be435f458ce2bf::t_89f5723e852849 9,30-31,34-43,45
+crates/algo/src/pave_filler/mod.rs
+  s_be435f458ce2bf::t_737cdbb61a5b71 1050,1088,1266
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "12eb2c3ee72105a55ed1c1e1d2c1c26d76948af3",
+  "prompts": {},
+  "sessions": {
+    "s_be435f458ce2bf": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2a33ada1-42c7-4d20-be13-e33a2e0505a4",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
