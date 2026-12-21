@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797858492448,
+  "lastUpdate": 1797859833427,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -83753,6 +83753,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 22808435,
             "range": "± 495000",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0632a3dba6f8234b7837b33a574f23b81c552d0e",
+          "message": "fix(algo): take two paves as one point within their vertices' tolerances (#3026)\n\n## What\n\n`make_blocks::same_pave` decides when two paves on one edge mark the\nsame point: equal parameters, one vertex, or two vertices within the\nfixed linear tolerance (1e-7).\n\nWhere an edge of one solid crosses a B-spline edge of the other, that\none point gets three vertices:\n- one from the edge-edge crossing;\n- one each from the B-spline edge's crossings with the two faces that\nmeet along the first edge.\n\nThese land up to 1.5e-7 apart. Each is within its own tolerance (1e-7)\nof the crossing, but not within 1e-7 of the others. The B-spline edge\nwas split twice there, and the zero-length piece between the splits\nbroke the loop of the B-spline face it bounds. The face splitter then\nreported the face as \"cut by sections but split into nothing\", and the\nboolean fell back to a mesh.\n\nTwo paves now mark the same point when their vertices lie within the sum\nof their tolerances, or the linear tolerance if that is more.\n\nThe filler that cuts a section where a boundary edge crosses it uses the\nsame rule. It ends the section at the vertex that the edge keeps. The\ncrossing's own point gives the place of the cut. The kept vertex can be\nfarther from the section than the linear tolerance. If the edge keeps\nthe section's own end vertex, the section is not cut.\n\n## Test\n\n`crates/io/tests/wedge_cut_at_a_spline_corner.rs`: a rail whose corner\nis a small B-spline face, cut by a wedge of planes whose edge crosses\nthe rail's B-spline edge at the corner. Both shapes were written by\nbrepkit's STEP writer. The cut must succeed without the mesh fallback,\nbe valid, and take off part of the wedge's volume. Without the change it\nfalls back.\n\n`a_section_is_cut_at_the_vertex_its_boundary_edge_keeps` covers a kept\nvertex that is 1.5e-7 from the section.\n`a_crossing_kept_at_a_section_s_own_end_does_not_cut_it` covers a kept\nvertex that is the section's own end.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes exact boolean cuts where an edge crosses a B-spline edge, which\npreviously fell back to a mesh. The crossing produced up to three\nvertices within each other's tolerances but not within the fixed 1e-7,\nso the B-spline edge split twice and the zero-length piece broke the\nface loop. Paves whose vertices lie within the sum of their tolerances\n(or the linear tolerance, if that is more) now mark the same point.\n\n- Consolidates the vertex comparison into a shared `same_vertex` rule,\nused by `same_pave` and the filler's own section-splitting comparisons,\nwhich previously each had their own logic.\n- Sections are cut at the vertex their boundary edge keeps, even when\nthat vertex stands off the section by more than the linear tolerance; a\ncrossing that keeps a section's own end vertex no longer cuts a\nzero-length piece out of it.\n- Adds a regression test that cuts a rail with a B-spline corner by a\nwedge with the mesh fallback disabled: the cut must succeed exactly,\nvalidate, and remove part of the wedge's volume. Extends the\nsection-splitting tests to a kept vertex off the section beyond the\nlinear tolerance and to a crossing kept at a section's own end.\n\n<sup>Written for commit ca93078bc0ca6dffe349c39438b6b6ec9e178d58.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3026?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-12-21T05:26:27-08:00",
+          "tree_id": "22298db4f89086be6789aab2debf4dbc3ccf0e6a",
+          "url": "https://github.com/andymai/brepkit/commit/0632a3dba6f8234b7837b33a574f23b81c552d0e"
+        },
+        "date": 1797859819073,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 790775,
+            "range": "± 31247",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 840069,
+            "range": "± 9920",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 12389,
+            "range": "± 94",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 500612,
+            "range": "± 16677",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 18349917,
+            "range": "± 290222",
             "unit": "ns/iter"
           }
         ]
