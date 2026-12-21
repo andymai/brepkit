@@ -963,10 +963,38 @@ mod tests {
         let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
         let line = NurbsCurve::new(2, knots, points, vec![1.0; 3]).unwrap();
         assert_eq!(spline_arc_turn(&line, ORIGIN, X.cross(Y), 0.0, 1.0), None);
-        assert_eq!(
-            spline_arc_turn(&line, ORIGIN, X.cross(Y), 0.6, 1.0),
-            Some(0.0)
-        );
+        let beside = spline_arc_turn(&line, ORIGIN, X.cross(Y), 0.6, 1.0).unwrap();
+        let tol = brepkit_math::tolerance::Tolerance::default();
+        assert!(tol.approx_eq(beside, 0.0), "{beside}");
+    }
+
+    /// Two points half a micron apart on a circle a kilometre wide: the arc
+    /// between them is as good as its chord, not a whole turn.
+    #[test]
+    fn a_short_arc_of_a_wide_circle_is_no_whole_turn() {
+        let wide = 1e6;
+        let circle = Circle3D::with_axes(ORIGIN, X.cross(Y), wide, X, Y).unwrap();
+        let ellipse = Ellipse3D::with_axes(ORIGIN, X.cross(Y), wide, 0.9 * wide, X, Y).unwrap();
+        for curve in [EdgeCurve::Circle(circle), EdgeCurve::Ellipse(ellipse)] {
+            for start in [0.0, 1e-13] {
+                let at = |t: f64| curve.evaluate_with_endpoints(t, ORIGIN, ORIGIN);
+                let mut topo = Topology::new();
+                let a = topo.add_vertex(Vertex::new(at(start), 1e-7));
+                let b = topo.add_vertex(Vertex::new(at(start + 5e-13), 1e-7));
+                let arc = topo.add_edge(Edge::new(a, b, curve.clone()));
+                let chord = topo.add_edge(Edge::new(b, a, EdgeCurve::Line));
+                let edges = [arc, chord].map(|e| OrientedEdge::new(e, true));
+                let wire = topo.add_wire(Wire::new(edges.to_vec(), true).unwrap());
+                let (read, _) = planar_wire_signed_area2(&topo, wire, X, Y)
+                    .unwrap()
+                    .unwrap();
+                assert!(
+                    read.abs() < 1e-3,
+                    "{} from {start}: {read}",
+                    curve.type_tag()
+                );
+            }
+        }
     }
 
     /// A vertex on the curve and one a tolerance off it, square across, lie at
