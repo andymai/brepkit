@@ -701,6 +701,22 @@ impl<'a> FilletBuilder<'a> {
                         (start, end),
                         true,
                     )
+                    // A walked contact cut back to a cap ends on the cap's
+                    // edge, which a file's edge leaves standing off the
+                    // B-spline wall by its tolerance (1.4e-4 on a part 1 in
+                    // size): it is fitted within ten times the band, and
+                    // one that no cubic follows takes the polyline through
+                    // its image.
+                    .or_else(|| {
+                        crate::builder_utils::pcurve_along_within(
+                            &source_surface,
+                            &EdgeCurve::NurbsCurve(contact.clone()),
+                            (start, end),
+                            true,
+                            1e4,
+                            true,
+                        )
+                    })
                     .ok_or(BlendError::TrimmingFailure { face: face_id })?
                 };
                 restriction.curve = Some(EdgeCurve::NurbsCurve(contact));
