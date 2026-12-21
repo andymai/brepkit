@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797853306273,
+  "lastUpdate": 1797856103817,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -83429,6 +83429,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 22733060,
             "range": "± 1746126",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "80d942a4c04ad9109f797bab895a374d7ba4713c",
+          "message": "fix(blend): open a hole a round's contact runs along into the outline (#3013)\n\n## What\n\nA wall with a window cut into it, the window's top edge exactly a radius\nbelow the wall's rim, the rim rounded: the round's contact on the wall\nruns along the window's top edge. The wall's outline then runs along the\ncontact while its hole runs back along the window's edge just under it,\na strip of no width between them. That is closed by edge count (each\nedge has its two faces), but the wall's mesh skips the strip while the\nwindow's top face meshes the edge, so the shell's mesh is open. With the\nwindow a radius from both rims, both rounds' contacts land on its edges\nand the wall is pinched in two.\n\n`split_pinched_faces` already handled the same pinch for a straight\ncontact running over a straight edge of the face's own outline (a floor\nexactly a radius thick). It now also takes:\n\n- a B-spline contact (a walked round along a curved wall), the edge held\nto it by `stays_within` at a tolerance of 1e-4 of the edge's chord, as\n`drop_contact_slivers` holds a contact sliver;\n- an edge in one of the face's holes: the contact is split at the edge's\nends, the round takes the edge in place of the middle piece, and the\nhole, run from that edge round to it again, takes the middle's place in\nthe outline, so the hole opens into the outline as a notch. If the other\nrim's contact then runs along the window's bottom edge, the next pass\nsplits the face in two as before.\n\nWhen the face is split in two, each of its other holes goes with the\nhalf that it lies in. A second window that is clear of both rims is one\nexample. This applies to a plane face. A curved face with other holes\nstays pinched, as before.\n\nThe contact's pieces are cut from its curve\n(`trimmer::edge_curve_for_span` for a B-spline).\n\n## Test\n\n`crates/operations/tests/fillet_rim_over_a_window.rs`: a block with a\nwindow cut into its front face, the front face's top and bottom edges\nrounded, upright and turned:\n\n- the window a radius from both rims: 14 faces, the front face split in\ntwo;\n- a radius from one rim only: 13 faces, the hole opened into a notch;\n- farther from both (a guard): 13 faces, the window stays a hole.\n\nEach checks validity, a watertight mesh at 0.5 and 0.05, and the\nclosed-form volume. The first two fail without the change (face count;\nopen mesh).\n\nTwo more tests cover a window on each side of the split, clear of the\nrims, and a front face that is a B-spline wave.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes rounding a wall rim with a window exactly a radius below, which\npreviously left a zero-width strip between the contact and the window\nedge, producing an open mesh. `split_pinched_faces` now handles B-spline\n(curved) contacts and edges on a face's holes: the hole merges into the\noutline as a notch, or the face splits in two when contacts from both\nrims land on the window's edges. A split face's other holes now go with\nthe half they lie in, so a face with several windows is no longer left\npinched.\n\n- Supports straight and curved contacts; curved edges use the existing\n1e-4 tolerance for contact slivers, and pieces cut from a spline contact\nare run from its first point.\n- Adds `fillet_rim_over_a_window.rs` covering a window one radius from\none or both rims, verifying face count, watertight mesh, and closed-form\nvolume.\n\n<sup>Written for commit 6e6a75da0a656ecdaabba62588cb4958c283b8d7.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3013?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-12-21T04:23:37-08:00",
+          "tree_id": "414a8cc6f05e7cdc58733d5884598eb597a16022",
+          "url": "https://github.com/andymai/brepkit/commit/80d942a4c04ad9109f797bab895a374d7ba4713c"
+        },
+        "date": 1797856091015,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 948414,
+            "range": "± 12851",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 996717,
+            "range": "± 20538",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 14349,
+            "range": "± 244",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 589342,
+            "range": "± 9759",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 20847563,
+            "range": "± 85594",
             "unit": "ns/iter"
           }
         ]
