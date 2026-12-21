@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797850166270,
+  "lastUpdate": 1797853306273,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -83375,6 +83375,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 27325551,
             "range": "± 82658",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hi@andymai.com",
+            "name": "Andy Aragon",
+            "username": "andymai"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "077a2e50c2b54b1454df36acf56f3dcfe501834b",
+          "message": "fix(algo): fuse two nearly opposite rods at a ball exactly (#3056)\n\n## What\n\nOn `main`, two rods that end at a ball's centre, a few degrees from\nopposite, can fail to fuse with it. The fuse then falls back to the mesh\nboolean. At 0.1 degrees from opposite, no fuse is exact: most refuse,\nand the others return a solid with no face of the ball.\n\nWith this change, each of these fuses from 1.8 to 14 degrees is exact.\nAt 0.1 degrees, 674 of 864 fuses are exact.\n\nI ran 864 poses at each angle. The rods take 36 turns about their axes,\nfrom 0 to 3.5 rad. Each turn runs in both orders, with four choices of\nwhich rods start at their far ends, at three placements. Each fuse ran\npairwise with `mesh_fallback: false` and `unify_faces: false`. A fuse is\nexact when it passes each check of `two_rods_at_one_ball_or_refused`.\n\n| Angle from opposite | Fuses | Exact on `main` | Exact with this change\n|\n|---|---|---|---|\n| 0.1 degrees | 864 | 0 | 674 |\n| 1.8 to 14 degrees | 6,912 | 6,718 | 6,912 |\n\nRefs #3023\n\n## Why it failed\n\n- **An ellipse past both rims.** At 0.1 degrees, the two walls meet in\nan ellipse. Its half on the side of the ball's wedge runs up to 7e-4\npast the rims of both walls. `restrict_curves_to_faces` gives the window\nof each wall a margin of 1e-3, so it kept that half. A strip of the\nsecond wall past its own rim then became an open shell, and assembly\nrefused.\n- **Two circles where one rod touches the ball.**\n`exact_sphere_cylinder` gives the sections of a ball and a cylinder\nwhose axis runs through the ball's centre. A rod of the ball's radius,\nturned, can come out an ulp narrower. The function then gave two circles\n1.4e-8 apart, not one. In the second pose of #3023, the sections ended\n1.6e-7 off the pole, and the ball's face got an arc of no length there.\n- **A lune read as a hole.** The face splitter reads the sign of a\nloop's area in the face's chart. That sign tells a piece of a ball's\nface from a hole. It read each curved edge at 8 points. At 0.1 degrees,\nthe ball's wedge is a lune thinner than the error of those chords. Its\narea read -7.7e-4, against about +1.9e-3 at 256 points. So the lune\nbecame a hole of the other piece, and the result lost a face of the\nball.\n\n## The fix\n\n- `restrict_curves_to_faces` in `phase_ff.rs` drops a piece of an\nellipse or a marched section past the exact window of one face. Its\ninner samples must all lie more than 1e-6 past it. Before it drops the\npiece, it reads 4,096 points along it, and keeps each part that lies\ninside both windows.\n- `exact_sphere_cylinder` reads `R² − r²` as zero when it is within `16\nε (R² + r²)` of zero, and gives the one circle at the centre. On a large\nball, that bound holds two circles far apart. So the two circles must\nalso lie within 1e-5 of the centre.\n- `winds_with_outline` in the face splitter reads each curved edge at 64\npoints. `sample_wire_loop_uv_periodic_with` takes the count.\n\n## How verified\n\nOn `main`, both new tests fail because a fuse refuses:\n\n- `two_rods_a_few_degrees_from_opposite_at_a_ball_fuse_exactly` runs the\nsecond pose of #3023 and seven poses from 1.8 to 9 degrees.\n- `two_rods_a_tenth_of_a_degree_from_opposite_at_a_ball_fuse_exactly`\nruns the first pose of #3023 and two poses that refused until the change\nin `winds_with_outline`.\n\nEach pose runs at the origin, moved, and moved and mirrored. The new\nunit test\n`a_cylinder_an_ulp_off_a_balls_radius_touches_it_in_one_circle` covers\nthe change in `exact_sphere_cylinder`. Two more unit tests cover rods\none ulp wider or narrower than balls of five sizes, and large balls\nwhose two circles must stay apart.\n\nLocally, the math and algo unit tests pass. So do 40 test files of the\noperations crate on balls, spheres and equal cylinders (185 tests). The\n`pose_sweep` and `truth_audit` outputs do not change.\n\n## Not in this change\n\nAt 0.1 degrees, 190 of the 864 fuses are still not exact:\n\n- 44 refuse.\n- 44 return a solid with an edge up to 3.2e-7 off a face that it bounds.\n- 102 pass each check except the count of faces: an extra edge splits\none rod's wall into two faces. In the one I looked at, the edge lies\nnear a pole of the ball. There, the other rod's cap plane comes within\nthe tolerance of that wall.\n\n#3023 stays open for these.\n\nA rod can also start a hair past the centre. I fused 80 such pairs, with\nand without the ball, at 0.1 to 3 degrees and 1e-7 to 1e-4 past the\ncentre. 13 fuses are exact, against 8 on `main`. The other 67 refuse, so\nno fuse gives a wrong solid.\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes fusing two rods that end at a ball's centre when they're nearly\nopposite. On `main`, rods within a few degrees of opposite fail to fuse\nexactly and fall back to the mesh boolean; with this change, fuses from\n1.8 to 14 degrees are exact, and 674 of 864 fuses at 0.1 degrees are\nexact.\n\n**Changes**\n- `restrict_curves_to_faces` drops ellipse or marched-section pieces\nthat lie past one face's exact window, but keeps any short part inside\nboth, so a wall strip beyond a rim no longer becomes an open shell.\n- `exact_sphere_cylinder` treats `R²−r²` within rounding of zero as a\ntangent — one great circle instead of two 1.4e-8 apart — and only when\nthe circles would lie near the centre, so large balls with far-apart\ncircles still return both.\n- The face splitter samples each curved edge at 64 points instead of 8,\nso the ball's thin lune no longer reads a reversed area and becomes a\nhole.\n\nAdds two test poses from #3023 (second and first respectively), each run\nat the origin, moved, and moved-and-mirrored, plus unit tests for the\ntangent-cylinder case and large-ball two-circle case. At 0.1 degrees,\n190 of 864 fuses are still not exact; #3023 stays open for those.\n\n<sup>Written for commit 92f602644487e05451b1d4a06c8d471b1f5b2cd6.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3056?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n<a\nhref=\"https://www.cubic.dev/action/auto-fix/pr/andymai/brepkit/3056?returnTo=https%3A%2F%2Fgithub.com%2Fandymai%2Fbrepkit%2Fpull%2F3056&source=description\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/turn-on-auto-fix-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/turn-on-auto-fix-light.svg\"><img\nalt=\"Turn on auto-fix\"\nsrc=\"https://www.cubic.dev/buttons/turn-on-auto-fix-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->",
+          "timestamp": "2026-12-21T03:37:31-08:00",
+          "tree_id": "b4fdf6c59f6596288f6a620d35eca48bb3947e54",
+          "url": "https://github.com/andymai/brepkit/commit/077a2e50c2b54b1454df36acf56f3dcfe501834b"
+        },
+        "date": 1797853296017,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1007081,
+            "range": "± 30109",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1077483,
+            "range": "± 37565",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 16137,
+            "range": "± 40",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 620372,
+            "range": "± 8402",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 22733060,
+            "range": "± 1746126",
             "unit": "ns/iter"
           }
         ]
