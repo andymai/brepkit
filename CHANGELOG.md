@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.12.11](https://github.com/andymai/brepkit/compare/v4.12.10...v4.12.11) (2026-12-16)
+
+
+### Bug Fixes
+
+* **algo:** drop section pieces that repeat each other after a split ([#3048](https://github.com/andymai/brepkit/issues/3048)) ([109170a](https://github.com/andymai/brepkit/commit/109170a8ae760334550e2bb6232c68d9e6a3da50)), closes [#2964](https://github.com/andymai/brepkit/issues/2964)
+
 ## [4.12.10](https://github.com/andymai/brepkit/compare/v4.12.9...v4.12.10) (2026-12-16)
 
 

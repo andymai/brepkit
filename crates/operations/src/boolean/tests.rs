@@ -784,6 +784,211 @@ fn fuse_overlapping_3d() {
     assert_volume_near(&topo, result, 1.875, 0.001);
 }
 
+/// A hollow box within a far larger box is their intersect, a copy whose
+/// faces are named by their normals and centres. Its top and its cavity's
+/// ceiling lie 1 apart on planes of one stored normal, facing opposite ways:
+/// each keeps its own face alone.
+#[test]
+fn a_hollow_box_s_walls_and_cavity_keep_apart_in_its_evolution() {
+    let mut topo = Topology::new();
+    let outer = crate::primitives::make_box(&mut topo, 10.0, 10.0, 10.0).unwrap();
+    let core = crate::primitives::make_box(&mut topo, 8.0, 8.0, 8.0).unwrap();
+    let inset = brepkit_math::mat::Mat4::translation(1.0, 1.0, 1.0);
+    crate::transform::transform_solid(&mut topo, core, &inset).unwrap();
+    let hollow = boolean(&mut topo, BooleanOp::Cut, outer, core).unwrap();
+    let faces = |topo: &Topology, solid| -> Vec<(usize, Point3)> {
+        collect_face_signatures(topo, solid)
+            .unwrap()
+            .into_iter()
+            .map(|(face, _, centre)| (face, centre))
+            .collect()
+    };
+    let around = crate::primitives::make_box(&mut topo, 60.0, 60.0, 60.0).unwrap();
+    let out = brepkit_math::mat::Mat4::translation(-25.0, -25.0, -25.0);
+    crate::transform::transform_solid(&mut topo, around, &out).unwrap();
+    let (copy, evolution) =
+        boolean_with_evolution(&mut topo, BooleanOp::Intersect, hollow, around).unwrap();
+    let after = faces(&topo, copy);
+    assert_eq!(after.len(), 12);
+    for (face, centre) in faces(&topo, hollow) {
+        let same: Vec<usize> = after
+            .iter()
+            .filter(|(_, c)| (*c - centre).length() < 1e-9)
+            .map(|&(f, _)| f)
+            .collect();
+        let kept = evolution.modified.get(&face).unwrap();
+        assert!(
+            kept.len() == 1 && kept.iter().eq(same.iter()),
+            "{centre:?}: {kept:?} against {same:?}"
+        );
+    }
+}
+
+/// A ball's two halves share their outline and its centre, so only the side
+/// each lies on tells them apart: a copy of the ball maps each half to itself.
+#[test]
+fn a_ball_s_halves_keep_apart_in_its_evolution() {
+    use brepkit_topology::explorer::solid_faces;
+
+    let way = |topo: &Topology, face: FaceId| {
+        let face = topo.face(face).unwrap();
+        let wire = topo.wire(face.outer_wire()).unwrap();
+        (wire.edges()[0].is_forward(), face.is_reversed())
+    };
+    for mirrored in [false, true] {
+        let mut topo = Topology::new();
+        let mut ball = crate::primitives::make_sphere(&mut topo, 3.0, 32).unwrap();
+        if mirrored {
+            let (at, across) = (Point3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.6, 0.8));
+            ball = crate::mirror::mirror(&mut topo, ball, at, across).unwrap();
+        }
+        let around = crate::primitives::make_box(&mut topo, 60.0, 60.0, 60.0).unwrap();
+        let out = brepkit_math::mat::Mat4::translation(-25.0, -25.0, -25.0);
+        crate::transform::transform_solid(&mut topo, around, &out).unwrap();
+        for op in [BooleanOp::Intersect, BooleanOp::Fuse] {
+            let other = if op == BooleanOp::Fuse {
+                crate::copy::copy_solid(&mut topo, ball).unwrap()
+            } else {
+                around
+            };
+            let (copy, evolution) = boolean_with_evolution(&mut topo, op, ball, other).unwrap();
+            let after = solid_faces(&topo, copy).unwrap();
+            assert_eq!(after.len(), 2);
+            let mut halves = solid_faces(&topo, ball).unwrap();
+            if op == BooleanOp::Fuse {
+                halves.extend(solid_faces(&topo, other).unwrap());
+            }
+            for half in halves {
+                let same: Vec<usize> = after
+                    .iter()
+                    .filter(|&&f| way(&topo, f) == way(&topo, half))
+                    .map(|f| f.index())
+                    .collect();
+                assert_eq!(
+                    evolution.modified.get(&half.index()),
+                    Some(&same),
+                    "{op:?} mirrored {mirrored}"
+                );
+            }
+        }
+    }
+}
+
+/// A ring's outer half and its inner half have the same two rims. Each takes
+/// its normal at the middle of its seam, away from the axis and towards it.
+#[test]
+fn a_ring_s_outer_and_inner_halves_have_opposite_normals() {
+    let mut topo = Topology::new();
+    let ring = crate::primitives::make_torus(&mut topo, 5.0, 2.0, 32).unwrap();
+    let rod = crate::primitives::make_cylinder(&mut topo, 5.0, 10.0).unwrap();
+    let down = brepkit_math::mat::Mat4::translation(0.0, 0.0, -5.0);
+    crate::transform::transform_solid(&mut topo, rod, &down).unwrap();
+    for (op, away) in [(BooleanOp::Cut, 1.0), (BooleanOp::Intersect, -1.0)] {
+        let half = boolean(&mut topo, op, ring, rod).unwrap();
+        let mut halves = 0;
+        for (face, normal, _) in collect_face_signatures(&topo, half).unwrap() {
+            let face = topo.face(topo.face_id_from_index(face).unwrap()).unwrap();
+            if matches!(face.surface(), FaceSurface::Torus(_)) {
+                halves += 1;
+                let out = normal.dot(Vec3::new(1.0, 0.0, 0.0)) * away;
+                assert!(out > 1.0 - 1e-9, "{op:?}: {normal:?}");
+            }
+        }
+        assert_eq!(halves, 1, "{op:?}");
+    }
+}
+
+/// Two faces that split one wall or one ball between them share an outline, a
+/// surface or both. Each takes the normal at its own middle, so a copy of the
+/// solid maps each face to itself.
+#[test]
+fn faces_that_split_one_surface_have_normals_of_their_own() {
+    let mut topo = Topology::new();
+    let block = |topo: &mut Topology, size: [f64; 3], at: [f64; 3]| {
+        let solid = crate::primitives::make_box(topo, size[0], size[1], size[2]).unwrap();
+        let at = brepkit_math::mat::Mat4::translation(at[0], at[1], at[2]);
+        crate::transform::transform_solid(topo, solid, &at).unwrap();
+        solid
+    };
+    let rod = crate::primitives::make_cylinder(&mut topo, 3.0, 8.0).unwrap();
+    let ball = crate::primitives::make_sphere(&mut topo, 3.0, 32).unwrap();
+    let splines = crate::copy::copy_solid(&mut topo, ball).unwrap();
+    crate::heal::convert_to_bspline(&mut topo, splines).unwrap();
+
+    // Each part, and the way out of the one curved face it has.
+    let z = Vec3::new(0.0, 0.0, 1.0);
+    let y = Vec3::new(0.0, 1.0, 0.0);
+    let mut parts = Vec::new();
+    for (side, from) in [(1.0, 0.0), (-1.0, -20.0)] {
+        let half = block(&mut topo, [40.0, 20.0, 40.0], [-20.0, from, -20.0]);
+        let part = boolean(&mut topo, BooleanOp::Intersect, rod, half).unwrap();
+        parts.push((part, y * side));
+    }
+    // Three quarters of the rod, and the quarter left.
+    let corner = block(&mut topo, [20.0, 20.0, 40.0], [0.0, 0.0, -20.0]);
+    let out = Vec3::new(1.0, 1.0, 0.0).normalize().unwrap();
+    for (op, side) in [(BooleanOp::Intersect, 1.0), (BooleanOp::Cut, -1.0)] {
+        let part = boolean(&mut topo, op, rod, corner).unwrap();
+        parts.push((part, out * side));
+    }
+    // A ball cut off its equator.
+    let above = block(&mut topo, [40.0, 40.0, 20.0], [-20.0, -20.0, 1.5]);
+    let cap = boolean(&mut topo, BooleanOp::Intersect, ball, above).unwrap();
+    parts.push((cap, z));
+
+    for (k, &(part, out)) in parts.iter().enumerate() {
+        let curved: Vec<Vec3> = collect_face_signatures(&topo, part)
+            .unwrap()
+            .into_iter()
+            .filter(|&(face, _, _)| {
+                let face = topo.face(topo.face_id_from_index(face).unwrap()).unwrap();
+                !face.surface().is_planar()
+            })
+            .map(|(_, normal, _)| normal)
+            .collect();
+        assert_eq!(curved.len(), 1, "part {k}");
+        assert!(curved[0].dot(out) > 1.0 - 1e-6, "part {k}: {curved:?}");
+    }
+
+    // A ball's halves as B-splines lie on one surface.
+    let halves = collect_face_signatures(&topo, splines).unwrap();
+    assert_eq!(halves.len(), 2);
+    assert!(halves[0].1.dot(halves[1].1) < -1.0 + 1e-6, "{halves:?}");
+}
+
+/// The mesh fallback's overlap is read off volumes 4e10 large: a fuse, a cut
+/// or an intersect that keeps an overlap of 4 is told from one that loses it.
+#[test]
+fn a_small_overlap_is_seen_beside_a_far_larger_solid() {
+    let mut topo = Topology::new();
+    let small = crate::primitives::make_box(&mut topo, 10.0, 10.0, 20.0).unwrap();
+    let place = |topo: &mut Topology, x: f64| {
+        let large = crate::primitives::make_box(topo, 3420.0, 3420.0, 3420.0).unwrap();
+        let at = brepkit_math::mat::Mat4::translation(x, -1700.0, -1700.0);
+        crate::transform::transform_solid(topo, large, &at).unwrap();
+        large
+    };
+    let large = place(&mut topo, 10.0 - 0.02);
+    let beside = place(&mut topo, 10.0);
+    for (op, a, b, off) in [
+        (BooleanOp::Fuse, small, large, beside),
+        (BooleanOp::Fuse, large, small, beside),
+        (BooleanOp::Cut, small, large, beside),
+        (BooleanOp::Intersect, small, large, small),
+    ] {
+        let keeps = boolean(&mut topo, op, a, b).unwrap();
+        let held = mesh_keeps_the_overlap(&topo, op, a, b, keeps, keeps).unwrap();
+        assert!(held, "{op:?} {a:?} {b:?}");
+        let loses = match op {
+            BooleanOp::Cut => small,
+            BooleanOp::Fuse => boolean(&mut topo, op, small, off).unwrap(),
+            BooleanOp::Intersect => continue,
+        };
+        let held = mesh_keeps_the_overlap(&topo, op, a, b, keeps, loses).unwrap();
+        assert!(!held, "{op:?} {a:?} {b:?} without its overlap");
+    }
+}
+
 #[test]
 fn fuse_evolution_is_faithful() {
     use brepkit_topology::explorer::solid_faces;
@@ -10551,6 +10756,56 @@ fn an_empty_operand_does_not_hide_an_invalid_one() {
                     boolean_with_evolution(&mut topo, op, a, b).is_err(),
                     "{case} with evolution"
                 );
+            }
+        }
+    }
+}
+
+/// A cut that only hollows a body goes round the engine, so its evolution is
+/// matched by geometry: each of the tool's faces, turned round by the cut,
+/// becomes the cavity's face on its plane, and the body's faces keep theirs.
+#[test]
+fn a_contained_cut_s_evolution_names_the_cavity_after_the_tool() {
+    use brepkit_topology::explorer::solid_faces;
+
+    let plane = |topo: &Topology, face: FaceId| {
+        let face = topo.face(face).unwrap();
+        let FaceSurface::Plane { normal, d } = *face.surface() else {
+            return None;
+        };
+        Some(if face.is_reversed() {
+            (normal * -1.0, -d)
+        } else {
+            (normal, d)
+        })
+    };
+    for round in [false, true] {
+        let mut topo = Topology::new();
+        let body = crate::primitives::make_box(&mut topo, 10.0, 10.0, 10.0).unwrap();
+        let tool = if round {
+            crate::primitives::make_cylinder(&mut topo, 2.0, 3.0).unwrap()
+        } else {
+            crate::primitives::make_box(&mut topo, 4.0, 4.0, 4.0).unwrap()
+        };
+        let place = brepkit_math::mat::Mat4::translation(4.0, 4.0, 2.5);
+        crate::transform::transform_solid(&mut topo, tool, &place).unwrap();
+        let (result, evolution) =
+            boolean_with_evolution(&mut topo, BooleanOp::Cut, body, tool).unwrap();
+        assert!(evolution.generated.is_empty(), "round {round}");
+        assert!(evolution.deleted.is_empty(), "round {round}");
+        let outputs = solid_faces(&topo, result).unwrap();
+        for (solid, way) in [(body, 1.0), (tool, -1.0)] {
+            for input in solid_faces(&topo, solid).unwrap() {
+                let images = &evolution.modified[&input.index()];
+                assert_eq!(images.len(), 1, "round {round}: {input:?}");
+                let image = outputs.iter().find(|f| f.index() == images[0]).unwrap();
+                match (plane(&topo, input), plane(&topo, *image)) {
+                    (Some((n, d)), Some((m, e))) => {
+                        assert!((n * way - m).length() < 1e-9 && (way * d - e).abs() < 1e-9);
+                    }
+                    (None, None) => {}
+                    _ => panic!("round {round}: {input:?} became {image:?}"),
+                }
             }
         }
     }

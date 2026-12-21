@@ -707,7 +707,11 @@ pub fn perform(
                         // kept whole, so the band splitting is unchanged.
                         let misses =
                             |f| line_misses_plane_face(topo, f, raw.p_start, raw.p_end, tol.linear);
-                        return !(misses(fa) || misses(fb));
+                        // A B-spline wall's surface runs on past its trim (an
+                        // extruded outline notched by a slot), and a ruling
+                        // across the notch lies on no face.
+                        let off = |f, surf| line_off_nurbs_face(topo, f, surf, raw.p_start, raw.p_end);
+                        return !(misses(fa) || misses(fb) || off(fa, surf_a) || off(fb, surf_b));
                     }
                     // A disc or ellipse face (one closed conic bounding it) has
                     // an exact extent: a line missing that region misses the
@@ -2109,6 +2113,26 @@ impl FaceExtent {
             };
             let periodic_v = torus_window.is_some();
             let (v0, v1) = torus_window.unwrap_or((v0, v1));
+            let ball = crate::classifier::SphereFaceTrim::new(topo, face_id)
+                .ok()
+                .flatten()
+                .map(Box::new);
+            // A sphere face's boundary bounds its latitudes only where the
+            // face stops short of the poles. A ball less a cap off its axis is
+            // bounded by one circle that does not wind the axis, whose
+            // latitudes are a narrow band, and the face holds both poles: the
+            // window runs to each pole the face's own trim holds.
+            let (v0, v1) = match (surface, &ball) {
+                (FaceSurface::Sphere(sphere), Some(trim)) => {
+                    use std::f64::consts::FRAC_PI_2;
+                    let holds = |v: f64| trim.holds(sphere.evaluate(0.0, v), 10.0 * tol.linear);
+                    (
+                        if holds(-FRAC_PI_2) { -FRAC_PI_2 } else { v0 },
+                        if holds(FRAC_PI_2) { FRAC_PI_2 } else { v1 },
+                    )
+                }
+                _ => (v0, v1),
+            };
             // A sphere range reaching a pole spans from the face's boundary
             // latitude, where the margin keeps sections on the boundary; a
             // hundredth of a hemisphere's span would admit latitudes past it.
@@ -2189,10 +2213,6 @@ impl FaceExtent {
             };
             let uv_poly = uv_poly.map(|(poly, sag)| (poly, 2.0f64.madd(sag, 1e-7)));
             let nurbs = crate::classifier::SpanTrim::of_face(topo, face_id)
-                .ok()
-                .flatten()
-                .map(Box::new);
-            let ball = crate::classifier::SphereFaceTrim::new(topo, face_id)
                 .ok()
                 .flatten()
                 .map(Box::new);
@@ -3142,6 +3162,38 @@ fn restrict_curves_to_faces(
         {
             continue;
         }
+        // So does a piece of an ellipse or a marched section that lies, but
+        // for its ends, past one face's window: two rods that end at a ball's
+        // centre a tenth of a degree from opposite meet in an ellipse, and
+        // its half on the side of the ball's wedge runs up to 7e-4 past both
+        // rims, in the margin of both walls. Only what lies inside both exact
+        // windows, read finely, stays: between an end and the first sample,
+        // the piece can run inside both (rods that start a little past the
+        // centre).
+        let inner = if closed { 0..N } else { 1..N };
+        if !matches!(raw.curve, EdgeCurve::Circle(_))
+            && [&ext_a, &ext_b].iter().any(|ext| {
+                inner
+                    .clone()
+                    .all(|i| ext.clear_of(pt(i), 10.0 * tol.linear))
+            })
+        {
+            const FINE: usize = 4096;
+            let inb_exact: Vec<bool> = (0..=FINE)
+                .map(|i| {
+                    #[allow(clippy::cast_precision_loss)]
+                    let f = i as f64 / FINE as f64;
+                    let t = (raw.t_range.1 - raw.t_range.0).madd(f, raw.t_range.0);
+                    let p = raw.curve.evaluate_with_endpoints(t, raw.p_start, raw.p_end);
+                    ext_a.contains_strict(p, 0.0) && ext_b.contains_strict(p, 0.0)
+                })
+                .collect();
+            emit_curve_windows(
+                topo, fa, fb, &raw, ext_a, ext_b, &inb_exact, FINE, closed, tol, junctions,
+                &mut out,
+            );
+            continue;
+        }
         out.push(raw);
     }
     out
@@ -3526,6 +3578,18 @@ fn trim_torus_oval_to_box_face(
             }
             _ => return None,
         };
+    // The circle a plane square to the axis touches the tube's top along
+    // goes on whole to the exact circle split, which ends it at both faces'
+    // boundaries. Refitted here, an arc of it, which runs beside the torus
+    // face's own rim along that parallel (a pin's rounded end flush with a
+    // wall), is no edge the rim can be proved one with, and the face's walk
+    // read the two apart.
+    if let EdgeCurve::Circle(circle) = &raw.curve
+        && (circle.radius() - torus.major_radius()).abs() <= tol.linear
+        && circle.normal().cross(torus.z_axis()).length() <= tol.angular.max(1e-12)
+    {
+        return None;
+    }
 
     // The box face's straight boundary edges (its rectangle sides).
     let face = topo.face(plane_face).ok()?;
@@ -4663,6 +4727,9 @@ fn trim_ellipse_to_boundary_crossings(
     // Holes count as well: the arcs are kept or dropped by where their
     // midpoints fall on the face, holes included, so an arc must end where
     // it enters one.
+    // Stretches of the section, as (start, length) in its parameter, that
+    // run along a rim of the analytic face the coplanar pair imprints.
+    let mut imprinted: Vec<(f64, f64)> = Vec::new();
     let analytic_wires: Vec<_> = topo.face(analytic_face).map_or_else(
         |_| Vec::new(),
         |aface| {
@@ -4709,9 +4776,48 @@ fn trim_ellipse_to_boundary_crossings(
                 curve @ EdgeCurve::NurbsCurve(_) => {
                     let (sp, ep) = (sv.point(), ev.point());
                     let (t0, t1) = curve.domain_with_endpoints(sp, ep);
-                    for (_, p) in super::phase_ef::find_edge_plane_crossings(
+                    // A rim lying in the plane (its control net within the
+                    // tolerance of it, so the whole curve is) meets the
+                    // section all along its length, and a search for sign
+                    // changes reads noise as crossings all along it: it ends
+                    // the arcs at its two ends only. Where another face of
+                    // the rim shares the plane, the coplanar pair imprints
+                    // the rim on the plane face, and the arcs along it are
+                    // that edge again: they are dropped.
+                    if let EdgeCurve::NurbsCurve(spline) = curve
+                        && spline.weights().iter().all(|&w| w > 0.0)
+                        && spline.control_points().iter().all(|q| {
+                            (plane_n.dot(Vec3::new(q.x(), q.y(), q.z())) - *plane_d).abs()
+                                <= tol.linear
+                        })
+                    {
+                        push_crossing(sp, None, &mut crossings);
+                        push_crossing(ep, None, &mut crossings);
+                        let coplanar = topo.faces_of_edge(oe.edge()).into_iter().any(|f| {
+                            f != analytic_face
+                                && topo.face(f).is_ok_and(|f| match f.surface() {
+                                    FaceSurface::Plane { normal, d } => {
+                                        let along = normal.dot(*plane_n);
+                                        along.abs() > 1.0 - 1e-9
+                                            && (d * along.signum() - *plane_d).abs() <= tol.linear
+                                    }
+                                    _ => false,
+                                })
+                        });
+                        if coplanar {
+                            let mid = curve.evaluate_with_endpoints(0.5 * (t0 + t1), sp, ep);
+                            imprinted.push(along_section(
+                                sec.project(sp),
+                                sec.project(mid),
+                                sec.project(ep),
+                            ));
+                        }
+                        continue;
+                    }
+                    let found = super::phase_ef::find_edge_plane_crossings(
                         curve, sp, ep, t0, t1, *plane_n, *plane_d, tol,
-                    ) {
+                    );
+                    for (_, p) in found {
                         push_crossing(p, None, &mut crossings);
                     }
                 }
@@ -4953,6 +5059,7 @@ fn trim_ellipse_to_boundary_crossings(
     // Emit an arc for each interval whose midpoint lies inside BOTH faces.
     let mut arcs = Vec::new();
     let mut every_arc_off_the_plane = true;
+    let mut along_imprint = false;
     let m = t_pts.len();
     for i in 0..m {
         let (t0, p0, ref src0) = t_pts[i];
@@ -4962,6 +5069,13 @@ fn trim_ellipse_to_boundary_crossings(
             t1 += std::f64::consts::TAU;
         }
         let t_mid = 0.5 * (t0 + t1);
+        if imprinted
+            .iter()
+            .any(|&(start, length)| (t_mid - start).rem_euclid(std::f64::consts::TAU) < length)
+        {
+            along_imprint = true;
+            continue;
+        }
         let mid = sec.evaluate(t_mid);
         every_arc_off_the_plane &= !plane_contains(mid);
         if !(ext_a.contains(mid)
@@ -5021,10 +5135,23 @@ fn trim_ellipse_to_boundary_crossings(
     // the face's box holds the near miss, and it keeps the whole closed
     // curve. A face of lines alone is read on its corners only, and a
     // section with no arc on it goes to the sampled restriction.
-    if arcs.is_empty() && !(exact_region.is_some() && every_arc_off_the_plane) {
+    if arcs.is_empty() && !along_imprint && !(exact_region.is_some() && every_arc_off_the_plane) {
         return None;
     }
     Some(arcs)
+}
+
+/// The stretch of a closed section from parameter `start` through `mid` to
+/// `end`, as its start and its length along the section's parameter, both in
+/// one turn.
+fn along_section(start: f64, mid: f64, end: f64) -> (f64, f64) {
+    let tau = std::f64::consts::TAU;
+    let forward = (end - start).rem_euclid(tau);
+    if (mid - start).rem_euclid(tau) < forward {
+        (start.rem_euclid(tau), forward)
+    } else {
+        (end.rem_euclid(tau), tau - forward)
+    }
 }
 
 /// Whether the arc of `ellipse` from `t0` to `t1` is shorter than a
@@ -11470,6 +11597,102 @@ fn line_misses_plane_face(
     tol: f64,
 ) -> bool {
     line_face_intervals(topo, face_id, p0, p1, tol).is_some_and(|runs| runs.is_empty())
+}
+
+/// Interior points a straight section is read at against a B-spline face's
+/// trim, at the fractions `k / LINE_SAMPLES` of its length.
+const LINE_SAMPLES: u32 = 8;
+
+/// Whether the segment `p0` to `p1`, lying on a B-spline face's surface,
+/// lies off the face along its whole interior: each of its interior points
+/// at [`LINE_SAMPLES`] even fractions lies outside the face's wires drawn in
+/// the surface's `(u, v)`, farther from them than twice their chords' sag.
+///
+/// A surface closed round `u` is read about each point's own `u`: each
+/// wire's samples are moved by whole periods to within half a period of it,
+/// and a step that then jumps across that window (a seam crossing half a
+/// period away) is left out. A point is inside where a ray from it along
+/// `+v` crosses the wires an odd number of times. `false` where the face is
+/// not a B-spline, its surface is closed round `v`, a wire or a point
+/// cannot be placed in `(u, v)`, a point lies off the surface, or a point
+/// lies within the sag margin of a wire.
+fn line_off_nurbs_face(
+    topo: &Topology,
+    face_id: FaceId,
+    surface: &FaceSurface,
+    p0: Point3,
+    p1: Point3,
+) -> bool {
+    use brepkit_math::vec::Point2;
+    let FaceSurface::Nurbs(n) = surface else {
+        return false;
+    };
+    if n.is_periodic_v() {
+        return false;
+    }
+    let Ok(face) = topo.face(face_id) else {
+        return false;
+    };
+    let mut wires = Vec::new();
+    let mut sag: f64 = 0.0;
+    for &w in std::iter::once(&face.outer_wire()).chain(face.inner_wires()) {
+        let Some((poly, s)) = wire_uv_polygon(topo, w, surface, None) else {
+            return false;
+        };
+        if poly.len() < 2 {
+            return false;
+        }
+        sag = sag.max(s);
+        wires.push(poly);
+    }
+    let (u0, u1) = n.domain_u();
+    let period = n.is_periodic_u().then_some(u1 - u0);
+    let margin = 2.0 * sag;
+    let scale = (p1 - p0).length().max(1.0);
+    let mut last = None;
+    for k in 1..LINE_SAMPLES {
+        let f = f64::from(k) / f64::from(LINE_SAMPLES);
+        let p = p0 + (p1 - p0) * f;
+        let Some((u, v)) = crate::classifier::project_following(surface, p, &mut last) else {
+            return false;
+        };
+        if !surface
+            .evaluate(u, v)
+            .is_some_and(|q| (q - p).length() <= 1e-6 * scale)
+        {
+            return false;
+        }
+        let near = |x: f64| match period {
+            Some(t) => u + (x - u + 0.5 * t).rem_euclid(t) - 0.5 * t,
+            None => x,
+        };
+        let q = Point2::new(u, v);
+        let mut crossings = 0_usize;
+        for poly in &wires {
+            for (a, b) in poly.iter().zip(poly.iter().cycle().skip(1)) {
+                let (a, b) = (
+                    Point2::new(near(a.x()), a.y()),
+                    Point2::new(near(b.x()), b.y()),
+                );
+                if period.is_some_and(|t| (a.x() - b.x()).abs() > 0.5 * t) {
+                    continue;
+                }
+                if crate::builder::classify_2d::distance_to_polygon_boundary(q, &[a, b]) <= margin {
+                    return false;
+                }
+                if (a.x() > u) != (b.x() > u) {
+                    let at = (u - a.x()) / (b.x() - a.x());
+                    if (b.y() - a.y()).madd(at, a.y()) > v {
+                        crossings += 1;
+                    }
+                }
+            }
+        }
+        if crossings % 2 == 1 {
+            return false;
+        }
+    }
+    true
 }
 
 /// Whether two plane faces, both read on their own lines and arcs, run along

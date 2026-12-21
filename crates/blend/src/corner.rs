@@ -1907,10 +1907,14 @@ pub fn set_back_convex_trihedral_stripes(
             .collect::<Result<_, _>>()?;
 
         // Walked rounds (between curved faces) are set back to the ball
-        // solved on the faces, after the analytic ones.
+        // solved on the faces, after the analytic ones. A corner where a
+        // walked round meets analytic ones (a B-spline top's round between
+        // two straight edges' cylinders) takes the same ball: the walked
+        // rounds are cut back to it, the analytic ones trimmed to their
+        // section through its centre.
         if indices
             .iter()
-            .all(|&index| matches!(original_stripes[index].surface, FaceSurface::Nurbs(_)))
+            .any(|&index| matches!(original_stripes[index].surface, FaceSurface::Nurbs(_)))
         {
             if let Some(centre) = walked_corner(
                 topo,
@@ -1926,7 +1930,24 @@ pub fn set_back_convex_trihedral_stripes(
                     let spine_end = stripe.spine.evaluate(topo, stripe.spine.length())?;
                     let from_start =
                         (spine_start - vertex).length() <= (spine_end - vertex).length();
-                    walked_cuts.push((index, centre, from_start));
+                    if matches!(stripe.surface, FaceSurface::Nurbs(_)) {
+                        walked_cuts.push((index, centre, from_start));
+                        continue;
+                    }
+                    let [first, last] = stripe.sections.as_slice() else {
+                        continue;
+                    };
+                    let run = last.center - first.center;
+                    let length = run.length_squared();
+                    if length <= TOL * TOL {
+                        continue;
+                    }
+                    let fraction = ((centre - first.center).dot(run) / length).clamp(0.0, 1.0);
+                    if from_start {
+                        trim_ranges[index].0 = trim_ranges[index].0.max(fraction);
+                    } else {
+                        trim_ranges[index].1 = trim_ranges[index].1.min(fraction);
+                    }
                 }
             }
             continue;

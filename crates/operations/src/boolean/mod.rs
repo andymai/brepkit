@@ -140,11 +140,83 @@ pub fn boolean(
     a: SolidId,
     b: SolidId,
 ) -> Result<SolidId, crate::OperationsError> {
+    let held = inputs_vertex_tolerance(topo, &[a, b]);
     let result = boolean_inner(topo, op, a, b);
     if LAST_USED_MESH_FALLBACK.with(std::cell::Cell::take) {
         MESH_FALLBACK_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
-    result
+    let result = result?;
+    cover_fitted_end_gaps(topo, result, held)?;
+    Ok(result)
+}
+
+/// The largest tolerance any vertex of `solids` holds: the precision the
+/// inputs already work to (a file's vertex run onto its curve keeps the
+/// gap). Zero where a solid cannot be read.
+fn inputs_vertex_tolerance(topo: &Topology, solids: &[SolidId]) -> f64 {
+    solids
+        .iter()
+        .filter_map(|&s| brepkit_topology::explorer::solid_vertices(topo, s).ok())
+        .flatten()
+        .filter_map(|v| {
+            topo.vertex(v)
+                .ok()
+                .map(brepkit_topology::vertex::Vertex::tolerance)
+        })
+        .fold(0.0, f64::max)
+}
+
+/// Raises each vertex of `solid` that an edge's curve ends off to that gap,
+/// where the gap is within `held`, the largest tolerance an input vertex
+/// held, or, for a B-spline edge, under a ten-thousandth of the edge. A
+/// fitted section's pieces end where the pave filler merged their vertices,
+/// a fitting error away (6e-5 off a piece 8 long), and an input's edges keep
+/// gaps their vertices covered (2.7e-4, read from a file), while the
+/// result's vertices took the linear tolerance. A larger gap is a fault,
+/// not a fit, and stays.
+fn cover_fitted_end_gaps(
+    topo: &mut Topology,
+    solid: SolidId,
+    held: f64,
+) -> Result<(), crate::OperationsError> {
+    const PART_OF_EDGE: f64 = 1e-4;
+    let linear = brepkit_math::tolerance::Tolerance::new().linear;
+    let mut raise: std::collections::HashMap<brepkit_topology::vertex::VertexId, f64> =
+        std::collections::HashMap::new();
+    for eid in brepkit_topology::explorer::solid_edges(topo, solid)? {
+        let edge = topo.edge(eid)?;
+        if edge.start() == edge.end() {
+            continue;
+        }
+        let fitted = matches!(edge.curve(), EdgeCurve::NurbsCurve(_));
+        let (start, end) = (edge.start(), edge.end());
+        let size = (topo.vertex(end)?.point() - topo.vertex(start)?.point()).length();
+        for vid in [start, end] {
+            let found = brepkit_check::validate::check_vertex_on_curve(topo, vid, eid, 0.0)
+                .map_err(|e| crate::OperationsError::InvalidInput {
+                    reason: e.to_string(),
+                })?;
+            let Some(gap) = found.first().and_then(|issue| issue.deviation) else {
+                continue;
+            };
+            let allowed = if fitted {
+                held.max(PART_OF_EDGE * size)
+            } else {
+                held
+            };
+            if gap <= topo.vertex(vid)?.tolerance() || gap > allowed {
+                continue;
+            }
+            let entry = raise.entry(vid).or_insert(0.0);
+            *entry = entry.max(gap);
+        }
+    }
+    for (vid, gap) in raise {
+        let vertex = topo.vertex_mut(vid)?;
+        let covered = vertex.tolerance().max(gap + linear);
+        vertex.set_tolerance(covered);
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_lines)]
@@ -819,6 +891,9 @@ fn boolean_inner(
                             && crate::validate::validate_solid(topo, result)?.is_valid();
                 }
                 if euler_ok && open_shell_ok && validate_boolean_result(topo, result).is_ok() {
+                    if !closed_wall_result_holds(topo, result, &[a, b])? {
+                        return closed_wall_answer(topo, op, a, b, result, tol);
+                    }
                     log::info!(
                         "GFA boolean succeeded in {:.1}ms ({result_faces} faces)",
                         timer_elapsed_ms(gfa_start)
@@ -932,6 +1007,9 @@ fn boolean_inner(
                     && closed_manifold
                     && validate_boolean_result(topo, result).is_ok()
                 {
+                    if !closed_wall_result_holds(topo, result, &[a, b])? {
+                        return closed_wall_answer(topo, op, a, b, result, tol);
+                    }
                     log::info!(
                         "GFA multi-region succeeded in {:.1}ms ({result_faces} faces, {components} pieces)",
                         timer_elapsed_ms(gfa_start)
@@ -1004,6 +1082,9 @@ fn boolean_inner(
                 // circle, another piece's faces on it too, have each taken
                 // their wedge's copy of it above.
                 if touching_pieces(topo)? {
+                    if !closed_wall_result_holds(topo, result, &[a, b])? {
+                        return closed_wall_answer(topo, op, a, b, result, tol);
+                    }
                     log::info!(
                         "GFA touching pieces succeeded in {:.1}ms",
                         timer_elapsed_ms(gfa_start)
@@ -1045,28 +1126,11 @@ fn boolean_inner(
                 "GFA boolean failed in {:.1}ms ({e}), falling back",
                 timer_elapsed_ms(gfa_start)
             );
-            // A wall closed round a turn as one B-spline (a tube, a prism's
-            // side on a closed profile, as files write them) splits into
-            // nothing: the face splitter reads every B-spline surface as an
-            // open patch, so its rims close to points in (u, v). Split in
-            // two, its halves are open patches like any other. The retry is
-            // kept only where it stays exact; otherwise the paths below take
-            // the inputs as they came.
-            let split_a = crate::heal::with_tubes_split(topo, a)?;
-            let split_b = crate::heal::with_tubes_split(topo, b)?;
-            if split_a.is_some() || split_b.is_some() {
-                log::debug!("boolean: retrying with B-spline tubes split in two");
-                let (retried, declined) = without_mesh_fallback(|| {
-                    boolean_inner(topo, op, split_a.unwrap_or(a), split_b.unwrap_or(b))
-                });
-                match retried {
-                    Ok(result) if !declined => return Ok(result),
-                    Ok(_) | Err(_) => {
-                        log::debug!("boolean: the split tubes did not stay exact");
-                    }
-                }
-            }
         }
+    }
+
+    if let Some(result) = with_closed_walls_split(topo, op, a, b)? {
+        return Ok(result);
     }
 
     // When the input solid carries multiple disjoint pieces (a previous
@@ -1123,11 +1187,27 @@ fn boolean_inner(
     }
 
     // Mesh boolean fallback (no recursion).
+    report_mesh_fallback(op);
+    mesh_answer(topo, op, a, b, tol)
+}
+
+/// Records that a boolean's answer is the mesh fallback's.
+fn report_mesh_fallback(op: BooleanOp) {
     log::debug!(
         target: "brepkit_approx",
         "boolean {op:?}: GFA unusable — using mesh (co-refinement) fallback; analytic surface types will be lost"
     );
     LAST_USED_MESH_FALLBACK.with(|f| f.set(true));
+}
+
+/// The mesh fallback's result, its coplanar triangles merged into faces.
+fn mesh_answer(
+    topo: &mut Topology,
+    op: BooleanOp,
+    a: SolidId,
+    b: SolidId,
+    tol: brepkit_math::tolerance::Tolerance,
+) -> Result<SolidId, crate::OperationsError> {
     let opts = BooleanOptions::default();
     let raw = match mesh_boolean_fallback(topo, op, a, b, opts.deflection, tol, &opts) {
         Ok(raw) => raw,
@@ -1539,6 +1619,7 @@ pub(crate) fn fuse_cluster_with(
     if cluster.len() >= 3
         && let Ok(fused) = fuse_n(topo, cluster)
         && validate_boolean_result(topo, fused).is_ok()
+        && closed_wall_result_holds(topo, fused, cluster)?
     {
         return Ok(fused);
     }
@@ -1636,7 +1717,8 @@ fn cluster_tools_by_aabb(
 /// (`brepkit_algo::gfa::boolean_with_face_origins`). Because that path runs the
 /// GFA directly, it can take a different route than [`boolean`] (which
 /// short-circuits some cases via AABB/containment fast paths), so its result is
-/// validated; on a GFA error or an invalid result — and for identical or
+/// validated, and run again on the halves of any closed B-spline wall if it
+/// is not; on a GFA error or an invalid result — and for identical or
 /// fully-contained operand pairs (`detect_trivial_relation`) — it falls back to
 /// [`boolean`] with the geometry heuristic (normal + centroid). Either way,
 /// unmatched input faces are classified as "deleted"; synthesised result faces
@@ -1721,61 +1803,28 @@ pub fn boolean_with_evolution(
         rel.identical || rel.a_in_b || rel.b_in_a
     };
     if a != b && !trivial {
-        let input_indices: Vec<usize> = solid_faces(topo, a)?
-            .into_iter()
-            .chain(solid_faces(topo, b)?)
-            .map(brepkit_topology::arena::Id::index)
-            .collect();
-        let algo_op = match op {
-            BooleanOp::Fuse => brepkit_algo::bop::BooleanOp::Fuse,
-            BooleanOp::Cut => brepkit_algo::bop::BooleanOp::Cut,
-            BooleanOp::Intersect => brepkit_algo::bop::BooleanOp::Intersect,
+        let found = match boolean_with_sources(topo, op, a, b, &[a, b])? {
+            Some(found) => Some(found),
+            None => sources_with_closed_walls_split(topo, op, a, b)?,
         };
-        if let Ok((result, origins)) =
-            brepkit_algo::gfa::boolean_with_face_origins(topo, algo_op, a, b)
-        {
-            // An intersect of solids that only touch is the empty solid, and
-            // every input face is gone from it.
-            if op == BooleanOp::Intersect && topo.is_empty_solid(result) {
-                let mut evo = crate::evolution::EvolutionMap::new();
-                for &in_idx in &input_indices {
-                    evo.add_deleted(in_idx);
+        if let Some((result, origins)) = found {
+            let mut evo = crate::evolution::EvolutionMap::new();
+            let mut sourced = std::collections::HashSet::new();
+            for (output, source) in origins {
+                if let Some(input) = source {
+                    evo.add_modified(input, output);
+                    sourced.insert(input);
                 }
-                return Ok((result, evo));
             }
-            // Apply the face-id-preserving result heals so the evolution result
-            // is as correct as the standard boolean (manifold, no #801 wire
-            // spurs). These rewrite wires in place, so the provenance — keyed by
-            // face ID — survives. `unify_faces` is intentionally NOT run here:
-            // it merges coplanar faces into new entities, discarding the
-            // per-face provenance this path exists to track.
-            // A heal failure here is not fatal: fall through to boolean()'s
-            // full pipeline rather than propagating (the result solid stays as
-            // orphaned topology, which is harmless in the arena).
-            let tol = brepkit_math::tolerance::Tolerance::default();
-            let healed_ok = crate::heal::remove_degenerate_edges(topo, result, tol.linear).is_ok()
-                && crate::heal::remove_wire_spurs(topo, result).is_ok();
-
-            // Trust the faithful path only if its result is valid; otherwise
-            // fall through to boolean()'s full pipeline (fast paths + mesh
-            // fallback + validation), matching boolean()'s contract.
-            if healed_ok && validate_boolean_result(topo, result).is_ok() {
-                let mut evo = crate::evolution::EvolutionMap::new();
-                let mut sourced: std::collections::HashSet<usize> =
-                    std::collections::HashSet::new();
-                for (out_idx, src) in origins {
-                    if let Some(in_idx) = src {
-                        evo.add_modified(in_idx, out_idx);
-                        sourced.insert(in_idx);
-                    }
+            for input in solid_faces(topo, a)?
+                .into_iter()
+                .chain(solid_faces(topo, b)?)
+            {
+                if !sourced.contains(&input.index()) {
+                    evo.add_deleted(input.index());
                 }
-                for in_idx in input_indices {
-                    if !sourced.contains(&in_idx) {
-                        evo.add_deleted(in_idx);
-                    }
-                }
-                return Ok((result, evo));
             }
+            return Ok((result, evo));
         }
     }
 
@@ -1789,7 +1838,9 @@ pub fn boolean_with_evolution(
     let mut input_faces: Vec<(usize, Vec3, Point3)> =
         Vec::with_capacity(input_faces_a.len() + input_faces_b.len());
     input_faces.extend(input_faces_a);
-    input_faces.extend(input_faces_b);
+    // A cut turns the tool's faces round.
+    let way = if op == BooleanOp::Cut { -1.0 } else { 1.0 };
+    input_faces.extend(input_faces_b.into_iter().map(|(i, n, c)| (i, n * way, c)));
 
     let result = boolean(topo, op, a, b)?;
 
@@ -1798,6 +1849,78 @@ pub fn boolean_with_evolution(
     let evo = crate::evolution::build_evolution_by_geometry(&input_faces, &output_faces);
 
     Ok((result, evo))
+}
+
+/// The GFA's result of `op` on `a` and `b`, and the index of each of its faces
+/// with that of the input face it is cut from, or `None` where a stage fails,
+/// or the result is not valid where one of `operands` (the solids `a` and `b`
+/// stand for) has a closed B-spline wall.
+fn boolean_with_sources(
+    topo: &mut Topology,
+    op: BooleanOp,
+    a: SolidId,
+    b: SolidId,
+    operands: &[SolidId],
+) -> Result<Option<(SolidId, brepkit_algo::gfa::FaceOriginIndices)>, crate::OperationsError> {
+    let algo_op = match op {
+        BooleanOp::Fuse => brepkit_algo::bop::BooleanOp::Fuse,
+        BooleanOp::Cut => brepkit_algo::bop::BooleanOp::Cut,
+        BooleanOp::Intersect => brepkit_algo::bop::BooleanOp::Intersect,
+    };
+    let Ok((result, origins)) = brepkit_algo::gfa::boolean_with_face_origins(topo, algo_op, a, b)
+    else {
+        return Ok(None);
+    };
+    // An intersect of solids that only touch is the empty solid, and every
+    // input face is gone from it.
+    if op == BooleanOp::Intersect && topo.is_empty_solid(result) {
+        return Ok(Some((result, Vec::new())));
+    }
+    // Apply the face-id-preserving result heals so the evolution result is as
+    // correct as the standard boolean (manifold, no #801 wire spurs). These
+    // rewrite wires in place, so the provenance, keyed by face ID, survives.
+    // `unify_faces` is intentionally NOT run here: it merges coplanar faces
+    // into new entities, discarding the per-face provenance this path exists
+    // to track. A heal failure is not fatal: the caller falls through to the
+    // full pipeline of `boolean` (the result solid stays as orphaned topology,
+    // which is harmless in the arena).
+    let tol = brepkit_math::tolerance::Tolerance::default();
+    let holds = crate::heal::remove_degenerate_edges(topo, result, tol.linear).is_ok()
+        && crate::heal::remove_wire_spurs(topo, result).is_ok()
+        && validate_boolean_result(topo, result).is_ok()
+        && closed_wall_result_holds(topo, result, operands)?;
+    Ok(holds.then_some((result, origins)))
+}
+
+/// [`boolean_with_sources`] with each closed B-spline wall of `a` and `b`
+/// split in two, each half's pieces named by the whole wall, or `None` where
+/// there is no such wall.
+fn sources_with_closed_walls_split(
+    topo: &mut Topology,
+    op: BooleanOp,
+    a: SolidId,
+    b: SolidId,
+) -> Result<Option<(SolidId, brepkit_algo::gfa::FaceOriginIndices)>, crate::OperationsError> {
+    let split_a = crate::heal::with_tubes_split(topo, a)?;
+    let split_b = crate::heal::with_tubes_split(topo, b)?;
+    if split_a.is_none() && split_b.is_none() {
+        return Ok(None);
+    }
+    let mut whole = std::collections::HashMap::new();
+    let mut halved = |split: Option<crate::heal::SplitTubes>, solid: SolidId| {
+        split.map_or(solid, |(halves, origins)| {
+            whole.extend(origins);
+            halves
+        })
+    };
+    let (halved_a, halved_b) = (halved(split_a, a), halved(split_b, b));
+    let found = boolean_with_sources(topo, op, halved_a, halved_b, &[a, b])?;
+    Ok(found.map(|(result, mut origins)| {
+        for (_, source) in &mut origins {
+            *source = source.map(|s| whole.get(&s).copied().unwrap_or(s));
+        }
+        (result, origins)
+    }))
 }
 
 /// Compute the boolean of two axis-aligned boxes via AABB algebra.
@@ -5681,6 +5804,172 @@ fn solid_edge_use_counts(
     Ok(counts)
 }
 
+/// `op` on `a` and `b` with each wall closed round a turn as one B-spline
+/// split in two, or `None` where there is none, or the boolean does not stay
+/// exact or comes out less valid than `a` and `b`.
+///
+/// The face splitter reads every B-spline surface as an open patch, so the
+/// rims of such a wall (a tube's, a prism's side on a closed profile, as
+/// files write them) close to points in (u, v): a section through a rim
+/// splits it into nothing, and one round its seam comes out as a hole that
+/// crosses the outline. Its halves are open patches like any other.
+fn with_closed_walls_split(
+    topo: &mut Topology,
+    op: BooleanOp,
+    a: SolidId,
+    b: SolidId,
+) -> Result<Option<SolidId>, crate::OperationsError> {
+    let split_a = crate::heal::with_tubes_split(topo, a)?;
+    let split_b = crate::heal::with_tubes_split(topo, b)?;
+    if split_a.is_none() && split_b.is_none() {
+        return Ok(None);
+    }
+    log::debug!("boolean: retrying with B-spline tubes split in two");
+    let (halved_a, halved_b) = (
+        split_a.map_or(a, |(solid, _)| solid),
+        split_b.map_or(b, |(solid, _)| solid),
+    );
+    let (retried, declined) = without_mesh_fallback(|| boolean_inner(topo, op, halved_a, halved_b));
+    match retried {
+        Ok(result) if !declined && closed_wall_result_holds(topo, result, &[a, b])? => {
+            Ok(Some(result))
+        }
+        Ok(_) | Err(_) => {
+            log::debug!("boolean: the split tubes did not stay exact and valid");
+            Ok(None)
+        }
+    }
+}
+
+/// The answer where the exact `result` came out invalid on a closed B-spline
+/// wall: the boolean on the wall split in two, else the mesh fallback's result
+/// if that one is valid and keeps the solids' overlap, else `result` itself,
+/// whose surfaces are at least exact.
+fn closed_wall_answer(
+    topo: &mut Topology,
+    op: BooleanOp,
+    a: SolidId,
+    b: SolidId,
+    result: SolidId,
+    tol: brepkit_math::tolerance::Tolerance,
+) -> Result<SolidId, crate::OperationsError> {
+    if let Some(split) = with_closed_walls_split(topo, op, a, b)? {
+        return Ok(split);
+    }
+    if DECLINE_MESH_FALLBACK.with(std::cell::Cell::get) {
+        MESH_FALLBACK_DECLINED.with(|d| d.set(true));
+        return Err(crate::OperationsError::InvalidInput {
+            reason: "boolean needs the mesh fallback, declined for a batching probe".into(),
+        });
+    }
+    if let Ok(meshed) = mesh_answer(topo, op, a, b, tol)
+        && !topo.is_empty_solid(meshed)
+        && crate::validate::validate_solid(topo, meshed).is_ok_and(|report| report.is_valid())
+        && mesh_keeps_the_overlap(topo, op, a, b, result, meshed).unwrap_or(false)
+    {
+        report_mesh_fallback(op);
+        return Ok(meshed);
+    }
+    Ok(result)
+}
+
+/// Whether `meshed`, the mesh fallback's result, holds at least half of the
+/// volume that `a` and `b` share by the exact `result`. The chords of a curved
+/// wall cut its corners, so an overlap thinner than their sag falls between
+/// the two meshes: a cut then gives `a` back nearly whole, and a fuse the two
+/// solids side by side.
+fn mesh_keeps_the_overlap(
+    topo: &Topology,
+    op: BooleanOp,
+    a: SolidId,
+    b: SolidId,
+    result: SolidId,
+    meshed: SolidId,
+) -> Result<bool, crate::OperationsError> {
+    let deflection = BooleanOptions::default().deflection;
+    let exact = |solid| crate::measure::solid_volume(topo, solid, deflection);
+    let slip = std::cell::Cell::new(0.0);
+    let chords = |solid| {
+        crate::tessellate::tessellate_solid_for_boolean(topo, solid, deflection, 0.0).map(|mesh| {
+            let (volume, off) = mesh_volume_within(&mesh);
+            slip.set(slip.get() + off);
+            volume
+        })
+    };
+    // The overlap is what `kept` lacks of `whole`, which a cut reads without
+    // the tool, however large the tool is.
+    let shared = |whole: f64, kept: f64| match op {
+        BooleanOp::Cut | BooleanOp::Fuse => whole - kept,
+        BooleanOp::Intersect => kept,
+    };
+    let whole = |read: &dyn Fn(SolidId) -> Result<f64, crate::OperationsError>| match op {
+        BooleanOp::Cut => read(a),
+        BooleanOp::Fuse => Ok(read(a)? + read(b)?),
+        BooleanOp::Intersect => Ok(read(a)?.min(read(b)?)),
+    };
+    let seen = shared(whole(&chords)?, chords(meshed)?);
+    let there = shared(whole(&exact)?, exact(result)?);
+    let slip = slip.get();
+    log::debug!("boolean {op:?}: the meshes share {seen:e} of {there:e}, within {slip:e}");
+    Ok(seen > slip && seen >= 0.5 * there)
+}
+
+/// A closed mesh's signed volume, and how far rounding can have moved it: each
+/// corner by a few units in its last place, each tetrahedron on the triangles
+/// by its own products, and the sum by one unit at each step.
+fn mesh_volume_within(mesh: &crate::tessellate::TriangleMesh) -> (f64, f64) {
+    let (mut total, mut off) = (0.0_f64, 0.0_f64);
+    for t in mesh.indices.chunks_exact(3) {
+        let [a, b, c] =
+            [t[0], t[1], t[2]].map(|i| mesh.positions[i as usize] - Point3::new(0.0, 0.0, 0.0));
+        total += a.dot((b - a).cross(c - a));
+        let far = a.length().max(b.length()).max(c.length());
+        off += 16.0 * far * (b - a).length() * (c - a).length() + total.abs();
+    }
+    (total / 6.0, f64::EPSILON * off / 6.0)
+}
+
+/// Whether `result` is no less valid than its operands where one of them has a
+/// B-spline wall closed on its own seam: the Euler count balances though a
+/// hole round that seam crosses the wall's outline.
+fn closed_wall_result_holds(
+    topo: &Topology,
+    result: SolidId,
+    operands: &[SolidId],
+) -> Result<bool, crate::OperationsError> {
+    let mut closed = false;
+    for &operand in operands {
+        closed |= has_closed_spline_wall(topo, operand)?;
+    }
+    if !closed || crate::validate::validate_solid(topo, result)?.is_valid() {
+        return Ok(true);
+    }
+    for &operand in operands {
+        if !crate::validate::validate_solid(topo, operand)?.is_valid() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether a face of `solid` on a B-spline surface runs one edge both ways.
+fn has_closed_spline_wall(topo: &Topology, solid: SolidId) -> Result<bool, crate::OperationsError> {
+    for f in brepkit_topology::explorer::solid_faces(topo, solid)? {
+        let face = topo.face(f)?;
+        if !matches!(face.surface(), FaceSurface::Nurbs(_)) {
+            continue;
+        }
+        let mut ways = std::collections::HashMap::new();
+        for oe in topo.wire(face.outer_wire())?.edges() {
+            let forward = oe.is_forward();
+            if *ways.entry(oe.edge()).or_insert(forward) != forward {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// Check whether every shell of a solid is a closed manifold: every edge
 /// is shared by exactly 2 faces within its shell. Returns `false` for open
 /// shells (boundary edges with count == 1) and non-manifold shells
@@ -6652,24 +6941,26 @@ pub fn face_polygon(
 /// # Errors
 ///
 /// Returns an error if any face or wire cannot be resolved.
-/// Snapshot each outer-shell face as `(index, face normal, centroid)` — the
+/// Snapshot each face, the cavities' too, as `(index, face normal, centroid)` — the
 /// signature [`crate::evolution::build_evolution_by_geometry`] matches on. The
 /// normal is the stored plane normal (or a polygon-derived normal for
-/// non-planar faces), not re-oriented by the face's `reversed` flag; matching
-/// stays consistent because input and output faces use the same convention.
+/// non-planar faces), turned out of the solid by the face's `reversed` flag: a
+/// cavity's wall and the outer wall beside it can lie on planes of one stored
+/// normal.
 pub fn collect_face_signatures(
     topo: &Topology,
     solid_id: SolidId,
 ) -> Result<Vec<(usize, Vec3, Point3)>, crate::OperationsError> {
-    let solid = topo.solid(solid_id)?;
-    let shell = topo.shell(solid.outer_shell())?;
-    let mut result = Vec::with_capacity(shell.faces().len());
+    let faces = brepkit_topology::explorer::solid_faces(topo, solid_id)?;
+    let mut result = Vec::with_capacity(faces.len());
 
-    for &fid in shell.faces() {
+    for fid in faces {
         let face = topo.face(fid)?;
         let verts = face_polygon(topo, fid)?;
         let normal = if let FaceSurface::Plane { normal, .. } = face.surface() {
             *normal
+        } else if let Some(normal) = curved_normal(topo, face)? {
+            normal
         } else if verts.len() >= 3 {
             let e1 = verts[1] - verts[0];
             let e2 = verts[2] - verts[0];
@@ -6678,11 +6969,89 @@ pub fn collect_face_signatures(
             Vec3::new(0.0, 0.0, 1.0)
         };
 
+        let outward = if face.is_reversed() {
+            normal * -1.0
+        } else {
+            normal
+        };
         let centroid = classify::polygon_centroid(&verts);
-        result.push((fid.index(), normal, centroid));
+        result.push((fid.index(), outward, centroid));
     }
 
     Ok(result)
+}
+
+/// A normal that stands for a curved face: the mean of its normal over its area,
+/// which is `½ ∮ r × dr` round its wires, on any surface. Two faces that share an
+/// outline, or the surface under them, run round it opposite ways and so differ.
+///
+/// A wall that closes round on a seam takes the normals at the middles of its
+/// seam's edges instead: its mean is zero, or along the axis as its cap's is.
+fn curved_normal(
+    topo: &Topology,
+    face: &brepkit_topology::face::Face,
+) -> Result<Option<Vec3>, crate::OperationsError> {
+    const STEPS: u32 = 16;
+    let surface = face.surface();
+    let edges = topo.wire(face.outer_wire())?.edges();
+    let mut sum = Vec3::new(0.0, 0.0, 0.0);
+    for (i, oe) in edges.iter().enumerate() {
+        if edges[..i].iter().any(|held| held.edge() == oe.edge()) {
+            let edge = topo.edge(oe.edge())?;
+            let (start, end) = (
+                topo.vertex(edge.start())?.point(),
+                topo.vertex(edge.end())?.point(),
+            );
+            let (t0, t1) = edge.curve().domain_with_endpoints(start, end);
+            let middle = edge
+                .curve()
+                .evaluate_with_endpoints(0.5 * (t0 + t1), start, end);
+            if let Some((u, v)) = surface.project_point(middle) {
+                sum += surface.normal(u, v);
+            }
+        }
+    }
+    if sum.length() > 0.1 {
+        return Ok(sum.normalize().ok());
+    }
+
+    let (mut area, mut round, mut origin) = (Vec3::new(0.0, 0.0, 0.0), 0.0, None);
+    for &wire in std::iter::once(&face.outer_wire()).chain(face.inner_wires()) {
+        for oe in topo.wire(wire)?.edges() {
+            let edge = topo.edge(oe.edge())?;
+            let (start, end) = (
+                topo.vertex(edge.start())?.point(),
+                topo.vertex(edge.end())?.point(),
+            );
+            let (t0, t1) = edge.curve().domain_with_endpoints(start, end);
+            let at = |k: u32| {
+                let t = (t1 - t0).madd(f64::from(k) / f64::from(STEPS), t0);
+                edge.curve().evaluate_with_endpoints(t, start, end)
+            };
+            let from = *origin.get_or_insert(start);
+            let mut swept = Vec3::new(0.0, 0.0, 0.0);
+            for k in 0..STEPS {
+                let (p, q) = (at(k), at(k + 1));
+                swept += (p - from).cross(q - from);
+                round += (q - p).length();
+            }
+            area += if oe.is_forward() { swept } else { swept * -1.0 };
+        }
+    }
+    if area.length() > 1e-9 * round * round {
+        return Ok(area.normalize().ok());
+    }
+    Ok(match surface {
+        FaceSurface::Nurbs(spline) => {
+            let ((u0, u1), (v0, v1)) = (spline.domain_u(), spline.domain_v());
+            spline.normal(0.5 * (u0 + u1), 0.5 * (v0 + v1)).ok()
+        }
+        FaceSurface::Plane { .. }
+        | FaceSurface::Cylinder(_)
+        | FaceSurface::Cone(_)
+        | FaceSurface::Sphere(_)
+        | FaceSurface::Torus(_) => Some(surface.normal(0.0, 0.0)),
+    })
 }
 
 #[cfg(test)]
