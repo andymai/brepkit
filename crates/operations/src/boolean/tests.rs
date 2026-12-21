@@ -898,6 +898,64 @@ fn a_ring_s_outer_and_inner_halves_have_opposite_normals() {
     }
 }
 
+/// Two faces that split one wall or one ball between them share an outline, a
+/// surface or both. Each takes the normal at its own middle, so a copy of the
+/// solid maps each face to itself.
+#[test]
+fn faces_that_split_one_surface_have_normals_of_their_own() {
+    let mut topo = Topology::new();
+    let block = |topo: &mut Topology, size: [f64; 3], at: [f64; 3]| {
+        let solid = crate::primitives::make_box(topo, size[0], size[1], size[2]).unwrap();
+        let at = brepkit_math::mat::Mat4::translation(at[0], at[1], at[2]);
+        crate::transform::transform_solid(topo, solid, &at).unwrap();
+        solid
+    };
+    let rod = crate::primitives::make_cylinder(&mut topo, 3.0, 8.0).unwrap();
+    let ball = crate::primitives::make_sphere(&mut topo, 3.0, 32).unwrap();
+    let splines = crate::copy::copy_solid(&mut topo, ball).unwrap();
+    crate::heal::convert_to_bspline(&mut topo, splines).unwrap();
+
+    // Each part, and the way out of the one curved face it has.
+    let z = Vec3::new(0.0, 0.0, 1.0);
+    let y = Vec3::new(0.0, 1.0, 0.0);
+    let mut parts = Vec::new();
+    for (side, from) in [(1.0, 0.0), (-1.0, -20.0)] {
+        let half = block(&mut topo, [40.0, 20.0, 40.0], [-20.0, from, -20.0]);
+        let part = boolean(&mut topo, BooleanOp::Intersect, rod, half).unwrap();
+        parts.push((part, y * side));
+    }
+    // Three quarters of the rod, and the quarter left.
+    let corner = block(&mut topo, [20.0, 20.0, 40.0], [0.0, 0.0, -20.0]);
+    let out = Vec3::new(1.0, 1.0, 0.0).normalize().unwrap();
+    for (op, side) in [(BooleanOp::Intersect, 1.0), (BooleanOp::Cut, -1.0)] {
+        let part = boolean(&mut topo, op, rod, corner).unwrap();
+        parts.push((part, out * side));
+    }
+    // A ball cut off its equator.
+    let above = block(&mut topo, [40.0, 40.0, 20.0], [-20.0, -20.0, 1.5]);
+    let cap = boolean(&mut topo, BooleanOp::Intersect, ball, above).unwrap();
+    parts.push((cap, z));
+
+    for (k, &(part, out)) in parts.iter().enumerate() {
+        let curved: Vec<Vec3> = collect_face_signatures(&topo, part)
+            .unwrap()
+            .into_iter()
+            .filter(|&(face, _, _)| {
+                let face = topo.face(topo.face_id_from_index(face).unwrap()).unwrap();
+                !face.surface().is_planar()
+            })
+            .map(|(_, normal, _)| normal)
+            .collect();
+        assert_eq!(curved.len(), 1, "part {k}");
+        assert!(curved[0].dot(out) > 1.0 - 1e-6, "part {k}: {curved:?}");
+    }
+
+    // A ball's halves as B-splines lie on one surface.
+    let halves = collect_face_signatures(&topo, splines).unwrap();
+    assert_eq!(halves.len(), 2);
+    assert!(halves[0].1.dot(halves[1].1) < -1.0 + 1e-6, "{halves:?}");
+}
+
 /// The mesh fallback's overlap is read off volumes 4e10 large: a fuse, a cut
 /// or an intersect that keeps an overlap of 4 is told from one that loses it.
 #[test]

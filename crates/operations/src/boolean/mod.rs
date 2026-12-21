@@ -6887,7 +6887,7 @@ pub fn collect_face_signatures(
         let verts = face_polygon(topo, fid)?;
         let normal = if let FaceSurface::Plane { normal, .. } = face.surface() {
             *normal
-        } else if let Some(normal) = curved_normal(topo, face, &verts)? {
+        } else if let Some(normal) = curved_normal(topo, face)? {
             normal
         } else if verts.len() >= 3 {
             let e1 = verts[1] - verts[0];
@@ -6909,40 +6909,18 @@ pub fn collect_face_signatures(
     Ok(result)
 }
 
-/// A normal that stands for a curved face: the mean of its surface's normals at
-/// its outline's points. The first three of those run along a wall's rim, whose
-/// plane is the cap's.
+/// A normal that stands for a curved face: the mean of its normal over its area,
+/// which is `½ ∮ r × dr` round its wires, on any surface. Two faces that share an
+/// outline, or the surface under them, run round it opposite ways and so differ.
 ///
-/// Round a whole wall the normals cancel, and those at the middles of its seam's
-/// edges stand for them. A ball's cap may have no seam: the area its outline bounds
-/// as a vector points to the cap's side, so a ball's halves differ. A B-spline
-/// face takes the normal at the middle of its surface.
+/// A wall that closes round on a seam takes the normals at the middles of its
+/// seam's edges instead: its mean is zero, or along the axis as its cap's is.
 fn curved_normal(
     topo: &Topology,
     face: &brepkit_topology::face::Face,
-    points: &[Point3],
 ) -> Result<Option<Vec3>, crate::OperationsError> {
+    const STEPS: u32 = 16;
     let surface = face.surface();
-    if let FaceSurface::Nurbs(spline) = surface {
-        let ((u0, u1), (v0, v1)) = (spline.domain_u(), spline.domain_v());
-        return Ok(spline.normal(0.5 * (u0 + u1), 0.5 * (v0 + v1)).ok());
-    }
-    let at = |point: Point3| {
-        surface
-            .project_point(point)
-            .map(|(u, v)| surface.normal(u, v))
-    };
-    let mut sum = Vec3::new(0.0, 0.0, 0.0);
-    for &point in points {
-        let Some(normal) = at(point) else {
-            return Ok(None);
-        };
-        sum += normal;
-    }
-    #[allow(clippy::cast_precision_loss)]
-    if sum.length() > 0.1 * points.len() as f64 {
-        return Ok(sum.normalize().ok());
-    }
     let edges = topo.wire(face.outer_wire())?.edges();
     let mut sum = Vec3::new(0.0, 0.0, 0.0);
     for (i, oe) in edges.iter().enumerate() {
@@ -6956,21 +6934,52 @@ fn curved_normal(
             let middle = edge
                 .curve()
                 .evaluate_with_endpoints(0.5 * (t0 + t1), start, end);
-            sum += at(middle).unwrap_or(Vec3::new(0.0, 0.0, 0.0));
+            if let Some((u, v)) = surface.project_point(middle) {
+                sum += surface.normal(u, v);
+            }
         }
     }
     if sum.length() > 0.1 {
         return Ok(sum.normalize().ok());
     }
-    if matches!(surface, FaceSurface::Sphere(_)) {
-        let mut area = Vec3::new(0.0, 0.0, 0.0);
-        for (i, &p) in points.iter().enumerate() {
-            let q = points[(i + 1) % points.len()];
-            area += (p - points[0]).cross(q - points[0]);
+
+    let (mut area, mut round, mut origin) = (Vec3::new(0.0, 0.0, 0.0), 0.0, None);
+    for &wire in std::iter::once(&face.outer_wire()).chain(face.inner_wires()) {
+        for oe in topo.wire(wire)?.edges() {
+            let edge = topo.edge(oe.edge())?;
+            let (start, end) = (
+                topo.vertex(edge.start())?.point(),
+                topo.vertex(edge.end())?.point(),
+            );
+            let (t0, t1) = edge.curve().domain_with_endpoints(start, end);
+            let at = |k: u32| {
+                let t = (t1 - t0).madd(f64::from(k) / f64::from(STEPS), t0);
+                edge.curve().evaluate_with_endpoints(t, start, end)
+            };
+            let from = *origin.get_or_insert(start);
+            let mut swept = Vec3::new(0.0, 0.0, 0.0);
+            for k in 0..STEPS {
+                let (p, q) = (at(k), at(k + 1));
+                swept += (p - from).cross(q - from);
+                round += (q - p).length();
+            }
+            area += if oe.is_forward() { swept } else { swept * -1.0 };
         }
+    }
+    if area.length() > 1e-9 * round * round {
         return Ok(area.normalize().ok());
     }
-    Ok(Some(surface.normal(0.0, 0.0)))
+    Ok(match surface {
+        FaceSurface::Nurbs(spline) => {
+            let ((u0, u1), (v0, v1)) = (spline.domain_u(), spline.domain_v());
+            spline.normal(0.5 * (u0 + u1), 0.5 * (v0 + v1)).ok()
+        }
+        FaceSurface::Plane { .. }
+        | FaceSurface::Cylinder(_)
+        | FaceSurface::Cone(_)
+        | FaceSurface::Sphere(_)
+        | FaceSurface::Torus(_) => Some(surface.normal(0.0, 0.0)),
+    })
 }
 
 #[cfg(test)]
