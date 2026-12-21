@@ -26,6 +26,7 @@ mod tests {
         for deflection in [0.5, 0.1, 0.01] {
             let mesh = tessellate_solid(&topo, solid, deflection);
             let mesh = mesh.unwrap_or_else(|e| panic!("deflection {deflection}: {e}"));
+            assert!(!mesh.indices.is_empty(), "deflection {deflection}: no mesh");
             assert!(is_watertight(&mesh), "deflection {deflection}: open mesh");
         }
     }

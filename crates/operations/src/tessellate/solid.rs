@@ -1440,13 +1440,15 @@ pub(super) fn tessellate_solid_core(
         if !face_data.surface().is_planar() || face_data.inner_wires().is_empty() {
             continue;
         }
-        let mut hole_points: Vec<Point3> = Vec::new();
+        let mut holes: Vec<Vec<Point3>> = Vec::with_capacity(face_data.inner_wires().len());
         for &wire_id in face_data.inner_wires() {
+            let mut hole = Vec::new();
             for oe in topo.wire(wire_id)?.edges() {
                 if let Some(points) = edge_points.get(&oe.edge().index()) {
-                    hole_points.extend_from_slice(points);
+                    hole.extend_from_slice(points);
                 }
             }
+            holes.push(hole);
         }
         for oe in topo.wire(face_data.outer_wire())?.edges() {
             let edge_data = topo.edge(oe.edge())?;
@@ -1461,15 +1463,20 @@ pub(super) fn tessellate_solid_core(
             let segments = points.len().saturating_sub(1).max(1);
             #[allow(clippy::cast_precision_loss)]
             let sag = circle.radius() * (1.0 - (0.5 * span / segments as f64).cos());
-            let clearance = hole_points
-                .iter()
-                .map(|&p| ((p - circle.center()).length() - circle.radius()).abs())
-                .fold(f64::INFINITY, f64::min);
             // A hole touching the rim (within the linear tolerance) meets
-            // it at a point no chord can clear: no finer sampling helps.
-            if clearance >= 2.0 * sag
-                || clearance <= brepkit_math::tolerance::Tolerance::new().linear
-            {
+            // it at a point no chord can clear: no finer sampling helps it,
+            // and the other holes beside the arc keep their own clearance.
+            let touch = brepkit_math::tolerance::Tolerance::new().linear;
+            let clearance = holes
+                .iter()
+                .map(|hole| {
+                    hole.iter()
+                        .map(|&p| ((p - circle.center()).length() - circle.radius()).abs())
+                        .fold(f64::INFINITY, f64::min)
+                })
+                .filter(|&clearance| clearance > touch)
+                .fold(f64::INFINITY, f64::min);
+            if clearance >= 2.0 * sag {
                 continue;
             }
             let half_step = (1.0 - 0.5 * clearance / circle.radius())
