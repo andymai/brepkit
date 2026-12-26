@@ -11,9 +11,11 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use brepkit_math::madd::Madd;
 use brepkit_math::nurbs::basis::weight_is_sound;
 use brepkit_math::nurbs::knot_ops::curve_split;
 use brepkit_math::nurbs::{NurbsCurve, NurbsSurface};
+use brepkit_math::quadrature::gauss_legendre_points;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_operations::classify::{PointClassification, classify_point};
 use brepkit_topology::Topology;
@@ -242,11 +244,25 @@ impl Stretch {
         }
     }
 
-    fn at(&self, fraction: f64) -> Point3 {
-        match self {
-            Self::Line(a, b) => *a + (*b - *a) * fraction,
-            Self::Curve { curve, from, to } => curve.evaluate(from + (to - from) * fraction),
-        }
+    /// The points at [`SHARES`] of the length: two curves along one path pass
+    /// them at parameters of their own.
+    fn marks(&self) -> [Point3; SHARES.len()] {
+        let (curve, from, to) = match self {
+            Self::Line(a, b) => return SHARES.map(|share| *a + (*b - *a) * share),
+            Self::Curve { curve, from, to } => (curve, *from, *to),
+        };
+        let pieces = measured_pieces(curve, from, to);
+        let total: f64 = pieces.iter().map(|piece| piece.length).sum();
+        SHARES.map(|share| {
+            let mut left = share * total;
+            for piece in &pieces {
+                if left <= piece.length {
+                    return curve.evaluate(piece.parameter_at(curve, left));
+                }
+                left -= piece.length;
+            }
+            curve.evaluate(to)
+        })
     }
 
     /// The curve an edge along this stretch stores. An open edge reads its
@@ -293,14 +309,100 @@ impl Stretch {
     }
 }
 
+/// The shares of its length at which a stretch is compared with another. They
+/// read the same from either end, and are no even steps, where a wave across a
+/// line meets it.
+const SHARES: [f64; 5] = [0.137, 0.327, 0.5, 0.673, 0.863];
+
+/// Most times a knot span is halved to measure it.
+const MAX_HALVINGS: u32 = 10;
+
+/// The length of `curve` between two parameters with no knot between them.
+fn length_between(curve: &NurbsCurve, a: f64, b: f64) -> f64 {
+    let (half, middle) = ((b - a) / 2.0, f64::midpoint(a, b));
+    let speeds = gauss_legendre_points(8)
+        .iter()
+        .map(|g| g.w * curve.derivatives(half.madd(g.x, middle), 1)[1].length());
+    speeds.sum::<f64>() * half.abs()
+}
+
+/// A piece of a curve short enough that quadrature reads its length.
+struct MeasuredPiece {
+    from: f64,
+    to: f64,
+    length: f64,
+}
+
+impl MeasuredPiece {
+    /// The parameter `along` in from the piece's start.
+    fn parameter_at(&self, curve: &NurbsCurve, along: f64) -> f64 {
+        let (mut low, mut high) = (self.from, self.to);
+        let mut at = f64::midpoint(low, high);
+        for _ in 0..64 {
+            let over = length_between(curve, self.from, at) - along;
+            if over.abs() <= SEW_TOL * 1e-4 {
+                break;
+            }
+            if over > 0.0 {
+                high = at;
+            } else {
+                low = at;
+            }
+            let speed = curve.derivatives(at, 1)[1].length();
+            let step = (over / speed).copysign(over * (self.to - self.from));
+            let next = at - step;
+            at = if (next - low) * (next - high) < 0.0 {
+                next
+            } else {
+                f64::midpoint(low, high)
+            };
+        }
+        at
+    }
+}
+
+/// `curve` from `from` to `to`, either way round, in pieces between its knots.
+fn measured_pieces(curve: &NurbsCurve, from: f64, to: f64) -> Vec<MeasuredPiece> {
+    let (low, high) = (from.min(to), from.max(to));
+    let mut breaks = vec![low];
+    breaks.extend(curve.knots().iter().filter(|&&k| low < k && k < high));
+    breaks.push(high);
+    breaks.dedup();
+    if from > to {
+        breaks.reverse();
+    }
+    let measure = |from: f64, to: f64| MeasuredPiece {
+        from,
+        to,
+        length: length_between(curve, from, to),
+    };
+    let mut open: Vec<(MeasuredPiece, u32)> = breaks
+        .windows(2)
+        .rev()
+        .map(|pair| (measure(pair[0], pair[1]), MAX_HALVINGS))
+        .collect();
+    let mut pieces = Vec::new();
+    while let Some((whole, halvings)) = open.pop() {
+        let middle = f64::midpoint(whole.from, whole.to);
+        let (first, second) = (measure(whole.from, middle), measure(middle, whole.to));
+        let error = (first.length + second.length - whole.length).abs();
+        let settled = error <= (SEW_TOL * 1e-3).max(whole.length * 1e-12);
+        if settled || halvings == 0 || !error.is_finite() {
+            pieces.extend([first, second]);
+        } else {
+            open.push((second, halvings - 1));
+            open.push((first, halvings - 1));
+        }
+    }
+    pieces
+}
+
 /// An edge and the points along it that tell it from another with its ends,
 /// and which way it runs when both ends are one vertex.
 struct SewnEdge {
     id: EdgeId,
     start: VertexId,
-    quarter: Point3,
-    middle: Point3,
-    three_quarters: Point3,
+    marks: [Point3; SHARES.len()],
 }
 
 /// How deep a boundary's composite curves may nest. A real file nests one or two
@@ -371,21 +473,16 @@ impl<'a> Sewing<'a> {
         } else {
             (end.index(), start.index())
         };
-        let (quarter, middle, three_quarters) =
-            (stretch.at(0.25), stretch.at(0.5), stretch.at(0.75));
-        let near = |p: Point3, q: Point3| (p - q).length() <= 10.0 * SEW_TOL;
+        let marks = stretch.marks();
+        let near = |(p, q): (&Point3, &Point3)| (*p - *q).length() <= 10.0 * SEW_TOL;
         if let Some(sewn) = self.edges.get(&key) {
             for edge in sewn {
-                if !near(edge.middle, middle) {
-                    continue;
-                }
                 // Two curves can share their ends and a middle point (a line
                 // and an S across it, two closed curves through one far
-                // point): the points either side must match as well. An open
-                // edge's ends say which way this use runs.
-                let with = near(edge.quarter, quarter) && near(edge.three_quarters, three_quarters);
-                let against =
-                    near(edge.quarter, three_quarters) && near(edge.three_quarters, quarter);
+                // point): every mark must match. An open edge's ends say which
+                // way this use runs.
+                let with = edge.marks.iter().zip(&marks).all(near);
+                let against = edge.marks.iter().zip(marks.iter().rev()).all(near);
                 let forward = edge.start == start;
                 if (start == end || forward) && with {
                     return Ok(OrientedEdge::new(edge.id, true));
@@ -396,13 +493,10 @@ impl<'a> Sewing<'a> {
             }
         }
         let id = topo.add_edge(Edge::new(start, end, stretch.into_curve(start == end)?));
-        self.edges.entry(key).or_default().push(SewnEdge {
-            id,
-            start,
-            quarter,
-            middle,
-            three_quarters,
-        });
+        self.edges
+            .entry(key)
+            .or_default()
+            .push(SewnEdge { id, start, marks });
         Ok(OrientedEdge::new(id, true))
     }
 
@@ -901,6 +995,79 @@ mod tests {
 
     use super::*;
     use crate::iges::writer;
+
+    /// The unit circle in four exact quarter arcs. Weights that grow by
+    /// `pace` along each arc hurry it past its start.
+    fn paced_circle(pace: f64) -> NurbsCurve {
+        let corners = [
+            (1.0, 0.0),
+            (1.0, 1.0),
+            (0.0, 1.0),
+            (-1.0, 1.0),
+            (-1.0, 0.0),
+            (-1.0, -1.0),
+            (0.0, -1.0),
+            (1.0, -1.0),
+            (1.0, 0.0),
+        ];
+        let weights = (0..9)
+            .map(|k| pace.powi(k) * [1.0, std::f64::consts::FRAC_1_SQRT_2][k as usize % 2])
+            .collect();
+        NurbsCurve::new(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 4.0],
+            corners.map(|(x, y)| Point3::new(x, y, 0.0)).to_vec(),
+            weights,
+        )
+        .unwrap()
+    }
+
+    /// A circle, and three quarters of it, have their marks at the same shares
+    /// of the turn whatever pace they run at, and in reverse from the other end.
+    #[test]
+    fn a_curves_marks_stand_at_shares_of_its_length() {
+        for turns in [4.0, 3.0] {
+            for pace in [1.0, 0.3, 4.0] {
+                for (from, to) in [(0.0, turns), (turns, 0.0)] {
+                    let curve = paced_circle(pace);
+                    let marks = Stretch::Curve { curve, from, to }.marks();
+                    for (share, mark) in SHARES.iter().zip(&marks) {
+                        let along = if from < to { *share } else { 1.0 - share };
+                        let angle = along * turns * std::f64::consts::FRAC_PI_2;
+                        let exact = Point3::new(angle.cos(), angle.sin(), 0.0);
+                        let off = (*mark - exact).length();
+                        assert!(
+                            off < 1e-8,
+                            "{turns} quarters at {pace} from {from}: {share} is {off} off"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// A curve of no length has its marks at its one point, and one that
+    /// comes to a stop halfway has them at shares of its length.
+    #[test]
+    fn a_curve_that_stalls_has_its_marks() {
+        let line = |stops: [f64; 4]| Stretch::Curve {
+            curve: NurbsCurve::new(
+                3,
+                vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+                stops.map(|x| Point3::new(x, 0.0, 0.0)).to_vec(),
+                vec![1.0; 4],
+            )
+            .unwrap(),
+            from: 0.0,
+            to: 1.0,
+        };
+        for mark in line([2.0; 4]).marks() {
+            assert!((mark.x() - 2.0).abs() < 1e-12);
+        }
+        for (share, mark) in SHARES.iter().zip(line([0.0, 1.0, 0.0, 1.0]).marks()) {
+            assert!((mark.x() - share).abs() < 1e-8, "{share}: {mark:?}");
+        }
+    }
 
     #[test]
     fn roundtrip_unit_cube() {
