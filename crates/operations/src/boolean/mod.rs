@@ -185,9 +185,6 @@ fn cover_fitted_end_gaps(
         std::collections::HashMap::new();
     for eid in brepkit_topology::explorer::solid_edges(topo, solid)? {
         let edge = topo.edge(eid)?;
-        if edge.start() == edge.end() {
-            continue;
-        }
         let fitted = matches!(edge.curve(), EdgeCurve::NurbsCurve(_));
         let (start, end) = (edge.start(), edge.end());
         let size = (topo.vertex(end)?.point() - topo.vertex(start)?.point()).length();
@@ -1345,6 +1342,7 @@ pub fn compound_cut(
     // batching is comfortably faster for an identical result. Replay it with
     // the captured operands under `kumiko-goma` in the parity-capture cache.
     // Any failure falls back to the sequential loop.
+    let held = inputs_vertex_tolerance(topo, tools).max(inputs_vertex_tolerance(topo, &[target]));
     let mut result = target;
     let mut batched = false;
     let mut batch_tool = None;
@@ -1471,6 +1469,9 @@ pub fn compound_cut(
         {
             log::debug!("compound_cut unify_faces failed: {e}");
         }
+    }
+    if result != target {
+        cover_fitted_end_gaps(topo, result, held)?;
     }
     Ok(result)
 }
@@ -1602,7 +1603,12 @@ pub(crate) fn fuse_cluster(
     topo: &mut Topology,
     cluster: &[SolidId],
 ) -> Result<SolidId, crate::OperationsError> {
-    fuse_cluster_with(topo, cluster, brepkit_algo::gfa::fuse_n)
+    let held = inputs_vertex_tolerance(topo, cluster);
+    let fused = fuse_cluster_with(topo, cluster, brepkit_algo::gfa::fuse_n)?;
+    if !cluster.contains(&fused) {
+        cover_fitted_end_gaps(topo, fused, held)?;
+    }
+    Ok(fused)
 }
 
 /// [`fuse_cluster`] with `fuse_n` as the one-pass fuse.
@@ -1876,6 +1882,7 @@ fn boolean_with_sources(
     if op == BooleanOp::Intersect && topo.is_empty_solid(result) {
         return Ok(Some((result, Vec::new())));
     }
+    let held = inputs_vertex_tolerance(topo, operands);
     // Apply the face-id-preserving result heals so the evolution result is as
     // correct as the standard boolean (manifold, no #801 wire spurs). These
     // rewrite wires in place, so the provenance, keyed by face ID, survives.
@@ -1889,7 +1896,11 @@ fn boolean_with_sources(
         && crate::heal::remove_wire_spurs(topo, result).is_ok()
         && validate_boolean_result(topo, result).is_ok()
         && closed_wall_result_holds(topo, result, operands)?;
-    Ok(holds.then_some((result, origins)))
+    if !holds {
+        return Ok(None);
+    }
+    cover_fitted_end_gaps(topo, result, held)?;
+    Ok(Some((result, origins)))
 }
 
 /// [`boolean_with_sources`] with each closed B-spline wall of `a` and `b`
@@ -5932,7 +5943,7 @@ fn mesh_volume_within(mesh: &crate::tessellate::TriangleMesh) -> (f64, f64) {
 /// Whether `result` is no less valid than its operands where one of them has a
 /// B-spline wall closed on its own seam: the Euler count balances though a
 /// hole round that seam crosses the wall's outline. A fitted section's ends
-/// are covered first, as every boolean leaves them.
+/// are covered first, as each boolean's result has them.
 fn closed_wall_result_holds(
     topo: &mut Topology,
     result: SolidId,
