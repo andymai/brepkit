@@ -8,18 +8,12 @@
 use brepkit_math::madd::Madd;
 use brepkit_math::mat::Mat4;
 use brepkit_math::nurbs::curve::NurbsCurve;
-use brepkit_math::nurbs::surface::NurbsSurface;
 use brepkit_math::tolerance::Tolerance;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
-use brepkit_topology::edge::{Edge, EdgeCurve};
-use brepkit_topology::face::{Face, FaceId, FaceSurface};
-use brepkit_topology::shell::Shell;
-use brepkit_topology::solid::{Solid, SolidId};
-use brepkit_topology::vertex::{Vertex, VertexId};
-use brepkit_topology::wire::{OrientedEdge, Wire};
-
-use crate::dot_normal_point;
+use brepkit_topology::edge::EdgeCurve;
+use brepkit_topology::face::{FaceId, FaceSurface};
+use brepkit_topology::solid::SolidId;
 
 /// A coordinate frame at a point along the path.
 struct Frame {
@@ -33,27 +27,19 @@ struct Frame {
 ///
 /// Samples the path at evenly-spaced parameters across its own domain
 /// `[u_min, u_max]` and propagates the initial up-vector using the
-/// double-reflection method to produce smooth, twist-free frames. For open
-/// paths, produces `num_segments + 1` frames (domain start through domain
-/// end). For closed paths, produces `num_segments` frames, omitting the
-/// domain end since it duplicates the start.
+/// double-reflection method to produce smooth, twist-free frames, from the
+/// domain's start to its end.
 fn compute_frames(
     path: &NurbsCurve,
     num_segments: usize,
     initial_up: Vec3,
-    is_closed: bool,
 ) -> Result<Vec<Frame>, crate::OperationsError> {
     // Sample within the curve's own domain: split sub-curves keep their
     // parent's sub-range, and a clamped NURBS evaluated outside its domain
     // extrapolates the end spans linearly.
     let (u0, u1) = path.domain();
-    let last_k = if is_closed {
-        num_segments - 1
-    } else {
-        num_segments
-    };
     #[allow(clippy::cast_precision_loss)]
-    let params: Vec<f64> = (0..=last_k)
+    let params: Vec<f64> = (0..=num_segments)
         .map(|k| u0 + (u1 - u0) * (k as f64) / (num_segments as f64))
         .collect();
     frames_at(path, &params, initial_up)
@@ -62,9 +48,8 @@ fn compute_frames(
 /// The path's parameters for `num_segments` even steps across its domain,
 /// with each knot span narrower than a step read at its knots and three
 /// points between: a bend inside such a span lies between even steps.
-/// Samples at one point merge. The end is left off a closed path, whose
-/// first frame closes it.
-fn frame_params(path: &NurbsCurve, num_segments: usize, is_closed: bool) -> Vec<f64> {
+/// Samples at one point merge, and the domain's two ends stay.
+fn frame_params(path: &NurbsCurve, num_segments: usize) -> Vec<f64> {
     let (u0, u1) = path.domain();
     #[allow(clippy::cast_precision_loss)]
     let step = (u1 - u0) / num_segments as f64;
@@ -85,8 +70,8 @@ fn frame_params(path: &NurbsCurve, num_segments: usize, is_closed: bool) -> Vec<
     let tol = Tolerance::new().linear;
     params.sort_by(f64::total_cmp);
     params.dedup_by(|a, b| (path.evaluate(*a) - path.evaluate(*b)).length() <= tol);
-    if is_closed {
-        params.pop();
+    if let Some(last) = params.last_mut() {
+        *last = u1;
     }
     params
 }
@@ -425,259 +410,6 @@ pub(crate) fn resolve_placement(
     }
 }
 
-/// Transform a profile vertex from its original position to a frame location.
-///
-/// The vertex's offset from `reference` is decomposed into the initial
-/// coordinate system (right, up, tangent), then reconstructed in the target
-/// frame. Including the tangent component ensures correct geometry even when
-/// the profile plane is not perpendicular to the initial path tangent.
-fn transform_point(
-    point: Point3,
-    reference: Point3,
-    initial_right: Vec3,
-    initial_up: Vec3,
-    initial_tangent: Vec3,
-    frame: &Frame,
-) -> Point3 {
-    let offset = point - reference;
-    let local_r = initial_right.dot(offset);
-    let local_u = initial_up.dot(offset);
-    let local_t = initial_tangent.dot(offset);
-    frame.origin + frame.right * local_r + frame.up * local_u + frame.tangent * local_t
-}
-
-/// Data from sweeping a single wire through frames.
-struct SweptWireData {
-    ring_verts: Vec<Vec<VertexId>>,
-    ring_edges: Vec<Vec<brepkit_topology::edge::EdgeId>>,
-    path_edges: Vec<Vec<brepkit_topology::edge::EdgeId>>,
-    n: usize,
-}
-
-/// Sweep a wire's vertices through the given frames, creating ring vertices,
-/// ring edges, and path edges.
-///
-/// `reference`, `initial_right/up/tangent` define the local coordinate system
-/// from which profile offsets are measured.
-#[allow(clippy::too_many_arguments)]
-fn sweep_wire_through_frames(
-    topo: &mut Topology,
-    wire_id: brepkit_topology::wire::WireId,
-    reference: Point3,
-    initial_right: Vec3,
-    initial_up: Vec3,
-    initial_tangent: Vec3,
-    frames: &[Frame],
-    num_segments: usize,
-    is_closed: bool,
-) -> Result<SweptWireData, crate::OperationsError> {
-    let tol = Tolerance::new();
-
-    let wire = topo.wire(wire_id)?;
-    let oriented: Vec<_> = wire.edges().to_vec();
-    let n = oriented.len();
-
-    let mut verts: Vec<VertexId> = Vec::with_capacity(n);
-    for oe in &oriented {
-        let edge = topo.edge(oe.edge())?;
-        let vid = oe.oriented_start(edge);
-        verts.push(vid);
-    }
-
-    let positions: Vec<Point3> = verts
-        .iter()
-        .map(|&vid| {
-            topo.vertex(vid)
-                .map(brepkit_topology::vertex::Vertex::point)
-        })
-        .collect::<Result<_, _>>()?;
-
-    let mut ring_verts: Vec<Vec<VertexId>> = Vec::with_capacity(num_segments + 1);
-    for frame in frames {
-        let ring: Vec<VertexId> = positions
-            .iter()
-            .map(|&pos| {
-                let transformed = transform_point(
-                    pos,
-                    reference,
-                    initial_right,
-                    initial_up,
-                    initial_tangent,
-                    frame,
-                );
-                topo.add_vertex(Vertex::new(transformed, tol.linear))
-            })
-            .collect();
-        ring_verts.push(ring);
-    }
-
-    // For closed paths, alias first ring as last so indexing works unchanged.
-    if is_closed {
-        ring_verts.push(ring_verts[0].clone());
-    }
-
-    let real_ring_count = if is_closed {
-        ring_verts.len() - 1
-    } else {
-        ring_verts.len()
-    };
-    let mut ring_edges: Vec<Vec<brepkit_topology::edge::EdgeId>> =
-        Vec::with_capacity(num_segments + 1);
-    for ring in &ring_verts[..real_ring_count] {
-        let edges: Vec<_> = (0..n)
-            .map(|i| {
-                let next = (i + 1) % n;
-                topo.add_edge(Edge::new(ring[i], ring[next], EdgeCurve::Line))
-            })
-            .collect();
-        ring_edges.push(edges);
-    }
-    if is_closed {
-        ring_edges.push(ring_edges[0].clone());
-    }
-
-    let mut path_edges: Vec<Vec<brepkit_topology::edge::EdgeId>> = Vec::with_capacity(num_segments);
-    for seg in 0..num_segments {
-        let edges: Vec<_> = (0..n)
-            .map(|i| {
-                topo.add_edge(Edge::new(
-                    ring_verts[seg][i],
-                    ring_verts[seg + 1][i],
-                    EdgeCurve::Line,
-                ))
-            })
-            .collect();
-        path_edges.push(edges);
-    }
-
-    Ok(SweptWireData {
-        ring_verts,
-        ring_edges,
-        path_edges,
-        n,
-    })
-}
-
-/// Build inward-facing side faces for an inner wire swept through frames.
-/// Surface for one swept side quad: `p0`/`p1` on ring `seg` (profile columns
-/// `i`, `i+1`), `p2`/`p3` the same columns on ring `seg+1`. `normal`/`d` is
-/// the three-corner plane the callers already fitted.
-///
-/// A frenet sweep along a curved spine twists the quad: the fourth corner
-/// sits off that plane at fitted scale (~1e-4 on a helix-swept strut), so a
-/// `Plane` face lies about its own boundary — downstream booleans, whose
-/// gates are exact-scale, then split the two sides of every seam along
-/// different curves and the result shells open. Emit the exact bilinear
-/// ruled patch instead; a flat quad keeps the analytic plane.
-fn side_quad_surface(
-    p0: Point3,
-    p1: Point3,
-    p2: Point3,
-    p3: Point3,
-    normal: Vec3,
-    d: f64,
-) -> FaceSurface {
-    let planar = FaceSurface::Plane { normal, d };
-    if (dot_normal_point(normal, p3) - d).abs() <= Tolerance::new().linear * 10.0 {
-        return planar;
-    }
-    // Grid rows are the u direction: [[p0,p1],[p2,p3]] has du ~ p2-p0 and
-    // dv ~ p1-p0, a path x edge natural normal; transpose when the caller's
-    // normal points the other way so orientation checks see a consistent
-    // face.
-    let n_pat = (p2 - p0).cross(p1 - p0);
-    let rows = if n_pat.dot(normal) >= 0.0 {
-        vec![vec![p0, p1], vec![p2, p3]]
-    } else {
-        vec![vec![p0, p2], vec![p1, p3]]
-    };
-    match brepkit_math::nurbs::surface::NurbsSurface::new(
-        1,
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![0.0, 0.0, 1.0, 1.0],
-        rows,
-        vec![vec![1.0, 1.0], vec![1.0, 1.0]],
-    ) {
-        Ok(s) => FaceSurface::Nurbs(s),
-        Err(_) => planar,
-    }
-}
-
-fn build_inner_side_faces(
-    topo: &mut Topology,
-    iwd: &SweptWireData,
-    num_segments: usize,
-) -> Result<Vec<FaceId>, crate::OperationsError> {
-    let mut faces = Vec::new();
-
-    for seg in 0..num_segments {
-        for i in 0..iwd.n {
-            let next_i = (i + 1) % iwd.n;
-
-            let p0 = topo.vertex(iwd.ring_verts[seg][i])?.point();
-            let p1 = topo.vertex(iwd.ring_verts[seg][next_i])?.point();
-            let p_next = topo.vertex(iwd.ring_verts[seg + 1][i])?.point();
-            let p_diag = topo.vertex(iwd.ring_verts[seg + 1][next_i])?.point();
-            let edge_dir = p1 - p0;
-            let path_dir = p_next - p0;
-            // Reversed normal (inward-facing).
-            let side_normal = path_dir
-                .cross(edge_dir)
-                .normalize()
-                .unwrap_or(Vec3::new(1.0, 0.0, 0.0));
-            let side_d = dot_normal_point(side_normal, p0);
-
-            // Reversed winding compared to outer side faces.
-            let side_wire = Wire::new(
-                vec![
-                    OrientedEdge::new(iwd.path_edges[seg][i], true),
-                    OrientedEdge::new(iwd.ring_edges[seg + 1][i], true),
-                    OrientedEdge::new(iwd.path_edges[seg][next_i], false),
-                    OrientedEdge::new(iwd.ring_edges[seg][i], false),
-                ],
-                true,
-            )
-            .map_err(crate::OperationsError::Topology)?;
-
-            let side_wire_id = topo.add_wire(side_wire);
-            let fid = topo.add_face(Face::new(
-                side_wire_id,
-                vec![],
-                side_quad_surface(p0, p1, p_next, p_diag, side_normal, side_d),
-            ));
-            faces.push(fid);
-        }
-    }
-
-    Ok(faces)
-}
-
-/// Build inner wire loops for a cap face at the given ring index.
-fn build_inner_cap_wires(
-    topo: &mut Topology,
-    inner_data: &[SweptWireData],
-    ring_idx: usize,
-    reversed: bool,
-) -> Result<Vec<brepkit_topology::wire::WireId>, crate::OperationsError> {
-    let mut wires = Vec::new();
-    for iwd in inner_data {
-        let edges: Vec<OrientedEdge> = if reversed {
-            (0..iwd.n)
-                .rev()
-                .map(|i| OrientedEdge::new(iwd.ring_edges[ring_idx][i], false))
-                .collect()
-        } else {
-            (0..iwd.n)
-                .map(|i| OrientedEdge::new(iwd.ring_edges[ring_idx][i], true))
-                .collect()
-        };
-        let wire = Wire::new(edges, true).map_err(crate::OperationsError::Topology)?;
-        wires.push(topo.add_wire(wire));
-    }
-    Ok(wires)
-}
-
 /// Insert interior points into a polyline so no gap exceeds a small multiple
 /// of the typical (median) sample spacing.
 ///
@@ -783,8 +515,9 @@ fn profile_outer_centroid(
 /// volume by ~2% (gh #965).
 ///
 /// Returns `Ok(None)` — fall back to the general sweep — when the path is not
-/// straight or the profile plane is not perpendicular to it (an oblique sweep
-/// is not a prism and has different semantics).
+/// straight, the profile plane is not perpendicular to it (an oblique sweep
+/// is not a prism and has different semantics), or the extrusion would flatten
+/// a spline of the profile.
 fn try_straight_extrude(
     topo: &mut Topology,
     profile: FaceId,
@@ -798,8 +531,9 @@ fn try_straight_extrude(
         _ => return Ok(None),
     };
 
-    let start = path.evaluate(0.0);
-    let end = path.evaluate(1.0);
+    let (d0, d1) = path.domain();
+    let start = path.evaluate(d0);
+    let end = path.evaluate(d1);
     let chord = end - start;
     let length = chord.length();
     if length < tol.linear {
@@ -823,7 +557,7 @@ fn try_straight_extrude(
     for k in 1..STRAIGHT_SAMPLES {
         #[allow(clippy::cast_precision_loss)]
         let t = k as f64 / STRAIGHT_SAMPLES as f64;
-        let v = path.evaluate(t) - start;
+        let v = path.evaluate((d1 - d0).madd(t, d0)) - start;
         let along = v.dot(dir);
         let perp = (v - dir * along).length();
         if perp > tol.linear * 100.0 || along < -tol.linear || along > length + tol.linear {
@@ -834,6 +568,12 @@ fn try_straight_extrude(
     // The profile must be perpendicular to the path (normal parallel to the
     // direction); an oblique profile is not a prism.
     if normal.dot(dir).abs() < 1.0 - 1e-6 {
+        return Ok(None);
+    }
+
+    if crate::extrude::flattens_a_spline(topo, profile, tol.linear)?
+        || chain::stands_off_its_curves(topo, profile)?
+    {
         return Ok(None);
     }
 
@@ -859,18 +599,25 @@ fn try_straight_extrude(
 /// The profile is swept from where it lies: the first section reproduces the
 /// profile exactly, and later sections are its rotation-minimizing-frame
 /// transports along the path, so the profile's position relative to the path
-/// is preserved (the reference-kernel pipe semantic). Side faces are planar
-/// quads connecting consecutive profile rings. The profile surface may be
-/// planar or curved — only its boundary is used; the end caps are filled from
-/// that boundary (a planar ring gets a `Plane` cap, a non-planar 4-sided ring
-/// a bilinear patch). An edge-on or oblique profile (plane not perpendicular
-/// to the path) is instead re-oriented onto the path via centroid placement.
+/// is preserved (the reference-kernel pipe semantic). An edge-on or oblique
+/// profile (plane not perpendicular to the path) is instead re-oriented onto
+/// the path via centroid placement.
+///
+/// Every profile edge sweeps walls on its own curve: one wall along an open
+/// path with no corners, and several along one that ends where it starts or
+/// near it. The last section of a closed path is its first. A path with corners
+/// is swept through sections a few steps apart, each corner cut.
+///
+/// The profile surface may be planar or curved: only its boundary is swept.
+/// Each end is closed by the profile's own surface, or, where the four straight
+/// edges of a plane face leave its plane, by a bilinear patch between them.
 ///
 /// # Errors
 ///
 /// Returns an error if the path has fewer than 2 control points, a degenerate
-/// tangent is encountered, or a section boundary is non-planar with more than
-/// four edges or with holes (unsupported cap).
+/// tangent is encountered, an edge's curve does not end at its vertices, the
+/// face is more than half a ball, or a plane face's boundary leaves its plane
+/// and is not four straight edges without holes.
 pub fn sweep(
     topo: &mut Topology,
     profile: FaceId,
@@ -879,623 +626,74 @@ pub fn sweep(
     sweep_placed(topo, profile, path, ProfilePlacement::AsPositioned)
 }
 
-#[allow(clippy::too_many_lines)]
 pub(crate) fn sweep_placed(
     topo: &mut Topology,
     profile: FaceId,
     path: &NurbsCurve,
     placement: ProfilePlacement,
 ) -> Result<SolidId, crate::OperationsError> {
-    let tol = Tolerance::new();
-
-    if path.control_points().len() < 2 {
-        return Err(crate::OperationsError::InvalidInput {
-            reason: "sweep path must have at least 2 control points".into(),
-        });
-    }
+    require_path(path)?;
 
     // A straight perpendicular sweep is a prism — build it exactly via extrude.
     if let Some(solid) = try_straight_extrude(topo, profile, path, placement)? {
         return Ok(solid);
     }
+    let options = SweepOptions::default();
+    exact::sweep_sections(topo, profile, path, &Manner::new(&options, placement))
+}
 
-    let face_data = topo.face(profile)?;
-    let input_wire_id = face_data.outer_wire();
-    let inner_wire_ids: Vec<brepkit_topology::wire::WireId> = face_data.inner_wires().to_vec();
-
-    let start_end_coincide = tol.approx_eq(
-        (path.evaluate(1.0) - path.evaluate(0.0)).length_squared(),
-        0.0,
-    );
-    let is_closed = if start_end_coincide {
-        // Distinguish closed loop (midpoint differs from start) from degenerate
-        // (all control points coincident, truly zero arc length).
-        let mid = path.evaluate(0.5);
-        let mid_dist_sq = (mid - path.evaluate(0.0)).length_squared();
-        if tol.approx_eq(mid_dist_sq, 0.0) {
-            return Err(crate::OperationsError::InvalidInput {
-                reason: "sweep path has zero length (start and end coincide)".into(),
-            });
-        }
-        true
-    } else {
-        false
+/// Sweep a face along a path, its section scaled across the path by `law`,
+/// which may bend at `breaks`: both over `[0, 1]`.
+pub(crate) fn sweep_scaled(
+    topo: &mut Topology,
+    profile: FaceId,
+    path: &NurbsCurve,
+    law: impl Fn(f64) -> f64 + Send + Sync + 'static,
+    breaks: Vec<f64>,
+) -> Result<SolidId, crate::OperationsError> {
+    let options = SweepOptions {
+        scale_law: Some(Box::new(law)),
+        ..Default::default()
     };
-
-    // An open, smooth path with a planar profile sweeps each profile edge on
-    // its own curve, on rotation-minimizing frames.
-    if !is_closed
-        && detect_kinks(path).is_empty()
-        && let Some(solid) =
-            exact::sweep_exact(topo, profile, path, &SweepOptions::default(), placement)?
-    {
-        return Ok(solid);
-    }
-
-    let input_wire = topo.wire(input_wire_id)?;
-    let original_oriented: Vec<_> = input_wire.edges().to_vec();
-
-    if original_oriented.is_empty() {
-        return Err(crate::OperationsError::InvalidInput {
-            reason: "sweep profile has no edges".into(),
-        });
-    }
-
-    // Split closed edges (e.g. full circles) into multiple line segments
-    // so that the sweep can create proper side faces.
-    let input_oriented = crate::extrude::maybe_split_closed_wire(
-        topo,
-        &original_oriented,
-        tol.linear,
-        crate::extrude::DEFAULT_DEFLECTION,
-    )?;
-    let n = input_oriented.len();
-
-    let mut input_verts: Vec<VertexId> = Vec::with_capacity(n);
-    for oe in &input_oriented {
-        let edge = topo.edge(oe.edge())?;
-        let vid = oe.oriented_start(edge);
-        input_verts.push(vid);
-    }
-
-    let mut input_positions: Vec<Point3> = input_verts
-        .iter()
-        .map(|&vid| {
-            topo.vertex(vid)
-                .map(brepkit_topology::vertex::Vertex::point)
-        })
-        .collect::<Result<_, _>>()?;
-
-    // Up-hint for the rotation-minimizing frame: the section boundary's own
-    // normal (Newell), which works for planar and non-planar profiles alike —
-    // a profile's stored surface is no longer required to be a plane.
-    let mut input_normal = crate::winding::newell_normal(&input_positions)
-        .normalize()
-        .unwrap_or(Vec3::new(0.0, 0.0, 1.0));
-
-    // Ensure CCW winding relative to the path direction at t=0.
-    // CW-wound profiles (e.g. from brepjs) make `edge_dir.cross(path_dir)` point
-    // inward instead of outward, producing inside-out side faces.
-    let path_tangent_0 = path.tangent(0.0)?;
-    if crate::winding::ensure_ccw_positions(&mut input_positions, path_tangent_0) {
-        // Positions were reversed → boundary normal flips with them.
-        input_normal = -input_normal;
-    }
-
-    let params = frame_params(path, (path.control_points().len() * 2).max(4), is_closed);
-    let num_segments = if is_closed {
-        params.len()
-    } else {
-        params.len() - 1
+    let manner = Manner {
+        scales_along: false,
+        law_breaks: breaks,
+        ..Manner::new(&options, ProfilePlacement::AsPositioned)
     };
-
-    // Seed the first frame's up-vector from the profile normal, projected
-    // perpendicular to the path tangent at t=0.
-    let up_hint = orthogonalize(input_normal, path_tangent_0);
-
-    let frames = frames_at(path, &params, up_hint)?;
-
-    // The decomposition basis and reference point pick the placement semantic:
-    // frame-0's own basis and origin make ring 0 the identity map (profile
-    // swept as positioned); the profile's basis with its centroid re-centers
-    // and re-orients the profile onto the path.
-    let (reference, initial_right, initial_up, initial_tangent) =
-        match resolve_placement(placement, input_normal, path_tangent_0) {
-            ProfilePlacement::AsPositioned => (
-                frames[0].origin,
-                frames[0].right,
-                frames[0].up,
-                frames[0].tangent,
-            ),
-            ProfilePlacement::CentroidOnPath => {
-                let (r, u, t) = profile_basis(input_normal);
-                let centre = region_centroid(topo, profile, input_positions[0], (r, u))?
-                    .unwrap_or_else(|| crate::winding::polygon_centroid(&input_positions));
-                (centre, r, u, t)
-            }
-        };
-
-    // ring_verts[k][i] = vertex at path sample k, profile vertex i.
-    // For closed paths, frames has num_segments entries; we append a copy
-    // of the first ring so indexing ring_verts[num_segments] works unchanged.
-    let mut ring_verts: Vec<Vec<VertexId>> = Vec::with_capacity(num_segments + 1);
-
-    for frame in &frames {
-        let ring: Vec<VertexId> = input_positions
-            .iter()
-            .map(|&pos| {
-                let transformed = transform_point(
-                    pos,
-                    reference,
-                    initial_right,
-                    initial_up,
-                    initial_tangent,
-                    frame,
-                );
-                topo.add_vertex(Vertex::new(transformed, tol.linear))
-            })
-            .collect();
-        ring_verts.push(ring);
-    }
-
-    // For closed paths, alias the first ring as the "last" so that
-    // ring_verts[num_segments] == ring_verts[0] by vertex ID.
-    if is_closed {
-        ring_verts.push(ring_verts[0].clone());
-    }
-
-    // ring_edges[k][i] = edge from ring_verts[k][i] to ring_verts[k][(i+1)%n].
-    let real_ring_count = if is_closed {
-        num_segments
-    } else {
-        num_segments + 1
-    };
-    let mut ring_edges: Vec<Vec<brepkit_topology::edge::EdgeId>> =
-        Vec::with_capacity(num_segments + 1);
-    for ring in &ring_verts[..real_ring_count] {
-        let edges: Vec<_> = (0..n)
-            .map(|i| {
-                let next = (i + 1) % n;
-                topo.add_edge(Edge::new(ring[i], ring[next], EdgeCurve::Line))
-            })
-            .collect();
-        ring_edges.push(edges);
-    }
-    // For closed paths, alias the first ring's edges as the last ring's edges.
-    if is_closed {
-        ring_edges.push(ring_edges[0].clone());
-    }
-
-    // path_edges[seg][i] = edge from ring_verts[seg][i] to ring_verts[seg+1][i].
-    let mut path_edges: Vec<Vec<brepkit_topology::edge::EdgeId>> = Vec::with_capacity(num_segments);
-    for seg in 0..num_segments {
-        let edges: Vec<_> = (0..n)
-            .map(|i| {
-                topo.add_edge(Edge::new(
-                    ring_verts[seg][i],
-                    ring_verts[seg + 1][i],
-                    EdgeCurve::Line,
-                ))
-            })
-            .collect();
-        path_edges.push(edges);
-    }
-
-    let mut inner_swept: Vec<SweptWireData> = Vec::new();
-    for &iw_id in &inner_wire_ids {
-        inner_swept.push(sweep_wire_through_frames(
-            topo,
-            iw_id,
-            reference,
-            initial_right,
-            initial_up,
-            initial_tangent,
-            &frames,
-            num_segments,
-            is_closed,
-        )?);
-    }
-
-    let mut all_faces = Vec::with_capacity(num_segments * n + if is_closed { 0 } else { 2 });
-
-    // Start cap (open paths only — closed paths have no caps).
-    if !is_closed {
-        let start_inner_wires = build_inner_cap_wires(topo, &inner_swept, 0, true)?;
-        let start_verts = crate::cap::ring_point_positions(topo, &ring_verts[0])?;
-        let outward = crate::cap::outward_normal(&start_verts, -frames[0].tangent)?;
-        all_faces.push(crate::cap::build_cap_face(
-            topo,
-            &ring_edges[0],
-            start_inner_wires,
-            &start_verts,
-            outward,
-            true,
-        )?);
-    }
-
-    // Side faces: one quad per profile-edge × path-segment.
-    // Winding: ring_edge[seg][i](fwd) → path_edge[seg][next_i](fwd) →
-    //          ring_edge[seg+1][i](rev) → path_edge[seg][i](rev).
-    for seg in 0..num_segments {
-        for i in 0..n {
-            let next_i = (i + 1) % n;
-
-            let p0 = topo.vertex(ring_verts[seg][i])?.point();
-            let p1 = topo.vertex(ring_verts[seg][next_i])?.point();
-            let p_next = topo.vertex(ring_verts[seg + 1][i])?.point();
-            let p_diag = topo.vertex(ring_verts[seg + 1][next_i])?.point();
-            let edge_dir = p1 - p0;
-            let path_dir = p_next - p0;
-            let side_normal = edge_dir
-                .cross(path_dir)
-                .normalize()
-                .unwrap_or(Vec3::new(1.0, 0.0, 0.0));
-            let side_d = dot_normal_point(side_normal, p0);
-
-            let side_wire = Wire::new(
-                vec![
-                    OrientedEdge::new(ring_edges[seg][i], true),
-                    OrientedEdge::new(path_edges[seg][next_i], true),
-                    OrientedEdge::new(ring_edges[seg + 1][i], false),
-                    OrientedEdge::new(path_edges[seg][i], false),
-                ],
-                true,
-            )
-            .map_err(crate::OperationsError::Topology)?;
-
-            let side_wire_id = topo.add_wire(side_wire);
-            let side_face = topo.add_face(Face::new(
-                side_wire_id,
-                vec![],
-                side_quad_surface(p0, p1, p_next, p_diag, side_normal, side_d),
-            ));
-            all_faces.push(side_face);
-        }
-    }
-
-    for iwd in &inner_swept {
-        let inner_faces = build_inner_side_faces(topo, iwd, num_segments)?;
-        all_faces.extend(inner_faces);
-    }
-
-    // End cap (open paths only).
-    if !is_closed {
-        let end_inner_wires = build_inner_cap_wires(topo, &inner_swept, num_segments, false)?;
-        let end_verts = crate::cap::ring_point_positions(topo, &ring_verts[num_segments])?;
-        let outward = crate::cap::outward_normal(&end_verts, frames[num_segments].tangent)?;
-        all_faces.push(crate::cap::build_cap_face(
-            topo,
-            &ring_edges[num_segments],
-            end_inner_wires,
-            &end_verts,
-            outward,
-            false,
-        )?);
-    }
-
-    let shell = Shell::new(all_faces).map_err(crate::OperationsError::Topology)?;
-    let shell_id = topo.add_shell(shell);
-    let solid = topo.add_solid(Solid::new(shell_id, vec![]));
-
-    Ok(solid)
+    exact::sweep_sections(topo, profile, path, &manner)
 }
 
 /// Sweep a face along a path with smooth NURBS side surfaces.
 ///
-/// Like [`sweep`], but produces a single NURBS surface per edge strip
-/// instead of `N` flat quads. The side surfaces interpolate through all
-/// ring positions using tensor-product surface fitting, giving smooth
-/// geometry that tessellates to arbitrary quality.
-///
-/// This produces `n + 2` faces (n NURBS sides + 2 caps) instead of
-/// `num_segments × n + 2` flat faces, making the topology significantly
-/// more compact while improving geometric quality.
-///
-/// The profile surface may be planar or curved — only its boundary is used; the
-/// end caps are filled from that boundary (planar ring → `Plane`, non-planar
-/// 4-edge ring → bilinear patch).
+/// Like [`sweep`], but every wall is a NURBS surface, and a path with corners
+/// is followed by one wall to each profile edge that rounds them off: `n + 2`
+/// faces for a profile of `n` edges along an open path.
 ///
 /// # Errors
 ///
-/// Returns an error if the path has fewer than 2 control points, surface
-/// fitting fails, or a section boundary is non-planar with more than four edges
-/// or with holes (unsupported cap).
-#[allow(clippy::too_many_lines)]
+/// As [`sweep`], and if the walls cannot be fitted.
 pub fn sweep_smooth(
     topo: &mut Topology,
     profile: FaceId,
     path: &NurbsCurve,
 ) -> Result<SolidId, crate::OperationsError> {
-    let tol = Tolerance::new();
+    require_path(path)?;
+    let options = SweepOptions::default();
+    let manner = Manner {
+        corners: Corners::Smoothed,
+        plane_walls: false,
+        ..Manner::new(&options, ProfilePlacement::AsPositioned)
+    };
+    exact::sweep_sections(topo, profile, path, &manner)
+}
 
+fn require_path(path: &NurbsCurve) -> Result<(), crate::OperationsError> {
     if path.control_points().len() < 2 {
         return Err(crate::OperationsError::InvalidInput {
             reason: "sweep path must have at least 2 control points".into(),
         });
     }
-
-    let face_data = topo.face(profile)?;
-    let input_wire_id = face_data.outer_wire();
-    let inner_wire_ids_smooth: Vec<brepkit_topology::wire::WireId> =
-        face_data.inner_wires().to_vec();
-
-    // Detect closed vs degenerate paths.
-    let start_end_coincide_smooth = tol.approx_eq(
-        (path.evaluate(1.0) - path.evaluate(0.0)).length_squared(),
-        0.0,
-    );
-    let is_closed = if start_end_coincide_smooth {
-        let mid = path.evaluate(0.5);
-        let mid_dist_sq = (mid - path.evaluate(0.0)).length_squared();
-        if tol.approx_eq(mid_dist_sq, 0.0) {
-            return Err(crate::OperationsError::InvalidInput {
-                reason: "sweep path has zero length".into(),
-            });
-        }
-        true
-    } else {
-        false
-    };
-
-    let input_wire = topo.wire(input_wire_id)?;
-    let original_oriented: Vec<_> = input_wire.edges().to_vec();
-
-    if original_oriented.is_empty() {
-        return Err(crate::OperationsError::InvalidInput {
-            reason: "sweep profile has no edges".into(),
-        });
-    }
-
-    let input_oriented = crate::extrude::maybe_split_closed_wire(
-        topo,
-        &original_oriented,
-        tol.linear,
-        crate::extrude::DEFAULT_DEFLECTION,
-    )?;
-    let n = input_oriented.len();
-
-    let mut input_verts: Vec<VertexId> = Vec::with_capacity(n);
-    for oe in &input_oriented {
-        let edge = topo.edge(oe.edge())?;
-        let vid = oe.oriented_start(edge);
-        input_verts.push(vid);
-    }
-
-    let mut input_positions: Vec<Point3> = input_verts
-        .iter()
-        .map(|&vid| {
-            topo.vertex(vid)
-                .map(brepkit_topology::vertex::Vertex::point)
-        })
-        .collect::<Result<_, _>>()?;
-
-    // Profile normal from the section boundary (planar or non-planar alike); the
-    // gate that required a planar surface is gone.
-    let mut input_normal = crate::winding::newell_normal(&input_positions)
-        .normalize()
-        .unwrap_or(Vec3::new(0.0, 0.0, 1.0));
-
-    // Ensure CCW winding relative to path direction (same fix as sweep()).
-    let path_tangent_0 = path.tangent(0.0)?;
-    if crate::winding::ensure_ccw_positions(&mut input_positions, path_tangent_0) {
-        input_normal = -input_normal;
-    }
-
-    let num_segments = (path.control_points().len() * 2).max(4);
-    let up_hint = orthogonalize(input_normal, path_tangent_0);
-    let frames = compute_frames(path, num_segments, up_hint, is_closed)?;
-
-    // As-positioned placement (see `sweep`): frame-0's basis and origin make
-    // ring 0 the identity map, so the profile is swept from where it lies.
-    // Edge-on/oblique profiles fall back to the auto-orienting placement.
-    let (reference, initial_right, initial_up, initial_tangent) =
-        match resolve_placement(ProfilePlacement::AsPositioned, input_normal, path_tangent_0) {
-            ProfilePlacement::AsPositioned => (
-                frames[0].origin,
-                frames[0].right,
-                frames[0].up,
-                frames[0].tangent,
-            ),
-            ProfilePlacement::CentroidOnPath => {
-                let (r, u, t) = profile_basis(input_normal);
-                let centre = region_centroid(topo, profile, input_positions[0], (r, u))?
-                    .unwrap_or_else(|| crate::winding::polygon_centroid(&input_positions));
-                (centre, r, u, t)
-            }
-        };
-
-    // Compute all ring positions (without allocating vertices yet).
-    let num_rings = frames.len();
-    let ring_positions: Vec<Vec<Point3>> = frames
-        .iter()
-        .map(|frame| {
-            input_positions
-                .iter()
-                .map(|&pos| {
-                    transform_point(
-                        pos,
-                        reference,
-                        initial_right,
-                        initial_up,
-                        initial_tangent,
-                        frame,
-                    )
-                })
-                .collect()
-        })
-        .collect();
-
-    // For closed paths, delegate to non-smooth sweep which already handles
-    // closed topology properly. Smooth closed sweep (periodic NURBS surfaces)
-    // is more complex and can be added later.
-    if is_closed {
-        return sweep(topo, profile, path);
-    }
-
-    // Create vertices for first and last rings only (for edge topology).
-    let first_ring: Vec<VertexId> = ring_positions[0]
-        .iter()
-        .map(|&p| topo.add_vertex(Vertex::new(p, tol.linear)))
-        .collect();
-    let last_ring: Vec<VertexId> = ring_positions[num_rings - 1]
-        .iter()
-        .map(|&p| topo.add_vertex(Vertex::new(p, tol.linear)))
-        .collect();
-
-    let first_ring_edges: Vec<_> = (0..n)
-        .map(|i| {
-            let next = (i + 1) % n;
-            topo.add_edge(Edge::new(first_ring[i], first_ring[next], EdgeCurve::Line))
-        })
-        .collect();
-    let last_ring_edges: Vec<_> = (0..n)
-        .map(|i| {
-            let next = (i + 1) % n;
-            topo.add_edge(Edge::new(last_ring[i], last_ring[next], EdgeCurve::Line))
-        })
-        .collect();
-
-    let mut inner_swept_smooth: Vec<SweptWireData> = Vec::new();
-    for &iw_id in &inner_wire_ids_smooth {
-        inner_swept_smooth.push(sweep_wire_through_frames(
-            topo,
-            iw_id,
-            reference,
-            initial_right,
-            initial_up,
-            initial_tangent,
-            &frames,
-            num_segments,
-            is_closed,
-        )?);
-    }
-
-    let mut all_faces = Vec::with_capacity(n + 2);
-
-    let start_inner_wires_smooth = build_inner_cap_wires(topo, &inner_swept_smooth, 0, true)?;
-    let start_outward = crate::cap::outward_normal(&ring_positions[0], -frames[0].tangent)?;
-    all_faces.push(crate::cap::build_cap_face(
-        topo,
-        &first_ring_edges,
-        start_inner_wires_smooth,
-        &ring_positions[0],
-        start_outward,
-        true,
-    )?);
-
-    // One rail per profile vertex, interpolated through its ring positions on
-    // parameters shared by every rail, so neighbouring rails share one knot
-    // vector. The rail edges are those curves, and each side face is the
-    // ruled surface between its two rails: its boundary is exactly the rail
-    // and ring edges its neighbours share.
-    let degree = (num_rings - 1).min(3);
-    let rail_points: Vec<Vec<Point3>> = (0..n)
-        .map(|i| ring_positions.iter().map(|ring| ring[i]).collect())
-        .collect();
-    let params = crate::loft::mean_chord_params(&rail_points);
-    let rails = rail_points
-        .iter()
-        .map(|points| crate::loft::interpolate_at(points, degree, &params))
-        .collect::<Result<Vec<_>, _>>()?;
-    let rail_edges: Vec<_> = rails
-        .iter()
-        .enumerate()
-        .map(|(i, rail)| {
-            topo.add_edge(Edge::new(
-                first_ring[i],
-                last_ring[i],
-                EdgeCurve::NurbsCurve(rail.clone()),
-            ))
-        })
-        .collect();
-
-    for i in 0..n {
-        let next_i = (i + 1) % n;
-        let (a, b) = (&rails[i], &rails[next_i]);
-        let surface = NurbsSurface::new(
-            1,
-            a.degree(),
-            vec![0.0, 0.0, 1.0, 1.0],
-            a.knots().to_vec(),
-            vec![a.control_points().to_vec(), b.control_points().to_vec()],
-            vec![vec![1.0; a.control_points().len()]; 2],
-        )
-        .map_err(crate::OperationsError::Math)?;
-
-        // Reverse the face when its normal ∂u×∂v = edge×path opposes the
-        // geometric outward, so the solid's faces are consistently outward.
-        // Probe everything mid-edge (u=0.5) at the start ring (v=0): the edge
-        // tangent crossed with the local path direction *at the edge
-        // midpoint*. If they are parallel (the edge runs along the path) the
-        // cross product vanishes, so fall back to the radial direction from
-        // the ring centroid.
-        let mid0 = ring_positions[0][i] + (ring_positions[0][next_i] - ring_positions[0][i]) * 0.5;
-        let mid1 = ring_positions[1][i] + (ring_positions[1][next_i] - ring_positions[1][i]) * 0.5;
-        let edge_dir = ring_positions[0][next_i] - ring_positions[0][i];
-        let mut outward = edge_dir.cross(mid1 - mid0);
-        if outward.length() < tol.linear {
-            outward = mid0 - crate::winding::polygon_centroid(&ring_positions[0]);
-        }
-        let reversed = surface
-            .normal(0.5, 0.0)
-            .map(|nrm| nrm.dot(outward) < 0.0)
-            .unwrap_or(false);
-
-        // A reversed face flips every edge's effective traversal, so its wire
-        // must be built with reversed winding or the face traverses the ring
-        // edges in the same effective sense as the caps.
-        let side_wire = if reversed {
-            Wire::new(
-                vec![
-                    OrientedEdge::new(rail_edges[i], true),
-                    OrientedEdge::new(last_ring_edges[i], true),
-                    OrientedEdge::new(rail_edges[next_i], false),
-                    OrientedEdge::new(first_ring_edges[i], false),
-                ],
-                true,
-            )
-        } else {
-            Wire::new(
-                vec![
-                    OrientedEdge::new(first_ring_edges[i], true),
-                    OrientedEdge::new(rail_edges[next_i], true),
-                    OrientedEdge::new(last_ring_edges[i], false),
-                    OrientedEdge::new(rail_edges[i], false),
-                ],
-                true,
-            )
-        }
-        .map_err(crate::OperationsError::Topology)?;
-
-        let side_wire_id = topo.add_wire(side_wire);
-        let mut face = Face::new(side_wire_id, vec![], FaceSurface::Nurbs(surface));
-        if reversed {
-            face.set_reversed(true);
-        }
-        all_faces.push(topo.add_face(face));
-    }
-
-    for iwd in &inner_swept_smooth {
-        let inner_faces = build_inner_side_faces(topo, iwd, num_segments)?;
-        all_faces.extend(inner_faces);
-    }
-
-    let end_inner_wires_smooth =
-        build_inner_cap_wires(topo, &inner_swept_smooth, num_segments, false)?;
-    let end_outward =
-        crate::cap::outward_normal(&ring_positions[num_rings - 1], frames[num_segments].tangent)?;
-    all_faces.push(crate::cap::build_cap_face(
-        topo,
-        &last_ring_edges,
-        end_inner_wires_smooth,
-        &ring_positions[num_rings - 1],
-        end_outward,
-        false,
-    )?);
-
-    let shell = Shell::new(all_faces).map_err(crate::OperationsError::Topology)?;
-    let shell_id = topo.add_shell(shell);
-    Ok(topo.add_solid(Solid::new(shell_id, vec![])))
+    Ok(())
 }
 
 /// Contact mode for advanced sweep operations.
@@ -1506,7 +704,8 @@ pub enum SweepContactMode {
     /// Rotation-minimizing frames (default, twist-free).
     #[default]
     RotationMinimizing,
-    /// Fixed orientation: profile does not rotate along the path.
+    /// Fixed orientation: profile does not rotate along the path. The path must
+    /// move out of the profile's plane all along it, so it cannot close.
     Fixed,
     /// Profile normal stays aligned to a given direction.
     ConstantNormal(Vec3),
@@ -1518,17 +717,16 @@ pub enum SweepContactMode {
 /// how the swept solid handles the transition between path segments.
 #[derive(Debug, Clone, Copy, Default)]
 pub enum SweepCornerMode {
-    /// Smooth interpolation through corners (default behavior).
-    /// May produce self-intersections at sharp corners.
+    /// Sections a few steps apart, each corner cut between the two beside it
+    /// (default behavior). May produce self-intersections at sharp corners.
     #[default]
     Smooth,
-    /// Miter joints at sharp corners.
-    /// Each path segment is swept independently, and adjacent segments
-    /// are joined by miter faces on the bisector plane of the two
-    /// tangent directions. Produces clean geometry at sharp turns.
+    /// Miter joints at sharp corners: the walls on each side of a corner meet
+    /// in the plane halving it. Where one corner turns back on itself, or has a
+    /// leg too short to hold the joint, every corner is cut as with
+    /// [`Smooth`](Self::Smooth).
     Miter,
-    /// At each kink, insert a smooth fillet blend by rotating the profile
-    /// through the turn angle in small angular steps.
+    /// The same as [`Smooth`](Self::Smooth).
     Round,
 }
 
@@ -1542,7 +740,8 @@ pub struct SweepOptions {
     /// Scale function: maps path parameter `t ∈ [0, 1]` to a scale factor.
     /// `None` means uniform scale (1.0 everywhere).
     pub scale_law: Option<Box<dyn Fn(f64) -> f64 + Send + Sync>>,
-    /// Number of path segments (0 = auto from control point count).
+    /// Number of path segments (0 = auto from control point count). A closed
+    /// path whose corners are cut takes the automatic number.
     pub segments: usize,
     /// Auxiliary spine (guide curve). When set, the profile is oriented so its
     /// up-vector points toward this curve at each path parameter — a guided
@@ -1572,57 +771,19 @@ impl std::fmt::Debug for SweepOptions {
 ///
 /// # Errors
 ///
-/// Returns errors for invalid input (see [`sweep`]).
-#[allow(clippy::too_many_lines)]
+/// As [`sweep`], and if the scaling law gives a size that is not positive, or
+/// the law or the guide of a closed path does not end as it starts.
 pub fn sweep_with_options(
     topo: &mut Topology,
     profile: FaceId,
     path: &NurbsCurve,
     options: &SweepOptions,
 ) -> Result<SolidId, crate::OperationsError> {
-    let tol = Tolerance::new();
-
-    if path.control_points().len() < 2 {
-        return Err(crate::OperationsError::InvalidInput {
-            reason: "sweep path must have at least 2 control points".into(),
-        });
-    }
-
-    // Dispatch to miter sweep for Miter corners, but only if the path
-    // actually has kinks. This avoids entering sweep_miter just to fall
-    // back to smooth sweep, which would drop the caller's scale_law
-    // (Box<dyn Fn> is not Clone).
-    // Round is not yet implemented — fall through to smooth sweep as the safe default.
-    // TODO: implement proper fillet-blend round corners.
-    if matches!(options.corner_mode, SweepCornerMode::Miter) && !detect_kinks(path).is_empty() {
-        return sweep_miter(topo, profile, path, options);
-    }
-
-    let face_data = topo.face(profile)?;
-    let input_wire_id = face_data.outer_wire();
-    let inner_wire_ids_opts: Vec<brepkit_topology::wire::WireId> = face_data.inner_wires().to_vec();
-
-    // Detect closed paths — delegate to basic sweep for now since advanced
-    // options (scale laws, contact modes) with closed paths needs more work.
-    let start_end_coincide_opts = tol.approx_eq(
-        (path.evaluate(1.0) - path.evaluate(0.0)).length_squared(),
-        0.0,
-    );
-    if start_end_coincide_opts {
-        let mid = path.evaluate(0.5);
-        let mid_dist_sq = (mid - path.evaluate(0.0)).length_squared();
-        if tol.approx_eq(mid_dist_sq, 0.0) {
-            return Err(crate::OperationsError::InvalidInput {
-                reason: "sweep path has zero length (start and end coincide)".into(),
-            });
-        }
-        return sweep(topo, profile, path);
-    }
+    require_path(path)?;
 
     // A straight perpendicular sweep is a prism — build it exactly via extrude.
     // Only when no scale law or guide spine applies, since either makes the
-    // result non-prismatic. As-positioned, matching the general path below
-    // (the fast path's gate already requires a perpendicular profile).
+    // result non-prismatic.
     if options.scale_law.is_none()
         && options.aux_spine.is_none()
         && let Some(solid) =
@@ -1630,307 +791,20 @@ pub fn sweep_with_options(
     {
         return Ok(solid);
     }
-
-    // A smooth path with a planar profile sweeps each profile edge on its own
-    // curve. A kink has no single section in smooth mode, and a non-planar
-    // profile no plane cap, so those keep the ring-by-ring sweep below.
-    if detect_kinks(path).is_empty()
-        && let Some(solid) =
-            exact::sweep_exact(topo, profile, path, options, ProfilePlacement::AsPositioned)?
-    {
-        return Ok(solid);
-    }
-
-    let input_wire = topo.wire(input_wire_id)?;
-    let original_oriented: Vec<_> = input_wire.edges().to_vec();
-
-    if original_oriented.is_empty() {
-        return Err(crate::OperationsError::InvalidInput {
-            reason: "sweep profile has no edges".into(),
-        });
-    }
-
-    let input_oriented = crate::extrude::maybe_split_closed_wire(
-        topo,
-        &original_oriented,
-        tol.linear,
-        crate::extrude::DEFAULT_DEFLECTION,
-    )?;
-    let n = input_oriented.len();
-
-    let mut input_verts: Vec<VertexId> = Vec::with_capacity(n);
-    for oe in &input_oriented {
-        let edge = topo.edge(oe.edge())?;
-        let vid = oe.oriented_start(edge);
-        input_verts.push(vid);
-    }
-
-    let mut input_positions: Vec<Point3> = input_verts
-        .iter()
-        .map(|&vid| {
-            topo.vertex(vid)
-                .map(brepkit_topology::vertex::Vertex::point)
-        })
-        .collect::<Result<_, _>>()?;
-
-    // Profile normal from the section boundary (planar or non-planar alike); the
-    // gate that required a planar surface is gone.
-    let mut input_normal = crate::winding::newell_normal(&input_positions)
-        .normalize()
-        .unwrap_or(Vec3::new(0.0, 0.0, 1.0));
-
-    // Ensure CCW winding relative to path direction (same fix as sweep()).
-    let path_tangent_0 = path.tangent(0.0)?;
-    if crate::winding::ensure_ccw_positions(&mut input_positions, path_tangent_0) {
-        input_normal = -input_normal;
-    }
-
-    let num_segments = if options.segments > 0 {
-        options.segments
-    } else {
-        (path.control_points().len() * 2).max(4)
+    let corners = match options.corner_mode {
+        SweepCornerMode::Miter => Corners::Mitred,
+        SweepCornerMode::Smooth | SweepCornerMode::Round => Corners::Faceted,
     };
-
-    // Compute frames based on contact mode (open paths only at this point).
-    let frames: Vec<Frame> = if let Some(aux) = options.aux_spine.as_ref() {
-        // Guided (two-rail) sweep: orient the profile so its up-vector points
-        // toward the auxiliary spine at each path parameter. The tangent still
-        // follows the main path, so this overrides `contact_mode`.
-        let mut out = Vec::with_capacity(num_segments + 1);
-        let mut prev_up: Option<Vec3> = None;
-        for k in 0..=num_segments {
-            #[allow(clippy::cast_precision_loss)]
-            let t = k as f64 / num_segments as f64;
-            let origin = path.evaluate(t);
-            let tangent = path.tangent(t).unwrap_or(path_tangent_0);
-            let guide_dir = aux.evaluate(t) - origin;
-            // Where the guide momentarily coincides with the spine the up-vector
-            // is undefined; carry the previous frame's up (re-orthogonalized) so
-            // orientation stays continuous instead of snapping to a world axis.
-            let up = if guide_dir.length() < 1e-9 {
-                let seed = prev_up.unwrap_or_else(|| pick_reference_axis(tangent));
-                orthogonalize(seed, tangent)
-            } else {
-                orthogonalize(guide_dir, tangent)
-            };
-            prev_up = Some(up);
-            out.push(Frame {
-                origin,
-                tangent,
-                up,
-                right: tangent.cross(up),
-            });
-        }
-        out
-    } else {
-        match options.contact_mode {
-            SweepContactMode::RotationMinimizing => {
-                let up_hint = orthogonalize(input_normal, path_tangent_0);
-                compute_frames(path, num_segments, up_hint, false)?
-            }
-            SweepContactMode::Fixed => {
-                // Fixed: use the same orientation at every point
-                let tangent0 = path_tangent_0;
-                let up = orthogonalize(input_normal, tangent0);
-                let right = tangent0.cross(up);
-
-                (0..=num_segments)
-                    .map(|k| {
-                        #[allow(clippy::cast_precision_loss)]
-                        let t = k as f64 / num_segments as f64;
-                        Frame {
-                            origin: path.evaluate(t),
-                            tangent: path.tangent(t).unwrap_or(tangent0),
-                            up,
-                            right,
-                        }
-                    })
-                    .collect()
-            }
-            SweepContactMode::ConstantNormal(normal_dir) => {
-                // Constant normal: up vector stays aligned to normal_dir
-                (0..=num_segments)
-                    .map(|k| {
-                        #[allow(clippy::cast_precision_loss)]
-                        let t = k as f64 / num_segments as f64;
-                        let tangent = path.tangent(t).unwrap_or(Vec3::new(0.0, 0.0, 1.0));
-                        let up = orthogonalize(normal_dir, tangent);
-                        let right = tangent.cross(up);
-                        Frame {
-                            origin: path.evaluate(t),
-                            tangent,
-                            up,
-                            right,
-                        }
-                    })
-                    .collect()
-            }
-        }
+    let manner = Manner {
+        corners,
+        ..Manner::new(options, ProfilePlacement::AsPositioned)
     };
-
-    // As-positioned placement (see `sweep`): frame-0's basis and origin make
-    // ring 0 the identity map for a profile perpendicular to the path;
-    // edge-on/oblique profiles keep the auto-orienting centroid placement.
-    let (reference, initial_right, initial_up, initial_tangent) =
-        match resolve_placement(ProfilePlacement::AsPositioned, input_normal, path_tangent_0) {
-            ProfilePlacement::AsPositioned => (
-                frames[0].origin,
-                frames[0].right,
-                frames[0].up,
-                frames[0].tangent,
-            ),
-            ProfilePlacement::CentroidOnPath => {
-                let (r, u, t) = profile_basis(input_normal);
-                let centre = region_centroid(topo, profile, input_positions[0], (r, u))?
-                    .unwrap_or_else(|| crate::winding::polygon_centroid(&input_positions));
-                (centre, r, u, t)
-            }
-        };
-
-    let mut ring_verts: Vec<Vec<VertexId>> = Vec::with_capacity(num_segments + 1);
-
-    for (k, frame) in frames.iter().enumerate() {
-        #[allow(clippy::cast_precision_loss)]
-        let t = k as f64 / num_segments as f64;
-        let scale = options.scale_law.as_ref().map_or(1.0, |law| law(t));
-
-        let ring: Vec<VertexId> = input_positions
-            .iter()
-            .map(|&pos| {
-                let mut transformed = transform_point(
-                    pos,
-                    reference,
-                    initial_right,
-                    initial_up,
-                    initial_tangent,
-                    frame,
-                );
-                // Apply scaling relative to frame origin
-                if (scale - 1.0).abs() > tol.linear {
-                    let offset = transformed - frame.origin;
-                    transformed = frame.origin
-                        + Vec3::new(offset.x() * scale, offset.y() * scale, offset.z() * scale);
-                }
-                topo.add_vertex(Vertex::new(transformed, tol.linear))
-            })
-            .collect();
-        ring_verts.push(ring);
-    }
-
-    // Build edges, faces, and assemble (same as basic sweep)
-    let mut ring_edges: Vec<Vec<brepkit_topology::edge::EdgeId>> =
-        Vec::with_capacity(num_segments + 1);
-    for ring in &ring_verts {
-        let edges: Vec<_> = (0..n)
-            .map(|i| {
-                let next = (i + 1) % n;
-                topo.add_edge(Edge::new(ring[i], ring[next], EdgeCurve::Line))
-            })
-            .collect();
-        ring_edges.push(edges);
-    }
-
-    let mut path_edges: Vec<Vec<brepkit_topology::edge::EdgeId>> = Vec::with_capacity(num_segments);
-    for seg in 0..num_segments {
-        let edges: Vec<_> = (0..n)
-            .map(|i| {
-                topo.add_edge(Edge::new(
-                    ring_verts[seg][i],
-                    ring_verts[seg + 1][i],
-                    EdgeCurve::Line,
-                ))
-            })
-            .collect();
-        path_edges.push(edges);
-    }
-
-    // Closed paths are delegated to sweep() earlier, so is_closed is always false here.
-    let mut inner_swept_opts: Vec<SweptWireData> = Vec::new();
-    for &iw_id in &inner_wire_ids_opts {
-        inner_swept_opts.push(sweep_wire_through_frames(
-            topo,
-            iw_id,
-            reference,
-            initial_right,
-            initial_up,
-            initial_tangent,
-            &frames,
-            num_segments,
-            false,
-        )?);
-    }
-
-    let mut all_faces = Vec::with_capacity(num_segments * n + 2);
-
-    let start_inner_wires_opts = build_inner_cap_wires(topo, &inner_swept_opts, 0, true)?;
-    let start_verts = crate::cap::ring_point_positions(topo, &ring_verts[0])?;
-    let start_outward = crate::cap::outward_normal(&start_verts, -frames[0].tangent)?;
-    all_faces.push(crate::cap::build_cap_face(
-        topo,
-        &ring_edges[0],
-        start_inner_wires_opts,
-        &start_verts,
-        start_outward,
-        true,
-    )?);
-
-    for seg in 0..num_segments {
-        for i in 0..n {
-            let next_i = (i + 1) % n;
-            let p0 = topo.vertex(ring_verts[seg][i])?.point();
-            let p1 = topo.vertex(ring_verts[seg][next_i])?.point();
-            let p_next = topo.vertex(ring_verts[seg + 1][i])?.point();
-            let p_diag = topo.vertex(ring_verts[seg + 1][next_i])?.point();
-            let edge_dir = p1 - p0;
-            let path_dir = p_next - p0;
-            let side_normal = edge_dir
-                .cross(path_dir)
-                .normalize()
-                .unwrap_or(Vec3::new(1.0, 0.0, 0.0));
-            let side_d = dot_normal_point(side_normal, p0);
-
-            let side_wire = Wire::new(
-                vec![
-                    OrientedEdge::new(ring_edges[seg][i], true),
-                    OrientedEdge::new(path_edges[seg][next_i], true),
-                    OrientedEdge::new(ring_edges[seg + 1][i], false),
-                    OrientedEdge::new(path_edges[seg][i], false),
-                ],
-                true,
-            )
-            .map_err(crate::OperationsError::Topology)?;
-
-            let side_wire_id = topo.add_wire(side_wire);
-            let side_face = topo.add_face(Face::new(
-                side_wire_id,
-                vec![],
-                side_quad_surface(p0, p1, p_next, p_diag, side_normal, side_d),
-            ));
-            all_faces.push(side_face);
-        }
-    }
-
-    for iwd in &inner_swept_opts {
-        let inner_faces = build_inner_side_faces(topo, iwd, num_segments)?;
-        all_faces.extend(inner_faces);
-    }
-
-    let end_inner_wires_opts = build_inner_cap_wires(topo, &inner_swept_opts, num_segments, false)?;
-    let end_verts = crate::cap::ring_point_positions(topo, &ring_verts[num_segments])?;
-    let end_outward = crate::cap::outward_normal(&end_verts, frames[num_segments].tangent)?;
-    all_faces.push(crate::cap::build_cap_face(
-        topo,
-        &ring_edges[num_segments],
-        end_inner_wires_opts,
-        &end_verts,
-        end_outward,
-        false,
-    )?);
-
-    let shell = Shell::new(all_faces).map_err(crate::OperationsError::Topology)?;
-    let shell_id = topo.add_shell(shell);
-    Ok(topo.add_solid(Solid::new(shell_id, vec![])))
+    exact::sweep_sections(topo, profile, path, &manner)
 }
+
+/// A path turns a corner where its direction changes by more than this at one
+/// point (~1 degree).
+const KINK_ANGLE_RAD: f64 = 0.0175;
 
 /// Detect kink parameters in a NURBS path.
 ///
@@ -1941,11 +815,14 @@ pub fn sweep_with_options(
 ///
 /// Returns the kink parameter values (not including the path endpoints).
 pub(crate) fn detect_kinks(path: &NurbsCurve) -> Vec<f64> {
+    corners_over(path, KINK_ANGLE_RAD)
+}
+
+/// The path's interior parameters where its direction changes by more than
+/// `least` at one point.
+fn corners_over(path: &NurbsCurve, least: f64) -> Vec<f64> {
     /// Small epsilon for comparing knot parameter values (dimensionless).
     const KNOT_EPS: f64 = 1e-10;
-    /// Angular threshold for tangent discontinuity detection (~1 degree).
-    const KINK_ANGLE_RAD: f64 = 0.0175;
-
     let p = path.degree();
     let knots = path.knots();
     let (u_min, u_max) = path.domain();
@@ -1970,17 +847,21 @@ pub(crate) fn detect_kinks(path: &NurbsCurve) -> Vec<f64> {
         // (polyline), every internal knot has multiplicity 1 == degree,
         // so every junction is a kink.
         if mult >= p {
-            // Verify there's actually a tangent discontinuity by checking
-            // the tangent just before and just after the knot.
-            let eps = 1e-8;
-            if let (Ok(t_before), Ok(t_after)) = (path.tangent(u - eps), path.tangent(u + eps)) {
-                let dot = t_before.dot(t_after).clamp(-1.0, 1.0);
-                // Compare using angular threshold: if the angle between
-                // tangents exceeds ~1 degree, it's a kink.
-                let angle = dot.acos();
-                if angle > KINK_ANGLE_RAD {
-                    kinks.push(u);
-                }
+            // The curve passes through a control point here, and leaves it
+            // along its polygon's leg on either side. Tangents read a step away
+            // would add what a smooth curve turns by over the step.
+            let points = path.control_points();
+            let (last, next) = (i - 1, i + mult - p - 1);
+            let into = (1..=p.min(last))
+                .map(|k| points[last] - points[last - k])
+                .find(|v| v.length() > 0.0);
+            let out = (1..=p.min(points.len() - 1 - next))
+                .map(|k| points[next + k] - points[next])
+                .find(|v| v.length() > 0.0);
+            if let (Some(into), Some(out)) = (into, out)
+                && into.cross(out).length().atan2(into.dot(out)) > least
+            {
+                kinks.push(u);
             }
         }
 
@@ -1988,582 +869,6 @@ pub(crate) fn detect_kinks(path: &NurbsCurve) -> Vec<f64> {
     }
 
     kinks
-}
-
-/// Sweep a face along a path with miter joints at sharp corners.
-///
-/// Detects kinks (tangent discontinuities) in the path, sweeps each
-/// smooth segment independently, and joins them with miter faces on
-/// the bisector plane between adjacent tangent directions.
-///
-/// # Errors
-///
-/// Returns an error if the profile is invalid, path has fewer than 2
-/// control points, or the path has no kinks (falls back to smooth sweep).
-#[allow(clippy::too_many_lines)]
-fn sweep_miter(
-    topo: &mut Topology,
-    profile: FaceId,
-    path: &NurbsCurve,
-    options: &SweepOptions,
-) -> Result<SolidId, crate::OperationsError> {
-    use brepkit_math::nurbs::knot_ops::curve_split;
-
-    let tol = Tolerance::new();
-
-    // Detect kinks in the path. The caller (sweep_with_options) already
-    // checks for empty kinks before dispatching here.
-    let kinks = detect_kinks(path);
-    debug_assert!(
-        !kinks.is_empty(),
-        "sweep_miter should only be called when the path has kinks"
-    );
-
-    let face_data = topo.face(profile)?;
-    let mut input_normal = match face_data.surface() {
-        FaceSurface::Plane { normal, .. } => *normal,
-        _ => {
-            return Err(crate::OperationsError::InvalidInput {
-                reason: "sweep of non-planar faces is not supported".into(),
-            });
-        }
-    };
-    let input_wire_id = face_data.outer_wire();
-    let inner_wire_ids: Vec<brepkit_topology::wire::WireId> = face_data.inner_wires().to_vec();
-
-    let input_wire = topo.wire(input_wire_id)?;
-    let original_oriented: Vec<_> = input_wire.edges().to_vec();
-    if original_oriented.is_empty() {
-        return Err(crate::OperationsError::InvalidInput {
-            reason: "sweep profile has no edges".into(),
-        });
-    }
-    let input_oriented = crate::extrude::maybe_split_closed_wire(
-        topo,
-        &original_oriented,
-        tol.linear,
-        crate::extrude::DEFAULT_DEFLECTION,
-    )?;
-    let n = input_oriented.len();
-
-    let mut input_verts: Vec<VertexId> = Vec::with_capacity(n);
-    for oe in &input_oriented {
-        let edge = topo.edge(oe.edge())?;
-        let vid = oe.oriented_start(edge);
-        input_verts.push(vid);
-    }
-    let mut input_positions: Vec<Point3> = input_verts
-        .iter()
-        .map(|&vid| {
-            topo.vertex(vid)
-                .map(brepkit_topology::vertex::Vertex::point)
-        })
-        .collect::<Result<_, _>>()?;
-
-    // Ensure CCW winding relative to the path direction at domain start.
-    let (domain_start, _domain_end) = path.domain();
-    let path_tangent_0 = path.tangent(domain_start)?;
-    if crate::winding::ensure_ccw_positions(&mut input_positions, path_tangent_0) {
-        input_normal = -input_normal;
-    }
-
-    // As-positioned placement (see `sweep`): a perpendicular profile's
-    // offsets are decomposed ONCE in the global frame-0 basis and measured
-    // from the path start, so the first ring reproduces the profile exactly
-    // and later sub-paths reconstruct the same coordinates in their own
-    // (up-transported, continuous) frames. Edge-on/oblique profiles keep the
-    // centroid placement with per-sub-path bases.
-    let placement = resolve_placement(ProfilePlacement::AsPositioned, input_normal, path_tangent_0);
-    let reference = match placement {
-        ProfilePlacement::AsPositioned => path.evaluate(domain_start),
-        ProfilePlacement::CentroidOnPath => {
-            let (r, u, _) = profile_basis(input_normal);
-            region_centroid(topo, profile, input_positions[0], (r, u))?
-                .unwrap_or_else(|| crate::winding::polygon_centroid(&input_positions))
-        }
-    };
-    let mut global_basis: Option<(Vec3, Vec3, Vec3)> = None;
-
-    // Split the path at each kink to get smooth sub-curves.
-    let mut sub_paths: Vec<NurbsCurve> = Vec::with_capacity(kinks.len() + 1);
-    let mut remaining = path.clone();
-    let mut offset = domain_start;
-
-    for &kink_u in &kinks {
-        // The kink parameter is in the original domain. After splitting,
-        // the remaining curve's domain starts at the split point.
-        // curve_split takes a parameter in the current curve's domain.
-        let split_u = kink_u - offset + remaining.domain().0;
-        let (left, right) = curve_split(&remaining, split_u)?;
-        sub_paths.push(left);
-        offset = kink_u;
-        remaining = right;
-    }
-    sub_paths.push(remaining);
-
-    let mut all_faces: Vec<FaceId> = Vec::new();
-
-    // Track the ring vertices at the end of each segment / start of the next
-    // so we can connect them via miter faces.
-    let mut prev_end_ring: Option<Vec<VertexId>> = None;
-    let mut prev_end_ring_edges: Option<Vec<brepkit_topology::edge::EdgeId>> = None;
-    let mut prev_end_on_bisector = false;
-    let mut prev_up: Option<(Vec3, Vec3)> = None; // (up, tangent) at the previous segment's end
-
-    for (seg_idx, sub_path) in sub_paths.iter().enumerate() {
-        let is_first = seg_idx == 0;
-        let is_last = seg_idx == sub_paths.len() - 1;
-
-        let sub_tangent_0 = sub_path.tangent(sub_path.domain().0)?;
-        // Chain the frame convention across sub-paths: transport the previous
-        // segment's end up-vector through the kink by the rotation that maps
-        // the old tangent onto the new one. A bare re-orthogonalization
-        // degenerates when the old up parallels the new tangent (an L-path
-        // whose first leg fell back to a world-axis up), spinning the section
-        // 90 degrees at the joint. The first sub-path seeds from the profile
-        // normal as before.
-        let up_hint = match prev_up {
-            None => orthogonalize(input_normal, sub_tangent_0),
-            Some((up_prev, t_prev)) => {
-                let cross = t_prev.cross(sub_tangent_0);
-                let transported = match cross.normalize() {
-                    Ok(axis) => {
-                        let angle = t_prev.dot(sub_tangent_0).clamp(-1.0, 1.0).acos();
-                        crate::revolve::rotate_vec(up_prev, axis, angle)
-                    }
-                    Err(_) => up_prev, // parallel tangents — no rotation needed
-                };
-                orthogonalize(transported, sub_tangent_0)
-            }
-        };
-
-        let num_segments = if options.segments > 0 {
-            options.segments
-        } else {
-            (sub_path.control_points().len() * 2).max(4)
-        };
-
-        let sub_frames = match options.contact_mode {
-            SweepContactMode::RotationMinimizing => {
-                compute_frames(sub_path, num_segments, up_hint, false)?
-            }
-            SweepContactMode::Fixed => {
-                let up = orthogonalize(input_normal, sub_tangent_0);
-                let right = sub_tangent_0.cross(up);
-                (0..=num_segments)
-                    .map(|k| {
-                        let (u0, u1) = sub_path.domain();
-                        #[allow(clippy::cast_precision_loss)]
-                        let t = u0 + (u1 - u0) * (k as f64 / num_segments as f64);
-                        Frame {
-                            origin: sub_path.evaluate(t),
-                            tangent: sub_path.tangent(t).unwrap_or(sub_tangent_0),
-                            up,
-                            right,
-                        }
-                    })
-                    .collect()
-            }
-            SweepContactMode::ConstantNormal(normal_dir) => (0..=num_segments)
-                .map(|k| {
-                    let (u0, u1) = sub_path.domain();
-                    #[allow(clippy::cast_precision_loss)]
-                    let t = u0 + (u1 - u0) * (k as f64 / num_segments as f64);
-                    let tangent = sub_path.tangent(t).unwrap_or(Vec3::new(0.0, 0.0, 1.0));
-                    let up = orthogonalize(normal_dir, tangent);
-                    let right = tangent.cross(up);
-                    Frame {
-                        origin: sub_path.evaluate(t),
-                        tangent,
-                        up,
-                        right,
-                    }
-                })
-                .collect(),
-        };
-
-        if global_basis.is_none() {
-            global_basis = Some((sub_frames[0].right, sub_frames[0].up, sub_frames[0].tangent));
-        }
-        if let Some(last) = sub_frames.last() {
-            prev_up = Some((last.up, last.tangent));
-        }
-        let (initial_right, initial_up, initial_tangent) = match (placement, global_basis) {
-            (ProfilePlacement::AsPositioned, Some((r, u, t))) => (r, u, t),
-            _ => (sub_frames[0].right, sub_frames[0].up, sub_frames[0].tangent),
-        };
-
-        // Ring positions for this segment (vertices created after the miter
-        // adjustment below).
-        let mut ring_positions: Vec<Vec<Point3>> = sub_frames
-            .iter()
-            .map(|frame| {
-                input_positions
-                    .iter()
-                    .map(|&pos| {
-                        transform_point(
-                            pos,
-                            reference,
-                            initial_right,
-                            initial_up,
-                            initial_tangent,
-                            frame,
-                        )
-                    })
-                    .collect()
-            })
-            .collect();
-
-        // Exact miter: slide the exit ring onto the bisector plane along this
-        // segment's end tangent. For a profile perpendicular to the path,
-        // reflection through the bisector plane equals the tangent-to-tangent
-        // rotation, so the next segment's entry ring lands on the same points
-        // and both legs share one kink ring with no transition faces. Each
-        // vertex slides along its own prism edge line, so wall quads stay in
-        // their side planes. Falls back to the transition-quad bridge when
-        // the slide would cross the first interior ring (inverting a wall
-        // band) or the kink is near-degenerate.
-        let mut exit_on_bisector = false;
-        if !is_last && matches!(placement, ProfilePlacement::AsPositioned) {
-            let kink_u = kinks[seg_idx];
-            let eps = 1e-8;
-            let t_b = path.tangent(kink_u - eps)?;
-            let t_a = path.tangent(kink_u + eps)?;
-            if let Ok(bisector) = (t_b + t_a).normalize() {
-                let kink_point = path.evaluate(kink_u);
-                let t_end = sub_frames[num_segments].tangent;
-                let denom = bisector.dot(t_end);
-                let spacing = (sub_frames[num_segments].origin
-                    - sub_frames[num_segments - 1].origin)
-                    .length();
-                if denom.abs() > 0.1 {
-                    let slid: Vec<Point3> = ring_positions[num_segments]
-                        .iter()
-                        .map(|&p| p + t_end * (bisector.dot(kink_point - p) / denom))
-                        .collect();
-                    let max_slide = ring_positions[num_segments]
-                        .iter()
-                        .zip(&slid)
-                        .map(|(&p, &q)| (q - p).length())
-                        .fold(0.0_f64, f64::max);
-                    if max_slide < spacing * 0.95 {
-                        ring_positions[num_segments] = slid;
-                        exit_on_bisector = true;
-                    }
-                }
-            }
-        }
-
-        // A segment whose predecessor ended on the shared bisector ring
-        // reuses those vertices and edges as its own entry ring (the guard
-        // keeps the first interior ring strictly ahead of the shared ring).
-        let entry_shared = match (&prev_end_ring, prev_end_on_bisector) {
-            (Some(prev_ring), true) => {
-                let t_start = sub_frames[0].tangent;
-                let mut ahead = true;
-                for (i, &vid) in prev_ring.iter().enumerate() {
-                    let p_prev = topo.vertex(vid)?.point();
-                    if (ring_positions[1][i] - p_prev).dot(t_start) <= tol.linear {
-                        ahead = false;
-                        break;
-                    }
-                }
-                ahead
-            }
-            _ => false,
-        };
-
-        let mut ring_verts: Vec<Vec<VertexId>> = Vec::with_capacity(num_segments + 1);
-        for (ring_idx, positions) in ring_positions.iter().enumerate() {
-            if let (0, true, Some(prev_ring)) = (ring_idx, entry_shared, prev_end_ring.as_ref()) {
-                ring_verts.push(prev_ring.clone());
-                continue;
-            }
-            let ring: Vec<VertexId> = positions
-                .iter()
-                .map(|&p| topo.add_vertex(Vertex::new(p, tol.linear)))
-                .collect();
-            ring_verts.push(ring);
-        }
-
-        // If we have a previous segment's end ring, either share it directly
-        // (exact miter — the shared ring already lies on the bisector plane)
-        // or replace this segment's start ring with a bridge miter ring.
-        #[allow(clippy::useless_let_if_seq)]
-        let mut miter_ring_edges_for_reuse: Option<Vec<brepkit_topology::edge::EdgeId>> = None;
-        if entry_shared {
-            miter_ring_edges_for_reuse.clone_from(&prev_end_ring_edges);
-        } else if let Some(ref prev_ring) = prev_end_ring {
-            // The kink point is where the previous segment ended / this one starts.
-            let kink_idx = seg_idx - 1;
-            let kink_u = kinks[kink_idx];
-            let eps = 1e-8;
-
-            // Get tangents on either side of the kink.
-            let t_before = path.tangent(kink_u - eps)?;
-            let t_after = path.tangent(kink_u + eps)?;
-
-            // Bisector direction: average of the two tangent directions.
-            let bisector = (t_before + t_after).normalize().unwrap_or(t_before);
-
-            // Miter plane: passes through the kink point with normal = bisector.
-            let kink_point = path.evaluate(kink_u);
-
-            // Project the profile ring onto the miter plane.
-            // For each profile vertex, find where the line from the previous
-            // segment's end position to the current segment's start position
-            // intersects the bisector plane.
-            let miter_ring: Vec<VertexId> = (0..n)
-                .map(|i| {
-                    let prev_pos = topo
-                        .vertex(prev_ring[i])
-                        .map(brepkit_topology::vertex::Vertex::point)
-                        .unwrap_or(kink_point);
-                    let curr_pos = topo
-                        .vertex(ring_verts[0][i])
-                        .map(brepkit_topology::vertex::Vertex::point)
-                        .unwrap_or(kink_point);
-
-                    // Ray-plane intersection: find t where
-                    // prev_pos + t*(curr_pos - prev_pos) lies on the bisector plane.
-                    let ray_dir = curr_pos - prev_pos;
-                    let denom = bisector.dot(ray_dir);
-                    let miter_pos = if denom.abs() > tol.linear {
-                        let d = bisector.dot(Vec3::new(
-                            kink_point.x() - prev_pos.x(),
-                            kink_point.y() - prev_pos.y(),
-                            kink_point.z() - prev_pos.z(),
-                        ));
-                        let t_intersect = d / denom;
-                        prev_pos + ray_dir * t_intersect
-                    } else {
-                        // Ray parallel to plane — use midpoint.
-                        Point3::new(
-                            (prev_pos.x() + curr_pos.x()) * 0.5,
-                            (prev_pos.y() + curr_pos.y()) * 0.5,
-                            (prev_pos.z() + curr_pos.z()) * 0.5,
-                        )
-                    };
-                    topo.add_vertex(Vertex::new(miter_pos, tol.linear))
-                })
-                .collect();
-
-            let miter_ring_edges: Vec<brepkit_topology::edge::EdgeId> = (0..n)
-                .map(|i| {
-                    let next = (i + 1) % n;
-                    topo.add_edge(Edge::new(miter_ring[i], miter_ring[next], EdgeCurve::Line))
-                })
-                .collect();
-
-            // Build miter face connecting the previous segment's end to
-            // the miter ring. The miter face is on the bisector plane.
-            let prev_ring_edges = prev_end_ring_edges.as_ref().ok_or_else(|| {
-                crate::OperationsError::InvalidInput {
-                    reason: "internal error: missing previous ring edges".into(),
-                }
-            })?;
-
-            let prev_to_miter_path_edges: Vec<brepkit_topology::edge::EdgeId> = (0..n)
-                .map(|i| topo.add_edge(Edge::new(prev_ring[i], miter_ring[i], EdgeCurve::Line)))
-                .collect();
-
-            for i in 0..n {
-                let next_i = (i + 1) % n;
-
-                let p0 = topo.vertex(prev_ring[i])?.point();
-                let p1 = topo.vertex(prev_ring[next_i])?.point();
-                let p_next = topo.vertex(miter_ring[i])?.point();
-                let p_diag = topo.vertex(miter_ring[next_i])?.point();
-                let edge_dir = p1 - p0;
-                let path_dir = p_next - p0;
-                let side_normal = edge_dir
-                    .cross(path_dir)
-                    .normalize()
-                    .unwrap_or(Vec3::new(1.0, 0.0, 0.0));
-                let side_d = dot_normal_point(side_normal, p0);
-
-                let side_wire = Wire::new(
-                    vec![
-                        OrientedEdge::new(prev_ring_edges[i], true),
-                        OrientedEdge::new(prev_to_miter_path_edges[next_i], true),
-                        OrientedEdge::new(miter_ring_edges[i], false),
-                        OrientedEdge::new(prev_to_miter_path_edges[i], false),
-                    ],
-                    true,
-                )
-                .map_err(crate::OperationsError::Topology)?;
-
-                let side_wire_id = topo.add_wire(side_wire);
-                all_faces.push(topo.add_face(Face::new(
-                    side_wire_id,
-                    vec![],
-                    side_quad_surface(p0, p1, p_next, p_diag, side_normal, side_d),
-                )));
-            }
-
-            // Replace this segment's start ring with the miter ring so the
-            // next segment's side faces connect miter→ring[1]. No separate
-            // miter cap faces are needed — the transition quad faces already
-            // connect prev_end_ring→miter_ring.
-            ring_verts[0] = miter_ring;
-            miter_ring_edges_for_reuse = Some(miter_ring_edges);
-        }
-
-        // Create ring edges. If the start ring was replaced by a miter ring,
-        // reuse the miter_ring_edges so both the miter transition faces and
-        // this segment's side faces reference the same edge entities.
-        let mut ring_edges: Vec<Vec<brepkit_topology::edge::EdgeId>> =
-            Vec::with_capacity(num_segments + 1);
-        for (ring_idx, ring) in ring_verts.iter().enumerate() {
-            if ring_idx == 0 {
-                if let Some(ref reused) = miter_ring_edges_for_reuse {
-                    ring_edges.push(reused.clone());
-                } else {
-                    let edges: Vec<_> = (0..n)
-                        .map(|i| {
-                            let next = (i + 1) % n;
-                            topo.add_edge(Edge::new(ring[i], ring[next], EdgeCurve::Line))
-                        })
-                        .collect();
-                    ring_edges.push(edges);
-                }
-            } else {
-                let edges: Vec<_> = (0..n)
-                    .map(|i| {
-                        let next = (i + 1) % n;
-                        topo.add_edge(Edge::new(ring[i], ring[next], EdgeCurve::Line))
-                    })
-                    .collect();
-                ring_edges.push(edges);
-            }
-        }
-
-        let mut path_edges: Vec<Vec<brepkit_topology::edge::EdgeId>> =
-            Vec::with_capacity(num_segments);
-        for seg in 0..num_segments {
-            let edges: Vec<_> = (0..n)
-                .map(|i| {
-                    topo.add_edge(Edge::new(
-                        ring_verts[seg][i],
-                        ring_verts[seg + 1][i],
-                        EdgeCurve::Line,
-                    ))
-                })
-                .collect();
-            path_edges.push(edges);
-        }
-
-        let mut inner_swept: Vec<SweptWireData> = Vec::new();
-        for &iw_id in &inner_wire_ids {
-            inner_swept.push(sweep_wire_through_frames(
-                topo,
-                iw_id,
-                reference,
-                initial_right,
-                initial_up,
-                initial_tangent,
-                &sub_frames,
-                num_segments,
-                false,
-            )?);
-        }
-
-        // Start cap (only for the first segment).
-        if is_first {
-            let start_reversed_edges: Vec<OrientedEdge> = (0..n)
-                .rev()
-                .map(|i| OrientedEdge::new(ring_edges[0][i], false))
-                .collect();
-            let start_wire =
-                Wire::new(start_reversed_edges, true).map_err(crate::OperationsError::Topology)?;
-            let start_wire_id = topo.add_wire(start_wire);
-            let start_inner_wires = build_inner_cap_wires(topo, &inner_swept, 0, true)?;
-
-            let start_normal = -sub_frames[0].tangent;
-            let start_d = dot_normal_point(start_normal, topo.vertex(ring_verts[0][0])?.point());
-            all_faces.push(topo.add_face(Face::new(
-                start_wire_id,
-                start_inner_wires,
-                FaceSurface::Plane {
-                    normal: start_normal,
-                    d: start_d,
-                },
-            )));
-        }
-
-        for seg in 0..num_segments {
-            for i in 0..n {
-                let next_i = (i + 1) % n;
-                let p0 = topo.vertex(ring_verts[seg][i])?.point();
-                let p1 = topo.vertex(ring_verts[seg][next_i])?.point();
-                let p_next = topo.vertex(ring_verts[seg + 1][i])?.point();
-                let p_diag = topo.vertex(ring_verts[seg + 1][next_i])?.point();
-                let edge_dir = p1 - p0;
-                let path_dir = p_next - p0;
-                let side_normal = edge_dir
-                    .cross(path_dir)
-                    .normalize()
-                    .unwrap_or(Vec3::new(1.0, 0.0, 0.0));
-                let side_d = dot_normal_point(side_normal, p0);
-
-                let side_wire = Wire::new(
-                    vec![
-                        OrientedEdge::new(ring_edges[seg][i], true),
-                        OrientedEdge::new(path_edges[seg][next_i], true),
-                        OrientedEdge::new(ring_edges[seg + 1][i], false),
-                        OrientedEdge::new(path_edges[seg][i], false),
-                    ],
-                    true,
-                )
-                .map_err(crate::OperationsError::Topology)?;
-
-                let side_wire_id = topo.add_wire(side_wire);
-                all_faces.push(topo.add_face(Face::new(
-                    side_wire_id,
-                    vec![],
-                    side_quad_surface(p0, p1, p_next, p_diag, side_normal, side_d),
-                )));
-            }
-        }
-
-        for iwd in &inner_swept {
-            let inner_faces = build_inner_side_faces(topo, iwd, num_segments)?;
-            all_faces.extend(inner_faces);
-        }
-
-        // End cap (only for the last segment).
-        if is_last {
-            let end_edges: Vec<OrientedEdge> = (0..n)
-                .map(|i| OrientedEdge::new(ring_edges[num_segments][i], true))
-                .collect();
-            let end_wire = Wire::new(end_edges, true).map_err(crate::OperationsError::Topology)?;
-            let end_wire_id = topo.add_wire(end_wire);
-            let end_inner_wires = build_inner_cap_wires(topo, &inner_swept, num_segments, false)?;
-
-            let end_normal = sub_frames[num_segments].tangent;
-            let end_d = dot_normal_point(
-                end_normal,
-                topo.vertex(ring_verts[num_segments][0])?.point(),
-            );
-            all_faces.push(topo.add_face(Face::new(
-                end_wire_id,
-                end_inner_wires,
-                FaceSurface::Plane {
-                    normal: end_normal,
-                    d: end_d,
-                },
-            )));
-        }
-
-        // Save the end ring for the next segment's miter connection.
-        prev_end_ring = Some(ring_verts[num_segments].clone());
-        prev_end_ring_edges = Some(ring_edges[num_segments].clone());
-        prev_end_on_bisector = exit_on_bisector;
-    }
-
-    let shell = Shell::new(all_faces).map_err(crate::OperationsError::Topology)?;
-    let shell_id = topo.add_shell(shell);
-    Ok(topo.add_solid(Solid::new(shell_id, vec![])))
 }
 
 /// Sweep through multiple section profiles along a `spine`, lofting the
@@ -2616,7 +921,7 @@ pub fn multi_section_sweep(
     let dense_segments: usize = 64;
     let t_start = spine.tangent(0.0)?;
     let initial_up = orthogonalize(pick_reference_axis(t_start), t_start);
-    let dense = compute_frames(spine, dense_segments, initial_up, false)?;
+    let dense = compute_frames(spine, dense_segments, initial_up)?;
 
     // The loft joins profiles in order along the spine, so place them by
     // ascending parameter regardless of the caller's ordering.
@@ -2756,15 +1061,18 @@ pub fn sweep_guided(
     )
 }
 
+mod chain;
 mod exact;
 mod spine;
 
-pub(crate) use exact::{clamped_edge_span, path_trajectories};
+pub(crate) use chain::clamped_edge_span;
+pub(crate) use exact::path_trajectories;
+use exact::{Corners, Manner};
 
 /// `curve` from parameter `t0` to `t1`, traced backward when `t1 < t0`,
 /// over `[0, 1]` as `sweep` reads its path. The curve is cut over its domain
 /// moved to `[0, 1]`, so a domain of any width is cut alike.
-fn curve_between(
+pub(crate) fn curve_between(
     curve: &NurbsCurve,
     t0: f64,
     t1: f64,
@@ -2824,8 +1132,10 @@ fn curve_between(
 /// A closed planar G1 chain of lines and tangent circular arcs (a rounded
 /// rectangle) with an all-line perpendicular profile is swept analytically:
 /// one exact plane / cylinder / cone face per profile edge per spine segment
-/// (the `spine` submodule). Anything else falls back to sampling the chain, fitting an
-/// interpolating NURBS curve, and sweeping along that.
+/// (the `spine` submodule). Any other chain that turns no corner is swept along
+/// its own curves, joined into one path. A chain with a corner falls back to
+/// sampling the chain, fitting an interpolating NURBS curve, and sweeping along
+/// that.
 ///
 /// # Errors
 ///
@@ -2842,37 +1152,34 @@ pub fn sweep_along_edges(
         });
     }
 
+    let tol = Tolerance::new();
+    let profile = crate::extrude::recognized_profile(topo, profile, tol.linear)?;
+
     if let Some(solid) = spine::try_analytic_spine_sweep(topo, profile, edges)? {
         return Ok(solid);
     }
 
-    let tol = Tolerance::new();
-    // An edge whose ends meet reads as its curve's whole closed domain; on an
-    // open curve it runs nowhere, and its curve is no part of the path.
-    let runs_nowhere = |curve: &NurbsCurve, start: Point3, end: Point3| {
-        let (d0, d1) = curve.domain();
-        (start - end).length() <= tol.linear
-            && (curve.evaluate(d0) - curve.evaluate(d1)).length() > tol.linear
-    };
-
     // One curved edge is its own path, run from its start to its end.
     if let [eid] = edges {
         let edge = topo.edge(*eid)?;
-        if let EdgeCurve::NurbsCurve(curve) = edge.curve() {
+        if matches!(edge.curve(), EdgeCurve::NurbsCurve(_)) {
             let start = topo.vertex(edge.start())?.point();
             let end = topo.vertex(edge.end())?.point();
-            if runs_nowhere(curve, start, end) {
+            if runs_nowhere(edge.curve(), start, end) {
                 return Err(crate::OperationsError::InvalidInput {
                     reason: "sweep_along_edges: the edge has no length along its curve".into(),
                 });
             }
-            let (t0, t1) = edge.curve().domain_with_endpoints(start, end);
-            let path = curve_between(curve, t0, t1)?;
+            let path = clamped_edge_span(edge.curve(), true, (start, end))?;
             return sweep(topo, profile, &path);
         }
     }
 
     let backward = chain_directions(topo, edges)?;
+
+    if let Some(path) = smooth_chain(topo, edges, &backward)? {
+        return sweep(topo, profile, &path);
+    }
 
     // Collect ordered points from the edge chain, sampling curved edges.
     let mut points: Vec<Point3> = Vec::new();
@@ -2883,8 +1190,12 @@ pub fn sweep_along_edges(
         let mut along: Vec<Point3> = vec![start];
 
         match edge_data.curve() {
-            EdgeCurve::NurbsCurve(curve)
-                if runs_nowhere(curve, start, topo.vertex(edge_data.end())?.point()) => {}
+            EdgeCurve::NurbsCurve(_)
+                if runs_nowhere(
+                    edge_data.curve(),
+                    start,
+                    topo.vertex(edge_data.end())?.point(),
+                ) => {}
             EdgeCurve::NurbsCurve(curve) => {
                 // Eight samples through each knot span the edge runs over,
                 // however narrow, in the order the edge runs.
@@ -2977,8 +1288,50 @@ pub fn sweep_along_edges(
     sweep(topo, profile, &path_curve)
 }
 
-/// How far apart a path chain's edges may end and still join: the analytic
-/// spine's own band, so that a gap cannot pass one path and fail the other.
+/// The curves of a path chain's edges joined into one path, where the chain
+/// turns no corner and walls can be fitted along it. An edge that runs nowhere
+/// adds nothing.
+fn smooth_chain(
+    topo: &Topology,
+    edges: &[brepkit_topology::edge::EdgeId],
+    backward: &[bool],
+) -> Result<Option<NurbsCurve>, crate::OperationsError> {
+    let mut spans = Vec::with_capacity(edges.len());
+    for (&eid, &against) in edges.iter().zip(backward) {
+        let edge = topo.edge(eid)?;
+        let start = topo.vertex(edge.start())?.point();
+        let end = topo.vertex(edge.end())?.point();
+        if runs_nowhere(edge.curve(), start, end) {
+            continue;
+        }
+        let ends = if against { (end, start) } else { (start, end) };
+        spans.push(clamped_edge_span(edge.curve(), !against, ends)?);
+    }
+    if spans.is_empty() {
+        return Ok(None);
+    }
+    let path = crate::sheet::joined_path(&spans)?;
+    Ok(exact::runs_smoothly(&path)?.then_some(path))
+}
+
+/// Whether an edge whose ends meet covers no part of its curve: it is a line,
+/// or an open spline, whose whole domain such an edge would read as.
+fn runs_nowhere(curve: &EdgeCurve, start: Point3, end: Point3) -> bool {
+    let tol = Tolerance::new().linear;
+    (start - end).length() <= tol
+        && match curve {
+            EdgeCurve::Line => true,
+            EdgeCurve::NurbsCurve(curve) => {
+                let (d0, d1) = curve.domain();
+                (curve.evaluate(d0) - curve.evaluate(d1)).length() > tol
+            }
+            EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_) => false,
+        }
+}
+
+/// How far apart a path chain's edges may end and still join, and a path's own
+/// ends and still close it: the analytic spine's own band, so that a gap cannot
+/// pass one path and fail the other.
 const PATH_JOIN: f64 = 1e-5;
 
 /// Which edges of a path chain are stored against the way it runs. The chain

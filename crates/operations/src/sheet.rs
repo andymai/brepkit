@@ -93,8 +93,7 @@ impl EdgeRun {
 
     /// The edge's own curve from `from` to `to` as a clamped NURBS.
     fn span(&self) -> Result<NurbsCurve, OperationsError> {
-        clamped_edge_span(&self.curve, self.is_forward(), (self.from, self.to))?
-            .ok_or_else(|| refuse("a NURBS edge on an unclamped knot vector cannot be swept"))
+        clamped_edge_span(&self.curve, self.is_forward(), (self.from, self.to))
     }
 }
 
@@ -1080,7 +1079,7 @@ fn path_runs(topo: &mut Topology, edges: &[EdgeId]) -> Result<Vec<EdgeRun>, Oper
 
 /// Clamped curves, each starting where the one before ends, as one curve of
 /// their highest degree, each given parameter in proportion to its length.
-fn joined_path(spans: &[NurbsCurve]) -> Result<NurbsCurve, OperationsError> {
+pub(crate) fn joined_path(spans: &[NurbsCurve]) -> Result<NurbsCurve, OperationsError> {
     if let [only] = spans {
         return Ok(only.clone());
     }
