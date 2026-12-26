@@ -1,0 +1,21 @@
+crates/io/src/iges/reader.rs
+  s_16e4c3aefa66e5::t_96d92694b16470 14,18,247-265,312-399,405,476-477,482-485,496-499,999-1071
+crates/io/tests/iges_round_trip.rs
+  s_16e4c3aefa66e5::t_86bc61f50c8674 781-784,790-791,797-798,809-810,815,823-824,826-884
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1c567419423e7a0d6173ba95ed07b14d6d424175",
+  "prompts": {},
+  "sessions": {
+    "s_16e4c3aefa66e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d1e0bb5d-a6d5-415e-99cf-262d4d8a7573",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
