@@ -10,6 +10,7 @@ only this repo and CLAUDE.md as context.
 | Skill | Reach for it when |
 |-------|-------------------|
 | [roadmap](roadmap/SKILL.md) | Picking work in an autonomous session: what is open, what is terminal, the chase filters, and the acceptance bar. |
+| [issue-loop](issue-loop/SKILL.md) | Working through the open GitHub issues without supervision: `/loop /issue-loop`. Ranks, gates, merge rights, and stop rules. |
 | [debugging-doctrine](debugging-doctrine/SKILL.md) | Any hard geometry bug where the first diagnosis did not hold, or before a multi-pass investigation. |
 | [solid-verification](solid-verification/SKILL.md) | Deciding whether a solid is actually correct: watertight, manifold, right volume, and whether a "passing" check proves anything. |
 | [boolean-debugging](boolean-debugging/SKILL.md) | A fuse, cut, or intersect mesh-falls-back, loses faces, gives wrong volume, fails validation, or varies across runs. |

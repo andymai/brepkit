@@ -19,6 +19,11 @@ carries the detail. Never duplicate the detailed truth here; point at the repro.
 **Closed-campaign narrative is rot: when a case closes, collapse its entry to one line
 plus its fixture/PR pointer in the Closed section, and delete the dig log.**
 
+**Exception: work on a GitHub issue.** The closing PR and the issue are the record, so do not
+add a Closed line here. Change this file for such work only when it finds a new terminal case,
+a refuted approach, or a trap that another session can meet. The `issue-loop` skill selects
+and closes GitHub issues.
+
 The `#[ignore]` inventory is the load-bearing artifact. Before quoting any
 "deferred" claim, regenerate and reconcile it:
 
