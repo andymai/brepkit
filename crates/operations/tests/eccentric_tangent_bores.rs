@@ -108,12 +108,19 @@ fn a_bore_down_from_the_floor_of_a_wider_one_it_touches_inside() {
         (Point3::new(1.0, 0.0, -4.0), false),
         (Point3::new(1.0, 0.0, -8.0), true),
     ];
+    let wide = ((0.0, 2.0), (-3.0, 1.0));
+    let narrow = |top: f64| ((1.0, 1.0), (-7.0, top));
     for (name, pose) in poses() {
-        for top in [-3.0, -1.0] {
-            let what = format!("{name}, the narrow rod's top at {top}");
+        for (order, rods) in [
+            ("narrow up to the floor", [wide, narrow(-3.0)]),
+            ("narrow up into the bore", [wide, narrow(-1.0)]),
+            ("narrow up through the bore", [wide, narrow(1.0)]),
+            ("narrow first", [narrow(1.0), wide]),
+        ] {
+            let what = format!("{name}, {order}");
             let mut topo = Topology::new();
             let mut part = block(&mut topo, &pose);
-            for (at, span) in [((0.0, 2.0), (-3.0, 1.0)), ((1.0, 1.0), (-7.0, top))] {
+            for (at, span) in rods {
                 let tool = rod(&mut topo, &pose, at, span);
                 part = exact(&mut topo, BooleanOp::Cut, part, tool, &what);
             }
