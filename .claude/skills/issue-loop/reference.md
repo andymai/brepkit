@@ -163,13 +163,14 @@ If the kernel is right and the adapter is wrong, file the issue in brepjs and fi
 1. Follow hops 3 and 4 of the `release-flow` skill in a brepjs worktree on a new branch.
    Bump only to a version that contains the fix.
 2. The lockfile diff must touch only the `brepkit-wasm` entry. If `npm install` changes other
-   entries, restore the lockfile and edit the version, URL, and integrity lines by hand. Then
+   entries, restore the lockfile and edit four lines by hand. They are the pin in the root
+   `devDependencies`, and the version, URL, and integrity of `node_modules/brepkit-wasm`. Then
    run `npm ci`.
 3. Run the whole brepkit project and the baseline check, as above.
 
    | The check reports | Do this |
    |---|---|
-   | Listed tests that pass now | Run the check again with `--update`, and commit the shorter list |
+   | Only listed tests that pass now | Run the check again with `--update`. Commit the list when its diff has only removed tests, because `--update` also adds each new failure |
    | A new failure that passes in a second run | It is not stable. Name it in the PR body |
    | A new failure that a kernel call reproduces | File it, and label it by the table in step 3 of SKILL.md. Make it the next root. Do not add it to the list. Write the release with the fix in `Bump held until` |
    | A new failure, but the kernel call is right | The adapter or the test is wrong. Fix it in the bump PR |

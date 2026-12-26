@@ -219,8 +219,8 @@ smaller. After eight rounds, make the PR a draft with `gh pr ready <N> --undo`, 
 the current head SHA:
 
 - `CI Pass` is green.
-- The check `cubic · AI code reviewer` is completed or skipped, or it does not exist 30
-  minutes after the push.
+- The checks `cubic · AI code reviewer` and `Greptile Review` are completed or skipped, or they
+  do not exist 30 minutes after the push. Read their findings, not their conclusion.
 - A review of this head exists, and each finding has a row from the table above.
 - The step 6 items ran on this code. After a fix round, run items 1 to 5 again.
 

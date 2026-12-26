@@ -49,7 +49,7 @@ Hard rules:
 
 ## The review gate
 
-Branch protection requires only `CI Pass`. The AI review check (`cubic · AI code reviewer`; Greptile no longer runs on this repo) is NOT required by branch protection, so the PR can show mergeable while unread findings sit on it. Policy, not GitHub, enforces the gate:
+Branch protection requires only `CI Pass`. The AI review check (`cubic · AI code reviewer`, and `Greptile Review` where it runs) is NOT required by branch protection, so the PR can show mergeable while unread findings sit on it. Policy, not GitHub, enforces the gate:
 
 1. After `gh pr create`, work on the next independent task. Reviewers (cubic, Copilot) comment within roughly 5 to 7 minutes.
 2. Poll until the review check completes:

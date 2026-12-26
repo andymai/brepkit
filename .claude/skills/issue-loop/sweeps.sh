@@ -5,6 +5,15 @@
 # sweep failed. Only 0 and 1 mean that a comparison ran.
 set -euo pipefail
 
+# One comparison at a time: all of them share loop-main and the output files.
+if [ -z "${SWEEPS_LOCKED:-}" ]; then
+  lock="${XDG_RUNTIME_DIR:-/tmp}/issue-loop.sweeps"
+  code=0
+  SWEEPS_LOCKED=1 flock -n -o -E 75 "$lock" "$0" "$@" || code=$?
+  [ "$code" -eq 75 ] && echo "sweeps: yield: the lane yielded, or another comparison runs" >&2
+  exit "$code"
+fi
+
 lane="$(dirname "$(readlink -f "$0")")/lane.sh"
 branch_tree=$(git rev-parse --show-toplevel)
 main_checkout=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
