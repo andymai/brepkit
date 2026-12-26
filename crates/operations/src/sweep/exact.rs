@@ -34,6 +34,10 @@ const FIT_REL_TOL: f64 = 1e-7;
 /// The most path segments a trajectory is fitted over.
 const MAX_SEGMENTS: usize = 1024;
 
+/// The segments each piece of a path of many adds to that, so that its first
+/// samples do not use up what a piece that turns needs.
+const PIECE_SEGMENTS: usize = 32;
+
 /// The narrowest knot span of the path or guide, on its `[0, 1]`
 /// parameter, the fit samples on its own.
 const MIN_SPAN: f64 = 1e-9;
@@ -1023,7 +1027,7 @@ fn between(breaks: &[f64]) -> Vec<f64> {
 /// control polygon, so the piece runs back no farther than the polygon does.
 /// Each piece whose polygon runs back is halved, which brings the polygon to
 /// the curve.
-fn travel_against(curve: &NurbsCurve, way: Vec3) -> Result<f64, OperationsError> {
+pub fn travel_against(curve: &NurbsCurve, way: Vec3) -> Result<f64, OperationsError> {
     const HALVINGS: usize = 24;
     let linear = Tolerance::new().linear;
     let back = |piece: &NurbsCurve| -> f64 {
@@ -1197,7 +1201,8 @@ type SectionMaps<'a> = dyn Fn(&[f64]) -> Result<Vec<Mat4>, OperationsError> + 'a
 /// where the path or guide may bend in its parameter. Each piece is fitted on
 /// its own and joined to the next of its wall at their shared point. A piece's
 /// samples double until every trajectory holds within the fit tolerance along
-/// it, or the path reaches [`MAX_SEGMENTS`]. A wall whose trajectories all run
+/// it, the piece reaches [`MAX_SEGMENTS`], or the path reaches that and
+/// [`PIECE_SEGMENTS`] for each of its pieces. A wall whose trajectories all run
 /// straight at one pace comes back as lines. Each wall's trajectories run over
 /// `[0, 1]`.
 fn fit_trajectories(
@@ -1289,7 +1294,10 @@ fn fit_trajectories(
             walls.push(rails);
         }
         let segments: usize = counts.iter().sum();
-        if segments >= MAX_SEGMENTS || worst.iter().all(|&w| w <= fit) {
+        let finer = |count: usize, worst: f64| worst > fit && count < MAX_SEGMENTS;
+        if segments >= MAX_SEGMENTS.max(PIECE_SEGMENTS * counts.len())
+            || !counts.iter().zip(&worst).any(|(&c, &w)| finer(c, w))
+        {
             log::debug!(
                 "sweep: {} trajectories over {segments} segments in {} walls, worst {:.3e} (fit {fit:.3e})",
                 points.len(),
@@ -1299,7 +1307,7 @@ fn fit_trajectories(
             return Ok((sections, walls));
         }
         for (count, &worst) in counts.iter_mut().zip(&worst) {
-            if worst > fit {
+            if finer(*count, worst) {
                 *count *= 2;
             }
         }

@@ -23,12 +23,21 @@ use brepkit_topology::solid::{Solid, SolidId};
 use brepkit_topology::vertex::{Vertex, VertexId};
 use brepkit_topology::wire::{OrientedEdge, Wire};
 
+use super::exact::travel_against;
 use super::{orthogonalize, pick_reference_axis};
 use crate::OperationsError;
 use crate::dot_normal_point;
 
 /// A boundary within this fraction of its size of one plane lies in it.
 const IN_PLANE_REL_TOL: f64 = 1e-6;
+
+/// How far an edge's vertices may stand off the ends of its curve, and what part
+/// of the way between them, as [`EdgeCurve::domain_with_endpoints`] reads them.
+const VERTEX_OFF: f64 = 1e-4;
+const VERTEX_OFF_REL: f64 = 1e-2;
+
+/// The cosine below which a surface's normal lies in the plane of its boundary.
+const SQUARE_TO: f64 = 1e-3;
 
 /// One edge of a profile loop, in the order the loop runs it.
 struct LoopEdge {
@@ -455,18 +464,25 @@ fn is_flattened(span: &NurbsCurve, map: &Mat4) -> Result<bool, OperationsError> 
     let Some(at) = along(&image) else {
         return Ok(false);
     };
+    // Control points in order prove that it does not; the curve can run on past
+    // others that are not.
     if at.windows(2).any(|w| w[1] < w[0] - tol) {
-        return Err(OperationsError::InvalidInput {
-            reason: "a profile edge runs back over itself seen along the sweep path, so its \
-                     walls cannot be mitred at a corner"
-                .into(),
-        });
+        let way = (image[image.len() - 1] - image[0]).normalize()?;
+        let (degree, knots) = (span.degree(), span.knots().to_vec());
+        let image = NurbsCurve::new(degree, knots, image, span.weights().to_vec())?;
+        if travel_against(&image, way)? > tol {
+            return Err(OperationsError::InvalidInput {
+                reason: "a profile edge runs back over itself seen along the sweep path, so \
+                         its walls cannot be mitred at a corner"
+                    .into(),
+            });
+        }
     }
     Ok(true)
 }
 
-/// The face closing a chain at one end: a plane for a boundary in one, else
-/// the profile's own surface where the boundary goes with it. `side` is 1 for
+/// The face closing a chain at one end: a plane for a flat profile, else the
+/// profile's own surface where the boundary goes with it. `side` is 1 for
 /// the end the path leaves the solid by and -1 for the one it enters by.
 fn cap(
     topo: &mut Topology,
@@ -479,19 +495,28 @@ fn cap(
     // `along` is 1 where the surface's own normal faces out of the solid.
     let d = dot_normal_point(outward, map.mul_point(profile.anchor));
     let tol = Tolerance::new().linear;
-    // A plane profile's own edges can stray from its plane a little. One on a
-    // curved surface has that surface to close it wherever a plane would not.
-    let slack = if topo.face(profile.face)?.surface().is_planar() {
-        10.0f64.madd(tol, IN_PLANE_REL_TOL * profile.extent)
-    } else {
-        tol
+    let stays = |points: &[Point3], slack: f64| {
+        let off = |p: Point3| (dot_normal_point(outward, map.mul_point(p)) - d).abs();
+        points.iter().all(|&p| off(p) <= slack)
     };
     // Every control point, which bound each edge, not samples between them: a
-    // span can leave the plane between any samples.
-    let in_plane = profile
-        .control_points()
-        .into_iter()
-        .all(|p| (dot_normal_point(outward, map.mul_point(p)) - d).abs() <= slack);
+    // span can leave the plane between any samples. A plane profile's own edges
+    // can stray from its plane a little. A curved profile can have its boundary
+    // in a plane: a hemisphere does.
+    let in_plane = match topo.face(profile.face)?.surface() {
+        FaceSurface::Plane { .. } => stays(
+            &profile.control_points(),
+            10.0f64.madd(tol, IN_PLANE_REL_TOL * profile.extent),
+        ),
+        FaceSurface::Nurbs(surface) => {
+            stays(&profile.control_points(), tol)
+                && surface.control_points().iter().all(|row| stays(row, tol))
+        }
+        FaceSurface::Cylinder(_)
+        | FaceSurface::Cone(_)
+        | FaceSurface::Sphere(_)
+        | FaceSurface::Torus(_) => false,
+    };
     let (surface, along) = if in_plane {
         (FaceSurface::Plane { normal: outward, d }, 1.0)
     } else {
@@ -516,7 +541,7 @@ fn cap(
     Ok(topo.add_face(face))
 }
 
-/// The surface that closes a section whose boundary lies in no plane, and 1
+/// The surface that closes a section of a profile that is not flat, and 1
 /// where its own normal goes with the profile's, -1 where it goes against it:
 /// the image of the profile's surface, or between four straight edges of a
 /// profile with no curved surface, the bilinear patch on their corners.
@@ -530,14 +555,23 @@ fn curved_cap(
         let inverse = crate::transform::checked_inverse(map)?;
         let image = crate::transform::surface_image(topo, profile.face, map, &inverse)?;
         // The mean over the outline: a surface can turn its back on the
-        // boundary's plane near one point of it.
-        let along: f64 = loop_samples(&profile.loops[0])
+        // boundary's plane near one point of it. One that stands square to that
+        // plane all round, as a hemisphere does, tells its side by its outline,
+        // which runs anticlockwise about its normal.
+        let normals: Vec<f64> = loop_samples(&profile.loops[0])
             .iter()
             .filter_map(|&p| {
                 let (u, v) = face.surface().project_point(p)?;
                 Some(face.surface().normal(u, v).dot(profile.normal))
             })
-            .sum();
+            .collect();
+        #[allow(clippy::cast_precision_loss)]
+        let mean = normals.iter().sum::<f64>() / normals.len().max(1) as f64;
+        let along = if mean.abs() > SQUARE_TO {
+            mean
+        } else {
+            profile.loops[0].winding
+        };
         let along = if image.flips_face { -along } else { along };
         return Ok((image.surface, along.signum()));
     }
@@ -624,11 +658,24 @@ pub fn clamped_edge_span(
 }
 
 /// The edge's own curve with its first and last control points on its
-/// vertices: a clamped curve's ends are those points, off them only by
-/// rounding.
+/// vertices: a clamped curve's ends are those points, off them only as far as
+/// a file's vertices stand off its curves.
+///
+/// # Errors
+///
+/// Returns an error where the vertices bound no piece of the curve: an edge
+/// that runs on past the ends of a closed spline reads as the whole spline.
 fn with_ends(span: &NurbsCurve, from: Point3, to: Point3) -> Result<NurbsCurve, OperationsError> {
     let mut points = span.control_points().to_vec();
     let last = points.len() - 1;
+    let miss = (points[0] - from)
+        .length()
+        .max((points[last] - to).length());
+    if miss > VERTEX_OFF.max(VERTEX_OFF_REL * (to - from).length()) {
+        return Err(OperationsError::InvalidInput {
+            reason: format!("an edge's curve ends {miss:.1e} from the edge's vertices"),
+        });
+    }
     points[0] = from;
     points[last] = to;
     Ok(NurbsCurve::new(

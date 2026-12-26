@@ -607,15 +607,15 @@ fn try_straight_extrude(
 /// each corner cut.
 ///
 /// The profile surface may be planar or curved: only its boundary is swept.
-/// The ends are closed by a `Plane` where the boundary lies in one, by the
-/// profile's own surface where that is curved, and else by a bilinear patch
-/// between four straight edges.
+/// Each end is closed by the profile's own surface, or, where the four straight
+/// edges of a plane face leave its plane, by a bilinear patch between them.
 ///
 /// # Errors
 ///
 /// Returns an error if the path has fewer than 2 control points, a degenerate
-/// tangent is encountered, or a plane face's boundary leaves its plane and is
-/// not four straight edges without holes.
+/// tangent is encountered, an edge's curve does not end at its vertices, or a
+/// plane face's boundary leaves its plane and is not four straight edges without
+/// holes.
 pub fn sweep(
     topo: &mut Topology,
     profile: FaceId,

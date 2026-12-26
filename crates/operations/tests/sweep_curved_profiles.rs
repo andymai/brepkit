@@ -12,7 +12,7 @@ mod tests {
     use brepkit_math::nurbs::curve::NurbsCurve;
     use brepkit_math::nurbs::fitting::interpolate;
     use brepkit_math::nurbs::surface::NurbsSurface;
-    use brepkit_math::surfaces::CylindricalSurface;
+    use brepkit_math::surfaces::{CylindricalSurface, SphericalSurface};
     use brepkit_math::vec::{Point3, Vec3};
     use brepkit_operations::measure::{oriented_mesh_volume, solid_volume};
     use brepkit_operations::pipe::pipe;
@@ -805,6 +805,182 @@ mod tests {
             assert!(sweep_with_options(&mut topo, face, &path(0.0899), &options).is_err());
             let rising = sweep_with_options(&mut topo, face, &path(0.0901), &options).unwrap();
             check_solid(&topo, rising, 1.0 / 3.0 - 0.3 + 0.0901, 1e-7, "rising");
+        }
+    }
+
+    /// The guide crosses the path at a third of the way, between any even
+    /// samples of either.
+    #[test]
+    fn a_guide_that_crosses_the_path_is_refused() {
+        for pose in Pose::all() {
+            let mut topo = Topology::new();
+            let profile = pose.stadium(&mut topo);
+            let path = pose.polyline(&[(0.0, 0.0), (0.0, 10.0)]);
+            let past = |end: f64| pose.lines(&[(1.0, 0.0, 0.0), (end, 0.0, 10.0)], &[0.0, 1.0]);
+            assert!(pipe(&mut topo, profile.face, &path, Some(&past(-2.0))).is_err());
+            let solid = pipe(&mut topo, profile.face, &path, Some(&past(0.01))).unwrap();
+            check_solid(&topo, solid, profile.area * 10.101 / 3.0, 1e-6, "near");
+        }
+    }
+
+    /// Two sides of a patch bow along the path, which the mitre flattens. Seen
+    /// along it, their control points step back but the sides do not.
+    #[test]
+    fn a_side_that_runs_on_past_a_control_point_behind_is_mitred() {
+        for pose in Pose::all() {
+            let mut topo = Topology::new();
+            let rows: Vec<Vec<Point3>> = [(-2.0, 0.0), (0.0, 0.6), (-0.2, 0.6), (2.0, 0.0)]
+                .iter()
+                .map(|&(x, z)| vec![pose.at(x, -1.5, z), pose.at(x, 1.5, z)])
+                .collect();
+            let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+            let side = |j: usize, back: bool| {
+                let mut points: Vec<Point3> = rows.iter().map(|row| row[j]).collect();
+                if back {
+                    points.reverse();
+                }
+                EdgeCurve::NurbsCurve(
+                    NurbsCurve::new(3, knots.clone(), points, vec![1.0; 4]).unwrap(),
+                )
+            };
+            let curves = vec![
+                side(0, false),
+                EdgeCurve::Line,
+                side(1, true),
+                EdgeCurve::Line,
+            ];
+            let corners = [(-2.0, -1.5), (2.0, -1.5), (2.0, 1.5), (-2.0, 1.5)];
+            let wire = pose.wire(&mut topo, &corners, curves);
+            let surface = NurbsSurface::new(
+                3,
+                1,
+                knots.clone(),
+                vec![0.0, 0.0, 1.0, 1.0],
+                rows.clone(),
+                vec![vec![1.0; 2]; 4],
+            )
+            .unwrap();
+            let face = topo.add_face(Face::new(wire, vec![], FaceSurface::Nurbs(surface)));
+            let turn = [(0.0, 0.0, 0.0), (0.0, 0.0, 20.0), (0.0, 20.0, 20.0)];
+            let solid = mitred(&mut topo, face, &pose.lines(&turn, &[0.0, 0.5, 1.0]));
+            check_solid(&topo, solid, 480.0, 1e-7, "patch");
+        }
+    }
+
+    /// The rim of a hemisphere lies in a plane, and the hemisphere still closes
+    /// each end.
+    #[test]
+    fn a_hemisphere_is_closed_by_itself() {
+        for pose in Pose::all() {
+            for side in [1.0, -1.0] {
+                for (path, volume) in [
+                    (pose.ring(1), 40.0 * PI * PI),
+                    (pose.polyline(&[(0.0, 0.0), (0.0, 10.0)]), 40.0 * PI),
+                ] {
+                    for (name, operation) in OPERATIONS {
+                        let mut topo = Topology::new();
+                        let up = pose.about(0.0, 0.0, side);
+                        let rim = Circle3D::new(pose.at(0.0, 0.0, 0.0), up, 2.0).unwrap();
+                        let start = topo.add_vertex(Vertex::new(rim.evaluate(0.0), 1e-7));
+                        let edge = topo.add_edge(Edge::new(start, start, EdgeCurve::Circle(rim)));
+                        let wire = Wire::new(vec![OrientedEdge::new(edge, true)], true).unwrap();
+                        let wire = topo.add_wire(wire);
+                        let ball = SphericalSurface::with_axis(
+                            pose.at(0.0, 0.0, 0.0),
+                            2.0,
+                            pose.along(0.0, 0.0, side),
+                        )
+                        .unwrap();
+                        let face =
+                            topo.add_face(Face::new(wire, vec![], FaceSurface::Sphere(ball)));
+                        let solid = operation(&mut topo, face, &path);
+                        let faces = solid_faces(&topo, solid).unwrap();
+                        let balls = faces.iter().filter(|&&f| {
+                            matches!(topo.face(f).unwrap().surface(), FaceSurface::Sphere(_))
+                        });
+                        assert_eq!(balls.count(), 2, "{name}");
+                        check(&topo, solid, volume, name);
+                    }
+                }
+            }
+        }
+    }
+
+    /// An edge on a closed spline that runs on past the spline's own ends: the
+    /// kernel reads it as the whole spline, which its vertices do not bound.
+    #[test]
+    fn a_side_past_the_ends_of_its_closed_spline_is_refused() {
+        for pose in Pose::all() {
+            let mut topo = Topology::new();
+            let round: Vec<Point3> = [
+                (2.0, 0.0),
+                (2.0, 2.0),
+                (0.0, 2.0),
+                (-2.0, 2.0),
+                (-2.0, 0.0),
+                (-2.0, -2.0),
+                (0.0, -2.0),
+                (2.0, -2.0),
+                (2.0, 0.0),
+            ]
+            .iter()
+            .map(|&(x, y)| pose.at(x, y, 0.0))
+            .collect();
+            let knots = vec![
+                0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0,
+            ];
+            let weights = (0..9)
+                .map(|i| if i % 2 == 0 { 1.0 } else { FRAC_1_SQRT_2 })
+                .collect();
+            let spline = EdgeCurve::NurbsCurve(NurbsCurve::new(2, knots, round, weights).unwrap());
+            let h = 3.0f64.sqrt();
+            let wire = pose.wire(
+                &mut topo,
+                &[(1.0, -h), (1.0, h)],
+                vec![spline, EdgeCurve::Line],
+            );
+            let face = pose.face(&mut topo, wire, vec![]);
+            assert!(sweep(&mut topo, face, &pose.ring(1)).is_err());
+        }
+    }
+
+    /// A turn at the end of a path of many spans is fitted as closely as one
+    /// at the end of few.
+    #[test]
+    fn a_turn_after_many_spans_keeps_its_shape() {
+        for pose in Pose::all() {
+            let turn = |spans: usize| {
+                let mut points = vec![(0.0, 0.0, 0.0)];
+                let mut knots = vec![0.0];
+                for k in 0..spans {
+                    let z = k as f64;
+                    points.extend([(0.0, 0.0, 0.01 * (z + 0.5)), (0.0, 0.0, 0.01 * (z + 1.0))]);
+                }
+                let top = 0.01 * spans as f64;
+                points.extend([(0.0, 0.0, top + 1.0), (1.0, 0.0, top + 1.0)]);
+                for k in 0..=spans + 1 {
+                    knots.extend([k as f64 / (spans + 1) as f64; 2]);
+                }
+                knots.push(1.0);
+                let mut weights = vec![1.0; points.len()];
+                weights[2 * spans + 1] = FRAC_1_SQRT_2;
+                let points = points.iter().map(|&(x, y, z)| pose.at(x, y, z)).collect();
+                NurbsCurve::new(2, knots, points, weights).unwrap()
+            };
+            for spans in [1, 341, 1200] {
+                let mut topo = Topology::new();
+                let h = 0.25;
+                let wire = pose.wire(
+                    &mut topo,
+                    &[(-h, -h), (h, -h), (h, h), (-h, h)],
+                    vec![EdgeCurve::Line; 4],
+                );
+                let face = pose.face(&mut topo, wire, vec![]);
+                let solid = sweep(&mut topo, face, &turn(spans)).unwrap();
+                let length = 0.01f64.mul_add(spans as f64, PI / 2.0);
+                let label = format!("{spans} spans");
+                check_solid(&topo, solid, 0.25 * length, 1e-6, &label);
+            }
         }
     }
 

@@ -6,6 +6,7 @@
 use brepkit_math::madd::Madd;
 use brepkit_math::nurbs::curve::NurbsCurve;
 use brepkit_math::tolerance::Tolerance;
+use brepkit_math::vec::Point3;
 use brepkit_topology::Topology;
 use brepkit_topology::face::FaceId;
 use brepkit_topology::solid::SolidId;
@@ -21,8 +22,8 @@ use brepkit_topology::solid::SolidId;
 /// If no guide is provided, this is [`crate::sweep::sweep`].
 ///
 /// Every profile edge sweeps walls on its own curve. The profile surface may be
-/// planar or curved: only its boundary is swept, and each end is closed by a
-/// plane where the boundary lies in one, else by the profile's own surface.
+/// planar or curved: only its boundary is swept, and each end is closed by the
+/// profile's own surface.
 ///
 /// # Errors
 ///
@@ -57,12 +58,99 @@ pub fn pipe(
             reason: "guide curve coincides with path at t=0 (zero initial distance)".into(),
         });
     }
+    if meets(path, guide)? {
+        return Err(crate::OperationsError::InvalidInput {
+            reason: "guide curve meets the path, which leaves a section without size".into(),
+        });
+    }
     let bends = guide
         .knots()
         .iter()
         .map(|&k| (k - g0) / (g1 - g0))
         .collect();
     crate::sweep::sweep_scaled(topo, profile, path, move |t| distance(t) / first, bends)
+}
+
+/// Whether two curves, each run over the whole of its domain at an even pace,
+/// come within the linear tolerance of each other at one time.
+///
+/// Neither moves faster than its Bezier pieces' control points allow, so a
+/// stretch whose middle keeps them farther apart than both can cover in half of
+/// it holds no meeting. Each other stretch is halved.
+fn meets(a: &NurbsCurve, b: &NurbsCurve) -> Result<bool, crate::OperationsError> {
+    // Curves this near for this much of their way are left to the sweep.
+    const MOST_STRETCHES: usize = 4096;
+    let tol = Tolerance::new().linear;
+    let (a, b) = (paced_pieces(a)?, paced_pieces(b)?);
+    let mut ends: Vec<f64> = a.iter().chain(&b).map(|piece| piece.to).collect();
+    ends.sort_by(f64::total_cmp);
+    let mut from = 0.0;
+    let mut open = Vec::with_capacity(ends.len());
+    for to in ends {
+        if to > from {
+            open.push((from, to));
+            from = to;
+        }
+    }
+    let at = |pieces: &[Paced], t: f64| -> Option<(Point3, f64)> {
+        let i = pieces.partition_point(|piece| piece.to < t);
+        let piece = pieces.get(i.min(pieces.len().checked_sub(1)?))?;
+        let (d0, d1) = piece.curve.domain();
+        let f = (t - piece.from) / (piece.to - piece.from);
+        Some((piece.curve.evaluate((d1 - d0).madd(f, d0)), piece.fastest))
+    };
+    while !open.is_empty() && open.len() <= MOST_STRETCHES {
+        let mut halves = Vec::with_capacity(2 * open.len());
+        for &(from, to) in &open {
+            let middle = f64::midpoint(from, to);
+            let (Some((p, fast_p)), Some((q, fast_q))) = (at(&a, middle), at(&b, middle)) else {
+                continue;
+            };
+            let apart = (p - q).length();
+            if apart <= tol {
+                return Ok(true);
+            }
+            if apart <= (fast_p + fast_q) * (middle - from) {
+                halves.extend([(from, middle), (middle, to)]);
+            }
+        }
+        open = halves;
+    }
+    Ok(false)
+}
+
+/// A Bezier piece of a curve that runs over `[0, 1]` at an even pace, and a
+/// bound on its speed.
+struct Paced {
+    curve: NurbsCurve,
+    from: f64,
+    to: f64,
+    fastest: f64,
+}
+
+fn paced_pieces(curve: &NurbsCurve) -> Result<Vec<Paced>, crate::OperationsError> {
+    let (d0, d1) = curve.domain();
+    let pieces = brepkit_math::nurbs::decompose::curve_to_bezier_segments(curve)?;
+    Ok(pieces
+        .into_iter()
+        .map(|curve| {
+            let (a, b) = curve.domain();
+            let (from, to) = ((a - d0) / (d1 - d0), (b - d0) / (d1 - d0));
+            let ends = (f64::INFINITY, 0.0_f64);
+            let weights = curve.weights().iter();
+            let (least, most) = weights.fold(ends, |(x, y), &w| (x.min(w), y.max(w)));
+            let steps = curve.control_points().windows(2);
+            let step = steps.map(|w| (w[1] - w[0]).length()).fold(0.0, f64::max);
+            #[allow(clippy::cast_precision_loss)]
+            let fastest = curve.degree() as f64 * (most / least).powi(2) * step / (to - from);
+            Paced {
+                curve,
+                from,
+                to,
+                fastest,
+            }
+        })
+        .collect())
 }
 
 #[cfg(test)]
