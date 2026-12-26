@@ -36,6 +36,10 @@ const IN_PLANE_REL_TOL: f64 = 1e-6;
 const VERTEX_OFF: f64 = 1e-4;
 const VERTEX_OFF_REL: f64 = 1e-2;
 
+/// How far a vertex may stand off an edge's curve and still be read on it, as
+/// `validate_solid` reads a vertex with no tolerance of its own.
+const VERTEX_ON: f64 = 1e-5;
+
 /// The cosine below which a surface's normal lies in the plane of its boundary.
 const SQUARE_TO: f64 = 1e-3;
 
@@ -48,6 +52,9 @@ struct LoopEdge {
     /// The edge's own curve from its start to its end along the loop.
     span: NurbsCurve,
     is_line: bool,
+    /// Whether the edge's own curve ends off its vertices, which `span` is run
+    /// onto.
+    is_moved: bool,
 }
 
 struct ProfileLoop {
@@ -110,6 +117,7 @@ impl Profile {
                     end: start,
                     span: clamped_edge_span(e.curve(), oe.is_forward(), ends)?,
                     is_line: matches!(e.curve(), EdgeCurve::Line),
+                    is_moved: ends_off(e.curve(), oe.is_forward(), ends)? > VERTEX_ON,
                 });
             }
             if edges.is_empty() {
@@ -421,18 +429,17 @@ fn section_edge(
     map: &Mat4,
     (start, end): (VertexId, VertexId),
 ) -> Result<OrientedEdge, OperationsError> {
+    let forward = le.forward || le.is_moved;
     let curve = if is_flattened(&le.span, map)? {
         EdgeCurve::Line
+    } else if le.is_moved {
+        crate::transform::curve_image(&EdgeCurve::NurbsCurve(le.span.clone()), map)?.0
     } else {
         crate::transform::curve_image(topo.edge(le.edge)?.curve(), map)?.0
     };
-    let ends = if le.forward {
-        (start, end)
-    } else {
-        (end, start)
-    };
+    let ends = if forward { (start, end) } else { (end, start) };
     let edge = topo.add_edge(Edge::new(ends.0, ends.1, curve));
-    Ok(OrientedEdge::new(edge, le.forward))
+    Ok(OrientedEdge::new(edge, forward))
 }
 
 /// Whether `map` carries a curve that bends onto the straight segment between
@@ -567,11 +574,28 @@ fn curved_cap(
             .collect();
         #[allow(clippy::cast_precision_loss)]
         let mean = normals.iter().sum::<f64>() / normals.len().max(1) as f64;
+        let winding = profile.loops[0].winding;
         let along = if mean.abs() > SQUARE_TO {
             mean
         } else {
-            profile.loops[0].winding
+            winding
         };
+        // An outline parts a ball or a torus in two, and runs anticlockwise
+        // about the normal of the part it bounds.
+        let has_two_sides = match face.surface() {
+            FaceSurface::Sphere(_) | FaceSurface::Torus(_) => true,
+            FaceSurface::Plane { .. }
+            | FaceSurface::Cylinder(_)
+            | FaceSurface::Cone(_)
+            | FaceSurface::Nurbs(_) => false,
+        };
+        if has_two_sides && along * winding < 0.0 {
+            return Err(OperationsError::InvalidInput {
+                reason: "a profile that bulges out past its own outline, as more than half a ball \
+                         does, sweeps through itself"
+                    .into(),
+            });
+        }
         let along = if image.flips_face { -along } else { along };
         return Ok((image.surface, along.signum()));
     }
@@ -657,6 +681,38 @@ pub fn clamped_edge_span(
     }
 }
 
+/// How far the ends of an edge's own curve lie from its vertices.
+fn ends_off(
+    curve: &EdgeCurve,
+    forward: bool,
+    (from, to): (Point3, Point3),
+) -> Result<f64, OperationsError> {
+    let span = crate::revolve::edge_span_nurbs(curve, forward, (from, to))?;
+    Ok(span.map_or(0.0, |span| miss(&span, from, to)))
+}
+
+fn miss(span: &NurbsCurve, from: Point3, to: Point3) -> f64 {
+    let points = span.control_points();
+    let (first, last) = (points[0], points[points.len() - 1]);
+    (first - from).length().max((last - to).length())
+}
+
+/// Whether an edge of `face` has a curve that ends off its vertices.
+pub fn stands_off_its_curves(topo: &Topology, face: FaceId) -> Result<bool, OperationsError> {
+    let data = topo.face(face)?;
+    for wire in std::iter::once(data.outer_wire()).chain(data.inner_wires().iter().copied()) {
+        for oe in topo.wire(wire)?.edges() {
+            let edge = topo.edge(oe.edge())?;
+            let from = topo.vertex(edge.start())?.point();
+            let to = topo.vertex(edge.end())?.point();
+            if ends_off(edge.curve(), true, (from, to))? > VERTEX_ON {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// The edge's own curve with its first and last control points on its
 /// vertices: a clamped curve's ends are those points, off them only as far as
 /// a file's vertices stand off its curves.
@@ -668,9 +724,7 @@ pub fn clamped_edge_span(
 fn with_ends(span: &NurbsCurve, from: Point3, to: Point3) -> Result<NurbsCurve, OperationsError> {
     let mut points = span.control_points().to_vec();
     let last = points.len() - 1;
-    let miss = (points[0] - from)
-        .length()
-        .max((points[last] - to).length());
+    let miss = miss(span, from, to);
     if miss > VERTEX_OFF.max(VERTEX_OFF_REL * (to - from).length()) {
         return Err(OperationsError::InvalidInput {
             reason: format!("an edge's curve ends {miss:.1e} from the edge's vertices"),

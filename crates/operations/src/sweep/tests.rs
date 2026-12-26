@@ -2622,3 +2622,21 @@ fn a_saddle_profiles_centre_on_a_helix_does_not_hang_on_where_its_wire_starts() 
         .max((first.max - second.max).length());
     assert!(off < 1e-9, "the coils' boxes differ by {off}");
 }
+
+/// Three lines that each run back by less than the tolerance run back by more
+/// than it in all.
+#[test]
+fn small_steps_back_add_up() {
+    let step = 2.0f64.powi(-24);
+    let mut points = vec![Point3::new(0.0, 0.0, 0.0)];
+    for (x, z) in [(0.0, 1.0), (1.0, 2.0), (2.0, 3.0)] {
+        points.push(Point3::new(x, 0.0, z));
+        points.push(Point3::new(x + 0.5, 0.0, z - step));
+    }
+    let mut knots = vec![0.0];
+    knots.extend((0..7).map(|k| f64::from(k) / 6.0));
+    knots.push(1.0);
+    let path = NurbsCurve::new(1, knots, points, vec![1.0; 7]).unwrap();
+    let back = exact::travel_against(&path, Vec3::new(0.0, 0.0, 1.0)).unwrap();
+    assert!((back - 3.0 * step).abs() < 1e-3 * step, "{back}");
+}

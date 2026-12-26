@@ -14,13 +14,16 @@ mod tests {
     use brepkit_math::nurbs::surface::NurbsSurface;
     use brepkit_math::surfaces::{CylindricalSurface, SphericalSurface};
     use brepkit_math::vec::{Point3, Vec3};
+    use brepkit_operations::boolean::{BooleanOp, boolean};
     use brepkit_operations::measure::{oriented_mesh_volume, solid_volume};
     use brepkit_operations::pipe::pipe;
+    use brepkit_operations::primitives::{make_box, make_sphere};
     use brepkit_operations::sweep::{
         SweepContactMode, SweepCornerMode, SweepOptions, sweep, sweep_along_edges, sweep_smooth,
         sweep_with_options,
     };
     use brepkit_operations::tessellate::{TriangleMesh, is_watertight, tessellate_solid};
+    use brepkit_operations::transform::transform_solid;
     use brepkit_operations::validate::validate_solid;
     use brepkit_topology::Topology;
     use brepkit_topology::edge::{Edge, EdgeCurve, EdgeId};
@@ -697,20 +700,22 @@ mod tests {
         }
     }
 
-    /// The ends of a ring slit 1e-4 wide do not meet, and each has a cap.
+    /// The ends of a slit ring do not meet, and each has a cap. The mesh keeps
+    /// the ends of its walls apart.
     #[test]
     fn a_path_whose_ends_nearly_meet_is_open() {
-        for pose in Pose::all() {
+        for (pose, slit) in Pose::all().into_iter().zip([2e-5, 5e-5, 1e-4]) {
             let ring = pose.ring(4);
-            let slit = 1.0 - 1e-4 / (2.0 * PI * 20.0);
+            let slit = 1.0 - slit / (2.0 * PI * 20.0);
             let (path, _) = brepkit_math::nurbs::knot_ops::curve_split(&ring, slit).unwrap();
             for (name, operation) in OPERATIONS {
                 let mut topo = Topology::new();
                 let profile = pose.stadium(&mut topo);
                 let solid = operation(&mut topo, profile.face, &path);
                 let whole = 2.0 * PI * 20.0f64.mul_add(profile.area, -profile.moment);
-                check_solid(&topo, solid, whole, 1e-5, name);
-                assert_eq!(solid_faces(&topo, solid).unwrap().len(), 6, "{name}");
+                let mesh = oriented_mesh_volume(&check_solid(&topo, solid, whole, 1e-5, name));
+                assert!((mesh - whole).abs() < 0.01 * whole, "{name}: meshed {mesh}");
+                assert_eq!(solid_faces(&topo, solid).unwrap().len(), 18, "{name}");
             }
         }
     }
@@ -818,6 +823,11 @@ mod tests {
             let path = pose.polyline(&[(0.0, 0.0), (0.0, 10.0)]);
             let past = |end: f64| pose.lines(&[(1.0, 0.0, 0.0), (end, 0.0, 10.0)], &[0.0, 1.0]);
             assert!(pipe(&mut topo, profile.face, &path, Some(&past(-2.0))).is_err());
+            let far = pose.polyline(&[(0.0, 0.0), (0.0, 1e4)]);
+            for (path, end, z) in [(&far, -2.0, 1e4), (&path, 0.0, 10.0), (&path, 5e-8, 10.0)] {
+                let guide = pose.lines(&[(1.0, 0.0, 0.0), (end, 0.0, z)], &[0.0, 1.0]);
+                assert!(pipe(&mut topo, profile.face, path, Some(&guide)).is_err());
+            }
             let solid = pipe(&mut topo, profile.face, &path, Some(&past(0.01))).unwrap();
             check_solid(&topo, solid, profile.area * 10.101 / 3.0, 1e-6, "near");
         }
@@ -937,10 +947,85 @@ mod tests {
             let wire = pose.wire(
                 &mut topo,
                 &[(1.0, -h), (1.0, h)],
-                vec![spline, EdgeCurve::Line],
+                vec![spline.clone(), EdgeCurve::Line],
             );
             let face = pose.face(&mut topo, wire, vec![]);
-            assert!(sweep(&mut topo, face, &pose.ring(1)).is_err());
+            for path in [pose.ring(1), pose.polyline(&[(0.0, 0.0), (0.0, 10.0)])] {
+                assert!(sweep(&mut topo, face, &path).is_err());
+            }
+            let ends = [(1.0, -h), (1.0, h)]
+                .map(|(x, y)| topo.add_vertex(Vertex::new(pose.at(x, y, 0.0), 1e-7)));
+            let path = topo.add_edge(Edge::new(ends[0], ends[1], spline));
+            let small = pose.rectangle(&mut topo, 0.0, true);
+            assert!(sweep_along_edges(&mut topo, small, &[path]).is_err());
+        }
+    }
+
+    /// An arc whose vertices stand off it, as a file's can: its walls and rims
+    /// run onto the vertices together.
+    #[test]
+    fn an_arc_that_stands_off_its_vertices_makes_a_valid_solid() {
+        for pose in Pose::all() {
+            for (path, volume) in [
+                (pose.ring(1), PI / 2.0 * 40.0f64.mul_add(PI, -16.0 / 3.0)),
+                (pose.polyline(&[(0.0, 0.0), (0.0, 10.0)]), 20.0 * PI),
+            ] {
+                for (name, operation) in OPERATIONS {
+                    let mut topo = Topology::new();
+                    let up = pose.about(0.0, 0.0, 1.0);
+                    let arc = Circle3D::new(pose.at(0.0, 5e-5, 0.0), up, 2.0).unwrap();
+                    let curves = vec![EdgeCurve::Circle(arc), EdgeCurve::Line];
+                    let wire = pose.wire(&mut topo, &[(0.0, -2.0), (0.0, 2.0)], curves);
+                    let face = pose.face(&mut topo, wire, vec![]);
+                    let solid = operation(&mut topo, face, &path);
+                    check_solid(&topo, solid, volume, 1e-4, name);
+                }
+            }
+        }
+    }
+
+    /// An outline parts a ball in two. The larger part bulges out past the
+    /// outline, so its walls would run through it.
+    #[test]
+    fn more_than_half_a_ball_is_refused() {
+        for pose in Pose::all() {
+            for (centre, is_less) in [(-1.0, true), (1.0, false)] {
+                let mut topo = Topology::new();
+                let up = pose.along(0.0, 0.0, 1.0);
+                let rim = Circle3D::new(pose.at(0.0, 0.0, 0.0), up, 3.0f64.sqrt()).unwrap();
+                let start = topo.add_vertex(Vertex::new(rim.evaluate(0.0), 1e-7));
+                let edge = topo.add_edge(Edge::new(start, start, EdgeCurve::Circle(rim)));
+                let wire = Wire::new(vec![OrientedEdge::new(edge, true)], true).unwrap();
+                let wire = topo.add_wire(wire);
+                let centre = pose.at(0.0, 0.0, centre);
+                let ball = SphericalSurface::with_axis(centre, 2.0, up).unwrap();
+                let face = topo.add_face(Face::new(wire, vec![], FaceSurface::Sphere(ball)));
+                match sweep(&mut topo, face, &pose.ring(1)) {
+                    Ok(solid) if is_less => {
+                        check_solid(&topo, solid, 30.0 * PI * PI, 1e-6, "cap");
+                    }
+                    swept => assert!(!is_less && swept.is_err()),
+                }
+            }
+        }
+    }
+
+    /// A ball's cap that a cut leaves, in a part and in the pocket it was cut
+    /// from.
+    #[test]
+    fn a_ball_cap_from_a_cut_is_swept() {
+        for (operation, name) in [(BooleanOp::Intersect, "lens"), (BooleanOp::Cut, "pocket")] {
+            let mut topo = Topology::new();
+            let ball = make_sphere(&mut topo, 2.0, 32).unwrap();
+            let block = make_box(&mut topo, 10.0, 10.0, 10.0).unwrap();
+            transform_solid(&mut topo, block, &Mat4::translation(-5.0, -5.0, 1.0)).unwrap();
+            let part = boolean(&mut topo, operation, block, ball).unwrap();
+            let is_cap =
+                |&f: &FaceId| matches!(topo.face(f).unwrap().surface(), FaceSurface::Sphere(_));
+            let cap = solid_faces(&topo, part).unwrap().into_iter().find(is_cap);
+            let path = Pose::all()[0].polyline(&[(0.0, 1.0), (0.0, 6.0)]);
+            let solid = sweep(&mut topo, cap.unwrap(), &path).unwrap();
+            check_solid(&topo, solid, 15.0 * PI, 1e-6, name);
         }
     }
 

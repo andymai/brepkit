@@ -571,7 +571,9 @@ fn try_straight_extrude(
         return Ok(None);
     }
 
-    if crate::extrude::flattens_a_spline(topo, profile, tol.linear)? {
+    if crate::extrude::flattens_a_spline(topo, profile, tol.linear)?
+        || chain::stands_off_its_curves(topo, profile)?
+    {
         return Ok(None);
     }
 
@@ -602,9 +604,9 @@ fn try_straight_extrude(
 /// the path via centroid placement.
 ///
 /// Every profile edge sweeps walls on its own curve: one wall along an open
-/// path with no corners, and several along a closed one, whose last section is
-/// its first. A path with corners is swept through sections a few steps apart,
-/// each corner cut.
+/// path with no corners, and several along one that ends where it starts or
+/// near it. The last section of a closed path is its first. A path with corners
+/// is swept through sections a few steps apart, each corner cut.
 ///
 /// The profile surface may be planar or curved: only its boundary is swept.
 /// Each end is closed by the profile's own surface, or, where the four straight
@@ -613,9 +615,9 @@ fn try_straight_extrude(
 /// # Errors
 ///
 /// Returns an error if the path has fewer than 2 control points, a degenerate
-/// tangent is encountered, an edge's curve does not end at its vertices, or a
-/// plane face's boundary leaves its plane and is not four straight edges without
-/// holes.
+/// tangent is encountered, an edge's curve does not end at its vertices, the
+/// face is more than half a ball, or a plane face's boundary leaves its plane
+/// and is not four straight edges without holes.
 pub fn sweep(
     topo: &mut Topology,
     profile: FaceId,
@@ -1070,7 +1072,7 @@ use exact::{Corners, Manner};
 /// `curve` from parameter `t0` to `t1`, traced backward when `t1 < t0`,
 /// over `[0, 1]` as `sweep` reads its path. The curve is cut over its domain
 /// moved to `[0, 1]`, so a domain of any width is cut alike.
-fn curve_between(
+pub(crate) fn curve_between(
     curve: &NurbsCurve,
     t0: f64,
     t1: f64,
@@ -1160,7 +1162,7 @@ pub fn sweep_along_edges(
     // One curved edge is its own path, run from its start to its end.
     if let [eid] = edges {
         let edge = topo.edge(*eid)?;
-        if let EdgeCurve::NurbsCurve(curve) = edge.curve() {
+        if matches!(edge.curve(), EdgeCurve::NurbsCurve(_)) {
             let start = topo.vertex(edge.start())?.point();
             let end = topo.vertex(edge.end())?.point();
             if runs_nowhere(edge.curve(), start, end) {
@@ -1168,8 +1170,7 @@ pub fn sweep_along_edges(
                     reason: "sweep_along_edges: the edge has no length along its curve".into(),
                 });
             }
-            let (t0, t1) = edge.curve().domain_with_endpoints(start, end);
-            let path = curve_between(curve, t0, t1)?;
+            let path = clamped_edge_span(edge.curve(), true, (start, end))?;
             return sweep(topo, profile, &path);
         }
     }

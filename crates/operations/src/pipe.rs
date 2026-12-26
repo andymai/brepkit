@@ -6,7 +6,7 @@
 use brepkit_math::madd::Madd;
 use brepkit_math::nurbs::curve::NurbsCurve;
 use brepkit_math::tolerance::Tolerance;
-use brepkit_math::vec::Point3;
+use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
 use brepkit_topology::face::FaceId;
 use brepkit_topology::solid::SolidId;
@@ -74,83 +74,107 @@ pub fn pipe(
 /// Whether two curves, each run over the whole of its domain at an even pace,
 /// come within the linear tolerance of each other at one time.
 ///
-/// Neither moves faster than its Bezier pieces' control points allow, so a
-/// stretch whose middle keeps them farther apart than both can cover in half of
-/// it holds no meeting. Each other stretch is halved.
+/// The way from one to the other is a rational curve too. Where its control
+/// points all lie past the tolerance on one side of the origin, so does the
+/// curve. Each stretch where they do not is halved.
 fn meets(a: &NurbsCurve, b: &NurbsCurve) -> Result<bool, crate::OperationsError> {
-    // Curves this near for this much of their way are left to the sweep.
-    const MOST_STRETCHES: usize = 4096;
+    // Curves that stay this near each other for this long are read as meeting.
+    const MOST_STRETCHES: usize = 1 << 16;
     let tol = Tolerance::new().linear;
-    let (a, b) = (paced_pieces(a)?, paced_pieces(b)?);
-    let mut ends: Vec<f64> = a.iter().chain(&b).map(|piece| piece.to).collect();
-    ends.sort_by(f64::total_cmp);
-    let mut from = 0.0;
-    let mut open = Vec::with_capacity(ends.len());
-    for to in ends {
-        if to > from {
-            open.push((from, to));
-            from = to;
+    let near = |p: Point3| Vec3::new(p.x(), p.y(), p.z()).length() <= tol;
+    let mut open = ways_between(a, b)?;
+    let mut read = 0;
+    while let Some(way) = open.pop() {
+        let (d0, d1) = way.domain();
+        let middle = way.evaluate(f64::midpoint(d0, d1));
+        let points = way.control_points();
+        read += 1;
+        if near(points[0]) || near(points[points.len() - 1]) || near(middle) {
+            return Ok(true);
         }
-    }
-    let at = |pieces: &[Paced], t: f64| -> Option<(Point3, f64)> {
-        let i = pieces.partition_point(|piece| piece.to < t);
-        let piece = pieces.get(i.min(pieces.len().checked_sub(1)?))?;
-        let (d0, d1) = piece.curve.domain();
-        let f = (t - piece.from) / (piece.to - piece.from);
-        Some((piece.curve.evaluate((d1 - d0).madd(f, d0)), piece.fastest))
-    };
-    while !open.is_empty() && open.len() <= MOST_STRETCHES {
-        let mut halves = Vec::with_capacity(2 * open.len());
-        for &(from, to) in &open {
-            let middle = f64::midpoint(from, to);
-            let (Some((p, fast_p)), Some((q, fast_q))) = (at(&a, middle), at(&b, middle)) else {
-                continue;
-            };
-            let apart = (p - q).length();
-            if apart <= tol {
-                return Ok(true);
-            }
-            if apart <= (fast_p + fast_q) * (middle - from) {
-                halves.extend([(from, middle), (middle, to)]);
-            }
+        let side = Vec3::new(middle.x(), middle.y(), middle.z()).normalize()?;
+        let clear = |p: &Point3| Vec3::new(p.x(), p.y(), p.z()).dot(side) > tol;
+        if points.iter().all(clear) {
+            continue;
         }
-        open = halves;
+        if read > MOST_STRETCHES {
+            return Ok(true);
+        }
+        let half = f64::midpoint(d0, d1);
+        let (first, second) = brepkit_math::nurbs::knot_ops::curve_split(&way, half)?;
+        open.extend([second, first]);
     }
     Ok(false)
 }
 
-/// A Bezier piece of a curve that runs over `[0, 1]` at an even pace, and a
-/// bound on its speed.
-struct Paced {
-    curve: NurbsCurve,
-    from: f64,
-    to: f64,
-    fastest: f64,
+/// The way from `a` to `b` at each time, one Bezier curve to each stretch in
+/// which neither has a knot.
+fn ways_between(a: &NurbsCurve, b: &NurbsCurve) -> Result<Vec<NurbsCurve>, crate::OperationsError> {
+    let mut times: Vec<f64> = [a, b]
+        .iter()
+        .flat_map(|curve| {
+            let (d0, d1) = curve.domain();
+            curve.knots().iter().map(move |&k| (k - d0) / (d1 - d0))
+        })
+        .filter(|t| (0.0..=1.0).contains(t))
+        .collect();
+    times.sort_by(f64::total_cmp);
+    times.dedup_by(|t, last| *t - *last <= 1e-12);
+    let piece = |curve: &NurbsCurve, from: f64, to: f64| {
+        let (d0, d1) = curve.domain();
+        let at = |t: f64| (d1 - d0).madd(t, d0);
+        crate::sweep::curve_between(curve, at(from), at(to))
+    };
+    let mut ways = Vec::with_capacity(times.len());
+    for w in times.windows(2) {
+        let (a, b) = (piece(a, w[0], w[1])?, piece(b, w[0], w[1])?);
+        // A knot within rounding of the stretch's ends stays inside its piece.
+        for a in brepkit_math::nurbs::decompose::curve_to_bezier_segments(&a)? {
+            let (from, to) = a.domain();
+            let b = crate::sweep::curve_between(&b, from, to)?;
+            for b in brepkit_math::nurbs::decompose::curve_to_bezier_segments(&b)? {
+                let (from, to) = b.domain();
+                ways.push(way_between(
+                    &crate::sweep::curve_between(&a, from, to)?,
+                    &b,
+                )?);
+            }
+        }
+    }
+    Ok(ways)
 }
 
-fn paced_pieces(curve: &NurbsCurve) -> Result<Vec<Paced>, crate::OperationsError> {
-    let (d0, d1) = curve.domain();
-    let pieces = brepkit_math::nurbs::decompose::curve_to_bezier_segments(curve)?;
-    Ok(pieces
-        .into_iter()
-        .map(|curve| {
-            let (a, b) = curve.domain();
-            let (from, to) = ((a - d0) / (d1 - d0), (b - d0) / (d1 - d0));
-            let ends = (f64::INFINITY, 0.0_f64);
-            let weights = curve.weights().iter();
-            let (least, most) = weights.fold(ends, |(x, y), &w| (x.min(w), y.max(w)));
-            let steps = curve.control_points().windows(2);
-            let step = steps.map(|w| (w[1] - w[0]).length()).fold(0.0, f64::max);
+/// The way from the Bezier curve `a` to the Bezier curve `b`, both over `[0,
+/// 1]`: the product of their denominators divides the products of their
+/// control points, each pair weighed by its binomials.
+fn way_between(a: &NurbsCurve, b: &NurbsCurve) -> Result<NurbsCurve, crate::OperationsError> {
+    let (p, q) = (a.degree(), b.degree());
+    let row = |n: usize| -> Vec<f64> {
+        let mut row = vec![1.0];
+        for k in 0..n {
             #[allow(clippy::cast_precision_loss)]
-            let fastest = curve.degree() as f64 * (most / least).powi(2) * step / (to - from);
-            Paced {
-                curve,
-                from,
-                to,
-                fastest,
-            }
-        })
-        .collect())
+            row.push(row[k] * (n - k) as f64 / (k + 1) as f64);
+        }
+        row
+    };
+    let (row_a, row_b) = (row(p), row(q));
+    let mut points = Vec::with_capacity(p + q + 1);
+    let mut weights = Vec::with_capacity(p + q + 1);
+    for (k, whole) in row(p + q).into_iter().enumerate() {
+        let (mut way, mut weight) = (Vec3::new(0.0, 0.0, 0.0), 0.0);
+        for i in k.saturating_sub(q)..=k.min(p) {
+            let j = k - i;
+            let share = row_a[i] * row_b[j] / whole * a.weights()[i] * b.weights()[j];
+            way += (b.control_points()[j] - a.control_points()[i]) * share;
+            weight += share;
+        }
+        let way = way * (1.0 / weight);
+        points.push(Point3::new(way.x(), way.y(), way.z()));
+        weights.push(weight);
+    }
+    let mut knots = vec![0.0; p + q + 1];
+    knots.resize(2 * (p + q + 1), 1.0);
+    Ok(NurbsCurve::new(p + q, knots, points, weights)?)
 }
 
 #[cfg(test)]

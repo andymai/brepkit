@@ -42,9 +42,14 @@ const PIECE_SEGMENTS: usize = 32;
 /// parameter, the fit samples on its own.
 const MIN_SPAN: f64 = 1e-9;
 
-/// Walls along a closed path. Three is the fewest that leaves no two edges
-/// on one pair of vertices, which a boolean's edge merge would weld.
-const CLOSED_WALLS: usize = 4;
+/// Walls along a path that comes round to its start. Three is the fewest that
+/// leaves no two edges of a closed one on one pair of vertices, which a
+/// boolean's edge merge would weld.
+const ROUND_WALLS: usize = 4;
+
+/// The part of a path's reach within which its end comes round to its start.
+/// The mesher takes the ends of one wall this near each other for one another.
+const NEAR_START_REL: f64 = 1e-2;
 
 /// The least cosine between a mitre's plane normal and the path: past it the
 /// path all but doubles back and its walls meet ten widths away.
@@ -188,18 +193,22 @@ fn turn_at_its_ends(path: &NurbsCurve) -> Result<f64, OperationsError> {
 /// From a closed path's start to its end, which may miss by as much as two
 /// edges of a chain that join. `None` for an open path.
 fn closing_gap(path: &NurbsCurve) -> Result<Option<Vec3>, OperationsError> {
-    let start = path.evaluate(path.domain().0);
-    let leaves = |by: f64| {
-        let points = path.control_points();
-        points.iter().any(|&p| (p - start).length() > by)
-    };
-    if !leaves(Tolerance::new().linear) {
+    let linear = Tolerance::new().linear;
+    if reach(path) <= linear {
         return Err(OperationsError::InvalidInput {
             reason: "sweep path has zero length".into(),
         });
     }
     let miss = end_from_start(path);
-    Ok((leaves(PATH_JOIN) && miss.length() <= PATH_JOIN).then_some(miss))
+    let band = PATH_JOIN.min(NEAR_START_REL * reach(path)).max(linear);
+    Ok((miss.length() <= band).then_some(miss))
+}
+
+/// How far the path's control points lie from its start.
+fn reach(path: &NurbsCurve) -> f64 {
+    let start = path.evaluate(path.domain().0);
+    let from_start = path.control_points().iter().map(|&p| (p - start).length());
+    from_start.fold(0.0, f64::max)
 }
 
 fn end_from_start(curve: &NurbsCurve) -> Vec3 {
@@ -274,6 +283,8 @@ struct Track<'a> {
     slight: f64,
     /// Whether a closed path turns a corner where it closes.
     turns_home: bool,
+    /// Whether the path ends where it starts or near it.
+    comes_round: bool,
     /// The point and axes the profile is read in.
     reference: Point3,
     basis: [Vec3; 3],
@@ -303,6 +314,8 @@ impl<'a> Track<'a> {
             fades: Vec::new(),
             slight: 0.0,
             turns_home: false,
+            comes_round: gap.is_some()
+                || end_from_start(path).length() <= NEAR_START_REL * reach(path),
             reference: profile.anchor,
             basis: [tangent; 3],
         };
@@ -355,12 +368,14 @@ impl<'a> Track<'a> {
             let step = w[1] - w[0];
             step.dot(normal) >= LEAST_RISE * step.length()
         });
-        let mut back = 0.0;
-        for leg in &self.legs {
-            back += travel_against(&leg.curve, normal)?;
-        }
-        if rises && back <= Tolerance::new().linear {
-            return Ok(());
+        if rises {
+            let mut back = 0.0;
+            for leg in &self.legs {
+                back += travel_against(&leg.curve, normal)?;
+            }
+            if back <= Tolerance::new().linear {
+                return Ok(());
+            }
         }
         Err(OperationsError::InvalidInput {
             reason: "a profile that keeps its orientation sweeps no solid along a path that runs \
@@ -549,7 +564,7 @@ impl<'a> Track<'a> {
     /// each other by, and what a rotation-minimizing frame has turned about
     /// the path, is spread over the path's length.
     fn unrolled_stands(&self, ts: &[f64]) -> Result<Vec<Vec<Stand>>, OperationsError> {
-        let measured = self.gap.is_some() || self.mitred;
+        let measured = self.comes_round || self.mitred;
         let mut up = self.up;
         let mut along = 0.0;
         let mut legs: Vec<Vec<Stand>> = Vec::with_capacity(self.legs.len());
@@ -860,8 +875,8 @@ impl<'a> Track<'a> {
     /// The sweep with its walls fitted along each leg.
     fn fitted(&self, profile: &Profile, mut breaks: Vec<f64>) -> Result<Chain, OperationsError> {
         let mut cuts: Vec<f64> = self.legs[1..].iter().map(|leg| leg.from).collect();
-        if self.gap.is_some() && self.legs.len() < CLOSED_WALLS - 1 {
-            let each = CLOSED_WALLS.div_ceil(self.legs.len());
+        if self.comes_round && self.legs.len() < ROUND_WALLS - 1 {
+            let each = ROUND_WALLS.div_ceil(self.legs.len());
             cuts.extend(self.even_cuts(&breaks, each)?);
         }
         sort_distinct(&mut cuts);
@@ -1024,9 +1039,9 @@ fn between(breaks: &[f64]) -> Vec<f64> {
 /// the true distance where that is none.
 ///
 /// A plane meets a Bezier piece with positive weights no more often than its
-/// control polygon, so the piece runs back no farther than the polygon does.
-/// Each piece whose polygon runs back is halved, which brings the polygon to
-/// the curve.
+/// control polygon, so the piece runs back no farther than the polygon does, and
+/// no less far than its ends. Each piece that has these apart is halved, which
+/// brings the polygon to the curve.
 pub fn travel_against(curve: &NurbsCurve, way: Vec3) -> Result<f64, OperationsError> {
     const HALVINGS: usize = 24;
     let linear = Tolerance::new().linear;
@@ -1034,16 +1049,22 @@ pub fn travel_against(curve: &NurbsCurve, way: Vec3) -> Result<f64, OperationsEr
         let steps = piece.control_points().windows(2);
         steps.map(|w| (w[0] - w[1]).dot(way).max(0.0)).sum()
     };
+    let least = |piece: &NurbsCurve| -> f64 {
+        let points = piece.control_points();
+        (points[0] - points[points.len() - 1]).dot(way).max(0.0)
+    };
     let mut open = brepkit_math::nurbs::decompose::curve_to_bezier_segments(curve)?;
+    let mut settled = 0.0;
     let mut most = 0.0;
     for _ in 0..HALVINGS {
-        open.retain(|piece| back(piece) > 0.0);
-        most = open.iter().map(back).sum();
-        let ends_back = open.iter().any(|piece| {
-            let points = piece.control_points();
-            (points[0] - points[points.len() - 1]).dot(way) > linear
+        open.retain(|piece| {
+            let (most, least) = (back(piece), least(piece));
+            let apart = most > (1.0 + 1e-9) * least;
+            settled += if apart { 0.0 } else { most };
+            apart
         });
-        if most <= linear || ends_back {
+        most = settled + open.iter().map(back).sum::<f64>();
+        if most <= linear || settled + open.iter().map(least).sum::<f64>() > linear {
             break;
         }
         let mut halves = Vec::with_capacity(2 * open.len());
