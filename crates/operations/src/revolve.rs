@@ -430,7 +430,13 @@ pub(crate) fn edge_span_nurbs(
     let (t0, t1) = curve.domain_with_endpoints(start, end);
     let natural = match curve {
         EdgeCurve::Line => return Ok(None),
-        EdgeCurve::Circle(c) => brepkit_geometry::convert::circle_to_nurbs(c, t0, t1)?,
+        EdgeCurve::Circle(c) => {
+            // A closed circle's domain starts at its reference direction, which
+            // its vertex need not lie on.
+            let off = (c.evaluate(t0) - start).length() > Tolerance::new().linear;
+            let from = if off { c.project(start) } else { t0 };
+            brepkit_geometry::convert::circle_to_nurbs(c, from, from + (t1 - t0))?
+        }
         EdgeCurve::Ellipse(e) => brepkit_geometry::convert::ellipse_to_nurbs(e, t0, t1)?,
         EdgeCurve::NurbsCurve(n) => nurbs_span(n, t0.min(t1), t0.max(t1))?,
     };
