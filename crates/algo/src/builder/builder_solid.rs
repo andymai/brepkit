@@ -4909,6 +4909,39 @@ fn project_angle_on_curve(curve: &brepkit_topology::edge::EdgeCurve, p: Point3) 
     }
 }
 
+/// How far apart edges `a` and `b` lie, two whole circles or ellipses from one
+/// vertex, with the larger one's size. `None` where either is open or is
+/// another curve.
+///
+/// Such a curve is fixed by its vertex, the point across its centre from the
+/// vertex, and the radius a quarter turn on, whose sign is the curve's sense.
+fn closed_conics_gap(
+    topo: &Topology,
+    a: brepkit_topology::edge::EdgeId,
+    b: brepkit_topology::edge::EdgeId,
+) -> Option<(f64, f64)> {
+    let read = |e: brepkit_topology::edge::EdgeId| {
+        let edge = topo.edge(e).ok()?;
+        let at = topo.vertex(edge.start()).ok()?.point();
+        let end = topo.vertex(edge.end()).ok()?.point();
+        if quantize_point(at, MERGE_TOL) != quantize_point(end, MERGE_TOL) {
+            return None;
+        }
+        let (centre, quarter, size) = match edge.curve() {
+            EdgeCurve::Circle(c) => {
+                let quarter = c.tangent(c.project(at)) * c.radius();
+                (c.center(), quarter, 2.0 * c.radius())
+            }
+            EdgeCurve::Ellipse(e) => (e.center(), e.tangent(e.project(at)), 2.0 * e.semi_major()),
+            EdgeCurve::Line | EdgeCurve::NurbsCurve(_) => return None,
+        };
+        Some((centre + (centre - at), quarter, size))
+    };
+    let ((pa, qa, sa), (pb, qb, sb)) = (read(a)?, read(b)?);
+    let turned = (qa - qb).length().min((qa + qb).length());
+    Some(((pa - pb).length().max(turned), sa.max(sb)))
+}
+
 /// An edge's middle and size, as `merge_duplicate_edges` compares copies.
 type EdgeMiddle = Option<(Point3, f64, u64)>;
 
@@ -5181,13 +5214,19 @@ fn merge_duplicate_edges(topo: &mut Topology, face_ids: &mut [FaceId]) -> Result
         let one_kind = |x: EdgeId, y: EdgeId| {
             fitted(x) == fitted(y) || !fit_strays_from_exact(topo, x, y, 100.0 * tol)
         };
+        // Whole circles or ellipses from one vertex (a bore's rim touching a
+        // wider one's from inside) have no middles to compare: they are told
+        // apart by the curves, to the same shares of their size.
+        let apart = |x: EdgeId, y: EdgeId, share: f64| {
+            closed_conics_gap(topo, x, y).is_some_and(|(gap, size)| gap > share * size + 10.0 * tol)
+        };
         let mut sets: Vec<(EdgeId, EdgeMiddle, Vec<EdgeId>, usize)> = Vec::new();
         for &e in &unique {
             let mid = middle(e)?;
             let n = uses.get(&e).copied().unwrap_or(0);
             if let Some(set) = sets
                 .iter_mut()
-                .find(|set| same(mid, set.1) && one_kind(e, set.0))
+                .find(|set| same(mid, set.1) && one_kind(e, set.0) && !apart(e, set.0, 1e-4))
             {
                 set.2.push(e);
                 set.3 += n;
@@ -5219,9 +5258,9 @@ fn merge_duplicate_edges(topo: &mut Topology, face_ids: &mut [FaceId]) -> Result
             let into = if chords_of_arc {
                 canonicals.first_mut()
             } else if n % 2 == 1 {
-                canonicals
-                    .iter_mut()
-                    .find(|(_, cm, cn)| *cn % 2 == 1 && alongside(mid, *cm))
+                canonicals.iter_mut().find(|(c, cm, cn)| {
+                    *cn % 2 == 1 && alongside(mid, *cm) && !apart(head, *c, 0.25)
+                })
             } else {
                 None
             };
@@ -7825,6 +7864,73 @@ mod tests {
                     "{name}, {what}: the edge kept holds {tolerance:?}"
                 );
             }
+        }
+    }
+
+    /// Two whole circles or ellipses from one vertex, each the rim of one face:
+    /// one edge where they are copies of one curve, whichever way each runs,
+    /// and two edges where they only meet at the vertex.
+    #[test]
+    fn whole_curves_from_one_vertex_merge_only_where_they_are_one_curve() {
+        use brepkit_math::curves::{Circle3D, Ellipse3D};
+        use brepkit_topology::edge::{Edge, EdgeCurve};
+        use brepkit_topology::face::Face;
+        use brepkit_topology::vertex::Vertex;
+        use brepkit_topology::wire::Wire;
+
+        let at = Point3::new(2.0, 0.0, 0.0);
+        let (x, z) = (Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0));
+        let leaning = Vec3::new(0.0, 0.6, 0.8);
+        let circle =
+            |r: f64, axis: Vec3| EdgeCurve::Circle(Circle3D::new(at - x * r, axis, r).unwrap());
+        let ellipse = |a: f64, b: f64, axis: Vec3| {
+            EdgeCurve::Ellipse(Ellipse3D::new_with_ref(at - x * a, axis, a, b, x).unwrap())
+        };
+        let wide = || circle(2.0, z);
+        let oval = || ellipse(3.0, 1.5, z);
+        for (what, a, b, one) in [
+            ("copies", wide(), circle(2.0, z), true),
+            ("a copy the other way round", wide(), circle(2.0, -z), true),
+            ("a rounding step apart", wide(), circle(2.0 + 1e-9, z), true),
+            ("a circle touching inside", wide(), circle(1.0, z), false),
+            (
+                "one circle leaning on the other",
+                wide(),
+                circle(2.0, leaning),
+                false,
+            ),
+            ("ellipse copies", oval(), ellipse(3.0, 1.5, -z), true),
+            ("a flatter ellipse", oval(), ellipse(3.0, 1.0, z), false),
+            (
+                "an ellipse about a circle",
+                wide(),
+                ellipse(2.5, 2.0, z),
+                false,
+            ),
+        ] {
+            let mut topo = Topology::new();
+            let mut disc_and_wall = |curve: EdgeCurve| {
+                let v = topo.add_vertex(Vertex::new(at, 1e-7));
+                let e = topo.add_edge(Edge::new(v, v, curve));
+                [true, false].map(|forward| {
+                    let rim = Wire::new(vec![OrientedEdge::new(e, forward)], true).unwrap();
+                    let rim = topo.add_wire(rim);
+                    topo.add_face(Face::new(
+                        rim,
+                        vec![],
+                        FaceSurface::Plane { normal: z, d: 0.0 },
+                    ))
+                })
+            };
+            let mut face_ids = [disc_and_wall(a), disc_and_wall(b)].concat();
+            merge_duplicate_edges(&mut topo, &mut face_ids).unwrap();
+            let rims: Vec<EdgeId> = face_ids
+                .iter()
+                .map(|&f| face_edge_uses(&topo, f).unwrap()[0].0)
+                .collect();
+            assert_eq!(rims[0], rims[1], "{what}");
+            assert_eq!(rims[2], rims[3], "{what}");
+            assert_eq!(rims[0] == rims[2], one, "{what}");
         }
     }
 
