@@ -22,9 +22,9 @@ use brepkit_topology::solid::SolidId;
 
 use super::chain::{Chain, Profile, diagonal, linear_image, section_area};
 use super::{
-    Frame, KINK_ANGLE_RAD, ProfilePlacement, SweepContactMode, SweepOptions, corners_over,
-    detect_kinks, frame_params, frames_at, orthogonalize, pick_reference_axis, profile_basis,
-    region_centroid, resolve_placement,
+    Frame, KINK_ANGLE_RAD, PATH_JOIN, ProfilePlacement, SweepContactMode, SweepOptions,
+    corners_over, detect_kinks, frame_params, frames_at, orthogonalize, pick_reference_axis,
+    profile_basis, region_centroid, resolve_placement,
 };
 use crate::OperationsError;
 
@@ -181,20 +181,26 @@ fn turn_at_its_ends(path: &NurbsCurve) -> Result<f64, OperationsError> {
     Ok(angle_between(path.tangent(d1)?, path.tangent(d0)?))
 }
 
-/// From a closed path's start to its end, which may miss by a little. `None`
-/// for an open path.
+/// From a closed path's start to its end, which may miss by as much as two
+/// edges of a chain that join. `None` for an open path.
 fn closing_gap(path: &NurbsCurve) -> Result<Option<Vec3>, OperationsError> {
-    let tol = Tolerance::new();
-    let (d0, d1) = path.domain();
-    let start = path.evaluate(d0);
-    let together = |p: Point3| (p - start).length() <= tol.linear;
-    if path.control_points().iter().all(|&p| together(p)) {
+    let start = path.evaluate(path.domain().0);
+    let leaves = |by: f64| {
+        let points = path.control_points();
+        points.iter().any(|&p| (p - start).length() > by)
+    };
+    if !leaves(Tolerance::new().linear) {
         return Err(OperationsError::InvalidInput {
             reason: "sweep path has zero length".into(),
         });
     }
-    let end = path.evaluate(d1);
-    Ok(together(end).then(|| end - start))
+    let miss = end_from_start(path);
+    Ok((leaves(PATH_JOIN) && miss.length() <= PATH_JOIN).then_some(miss))
+}
+
+fn end_from_start(curve: &NurbsCurve) -> Vec3 {
+    let (d0, d1) = curve.domain();
+    curve.evaluate(d1) - curve.evaluate(d0)
 }
 
 /// Make sure the scale law and the guide of a closed path end as they start.
@@ -211,11 +217,10 @@ fn require_closed(manner: &Manner<'_>) -> Result<(), OperationsError> {
         return refuse("scale law");
     }
     // A guide can stand still, at the centre the path turns about.
-    if let Some(aux) = options.aux_spine.as_ref() {
-        let (d0, d1) = aux.domain();
-        if (aux.evaluate(d1) - aux.evaluate(d0)).length() > Tolerance::new().linear {
-            return refuse("guide");
-        }
+    if let Some(aux) = options.aux_spine.as_ref()
+        && end_from_start(aux).length() > PATH_JOIN
+    {
+        return refuse("guide");
     }
     Ok(())
 }

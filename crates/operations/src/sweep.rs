@@ -1328,8 +1328,9 @@ fn runs_nowhere(curve: &EdgeCurve, start: Point3, end: Point3) -> bool {
         }
 }
 
-/// How far apart a path chain's edges may end and still join: the analytic
-/// spine's own band, so that a gap cannot pass one path and fail the other.
+/// How far apart a path chain's edges may end and still join, and a path's own
+/// ends and still close it: the analytic spine's own band, so that a gap cannot
+/// pass one path and fail the other.
 const PATH_JOIN: f64 = 1e-5;
 
 /// Which edges of a path chain are stored against the way it runs. The chain

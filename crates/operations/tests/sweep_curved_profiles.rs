@@ -715,6 +715,68 @@ mod tests {
         }
     }
 
+    /// Ends that miss by less than the edges of a chain may close the path, and
+    /// a guide that misses by as much still leads round it.
+    #[test]
+    fn a_path_whose_ends_miss_by_a_rounding_closes() {
+        for pose in Pose::all() {
+            let cut = |ring: &NurbsCurve| {
+                let slit = 1.0 - 5e-6 / (2.0 * PI * 20.0);
+                brepkit_math::nurbs::knot_ops::curve_split(ring, slit)
+                    .unwrap()
+                    .0
+            };
+            let ring = pose.ring(4);
+            let path = cut(&ring);
+            let whole =
+                |profile: &Profile| 2.0 * PI * 20.0f64.mul_add(profile.area, -profile.moment);
+            for (name, operation) in OPERATIONS {
+                let mut topo = Topology::new();
+                let profile = pose.stadium(&mut topo);
+                let solid = operation(&mut topo, profile.face, &path);
+                check_solid(&topo, solid, whole(&profile), 1e-6, name);
+                assert_eq!(solid_faces(&topo, solid).unwrap().len(), 16, "{name}");
+            }
+            let mut topo = Topology::new();
+            let profile = pose.stadium(&mut topo);
+            let ends = [path.domain().0, path.domain().1].map(|t| path.evaluate(t));
+            let ends = ends.map(|p| topo.add_vertex(Vertex::new(p, 1e-7)));
+            let edge = topo.add_edge(Edge::new(
+                ends[0],
+                ends[1],
+                EdgeCurve::NurbsCurve(path.clone()),
+            ));
+            let solid = sweep_along_edges(&mut topo, profile.face, &[edge]).unwrap();
+            check_solid(&topo, solid, whole(&profile), 1e-6, "edge");
+            assert_eq!(solid_faces(&topo, solid).unwrap().len(), 16, "edge");
+
+            let up = pose.at(0.0, 0.0, 0.0) - pose.at(0.0, 5.0, 0.0);
+            let lift = |curve: &NurbsCurve| {
+                let points = curve.control_points().iter().map(|&p| p + up).collect();
+                NurbsCurve::new(
+                    curve.degree(),
+                    curve.knots().to_vec(),
+                    points,
+                    curve.weights().to_vec(),
+                )
+                .unwrap()
+            };
+            for (name, path, guide) in [
+                ("both miss", &path, lift(&path)),
+                ("the guide misses", &ring, lift(&path)),
+            ] {
+                let mut topo = Topology::new();
+                let profile = pose.stadium(&mut topo);
+                let options = SweepOptions {
+                    aux_spine: Some(guide),
+                    ..SweepOptions::default()
+                };
+                let solid = sweep_with_options(&mut topo, profile.face, path, &options).unwrap();
+                check_solid(&topo, solid, whole(&profile), 1e-6, name);
+            }
+        }
+    }
+
     /// The path of a square that keeps its orientation turns back across the
     /// square's plane by 1.3e-6, between any even samples of it.
     #[test]
