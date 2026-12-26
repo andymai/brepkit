@@ -1079,7 +1079,7 @@ fn path_runs(topo: &mut Topology, edges: &[EdgeId]) -> Result<Vec<EdgeRun>, Oper
 
 /// Clamped curves, each starting where the one before ends, as one curve of
 /// their highest degree, each given parameter in proportion to its length.
-fn joined_path(spans: &[NurbsCurve]) -> Result<NurbsCurve, OperationsError> {
+pub(crate) fn joined_path(spans: &[NurbsCurve]) -> Result<NurbsCurve, OperationsError> {
     if let [only] = spans {
         return Ok(only.clone());
     }

@@ -74,6 +74,7 @@ impl Profile {
     /// clamped, or the outline bounds no area.
     pub fn read(topo: &mut Topology, face: FaceId, toward: Vec3) -> Result<Self, OperationsError> {
         let tol = Tolerance::new();
+        crate::extrude::normalize_profile_curves(topo, face, tol.linear)?;
         let data = topo.face(face)?;
         let wires: Vec<_> = std::iter::once(data.outer_wire())
             .chain(data.inner_wires().iter().copied())

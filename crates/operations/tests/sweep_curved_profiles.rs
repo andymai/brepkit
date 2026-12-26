@@ -10,17 +10,19 @@ mod tests {
     use brepkit_math::curves::{Circle3D, Ellipse3D};
     use brepkit_math::mat::Mat4;
     use brepkit_math::nurbs::curve::NurbsCurve;
+    use brepkit_math::nurbs::fitting::interpolate;
     use brepkit_math::surfaces::CylindricalSurface;
     use brepkit_math::vec::{Point3, Vec3};
     use brepkit_operations::measure::{oriented_mesh_volume, solid_volume};
     use brepkit_operations::pipe::pipe;
     use brepkit_operations::sweep::{
-        SweepContactMode, SweepCornerMode, SweepOptions, sweep, sweep_smooth, sweep_with_options,
+        SweepContactMode, SweepCornerMode, SweepOptions, sweep, sweep_along_edges, sweep_smooth,
+        sweep_with_options,
     };
     use brepkit_operations::tessellate::{is_watertight, tessellate_solid};
     use brepkit_operations::validate::validate_solid;
     use brepkit_topology::Topology;
-    use brepkit_topology::edge::{Edge, EdgeCurve};
+    use brepkit_topology::edge::{Edge, EdgeCurve, EdgeId};
     use brepkit_topology::explorer::solid_faces;
     use brepkit_topology::face::{Face, FaceId, FaceSurface};
     use brepkit_topology::solid::SolidId;
@@ -95,6 +97,35 @@ mod tests {
             NurbsCurve::new(2, knots, points, weights).unwrap()
         }
 
+        /// The edges of a rectangle 46 by 36 with corners of radius 8, from
+        /// the start of one of its straight sides at the origin.
+        fn rounded_rectangle(self, topo: &mut Topology) -> Vec<EdgeId> {
+            let corners = [
+                (0.0, 0.0),
+                (0.0, 20.0),
+                (8.0, 28.0),
+                (38.0, 28.0),
+                (46.0, 20.0),
+                (46.0, 0.0),
+                (38.0, -8.0),
+                (8.0, -8.0),
+            ];
+            let centres = [(8.0, 20.0), (38.0, 20.0), (38.0, 0.0), (8.0, 0.0)];
+            let v = corners.map(|(x, z)| topo.add_vertex(Vertex::new(self.at(x, 0.0, z), 1e-7)));
+            (0..8)
+                .map(|i| {
+                    let curve = if i % 2 == 0 {
+                        EdgeCurve::Line
+                    } else {
+                        let (x, z) = centres[i / 2];
+                        let round = self.about(0.0, 1.0, 0.0);
+                        EdgeCurve::Circle(Circle3D::new(self.at(x, 0.0, z), round, 8.0).unwrap())
+                    };
+                    topo.add_edge(Edge::new(v[i], v[(i + 1) % 8], curve))
+                })
+                .collect()
+        }
+
         fn face(self, topo: &mut Topology, outline: WireId, holes: Vec<WireId>) -> FaceId {
             let normal = self.along(0.0, 0.0, 1.0);
             let on = self.at(0.0, 0.0, 0.0) - Point3::new(0.0, 0.0, 0.0);
@@ -153,6 +184,28 @@ mod tests {
                 face: self.face(topo, wire, vec![]),
                 area: 2.0 * PI,
                 moment: 16.0 / 3.0,
+            }
+        }
+
+        /// A rectangle 4 by 3 whose straight sides are cubic splines of eight
+        /// spans, as a planar boolean leaves them.
+        fn spline_rectangle(self, topo: &mut Topology) -> Profile {
+            let corners = [(-1.0, -1.5), (3.0, -1.5), (3.0, 1.5), (-1.0, 1.5)];
+            let side = |i: usize| {
+                let ((x0, y0), (x1, y1)) = (corners[i], corners[(i + 1) % 4]);
+                let points: Vec<Point3> = (0..=8)
+                    .map(|k| {
+                        let f = f64::from(k) / 8.0;
+                        self.at(x0 + (x1 - x0) * f, y0 + (y1 - y0) * f, 0.0)
+                    })
+                    .collect();
+                EdgeCurve::NurbsCurve(interpolate(&points, 3).unwrap())
+            };
+            let wire = self.wire(topo, &corners, (0..4).map(side).collect());
+            Profile {
+                face: self.face(topo, wire, vec![]),
+                area: 12.0,
+                moment: 12.0,
             }
         }
 
@@ -289,6 +342,47 @@ mod tests {
             [16, 8, 32],
             |area, moment| 2.0 * PI * 20.0f64.mul_add(area, -moment),
         );
+    }
+
+    /// Curved, pierced and spline-encoded profiles along a chain of lines and
+    /// arcs. The straight sides of a spline-encoded one are read as lines, so
+    /// its walls are planes and cylinders, one to each side and path edge.
+    #[test]
+    fn a_rounded_rectangle_of_edges_sweeps_each_edge_on_its_curve() {
+        let length = 100.0 + 16.0 * PI;
+        for (pose, posed) in Pose::all()
+            .into_iter()
+            .zip(["upright", "turned", "mirrored"])
+        {
+            let mut topo = Topology::new();
+            let profiles = [
+                (pose.stadium(&mut topo), 16),
+                (pose.half_disc(&mut topo), 8),
+                (pose.pierced_ellipse(&mut topo), 32),
+                (pose.spline_rectangle(&mut topo), 32),
+            ];
+            for (k, (profile, count)) in profiles.into_iter().enumerate() {
+                let label = format!("{posed} profile {k}");
+                let edges = pose.rounded_rectangle(&mut topo);
+                let solid = sweep_along_edges(&mut topo, profile.face, &edges).unwrap();
+                let faces = solid_faces(&topo, solid).unwrap();
+                assert_eq!(faces.len(), count, "{label}");
+                if k == 3 {
+                    for &face in &faces {
+                        let surface = topo.face(face).unwrap().surface();
+                        assert!(
+                            matches!(
+                                surface,
+                                FaceSurface::Plane { .. } | FaceSurface::Cylinder(_)
+                            ),
+                            "{label}: {surface:?}"
+                        );
+                    }
+                }
+                let volume = profile.area.mul_add(length, -2.0 * PI * profile.moment);
+                check(&topo, solid, volume, &label);
+            }
+        }
     }
 
     /// A point `x` off the path towards the corner is cut `x` short of it on

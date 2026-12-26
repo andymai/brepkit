@@ -814,25 +814,24 @@ pub(crate) fn ruled_nurbs_surface(
 /// mesh fallback purely because its clip walls were spline-encoded). The
 /// caps' wires and the wall builder all read the same edges, so rewriting
 /// the curve in place fixes every consumer at once.
-fn normalize_profile_wire_curves(
+pub(crate) fn normalize_profile_curves(
     topo: &mut Topology,
-    wire_id: WireId,
+    profile: FaceId,
     tol: f64,
 ) -> Result<(), crate::OperationsError> {
-    let edge_ids: Vec<brepkit_topology::edge::EdgeId> = topo
-        .wire(wire_id)?
-        .edges()
-        .iter()
-        .map(brepkit_topology::wire::OrientedEdge::edge)
-        .collect();
-    for eid in edge_ids {
+    let data = topo.face(profile)?;
+    let mut edges: Vec<EdgeId> = Vec::new();
+    for wire in std::iter::once(data.outer_wire()).chain(data.inner_wires().iter().copied()) {
+        edges.extend(topo.wire(wire)?.edges().iter().map(OrientedEdge::edge));
+    }
+    for eid in edges {
         normalize_edge_curve(topo, eid, tol)?;
     }
     Ok(())
 }
 
 /// Recognize one spline-encoded edge back to its analytic form, in place (see
-/// [`normalize_profile_wire_curves`]).
+/// [`normalize_profile_curves`]).
 pub(crate) fn normalize_edge_curve(
     topo: &mut Topology,
     eid: EdgeId,
@@ -1134,10 +1133,7 @@ pub fn extrude(
     let input_wire_id = face_data.outer_wire();
     let inner_wire_ids: Vec<WireId> = face_data.inner_wires().to_vec();
 
-    normalize_profile_wire_curves(topo, input_wire_id, tol.linear)?;
-    for &iw in &inner_wire_ids {
-        normalize_profile_wire_curves(topo, iw, tol.linear)?;
-    }
+    normalize_profile_curves(topo, face, tol.linear)?;
 
     let offset = Vec3::new(
         direction.x() * distance,

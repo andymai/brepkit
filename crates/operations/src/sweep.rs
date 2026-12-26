@@ -1113,8 +1113,10 @@ fn curve_between(
 /// A closed planar G1 chain of lines and tangent circular arcs (a rounded
 /// rectangle) with an all-line perpendicular profile is swept analytically:
 /// one exact plane / cylinder / cone face per profile edge per spine segment
-/// (the `spine` submodule). Anything else falls back to sampling the chain, fitting an
-/// interpolating NURBS curve, and sweeping along that.
+/// (the `spine` submodule). Any other chain that turns no corner is swept along
+/// its own curves, joined into one path. A chain with a corner falls back to
+/// sampling the chain, fitting an interpolating NURBS curve, and sweeping along
+/// that.
 ///
 /// # Errors
 ///
@@ -1131,18 +1133,12 @@ pub fn sweep_along_edges(
         });
     }
 
+    let tol = Tolerance::new();
+    crate::extrude::normalize_profile_curves(topo, profile, tol.linear)?;
+
     if let Some(solid) = spine::try_analytic_spine_sweep(topo, profile, edges)? {
         return Ok(solid);
     }
-
-    let tol = Tolerance::new();
-    // An edge whose ends meet reads as its curve's whole closed domain; on an
-    // open curve it runs nowhere, and its curve is no part of the path.
-    let runs_nowhere = |curve: &NurbsCurve, start: Point3, end: Point3| {
-        let (d0, d1) = curve.domain();
-        (start - end).length() <= tol.linear
-            && (curve.evaluate(d0) - curve.evaluate(d1)).length() > tol.linear
-    };
 
     // One curved edge is its own path, run from its start to its end.
     if let [eid] = edges {
@@ -1150,7 +1146,7 @@ pub fn sweep_along_edges(
         if let EdgeCurve::NurbsCurve(curve) = edge.curve() {
             let start = topo.vertex(edge.start())?.point();
             let end = topo.vertex(edge.end())?.point();
-            if runs_nowhere(curve, start, end) {
+            if runs_nowhere(edge.curve(), start, end) {
                 return Err(crate::OperationsError::InvalidInput {
                     reason: "sweep_along_edges: the edge has no length along its curve".into(),
                 });
@@ -1163,6 +1159,10 @@ pub fn sweep_along_edges(
 
     let backward = chain_directions(topo, edges)?;
 
+    if let Some(path) = smooth_chain(topo, edges, &backward)? {
+        return sweep(topo, profile, &path);
+    }
+
     // Collect ordered points from the edge chain, sampling curved edges.
     let mut points: Vec<Point3> = Vec::new();
     for (&eid, &against) in edges.iter().zip(&backward) {
@@ -1172,8 +1172,12 @@ pub fn sweep_along_edges(
         let mut along: Vec<Point3> = vec![start];
 
         match edge_data.curve() {
-            EdgeCurve::NurbsCurve(curve)
-                if runs_nowhere(curve, start, topo.vertex(edge_data.end())?.point()) => {}
+            EdgeCurve::NurbsCurve(_)
+                if runs_nowhere(
+                    edge_data.curve(),
+                    start,
+                    topo.vertex(edge_data.end())?.point(),
+                ) => {}
             EdgeCurve::NurbsCurve(curve) => {
                 // Eight samples through each knot span the edge runs over,
                 // however narrow, in the order the edge runs.
@@ -1264,6 +1268,47 @@ pub fn sweep_along_edges(
     let path_curve = brepkit_math::nurbs::fitting::interpolate(&points, degree)?;
 
     sweep(topo, profile, &path_curve)
+}
+
+/// The curves of a path chain's edges joined into one path, where the chain
+/// turns no corner and walls can be fitted along it. An edge that runs nowhere
+/// adds nothing.
+fn smooth_chain(
+    topo: &Topology,
+    edges: &[brepkit_topology::edge::EdgeId],
+    backward: &[bool],
+) -> Result<Option<NurbsCurve>, crate::OperationsError> {
+    let mut spans = Vec::with_capacity(edges.len());
+    for (&eid, &against) in edges.iter().zip(backward) {
+        let edge = topo.edge(eid)?;
+        let start = topo.vertex(edge.start())?.point();
+        let end = topo.vertex(edge.end())?.point();
+        if runs_nowhere(edge.curve(), start, end) {
+            continue;
+        }
+        let ends = if against { (end, start) } else { (start, end) };
+        spans.push(clamped_edge_span(edge.curve(), !against, ends)?);
+    }
+    if spans.is_empty() {
+        return Ok(None);
+    }
+    let path = crate::sheet::joined_path(&spans)?;
+    Ok(exact::runs_smoothly(&path)?.then_some(path))
+}
+
+/// Whether an edge whose ends meet covers no part of its curve: it is a line,
+/// or an open spline, whose whole domain such an edge would read as.
+fn runs_nowhere(curve: &EdgeCurve, start: Point3, end: Point3) -> bool {
+    let tol = Tolerance::new().linear;
+    (start - end).length() <= tol
+        && match curve {
+            EdgeCurve::Line => true,
+            EdgeCurve::NurbsCurve(curve) => {
+                let (d0, d1) = curve.domain();
+                (curve.evaluate(d0) - curve.evaluate(d1)).length() > tol
+            }
+            EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_) => false,
+        }
 }
 
 /// How far apart a path chain's edges may end and still join: the analytic

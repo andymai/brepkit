@@ -149,6 +149,18 @@ pub fn sweep_sections(
     chain.build(topo, &profile)
 }
 
+/// Whether a path's walls can be fitted along all of it: it turns no corner,
+/// not where it closes either, and has no knot span too narrow to sample.
+pub fn runs_smoothly(path: &NurbsCurve) -> Result<bool, OperationsError> {
+    let turns_home = closing_gap(path)?.is_some() && turns_at_its_ends(path)?;
+    Ok(!turns_home && detect_kinks(path).is_empty() && !too_narrow(&interior_knots(path)))
+}
+
+fn turns_at_its_ends(path: &NurbsCurve) -> Result<bool, OperationsError> {
+    let (d0, d1) = path.domain();
+    Ok(angle_between(path.tangent(d1)?, path.tangent(d0)?) > KINK_ANGLE_RAD)
+}
+
 /// From a closed path's start to its end, which may miss by a little. `None`
 /// for an open path.
 fn closing_gap(path: &NurbsCurve) -> Result<Option<Vec3>, OperationsError> {
@@ -244,8 +256,7 @@ impl<'a> Track<'a> {
         profile: &Profile,
         gap: Option<Vec3>,
     ) -> Result<Self, OperationsError> {
-        let (d0, d1) = path.domain();
-        let tangent = path.tangent(d0)?;
+        let tangent = path.tangent(path.domain().0)?;
         let mut track = Self {
             legs: vec![Leg {
                 curve: path.clone(),
@@ -258,7 +269,7 @@ impl<'a> Track<'a> {
             gap,
             mitred: false,
             fades: Vec::new(),
-            turns_home: gap.is_some() && angle_between(path.tangent(d1)?, tangent) > KINK_ANGLE_RAD,
+            turns_home: gap.is_some() && turns_at_its_ends(path)?,
             reference: profile.anchor,
             basis: [tangent; 3],
         };
@@ -993,11 +1004,11 @@ type SectionMaps<'a> = dyn Fn(&[f64]) -> Result<Vec<Mat4>, OperationsError> + 'a
 /// set of path parameters and checked halfway between them. The path is cut
 /// into walls at `cuts`, and into pieces at `breaks`, the cuts among them,
 /// where the path or guide may bend in its parameter. Each piece is fitted on
-/// its own and joined to the next of its wall at their shared point. The
-/// pieces' samples double until every trajectory holds within the fit
-/// tolerance or the path reaches [`MAX_SEGMENTS`]. A wall whose trajectories
-/// all run straight at one pace comes back as lines. Each wall's trajectories
-/// run over `[0, 1]`.
+/// its own and joined to the next of its wall at their shared point. A piece's
+/// samples double until every trajectory holds within the fit tolerance along
+/// it, or the path reaches [`MAX_SEGMENTS`]. A wall whose trajectories all run
+/// straight at one pace comes back as lines. Each wall's trajectories run over
+/// `[0, 1]`.
 fn fit_trajectories(
     points: &[Point3],
     cuts: &[f64],
@@ -1009,32 +1020,24 @@ fn fit_trajectories(
 ) -> Result<Fitted, OperationsError> {
     let spans = spans(breaks);
     // A cubic per piece needs four samples.
-    #[allow(clippy::cast_precision_loss)]
-    let per_span = |total: usize, (a, b): (f64, f64)| -> usize {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let k = ((b - a) * total as f64).ceil() as usize;
-        k.max(3)
-    };
-    let mut total = min_segments.max(2);
+    #[allow(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss
+    )]
+    let mut counts: Vec<usize> = spans
+        .iter()
+        .map(|&(a, b)| (((b - a) * min_segments as f64).ceil() as usize).max(3))
+        .collect();
     let mut fit_tol: Option<f64> = None;
-    let mut last_count = 0;
     loop {
-        // Pieces at their floor of three segments add none while `total` is
-        // small against their number.
-        let count: usize = spans.iter().map(|&span| per_span(total, span)).sum();
-        if count == last_count {
-            total *= 2;
-            continue;
-        }
-        last_count = count;
         // Each piece's parameters, its first shared with the previous piece's
         // last, and every midpoint between neighbours. A piece's slot is
         // where its parameters sit in `all`; its midpoint to the next follows
         // each.
         let mut all: Vec<f64> = vec![0.0];
         let mut pieces: Vec<Piece> = Vec::with_capacity(spans.len());
-        for &(a, b) in &spans {
-            let k = per_span(total, (a, b));
+        for (&(a, b), &k) in spans.iter().zip(&counts) {
             #[allow(clippy::cast_precision_loss)]
             let mut params: Vec<f64> = (0..=k)
                 .map(|j| (b - a).madd(j as f64 / k as f64, a))
@@ -1061,9 +1064,10 @@ fn fit_trajectories(
 
         let mut sections = vec![maps[0]];
         let mut walls = Vec::with_capacity(cuts.len() + 1);
-        let mut worst = 0.0_f64;
+        let mut worst = vec![0.0_f64; pieces.len()];
         let mut rest = pieces.as_slice();
         while !rest.is_empty() {
+            let first = pieces.len() - rest.len();
             let held = rest
                 .iter()
                 .position(|piece| cuts.contains(&piece.end()))
@@ -1079,13 +1083,13 @@ fn fit_trajectories(
             let mut rails = Vec::with_capacity(points.len());
             for &p in points {
                 let mut fitted = Vec::with_capacity(wall.len());
-                for piece in wall {
+                for (piece, worst) in wall.iter().zip(&mut worst[first..]) {
                     let track: Vec<Point3> =
                         piece.slots.iter().map(|&i| maps[i].mul_point(p)).collect();
                     let rail = crate::loft::interpolate_at(&track, 3, &piece.params)?;
                     for &i in &piece.slots[..piece.slots.len() - 1] {
                         let q = maps[i + 1].mul_point(p);
-                        worst = worst.max((rail.evaluate(all[i + 1]) - q).length());
+                        *worst = worst.max((rail.evaluate(all[i + 1]) - q).length());
                     }
                     fitted.push(rail);
                 }
@@ -1093,16 +1097,21 @@ fn fit_trajectories(
             }
             walls.push(rails);
         }
-        let segments: usize = pieces.iter().map(|piece| piece.slots.len() - 1).sum();
-        if worst <= fit || segments >= MAX_SEGMENTS {
+        let segments: usize = counts.iter().sum();
+        if segments >= MAX_SEGMENTS || worst.iter().all(|&w| w <= fit) {
             log::debug!(
-                "sweep: {} trajectories over {segments} segments in {} walls, worst {worst:.3e} (fit {fit:.3e})",
+                "sweep: {} trajectories over {segments} segments in {} walls, worst {:.3e} (fit {fit:.3e})",
                 points.len(),
-                walls.len()
+                walls.len(),
+                worst.iter().copied().fold(0.0, f64::max)
             );
             return Ok((sections, walls));
         }
-        total *= 2;
+        for (count, &worst) in counts.iter_mut().zip(&worst) {
+            if worst > fit {
+                *count *= 2;
+            }
+        }
     }
 }
 
