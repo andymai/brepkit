@@ -20,7 +20,7 @@ use brepkit_topology::Topology;
 use brepkit_topology::face::FaceId;
 use brepkit_topology::solid::SolidId;
 
-use super::chain::{Chain, Profile, diagonal};
+use super::chain::{Chain, Profile, diagonal, linear_image};
 use super::{
     Frame, KINK_ANGLE_RAD, ProfilePlacement, SweepContactMode, SweepOptions, detect_kinks,
     frame_params, frames_at, orthogonalize, pick_reference_axis, profile_basis, region_centroid,
@@ -106,23 +106,26 @@ pub fn sweep_sections(
     path: &NurbsCurve,
     manner: &Manner<'_>,
 ) -> Result<SolidId, OperationsError> {
-    let (d0, d1) = path.domain();
-    let tangent = path.tangent(d0)?;
+    // On [0, 1] a corner is a knot of the path as it stands: read back from
+    // another domain it can miss the knot by a rounding.
+    let path = &on_unit_domain(path)?;
     let gap = closing_gap(path)?;
-    let profile = Profile::read(topo, face, tangent)?;
+    let profile = Profile::read(topo, face, path.tangent(0.0)?)?;
     if gap.is_some() {
         require_closed(manner)?;
     }
     let whole = Track::whole(topo, face, path, manner, &profile, gap)?;
 
-    let unit = |u: f64| (u - d0) / (d1 - d0);
-    let kinks: Vec<f64> = detect_kinks(path).into_iter().map(unit).collect();
+    let kinks = detect_kinks(path);
     let mut breaks = interior_knots(path);
     if let Some(aux) = manner.options.aux_spine.as_ref() {
         breaks.extend(interior_knots(aux));
     }
     breaks.extend(manner.law_breaks.iter().filter(|&&t| t > 0.0 && t < 1.0));
     sort_distinct(&mut breaks);
+    if whole.keeps_orientation() {
+        whole.require_advance(&breaks, profile.normal)?;
+    }
 
     // A knot span too narrow for the fit's samples to resolve can hold a bend
     // between them; the faceted sweep reads such a span inside.
@@ -149,9 +152,16 @@ pub fn sweep_sections(
     chain.build(topo, &profile)
 }
 
+/// The same curve with its parameter moved to `[0, 1]`.
+fn on_unit_domain(curve: &NurbsCurve) -> Result<NurbsCurve, OperationsError> {
+    let (d0, d1) = curve.domain();
+    super::curve_between(curve, d0, d1)
+}
+
 /// Whether a path's walls can be fitted along all of it: it turns no corner,
 /// not where it closes either, and has no knot span too narrow to sample.
 pub fn runs_smoothly(path: &NurbsCurve) -> Result<bool, OperationsError> {
+    let path = &on_unit_domain(path)?;
     let turns_home = closing_gap(path)?.is_some() && turns_at_its_ends(path)?;
     Ok(!turns_home && detect_kinks(path).is_empty() && !too_narrow(&interior_knots(path)))
 }
@@ -199,7 +209,7 @@ fn require_closed(manner: &Manner<'_>) -> Result<(), OperationsError> {
 }
 
 /// A stretch of the path between two corners, over `[from, to]` of the whole
-/// path's `[0, 1]`.
+/// path's `[0, 1]`, which is its curve's own domain.
 #[derive(Clone)]
 struct Leg {
     curve: NurbsCurve,
@@ -209,9 +219,7 @@ struct Leg {
 
 impl Leg {
     fn at(&self, t: f64) -> f64 {
-        let (d0, d1) = self.curve.domain();
-        let f = (t - self.from) / (self.to - self.from);
-        (d1 - d0).madd(f, d0).clamp(d0, d1)
+        t.clamp(self.from, self.to)
     }
 }
 
@@ -289,14 +297,48 @@ impl<'a> Track<'a> {
         Ok(track)
     }
 
+    /// Whether every section is a translation of the first: a guide overrides
+    /// the contact mode.
+    const fn keeps_orientation(&self) -> bool {
+        matches!(self.manner.options.contact_mode, SweepContactMode::Fixed)
+            && self.manner.options.aux_spine.is_none()
+    }
+
+    /// Make sure a profile that keeps its orientation moves out of its plane,
+    /// whose normal is `normal`, all along the path. Where the path runs along
+    /// that plane the profile sweeps no thickness, and past it the walls run
+    /// back through themselves.
+    fn require_advance(&self, breaks: &[f64], normal: Vec3) -> Result<(), OperationsError> {
+        /// The least sine between the path and the profile's plane.
+        const LEAST_RISE: f64 = 1e-6;
+        let ts = between(breaks);
+        let origins: Vec<Point3> = self
+            .stands(&ts)?
+            .iter()
+            .flatten()
+            .map(|stand| stand.frame.origin)
+            .collect();
+        let normal = linear_image(&self.sections(&[0.0])?[0], normal).normalize()?;
+        if origins.windows(2).all(|w| {
+            let step = w[1] - w[0];
+            step.dot(normal) >= LEAST_RISE * step.length()
+        }) {
+            return Ok(());
+        }
+        Err(OperationsError::InvalidInput {
+            reason: "a profile that keeps its orientation sweeps no solid along a path that runs \
+                     along the profile's plane or turns back across it"
+                .into(),
+        })
+    }
+
     /// The same track cut into legs at `kinks`, its walls meeting in the
     /// plane halving each corner.
     fn mitred(&self, kinks: &[f64]) -> Result<Self, OperationsError> {
         let mut legs = Vec::with_capacity(kinks.len() + 1);
         let mut rest = self.legs[0].clone();
         for &kink in kinks {
-            let (curve, after) =
-                brepkit_math::nurbs::knot_ops::curve_split(&rest.curve, rest.at(kink))?;
+            let (curve, after) = brepkit_math::nurbs::knot_ops::curve_split(&rest.curve, kink)?;
             legs.push(Leg {
                 curve,
                 from: rest.from,
@@ -378,11 +420,83 @@ impl<'a> Track<'a> {
         })
     }
 
+    /// Each leg's frames at those of `ts` on it, its two ends among them, the
+    /// two at a mitred corner turned about the path to meet halfway.
+    fn stands(&self, ts: &[f64]) -> Result<Vec<Vec<Stand>>, OperationsError> {
+        let mut legs = self.unrolled_stands(ts)?;
+        let rolls = self.rolls(&legs);
+        for (i, (stands, (enter, leave))) in legs.iter_mut().zip(rolls).enumerate() {
+            if enter == 0.0 && leave == 0.0 {
+                continue;
+            }
+            let fades = self.fades_over(i, stands);
+            // Level at both ends, so that the walls have no crease where it ends.
+            let eased = |f: f64| f * f * (-2.0f64).madd(f, 3.0);
+            for (stand, (entering, leaving)) in stands.iter_mut().zip(fades) {
+                let roll = enter * eased(entering) + leave * eased(leaving);
+                let frame = &mut stand.frame;
+                frame.up = crate::revolve::rotate_vec(frame.up, frame.tangent, roll);
+                frame.right = frame.tangent.cross(frame.up);
+            }
+        }
+        Ok(legs)
+    }
+
+    /// How much of the mitres where leg `i` starts and ends is left at each of
+    /// its stands, from 1 at the corner down to 0.
+    fn fades_over(&self, i: usize, stands: &[Stand]) -> Vec<(f64, f64)> {
+        let (Some(first), Some(last)) = (stands.first(), stands.last()) else {
+            return Vec::new();
+        };
+        let (from, to) = (first.along, last.along);
+        let (fade_in, fade_out) = self.fades.get(i).copied().unwrap_or((to - from, to - from));
+        stands
+            .iter()
+            .map(|stand| {
+                (
+                    (1.0 - (stand.along - from) / fade_in).max(0.0),
+                    (1.0 - (to - stand.along) / fade_out).max(0.0),
+                )
+            })
+            .collect()
+    }
+
+    /// The legs either side of each corner that `n` legs meet at.
+    fn corners(&self, n: usize) -> impl Iterator<Item = (usize, usize)> + use<> {
+        let home = self.turns_home;
+        (0..n)
+            .map(move |i| (i, (i + 1) % n))
+            .filter(move |&(_, next)| next != 0 || home)
+    }
+
+    /// How far each leg's first and last frames turn about the path to meet
+    /// the frame across the corner halfway. Frames that answer to a direction
+    /// or to a guide differ there by a roll.
+    fn rolls(&self, legs: &[Vec<Stand>]) -> Vec<(f64, f64)> {
+        let mut rolls = vec![(0.0, 0.0); legs.len()];
+        if !self.mitred {
+            return rolls;
+        }
+        for (i, next) in self.corners(legs.len()) {
+            let (Some(before), Some(after)) = (legs[i].last(), legs[next].first()) else {
+                continue;
+            };
+            let (from, to) = (&before.frame, &after.frame);
+            let up = turned(from.up, from.tangent, to.tangent);
+            let roll = up.cross(to.up).dot(to.tangent).atan2(up.dot(to.up));
+            if roll.abs() > STRAIGHT_RAD {
+                rolls[i].1 = roll / 2.0;
+                rolls[next].0 = -roll / 2.0;
+            }
+        }
+        rolls
+    }
+
     /// Each leg's frames at those of `ts` on it, its two ends among them. A
     /// closed path's last frame comes back to its first: what its ends miss
     /// each other by, and what a rotation-minimizing frame has turned about
     /// the path, is spread over the path's length.
-    fn stands(&self, ts: &[f64]) -> Result<Vec<Vec<Stand>>, OperationsError> {
+    fn unrolled_stands(&self, ts: &[f64]) -> Result<Vec<Vec<Stand>>, OperationsError> {
         let measured = self.gap.is_some() || self.mitred;
         let mut up = self.up;
         let mut along = 0.0;
@@ -491,16 +605,10 @@ impl<'a> Track<'a> {
         let mut slides = vec![([0.0; 4], [0.0; 4]); n];
         // A profile that keeps its orientation needs no mitre: the sections
         // either side of a corner are one.
-        let turns = !matches!(self.manner.options.contact_mode, SweepContactMode::Fixed)
-            || self.manner.options.aux_spine.is_some();
-        if !self.mitred || !turns {
+        if !self.mitred || self.keeps_orientation() {
             return Some(slides);
         }
-        for i in 0..n {
-            let next = (i + 1) % n;
-            if next == 0 && !self.turns_home {
-                continue;
-            }
+        for (i, next) in self.corners(n) {
             let (Some(before), Some(after)) = (legs[i].last(), legs[next].first()) else {
                 continue;
             };
@@ -532,14 +640,8 @@ impl<'a> Track<'a> {
         for (i, ((stands, maps), (enter, leave))) in
             legs.iter().zip(&mut maps).zip(&slides).enumerate()
         {
-            let (Some(first), Some(last)) = (stands.first(), stands.last()) else {
-                continue;
-            };
-            let length = last.along - first.along;
-            let (fade_in, fade_out) = self.fades.get(i).copied().unwrap_or((length, length));
-            for (stand, map) in stands.iter().zip(maps) {
-                let entering = (1.0 - (stand.along - first.along) / fade_in).max(0.0);
-                let leaving = (1.0 - (last.along - stand.along) / fade_out).max(0.0);
+            let fades = self.fades_over(i, stands);
+            for ((stand, map), (entering, leaving)) in stands.iter().zip(maps).zip(fades) {
                 let tangent = components(stand.frame.tangent);
                 for (row, along) in map.0.iter_mut().zip(tangent) {
                     for (cell, (a, b)) in row.iter_mut().zip(enter.iter().zip(leave)) {
@@ -561,27 +663,36 @@ impl<'a> Track<'a> {
         breaks: &[f64],
         profile: &Profile,
     ) -> Result<Option<(Self, Vec<f64>)>, OperationsError> {
-        let legs = self.stands(&between(breaks))?;
-        let Some(slides) = self.slides(&legs, &self.square_maps(&legs)?) else {
+        let ts = between(breaks);
+        let rolls = self.rolls(&self.unrolled_stands(&ts)?);
+        let legs = self.stands(&ts)?;
+        let square = self.square_maps(&legs)?;
+        let Some(slides) = self.slides(&legs, &square) else {
             return Ok(None);
         };
         let points = profile.control_points();
         let mut breaks = breaks.to_vec();
         let mut ends = Vec::with_capacity(legs.len());
-        for (stands, (enter, leave)) in legs.iter().zip(&slides) {
+        for (((stands, maps), (enter, leave)), (roll_in, roll_out)) in
+            legs.iter().zip(&square).zip(&slides).zip(rolls)
+        {
             let (Some(first), Some(last)) = (stands.first(), stands.last()) else {
                 ends.push((None, None));
                 continue;
             };
             let length = last.along - first.along;
-            let need = |slide: &Slide| {
+            let need = |slide: &Slide, roll: f64, map: &Mat4, stand: &Stand| {
                 let moved = |p: &Point3| {
                     let [x, y, z, w] = *slide;
-                    (x * p.x() + y * p.y() + z * p.z() + w).abs()
+                    let slid = (x * p.x() + y * p.y() + z * p.z() + w).abs();
+                    (map.mul_point(*p) - stand.frame.origin)
+                        .length()
+                        .madd(roll.abs(), slid)
                 };
                 MITRE_RUN * points.iter().map(moved).fold(0.0, f64::max)
             };
-            let (enter, leave) = (need(enter), need(leave));
+            let enter = need(enter, roll_in, &maps[0], first);
+            let leave = need(leave, roll_out, &maps[maps.len() - 1], last);
             let straight = |a: &&Stand, b: &Stand| {
                 angle_between(a.frame.tangent, b.frame.tangent) <= STRAIGHT_RAD
             };
@@ -735,17 +846,12 @@ impl<'a> Track<'a> {
 
     /// The sweep through sections a few steps apart, corners cut.
     fn faceted(&self, profile: &Profile, path: &NurbsCurve) -> Result<Chain, OperationsError> {
-        let steps = if self.manner.options.segments > 0 {
+        let steps = if self.manner.options.segments > 0 && self.gap.is_none() {
             self.manner.options.segments
         } else {
             (path.control_points().len() * 2).max(4)
         };
-        let (d0, d1) = path.domain();
-        let ts: Vec<f64> = frame_params(path, steps)
-            .into_iter()
-            .map(|u| (u - d0) / (d1 - d0))
-            .collect();
-        let mut sections = self.sections(&ts)?;
+        let mut sections = self.sections(&frame_params(path, steps))?;
         let points = profile.control_points();
         if self.manner.corners == Corners::Smoothed && self.gap.is_none() {
             let tracks: Vec<Vec<Point3>> = points
@@ -773,7 +879,10 @@ impl<'a> Track<'a> {
         if self.gap.is_some() {
             sections.pop();
         }
-        Ok(self.chain(sections, walls))
+        Ok(Chain {
+            plane_walls: true,
+            ..self.chain(sections, walls)
+        })
     }
 
     const fn chain(&self, sections: Vec<Mat4>, walls: Vec<Vec<NurbsCurve>>) -> Chain {

@@ -590,7 +590,7 @@ pub fn diagonal(points: &[Point3]) -> f64 {
     Vec3::new(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]).length()
 }
 
-fn linear_image(map: &Mat4, v: Vec3) -> Vec3 {
+pub fn linear_image(map: &Mat4, v: Vec3) -> Vec3 {
     map.mul_point(Point3::new(v.x(), v.y(), v.z())) - map.mul_point(Point3::new(0.0, 0.0, 0.0))
 }
 

@@ -68,6 +68,16 @@ mod tests {
             NurbsCurve::new(1, knots, points, vec![1.0; last + 1]).unwrap()
         }
 
+        /// Lines through `points`, each at its own knot.
+        fn lines(self, points: &[(f64, f64, f64)], knots: &[f64]) -> NurbsCurve {
+            let mut clamped = vec![knots[0]];
+            clamped.extend(knots);
+            clamped.push(knots[knots.len() - 1]);
+            let points: Vec<Point3> = points.iter().map(|&(x, y, z)| self.at(x, y, z)).collect();
+            let weights = vec![1.0; points.len()];
+            NurbsCurve::new(1, clamped, points, weights).unwrap()
+        }
+
         /// `quarters` of the circle of radius 20 about (20, 0, 0), from the
         /// origin.
         fn ring(self, quarters: usize) -> NurbsCurve {
@@ -265,11 +275,15 @@ mod tests {
     ];
 
     fn check(topo: &Topology, solid: SolidId, volume: f64, label: &str) {
+        check_within(topo, solid, volume, 1e-7, label);
+    }
+
+    fn check_within(topo: &Topology, solid: SolidId, volume: f64, within: f64, label: &str) {
         let report = validate_solid(topo, solid).unwrap();
         assert!(report.is_valid(), "{label}: {:?}", report.issues);
         let exact = solid_volume(topo, solid, 0.01).unwrap();
         assert!(
-            (exact - volume).abs() < 1e-7 * volume,
+            (exact - volume).abs() < within * volume,
             "{label}: {exact} against {volume}"
         );
         let mesh = tessellate_solid(topo, solid, 0.01).unwrap();
@@ -627,6 +641,150 @@ mod tests {
             let path = pose.polyline(&[(0.0, 0.0), (0.0, 10.0), (5.0, 30.0)]);
             let solid = sweep_with_options(&mut topo, profile.face, &path, &options).unwrap();
             check(&topo, solid, 30.0 * profile.area, "fixed");
+        }
+    }
+
+    /// The knots of a path say how fast it runs, not where: on any domain its
+    /// corners are mitred alike.
+    #[test]
+    fn a_mitre_does_not_hang_on_the_paths_knots() {
+        let bend = [(0.0, 0.0, 0.0), (0.0, 0.0, 30.0), (25.0, 0.0, 30.0)];
+        let stairs = [
+            (0.0, 0.0, 0.0),
+            (0.0, 0.0, 26.0),
+            (24.0, 0.0, 26.0),
+            (24.0, 28.0, 26.0),
+            (24.0, 28.0, 62.0),
+            (-10.0, 28.0, 62.0),
+            (-10.0, -18.0, 84.0),
+        ];
+        let run = |points: &[(f64, f64, f64)]| {
+            let mut along = vec![0.0];
+            for w in points.windows(2) {
+                let ((a, b, c), (d, e, f)) = (w[0], w[1]);
+                let step = Vec3::new(d - a, e - b, f - c).length();
+                along.push(along[along.len() - 1] + step);
+            }
+            along
+        };
+        for (pose, posed) in Pose::all()
+            .into_iter()
+            .zip(["upright", "turned", "mirrored"])
+        {
+            for points in [&bend[..], &stairs[..]] {
+                let along = run(points);
+                let length = along[along.len() - 1];
+                let moved: Vec<f64> = along.iter().map(|a| a * 1.3 - 3.7).collect();
+                for knots in [along, moved] {
+                    let mut topo = Topology::new();
+                    let profile = pose.stadium(&mut topo);
+                    let path = pose.lines(points, &knots);
+                    let solid = mitred(&mut topo, profile.face, &path);
+                    let label = format!("{posed}, {} points, from {}", points.len(), knots[0]);
+                    check(&topo, solid, length * profile.area, &label);
+                }
+            }
+        }
+    }
+
+    /// A fixed direction gives the two legs at a corner frames that differ by
+    /// a roll about the path. Each leg takes half of it, and the profile,
+    /// centred on the path, still holds its area times the path's length, as
+    /// near as walls that twist are fitted.
+    #[test]
+    fn a_constant_normal_is_mitred_where_its_legs_differ_by_a_roll() {
+        let points = [
+            (0.0, 0.0, 0.0),
+            (0.0, 0.0, 40.0),
+            (40.0, 0.0, 60.0),
+            (90.0, 16.0, 70.0),
+        ];
+        let length = 40.0 + 2000.0f64.sqrt() + (50.0f64 * 50.0 + 16.0 * 16.0 + 10.0 * 10.0).sqrt();
+        for pose in Pose::all() {
+            for (x, y, z) in [(0.0, 1.0, 0.0), (0.3, 0.8, 0.5)] {
+                let mut topo = Topology::new();
+                let profile = pose.stadium(&mut topo);
+                let path = pose.lines(&points, &[0.0, 40.0, 85.0, 140.0]);
+                let options = SweepOptions {
+                    contact_mode: SweepContactMode::ConstantNormal(pose.along(x, y, z)),
+                    corner_mode: SweepCornerMode::Miter,
+                    ..SweepOptions::default()
+                };
+                let solid = sweep_with_options(&mut topo, profile.face, &path, &options).unwrap();
+                assert_eq!(solid_faces(&topo, solid).unwrap().len(), 14);
+                let volume = length * profile.area;
+                check_within(&topo, solid, volume, 1e-6, "constant normal");
+            }
+        }
+    }
+
+    /// A profile that keeps its orientation has no thickness along a path in
+    /// its own plane, and encloses nothing round a closed one.
+    #[test]
+    fn a_fixed_profile_is_refused_along_its_own_plane() {
+        for pose in Pose::all() {
+            let paths = [
+                pose.ring(4),
+                pose.ring(3),
+                pose.polyline(&[(0.0, 0.0), (0.0, 20.0), (20.0, 20.0)]),
+                pose.polyline(&[(0.0, 0.0), (0.0, 20.0), (20.0, 5.0)]),
+            ];
+            for path in paths {
+                for corner_mode in [SweepCornerMode::Smooth, SweepCornerMode::Miter] {
+                    let mut topo = Topology::new();
+                    let profile = pose.stadium(&mut topo);
+                    let options = SweepOptions {
+                        contact_mode: SweepContactMode::Fixed,
+                        corner_mode,
+                        ..SweepOptions::default()
+                    };
+                    let refused =
+                        sweep_with_options(&mut topo, profile.face, &path, &options).unwrap_err();
+                    assert!(
+                        refused.to_string().contains("keeps its orientation"),
+                        "{refused}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Round a closed path with corners, straight sides sweep plane walls, and
+    /// a finer count of segments does not run its sections through each other.
+    #[test]
+    fn a_closed_path_with_cut_corners_sweeps_plane_walls() {
+        for pose in Pose::all() {
+            let square = [
+                (0.0, 0.0),
+                (0.0, 40.0),
+                (40.0, 40.0),
+                (40.0, 0.0),
+                (0.0, 0.0),
+            ];
+            let path = pose.polyline(&square);
+            let mut volumes = Vec::new();
+            for operation in [
+                smooth as Operation,
+                |t, f, p| sweep(t, f, p).unwrap(),
+                |t, f, p| {
+                    let options = SweepOptions {
+                        segments: 100,
+                        ..SweepOptions::default()
+                    };
+                    sweep_with_options(t, f, p, &options).unwrap()
+                },
+            ] {
+                let mut topo = Topology::new();
+                let profile = pose.spline_rectangle(&mut topo);
+                let solid = operation(&mut topo, profile.face, &path);
+                for face in solid_faces(&topo, solid).unwrap() {
+                    assert!(topo.face(face).unwrap().surface().is_planar());
+                }
+                let volume = solid_volume(&topo, solid, 0.01).unwrap();
+                check(&topo, solid, volume, "cut corners");
+                volumes.push(volume);
+            }
+            assert!(volumes.iter().all(|v| (v - volumes[0]).abs() < 1e-9 * v));
         }
     }
 

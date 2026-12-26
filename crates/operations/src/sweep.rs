@@ -697,7 +697,8 @@ pub enum SweepContactMode {
     /// Rotation-minimizing frames (default, twist-free).
     #[default]
     RotationMinimizing,
-    /// Fixed orientation: profile does not rotate along the path.
+    /// Fixed orientation: profile does not rotate along the path. The path must
+    /// move out of the profile's plane all along it, so it cannot close.
     Fixed,
     /// Profile normal stays aligned to a given direction.
     ConstantNormal(Vec3),
@@ -714,8 +715,8 @@ pub enum SweepCornerMode {
     #[default]
     Smooth,
     /// Miter joints at sharp corners: the walls on each side of a corner meet
-    /// in the plane halving it. A corner that turns back on itself, or with a
-    /// leg too short to hold the joint, is cut as with
+    /// in the plane halving it. Where one corner turns back on itself, or has a
+    /// leg too short to hold the joint, every corner is cut as with
     /// [`Smooth`](Self::Smooth).
     Miter,
     /// The same as [`Smooth`](Self::Smooth).
@@ -732,7 +733,8 @@ pub struct SweepOptions {
     /// Scale function: maps path parameter `t ∈ [0, 1]` to a scale factor.
     /// `None` means uniform scale (1.0 everywhere).
     pub scale_law: Option<Box<dyn Fn(f64) -> f64 + Send + Sync>>,
-    /// Number of path segments (0 = auto from control point count).
+    /// Number of path segments (0 = auto from control point count). A closed
+    /// path whose corners are cut takes the automatic number.
     pub segments: usize,
     /// Auxiliary spine (guide curve). When set, the profile is oriented so its
     /// up-vector points toward this curve at each path parameter — a guided
