@@ -8765,6 +8765,98 @@ fn a_hole_aslant_across_a_fast_knot_span_is_cut_out_whole() {
     }
 }
 
+/// A trim runs along the grid or across it however many samples it has, and
+/// though each lies a few millionths off its side.
+#[test]
+fn a_trim_runs_along_the_grid_whatever_its_samples() {
+    let closed = |corners: &[(f64, f64)], samples: u32| -> Vec<(f64, f64)> {
+        let ends = corners.iter().zip(corners.iter().cycle().skip(1));
+        ends.flat_map(|(&a, &b)| {
+            (0..samples).map(move |k| {
+                let f = f64::from(k) / f64::from(samples);
+                let off = if k % 2 == 0 { 2e-6 } else { -2e-6 };
+                (
+                    a.0 + (b.0 - a.0) * f + 3.0 * off,
+                    a.1 + (b.1 - a.1) * f + 40.0 * off,
+                )
+            })
+        })
+        .collect()
+    };
+    let level = [
+        (0.0, 0.0),
+        (3.0, 0.0),
+        (3.0, 20.0),
+        (1.0, 20.0),
+        (1.0, 40.0),
+        (0.0, 40.0),
+    ];
+    let slanted = [(0.0, 0.0), (3.0, 0.0), (2.0, 40.0), (0.0, 40.0)];
+    let barely = [(0.0, 0.0), (3.0, 0.0), (2.99, 40.0), (0.0, 40.0)];
+    for samples in [1, 2, 7, 100, 30_000] {
+        let along = |corners: &[(f64, f64)]| {
+            super::nonplanar::runs_along_grid(closed(corners, samples), (3.0, 40.0))
+        };
+        assert!(along(&level), "{samples}");
+        assert!(!along(&slanted), "{samples}");
+        assert!(!along(&barely), "{samples}");
+    }
+}
+
+/// A disc swept along a gentle path: every point of its wall is the disc's
+/// radius off the path, and each triangle stays there within the deflection.
+/// The wall's grid cells are long along the path and short round it, and no
+/// triangle joins the wall's two sides across its curve.
+#[test]
+fn a_disc_swept_along_a_gentle_path_meshes_on_its_wall() {
+    use brepkit_math::nurbs::curve::NurbsCurve;
+    use brepkit_math::nurbs::projection::project_point_to_curve;
+
+    let turned = [(0.36, 0.48, -0.8), (-0.8, 0.6, 0.0), (0.48, 0.64, 0.6)];
+    let upright = [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)];
+    let mirrored = [(-1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)];
+    for (pose, axes) in [
+        ("upright", upright),
+        ("turned", turned),
+        ("mirrored", mirrored),
+    ] {
+        let [x_axis, _, up] = axes.map(|(x, y, z)| Vec3::new(x, y, z));
+        let centre = Point3::new(0.0, 0.0, 0.0);
+        let path = NurbsCurve::new(
+            3,
+            vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            [(0.0, 0.0), (0.0, 20.0), (1.0, 40.0), (3.0, 60.0)]
+                .map(|(x, z)| centre + x_axis * x + up * z)
+                .to_vec(),
+            vec![1.0; 4],
+        )
+        .unwrap();
+        let mut topo = Topology::new();
+        let circle = brepkit_math::curves::Circle3D::new(centre, up, 1.0).unwrap();
+        let start = topo.add_vertex(Vertex::new(circle.evaluate(0.0), 1e-7));
+        let rim = topo.add_edge(Edge::new(start, start, EdgeCurve::Circle(circle)));
+        let wire = topo.add_wire(Wire::new(vec![OrientedEdge::new(rim, true)], true).unwrap());
+        let plane = FaceSurface::Plane { normal: up, d: 0.0 };
+        let disc = topo.add_face(Face::new(wire, vec![], plane));
+        let solid = crate::sweep::sweep(&mut topo, disc, &path).unwrap();
+
+        for deflection in [0.05, 0.02] {
+            let mesh = tessellate_solid(&topo, solid, deflection).unwrap();
+            for corners in mesh.indices.chunks(3) {
+                let [a, b, c] = [0, 1, 2].map(|k| mesh.positions[corners[k] as usize]);
+                let middle = a + ((b - a) + (c - a)) * (1.0 / 3.0);
+                let nearest = project_point_to_curve(&path, middle, 1e-9).unwrap();
+                let on_cap = nearest.parameter < 1e-6 || nearest.parameter > 1.0 - 1e-6;
+                assert!(
+                    on_cap || (nearest.distance - 1.0).abs() < deflection,
+                    "{pose}, deflection {deflection}: {middle:?} is {} off the path",
+                    nearest.distance
+                );
+            }
+        }
+    }
+}
+
 /// A face curved both ways, z = 0.02 x (10 - x) + 0.2 y (10 - y), its x run
 /// over 400 times faster in its first knot span than in its second, with two
 /// slots cut through it a thin web apart at each of twelve turns. The slots'

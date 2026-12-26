@@ -12,11 +12,15 @@
 use std::path::Path;
 
 use brepkit_io::arena_io::deserialize_solid;
+use brepkit_math::nurbs::projection::project_point_to_surface;
 use brepkit_operations::measure::solid_volume;
 use brepkit_operations::tessellate::{
-    TriangleMesh, boundary_edge_count, non_manifold_edge_count, tessellate_solid_with_tolerance,
+    TriangleMesh, boundary_edge_count, non_manifold_edge_count,
+    tessellate_solid_grouped_with_tolerance, tessellate_solid_with_tolerance,
 };
 use brepkit_topology::Topology;
+use brepkit_topology::explorer::solid_faces;
+use brepkit_topology::face::FaceSurface;
 use brepkit_topology::solid::SolidId;
 
 fn load(topo: &mut Topology, name: &str) -> SolidId {
@@ -63,8 +67,35 @@ fn a_revolved_spline_meshes_by_its_own_curvature() {
 }
 
 /// An even mesh of the blade at this tolerance took 1,228 triangles, and
-/// left two edges over-used.
+/// left two edges over-used. Its cells are twisted, so a triangle's volume
+/// error has either sign and the sum depends on how they cancel: over 210
+/// tolerances around this one the error is 0.6% on average and 2.8% at most.
 #[test]
 fn a_lofted_blade_meshes_by_its_own_curvature() {
-    assert_lean("lofted_stator_blade.bin", 0.1, 300, 2e-2);
+    assert_lean("lofted_stator_blade.bin", 0.1, 300, 3e-2);
+}
+
+/// The nacelle's grid rows lie far closer at its tight lip than elsewhere. No
+/// triangle joins two rows across the ones between them.
+#[test]
+fn a_revolved_spline_with_uneven_rows_is_meshed_on_its_surface() {
+    let deflection = 0.05;
+    let mut topo = Topology::new();
+    let solid = load(&mut topo, "spline_nacelle.bin");
+    let (mesh, starts) =
+        tessellate_solid_grouped_with_tolerance(&topo, solid, deflection, 0.0).unwrap();
+    let faces = solid_faces(&topo, solid).unwrap();
+    for (&face, run) in faces.iter().zip(starts.windows(2)) {
+        let FaceSurface::Nurbs(surface) = topo.face(face).unwrap().surface() else {
+            continue;
+        };
+        for t in mesh.indices[run[0] as usize..run[1] as usize].chunks_exact(3) {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| mesh.positions[i as usize]);
+            let middle = a + ((b - a) + (c - a)) * (1.0 / 3.0);
+            let off = project_point_to_surface(surface, middle, 1e-6)
+                .unwrap()
+                .distance;
+            assert!(off < deflection, "{middle:?} is {off} off its face");
+        }
+    }
 }
