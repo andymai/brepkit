@@ -33,12 +33,13 @@ mod tests {
     struct Pose(Mat4);
 
     impl Pose {
-        fn all() -> [Self; 2] {
+        fn all() -> [Self; 3] {
             let turned = Mat4::translation(3.0, -7.0, 2.0)
                 * Mat4::rotation_x(0.7)
                 * Mat4::rotation_z(1.1)
                 * Mat4::rotation_y(-0.4);
-            [Self(Mat4::identity()), Self(turned)]
+            let mirrored = turned * Mat4::scale(1.0, -1.0, 1.0);
+            [Self(Mat4::identity()), Self(turned), Self(mirrored)]
         }
 
         fn at(self, x: f64, y: f64, z: f64) -> Point3 {
@@ -47,6 +48,13 @@ mod tests {
 
         fn along(self, x: f64, y: f64, z: f64) -> Vec3 {
             self.at(x, y, z) - self.at(0.0, 0.0, 0.0)
+        }
+
+        /// The axis that a curve running anticlockwise about (x, y, z) runs
+        /// anticlockwise about once posed: a mirror turns it round.
+        fn about(self, x: f64, y: f64, z: f64) -> Vec3 {
+            let across = self.along(1.0, 0.0, 0.0).cross(self.along(0.0, 1.0, 0.0));
+            self.along(x, y, z) * across.dot(self.along(0.0, 0.0, 1.0)).signum()
         }
 
         fn polyline(self, points: &[(f64, f64)]) -> NurbsCurve {
@@ -116,7 +124,7 @@ mod tests {
         }
 
         fn arc(self, x: f64) -> EdgeCurve {
-            let up = self.along(0.0, 0.0, 1.0);
+            let up = self.about(0.0, 0.0, 1.0);
             EdgeCurve::Circle(Circle3D::new(self.at(x, 0.0, 0.0), up, 2.0).unwrap())
         }
 
@@ -154,7 +162,7 @@ mod tests {
             let mut ellipse = |x: f64, a: f64, b: f64, up: f64| {
                 let curve = Ellipse3D::new_with_ref(
                     self.at(x, 0.0, 0.0),
-                    self.along(0.0, 0.0, up),
+                    self.about(0.0, 0.0, up),
                     a,
                     b,
                     self.along(1.0, 0.0, 0.0),
@@ -220,7 +228,7 @@ mod tests {
         );
     }
 
-    /// Each profile swept by each of `operations` along `path` in both poses,
+    /// Each profile swept by each of `operations` along `path` in each pose,
     /// its volume `volume` of its area and moment. A closed edge sweeps four
     /// walls where an open one sweeps one.
     fn check_all(
@@ -229,7 +237,10 @@ mod tests {
         faces: [usize; 3],
         volume: impl Fn(f64, f64) -> f64,
     ) {
-        for (pose, posed) in Pose::all().into_iter().zip(["upright", "turned"]) {
+        for (pose, posed) in Pose::all()
+            .into_iter()
+            .zip(["upright", "turned", "mirrored"])
+        {
             let path = path(pose);
             for (name, operation) in operations {
                 let mut topo = Topology::new();
@@ -380,7 +391,7 @@ mod tests {
                             } else {
                                 let way = (b.0 - a.0).signum();
                                 let centre = pose.at(0.0, a.1, -radius);
-                                let axis = pose.along(0.0, way, 0.0);
+                                let axis = pose.about(0.0, way, 0.0);
                                 EdgeCurve::Circle(Circle3D::new(centre, axis, radius).unwrap())
                             };
                             OrientedEdge::new(topo.add_edge(Edge::new(v[i], v[j], curve)), true)
