@@ -26,7 +26,7 @@ use crate::builder_utils::{
 };
 
 use crate::corner;
-use crate::fillet_plan::FilletPlan;
+use crate::fillet_plan::{FilletPlan, faces_tangent_along_edge};
 use crate::radius_law::RadiusLaw;
 use crate::spine::Spine;
 use crate::stripe::{Stripe, StripeResult};
@@ -352,6 +352,12 @@ impl<'a> FilletBuilder<'a> {
                     continue;
                 }
                 if !seen.insert(edge_id.index()) {
+                    continue;
+                }
+                if let &[a, b] = adjacency.faces_for_edge(edge_id)
+                    && faces_tangent_along_edge(topo, edge_id, a, b)
+                {
+                    failed.push((edge_id, BlendError::no_angle()));
                     continue;
                 }
                 match compute_stripe_for_edge(topo, &adjacency, edge_id, &laws[law_idx]) {

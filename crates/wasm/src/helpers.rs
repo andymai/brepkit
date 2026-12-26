@@ -492,7 +492,8 @@ pub fn try_fillet_or_its_planar_edges(
 ///
 /// # Errors
 ///
-/// Returns an error if neither engine fillets the edges.
+/// Returns an error if neither engine fillets the edges, or if each edge
+/// lies inside one surface.
 pub fn try_fillet_variable(
     topo: &mut brepkit_topology::Topology,
     solid_id: brepkit_topology::solid::SolidId,
@@ -503,6 +504,19 @@ pub fn try_fillet_variable(
 ) -> Result<brepkit_topology::solid::SolidId, brepkit_operations::OperationsError> {
     let edges: Vec<_> = edge_laws.iter().map(|(edge, _)| *edge).collect();
     refuse_edges_off_the_outer_shell(topo, solid_id, &edges, "filleting")?;
+    // As in `try_fillet`, an edge inside one surface asks for nothing.
+    let inside = brepkit_operations::query::edges_in_one_surface(topo, solid_id, &edges)?;
+    let with_an_angle: Vec<_> = edge_laws
+        .iter()
+        .filter(|(edge, _)| !inside.contains(&edge.index()))
+        .cloned()
+        .collect();
+    if with_an_angle.is_empty() && !edge_laws.is_empty() {
+        return Err(brepkit_operations::OperationsError::InvalidInput {
+            reason: "none of the requested edges are filletable".to_owned(),
+        });
+    }
+    let edge_laws = with_an_angle.as_slice();
     let widest = edge_laws
         .iter()
         .flat_map(|(_, law)| [0.0, 0.5, 1.0].map(|t| law.evaluate(t)))
@@ -1598,6 +1612,107 @@ mod fillet_tests {
                 "{edges:?}"
             );
         }
+    }
+
+    /// A rod's top rim filleted along a law, with the seam of its wall in the
+    /// pick, loses the ring the rim's round takes alone. The line where a
+    /// round runs out on a block's face has no angle to round, and a pick
+    /// with it is refused.
+    #[test]
+    fn try_fillet_variable_passes_over_a_seam_and_refuses_a_smooth_edge() {
+        use brepkit_operations::fillet::FilletRadiusLaw;
+        use brepkit_operations::measure::solid_volume;
+        use std::f64::consts::{FRAC_PI_4, PI};
+
+        let law = FilletRadiusLaw::Constant(1.0);
+        let mut topo = Topology::new();
+        let rod = brepkit_operations::primitives::make_cylinder(&mut topo, 3.0, 10.0).unwrap();
+        let laws: Vec<_> = solid_edge_ids(&topo, rod)
+            .into_iter()
+            .map(|e| (e, law.clone()))
+            .collect();
+        assert_eq!(laws.len(), 3, "two rims and the seam");
+        let rounded = try_fillet_variable(&mut topo, rod, &laws).unwrap();
+        let volume = solid_volume(&topo, rounded, 0.001).unwrap();
+        let off_wall = (10.0 - 3.0 * PI) / (12.0 - 3.0 * PI);
+        let ring = (1.0 - FRAC_PI_4) * 2.0 * PI * (3.0 - off_wall);
+        let expected = PI * 90.0 - 2.0 * ring;
+        assert!((volume - expected).abs() < 1e-6, "{volume}, {expected}");
+
+        let block = brepkit_operations::primitives::make_box(&mut topo, 20.0, 20.0, 10.0).unwrap();
+        let upright = |topo: &Topology, solid, x: f64, y: f64| {
+            solid_edge_ids(topo, solid)
+                .into_iter()
+                .find(|&e| {
+                    let edge = topo.edge(e).unwrap();
+                    [edge.start(), edge.end()].iter().all(|&v| {
+                        let p = topo.vertex(v).unwrap().point();
+                        (p.x() - x).hypot(p.y() - y) < 1e-6
+                    })
+                })
+                .unwrap()
+        };
+        let corner = upright(&topo, block, 0.0, 0.0);
+        let block = try_fillet(&mut topo, block, &[corner], 3.0).unwrap();
+        let sharp = upright(&topo, block, 20.0, 20.0);
+        let smooth = upright(&topo, block, 3.0, 0.0);
+        try_fillet_variable(&mut topo, block, &[(sharp, law.clone())]).unwrap();
+        for edges in [vec![smooth], vec![sharp, smooth]] {
+            let laws: Vec<_> = edges.iter().map(|&e| (e, law.clone())).collect();
+            assert!(
+                try_fillet_variable(&mut topo, block, &laws).is_err(),
+                "{edges:?}"
+            );
+        }
+    }
+
+    /// An upright edge of two boxes fused into an L, rounded along a law with
+    /// a line of the pick where their tops meet in one plane: the round ends
+    /// in arcs, as it does alone. That line alone is refused.
+    #[test]
+    fn try_fillet_variable_keeps_a_rounds_arcs_with_a_flat_seam_in_the_pick() {
+        use brepkit_operations::boolean::{BooleanOp, boolean};
+        use brepkit_operations::fillet::FilletRadiusLaw;
+        use brepkit_operations::primitives::make_box;
+
+        let law = FilletRadiusLaw::Linear {
+            start: 0.5,
+            end: 1.0,
+        };
+        let mut topo = Topology::new();
+        let a = make_box(&mut topo, 10.0, 4.0, 3.0).unwrap();
+        let b = make_box(&mut topo, 4.0, 10.0, 3.0).unwrap();
+        let l = boolean(&mut topo, BooleanOp::Fuse, a, b).unwrap();
+        let along = |ends: [[f64; 3]; 2]| {
+            solid_edge_ids(&topo, l)
+                .into_iter()
+                .find(|&e| {
+                    let edge = topo.edge(e).unwrap();
+                    [edge.start(), edge.end()].iter().all(|&v| {
+                        let p = topo.vertex(v).unwrap().point();
+                        ends.iter()
+                            .any(|q| (p.x() - q[0]).hypot(p.y() - q[1]).hypot(p.z() - q[2]) < 1e-6)
+                    })
+                })
+                .unwrap()
+        };
+        let sharp = along([[10.0, 0.0, 0.0], [10.0, 0.0, 3.0]]);
+        let seam = along([[4.0, 0.0, 3.0], [4.0, 4.0, 3.0]]);
+        for picks in [vec![sharp], vec![sharp, seam]] {
+            let laws: Vec<_> = picks.iter().map(|&e| (e, law.clone())).collect();
+            let rounded = try_fillet_variable(&mut topo, l, &laws).unwrap();
+            let arcs = solid_edge_ids(&topo, rounded)
+                .into_iter()
+                .filter(|&e| {
+                    matches!(
+                        topo.edge(e).unwrap().curve(),
+                        brepkit_topology::edge::EdgeCurve::Circle(_)
+                    )
+                })
+                .count();
+            assert_eq!(arcs, 2, "{picks:?}");
+        }
+        assert!(try_fillet_variable(&mut topo, l, &[(seam, law)]).is_err());
     }
 
     /// A chamfer of a hollow block keeps a cavity of its own: moving the
