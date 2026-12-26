@@ -74,7 +74,7 @@ impl Profile {
     /// clamped, or the outline bounds no area.
     pub fn read(topo: &mut Topology, face: FaceId, toward: Vec3) -> Result<Self, OperationsError> {
         let tol = Tolerance::new();
-        crate::extrude::normalize_profile_curves(topo, face, tol.linear)?;
+        let face = crate::extrude::recognized_profile(topo, face, tol.linear)?;
         let data = topo.face(face)?;
         let wires: Vec<_> = std::iter::once(data.outer_wire())
             .chain(data.inner_wires().iter().copied())
@@ -146,6 +146,15 @@ impl Profile {
             mean: crate::winding::polygon_centroid(&samples[0]),
             in_plane: off_plane <= 10.0f64.madd(tol.linear, IN_PLANE_REL_TOL * extent),
         })
+    }
+
+    /// Take the boundary's normal on its other side, for a sweep that leaves
+    /// the profile against the path.
+    pub fn turn_about(&mut self) {
+        self.normal = -self.normal;
+        for lp in &mut self.loops {
+            lp.winding = -lp.winding;
+        }
     }
 
     /// Every edge's control points, in the order [`Chain`]'s walls take them.
@@ -495,14 +504,18 @@ fn curved_cap(
 }
 
 /// The unit normal of the plane `map` carries the profile's own plane to, on
-/// the side the path leaves it by. A mitre slides the section along the path
-/// into one plane, which can carry the normal itself to nothing.
+/// the side the path leaves it by.
 fn section_normal(map: &Mat4, normal: Vec3) -> Result<Vec3, OperationsError> {
+    Ok(section_area(map, normal).normalize()?)
+}
+
+/// The area vector `map` carries a unit of the profile's own plane to. A mitre
+/// slides the section along the path into one plane, which can carry the
+/// normal itself to nothing.
+pub fn section_area(map: &Mat4, normal: Vec3) -> Vec3 {
     let a = orthogonalize(pick_reference_axis(normal), normal);
     let b = normal.cross(a);
-    Ok(linear_image(map, a)
-        .cross(linear_image(map, b))
-        .normalize()?)
+    linear_image(map, a).cross(linear_image(map, b))
 }
 
 /// The unit normal, on the side of edge x path, of the plane a wall of

@@ -219,6 +219,29 @@ mod tests {
             }
         }
 
+        /// A rectangle 4 by 3 about (x, 0, 0), its normal along z or against it.
+        fn rectangle(self, topo: &mut Topology, x: f64, up: bool) -> FaceId {
+            let mut corners = [
+                (x - 2.0, -1.5),
+                (x + 2.0, -1.5),
+                (x + 2.0, 1.5),
+                (x - 2.0, 1.5),
+            ];
+            if !up {
+                corners.reverse();
+            }
+            let wire = self.wire(topo, &corners, vec![EdgeCurve::Line; 4]);
+            self.face(topo, wire, vec![])
+        }
+
+        /// The circle that `ring` runs round, its parameter 0 lying `before`
+        /// the origin on the way round.
+        fn circle(self, before: f64) -> Circle3D {
+            let centre = self.at(20.0, 0.0, 0.0);
+            let from = self.along(-before.cos(), 0.0, -before.sin());
+            Circle3D::new_with_ref(centre, self.about(0.0, 1.0, 0.0), 20.0, from).unwrap()
+        }
+
         /// An ellipse about the path with an elliptic hole off it, each one
         /// closed edge.
         fn pierced_ellipse(self, topo: &mut Topology) -> Profile {
@@ -403,6 +426,153 @@ mod tests {
                 let volume = profile.area.mul_add(length, -2.0 * PI * profile.moment);
                 check(&topo, solid, volume, &label);
             }
+        }
+    }
+
+    /// A corner well under a degree still parts the walls of a profile this
+    /// wide by more than their fit takes.
+    #[test]
+    fn a_slight_corner_is_mitred() {
+        for degrees in [0.01_f64, 0.2, 0.7, 0.9, 0.99] {
+            let turn = degrees.to_radians();
+            let end = (30.0 * turn.sin(), 30.0f64.mul_add(turn.cos(), 30.0));
+            let volume =
+                |area: f64, moment: f64| 60.0f64.mul_add(area, -2.0 * (turn / 2.0).tan() * moment);
+            check_all(
+                |pose| pose.polyline(&[(0.0, 0.0), (0.0, 30.0), end]),
+                &OPERATIONS,
+                [10, 6, 18],
+                volume,
+            );
+
+            let mut topo = Topology::new();
+            let upright = Pose::all()[0];
+            let profile = upright.half_disc(&mut topo);
+            let v = [(0.0, 0.0), (0.0, 30.0), end]
+                .map(|(x, z)| topo.add_vertex(Vertex::new(Point3::new(x, 0.0, z), 1e-7)));
+            let edges = [(0, 1), (1, 2)]
+                .map(|(a, b)| topo.add_edge(Edge::new(v[a], v[b], EdgeCurve::Line)));
+            let solid = sweep_along_edges(&mut topo, profile.face, &edges).unwrap();
+            let want = volume(profile.area, profile.moment);
+            check(&topo, solid, want, &format!("edges {degrees}"));
+        }
+    }
+
+    /// A regular polygon of 400 sides about a circle of radius 20 turns by 0.9
+    /// degrees at each corner.
+    #[test]
+    fn a_polygon_of_many_sides_is_mitred_at_each() {
+        let half = PI / 400.0;
+        let mut points = vec![(0.0, 0.0, 0.0)];
+        points.extend((0..400).map(|k| {
+            let at = half * f64::from(2 * k + 1);
+            let out = 20.0 / half.cos();
+            (out.mul_add(-at.cos(), 20.0), 0.0, out * at.sin())
+        }));
+        points.push((0.0, 0.0, 0.0));
+        let knots: Vec<f64> = (0..points.len()).map(|k| k as f64).collect();
+        for pose in Pose::all() {
+            let mut topo = Topology::new();
+            let profile = pose.rectangle(&mut topo, 0.0, true);
+            let solid = sweep(&mut topo, profile, &pose.lines(&points, &knots)).unwrap();
+            check(&topo, solid, 12.0 * 800.0 * half.tan() * 20.0, "polygon");
+        }
+    }
+
+    /// Past the centre of the bend a profile moves against the path.
+    #[test]
+    fn a_profile_past_the_centre_of_a_bend_sweeps_a_solid_facing_out() {
+        for (pose, quarters) in Pose::all().into_iter().zip([1, 2, 4]) {
+            let path = pose.ring(quarters);
+            for x in [10.0, 30.0, 60.0] {
+                for up in [true, false] {
+                    for (name, operation) in OPERATIONS {
+                        let mut topo = Topology::new();
+                        let profile = pose.rectangle(&mut topo, x, up);
+                        let solid = operation(&mut topo, profile, &path);
+                        let volume = 6.0 * PI * quarters as f64 * (20.0_f64 - x).abs();
+                        let label = format!("{name} at {x}, {quarters} quarters, up {up}");
+                        check(&topo, solid, volume, &label);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The circle as two halves, with the profile where the chain ends its
+    /// first half, and as one edge that starts anywhere on its own parameter.
+    #[test]
+    fn a_circle_of_edges_is_swept_from_any_vertex() {
+        let volume = 480.0 * PI;
+        for pose in Pose::all() {
+            let mut topo = Topology::new();
+            let profile = pose.rectangle(&mut topo, 0.0, true);
+            let [near, far] =
+                [0.0, 40.0].map(|x| topo.add_vertex(Vertex::new(pose.at(x, 0.0, 0.0), 1e-7)));
+            let circle = EdgeCurve::Circle(pose.circle(0.0));
+            let halves = [(far, near), (near, far)]
+                .map(|(a, b)| topo.add_edge(Edge::new(a, b, circle.clone())));
+            let solid = sweep_along_edges(&mut topo, profile, &halves).unwrap();
+            check(&topo, solid, volume, "halves");
+
+            for before in [0.0, 0.3, PI / 2.0, PI, 5.0] {
+                let whole = EdgeCurve::Circle(pose.circle(before));
+                let edge = topo.add_edge(Edge::new(near, near, whole));
+                let solid = sweep_along_edges(&mut topo, profile, &[edge]).unwrap();
+                check(&topo, solid, volume, &format!("whole from {before}"));
+            }
+        }
+    }
+
+    /// A side of a square 1e-3 wide that bows out by 8e-6 is no line, and the
+    /// face it bounds keeps the splines that are.
+    #[test]
+    fn a_slight_bow_is_kept_and_the_profile_left_as_it_was() {
+        let (h, bow, radius) = (5e-4, 8e-6, 3e-3);
+        for pose in Pose::all() {
+            let mut topo = Topology::new();
+            let spline = |points: [Point3; 3], middle: f64| {
+                let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+                NurbsCurve::new(2, knots, points.to_vec(), vec![1.0, middle, 1.0]).unwrap()
+            };
+            let side = |points: [(f64, f64); 3]| {
+                EdgeCurve::NurbsCurve(spline(points.map(|(x, y)| pose.at(x, y, 0.0)), 1.0))
+            };
+            let curves = vec![
+                side([(-h, -h), (0.0, -h), (h, -h)]),
+                side([(h, -h), (h + 2.0 * bow, 0.0), (h, h)]),
+                EdgeCurve::Line,
+                EdgeCurve::Line,
+            ];
+            let wire = pose.wire(&mut topo, &[(-h, -h), (h, -h), (h, h), (-h, h)], curves);
+            let face = pose.face(&mut topo, wire, vec![]);
+            let turn = [(0.0, 0.0), (0.0, radius), (radius, radius)];
+            let path = spline(turn.map(|(x, z)| pose.at(x, 0.0, z)), FRAC_1_SQRT_2);
+            // A parabola covers two thirds of the box about it.
+            let bowed = 4.0 / 3.0 * bow * h;
+            let moment = bowed * 0.4f64.mul_add(bow, h);
+            let volume = PI / 2.0 * radius.mul_add(4.0f64.mul_add(h * h, bowed), -moment);
+            for (name, operation) in OPERATIONS {
+                let solid = operation(&mut topo, face, &path);
+                let report = validate_solid(&topo, solid).unwrap();
+                assert!(report.is_valid(), "{name}: {:?}", report.issues);
+                let held = solid_volume(&topo, solid, 1e-6).unwrap();
+                assert!(
+                    (held - volume).abs() < 1e-5 * volume,
+                    "{name}: {held:e} against {volume:e}"
+                );
+            }
+            let splines = topo
+                .wire(wire)
+                .unwrap()
+                .edges()
+                .iter()
+                .filter(|oe| {
+                    let curve = topo.edge(oe.edge()).unwrap().curve();
+                    matches!(curve, EdgeCurve::NurbsCurve(_))
+                })
+                .count();
+            assert_eq!(splines, 2);
         }
     }
 

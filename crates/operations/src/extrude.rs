@@ -819,15 +819,43 @@ pub(crate) fn normalize_profile_curves(
     profile: FaceId,
     tol: f64,
 ) -> Result<(), crate::OperationsError> {
-    let data = topo.face(profile)?;
-    let mut edges: Vec<EdgeId> = Vec::new();
-    for wire in std::iter::once(data.outer_wire()).chain(data.inner_wires().iter().copied()) {
-        edges.extend(topo.wire(wire)?.edges().iter().map(OrientedEdge::edge));
-    }
-    for eid in edges {
+    for eid in profile_edges(topo, profile)? {
         normalize_edge_curve(topo, eid, tol)?;
     }
     Ok(())
+}
+
+fn profile_edges(topo: &Topology, profile: FaceId) -> Result<Vec<EdgeId>, crate::OperationsError> {
+    let data = topo.face(profile)?;
+    let mut edges = Vec::new();
+    for wire in std::iter::once(data.outer_wire()).chain(data.inner_wires().iter().copied()) {
+        edges.extend(topo.wire(wire)?.edges().iter().map(OrientedEdge::edge));
+    }
+    Ok(edges)
+}
+
+/// `profile`, or where any of its splines runs within `tol` of a line or a
+/// circle, a copy whose edge is that line or circle. The profile itself stays
+/// as it is: its edges can belong to a solid, whose pcurves follow them.
+pub(crate) fn recognized_profile(
+    topo: &mut Topology,
+    profile: FaceId,
+    tol: f64,
+) -> Result<FaceId, crate::OperationsError> {
+    let found = profile_edges(topo, profile)?
+        .into_iter()
+        .map(|eid| recognized_edge_curve(topo, eid, tol, tol))
+        .collect::<Result<Vec<_>, _>>()?;
+    if found.iter().all(Option::is_none) {
+        return Ok(profile);
+    }
+    let copy = crate::copy::copy_face(topo, profile)?;
+    for (eid, curve) in profile_edges(topo, copy)?.into_iter().zip(found) {
+        if let Some(curve) = curve {
+            topo.edge_mut(eid)?.set_curve(curve);
+        }
+    }
+    Ok(copy)
 }
 
 /// Recognize one spline-encoded edge back to its analytic form, in place (see
@@ -837,9 +865,23 @@ pub(crate) fn normalize_edge_curve(
     eid: EdgeId,
     tol: f64,
 ) -> Result<(), crate::OperationsError> {
+    if let Some(curve) = recognized_edge_curve(topo, eid, tol, tol * 100.0)? {
+        topo.edge_mut(eid)?.set_curve(curve);
+    }
+    Ok(())
+}
+
+/// The line or circle that a spline edge runs within `within` of. `None` for
+/// any other edge, and for one whose curve misses its vertices by over `tol`.
+fn recognized_edge_curve(
+    topo: &Topology,
+    eid: EdgeId,
+    tol: f64,
+    within: f64,
+) -> Result<Option<EdgeCurve>, crate::OperationsError> {
     let edge = topo.edge(eid)?;
     let EdgeCurve::NurbsCurve(nc) = edge.curve() else {
-        return Ok(());
+        return Ok(None);
     };
     let s3 = topo.vertex(edge.start())?.point();
     let e3 = topo.vertex(edge.end())?.point();
@@ -853,57 +895,55 @@ pub(crate) fn normalize_edge_curve(
     let fwd = (a3 - s3).length() <= tol && (b3 - e3).length() <= tol;
     let rev = (a3 - e3).length() <= tol && (b3 - s3).length() <= tol;
     if !fwd && !rev {
-        return Ok(());
+        return Ok(None);
     }
-    let new_curve = match brepkit_geometry::convert::recognize_curve(nc, tol * 100.0) {
-        brepkit_geometry::convert::RecognizedCurve::Line { .. } if (s3 - e3).length() > tol => {
-            Some(EdgeCurve::Line)
-        }
-        brepkit_geometry::convert::RecognizedCurve::Circle {
-            center,
-            normal,
-            radius,
-        } => {
-            // Edges store arcs in the CCW convention: the span from the
-            // START vertex to the END vertex runs counter-clockwise about
-            // the curve normal. Pick the normal sign that puts the spline's
-            // own midpoint on the CCW span from the start VERTEX (using the
-            // curve-ordered endpoints, which lie exactly on the curve), or
-            // an open arc would flip to its complement.
-            let is_closed = (s3 - e3).length() <= tol;
-            let n = if is_closed {
-                normal
-            } else {
-                let (from, to) = if fwd { (a3, b3) } else { (b3, a3) };
-                let u = from - center;
-                let v = to - center;
-                let m = mid3 - center;
-                let ang = |w: Vec3| -> f64 {
-                    u.cross(w)
-                        .dot(normal)
-                        .atan2(u.dot(w))
-                        .rem_euclid(std::f64::consts::TAU)
-                };
-                let span = ang(v);
-                let mid_a = ang(m);
-                // Small buffer: for a near-full arc the midpoint's angle
-                // approaches the span itself and must not flip on rounding.
-                if span > 1e-12 && mid_a <= span + 1e-9 {
+    Ok(
+        match brepkit_geometry::convert::recognize_curve(nc, within) {
+            brepkit_geometry::convert::RecognizedCurve::Line { .. } if (s3 - e3).length() > tol => {
+                Some(EdgeCurve::Line)
+            }
+            brepkit_geometry::convert::RecognizedCurve::Circle {
+                center,
+                normal,
+                radius,
+            } => {
+                // Edges store arcs in the CCW convention: the span from the
+                // START vertex to the END vertex runs counter-clockwise about
+                // the curve normal. Pick the normal sign that puts the spline's
+                // own midpoint on the CCW span from the start VERTEX (using the
+                // curve-ordered endpoints, which lie exactly on the curve), or
+                // an open arc would flip to its complement.
+                let is_closed = (s3 - e3).length() <= tol;
+                let n = if is_closed {
                     normal
                 } else {
-                    -normal
-                }
-            };
-            brepkit_math::curves::Circle3D::new(center, n, radius)
-                .ok()
-                .map(EdgeCurve::Circle)
-        }
-        _ => None,
-    };
-    if let Some(c) = new_curve {
-        topo.edge_mut(eid)?.set_curve(c);
-    }
-    Ok(())
+                    let (from, to) = if fwd { (a3, b3) } else { (b3, a3) };
+                    let u = from - center;
+                    let v = to - center;
+                    let m = mid3 - center;
+                    let ang = |w: Vec3| -> f64 {
+                        u.cross(w)
+                            .dot(normal)
+                            .atan2(u.dot(w))
+                            .rem_euclid(std::f64::consts::TAU)
+                    };
+                    let span = ang(v);
+                    let mid_a = ang(m);
+                    // Small buffer: for a near-full arc the midpoint's angle
+                    // approaches the span itself and must not flip on rounding.
+                    if span > 1e-12 && mid_a <= span + 1e-9 {
+                        normal
+                    } else {
+                        -normal
+                    }
+                };
+                brepkit_math::curves::Circle3D::new(center, n, radius)
+                    .ok()
+                    .map(EdgeCurve::Circle)
+            }
+            _ => None,
+        },
+    )
 }
 
 /// An extrusion's cap on `surface`, facing `outward`. A plane cap is built

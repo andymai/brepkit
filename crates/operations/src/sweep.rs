@@ -808,6 +808,12 @@ const KINK_ANGLE_RAD: f64 = 0.0175;
 ///
 /// Returns the kink parameter values (not including the path endpoints).
 pub(crate) fn detect_kinks(path: &NurbsCurve) -> Vec<f64> {
+    corners_over(path, KINK_ANGLE_RAD)
+}
+
+/// The path's interior parameters where its direction changes by more than
+/// `least` at one point.
+fn corners_over(path: &NurbsCurve, least: f64) -> Vec<f64> {
     /// Small epsilon for comparing knot parameter values (dimensionless).
     const KNOT_EPS: f64 = 1e-10;
     let p = path.degree();
@@ -834,17 +840,21 @@ pub(crate) fn detect_kinks(path: &NurbsCurve) -> Vec<f64> {
         // (polyline), every internal knot has multiplicity 1 == degree,
         // so every junction is a kink.
         if mult >= p {
-            // Verify there's actually a tangent discontinuity by checking
-            // the tangent just before and just after the knot.
-            let eps = 1e-8;
-            if let (Ok(t_before), Ok(t_after)) = (path.tangent(u - eps), path.tangent(u + eps)) {
-                let dot = t_before.dot(t_after).clamp(-1.0, 1.0);
-                // Compare using angular threshold: if the angle between
-                // tangents exceeds ~1 degree, it's a kink.
-                let angle = dot.acos();
-                if angle > KINK_ANGLE_RAD {
-                    kinks.push(u);
-                }
+            // The curve passes through a control point here, and leaves it
+            // along its polygon's leg on either side. Tangents read a step away
+            // would add what a smooth curve turns by over the step.
+            let points = path.control_points();
+            let (last, next) = (i - 1, i + mult - p - 1);
+            let into = (1..=p.min(last))
+                .map(|k| points[last] - points[last - k])
+                .find(|v| v.length() > 0.0);
+            let out = (1..=p.min(points.len() - 1 - next))
+                .map(|k| points[next + k] - points[next])
+                .find(|v| v.length() > 0.0);
+            if let (Some(into), Some(out)) = (into, out)
+                && into.cross(out).length().atan2(into.dot(out)) > least
+            {
+                kinks.push(u);
             }
         }
 
@@ -1136,7 +1146,7 @@ pub fn sweep_along_edges(
     }
 
     let tol = Tolerance::new();
-    crate::extrude::normalize_profile_curves(topo, profile, tol.linear)?;
+    let profile = crate::extrude::recognized_profile(topo, profile, tol.linear)?;
 
     if let Some(solid) = spine::try_analytic_spine_sweep(topo, profile, edges)? {
         return Ok(solid);

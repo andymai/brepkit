@@ -20,11 +20,11 @@ use brepkit_topology::Topology;
 use brepkit_topology::face::FaceId;
 use brepkit_topology::solid::SolidId;
 
-use super::chain::{Chain, Profile, diagonal, linear_image};
+use super::chain::{Chain, Profile, diagonal, linear_image, section_area};
 use super::{
-    Frame, KINK_ANGLE_RAD, ProfilePlacement, SweepContactMode, SweepOptions, detect_kinks,
-    frame_params, frames_at, orthogonalize, pick_reference_axis, profile_basis, region_centroid,
-    resolve_placement,
+    Frame, KINK_ANGLE_RAD, ProfilePlacement, SweepContactMode, SweepOptions, corners_over,
+    detect_kinks, frame_params, frames_at, orthogonalize, pick_reference_axis, profile_basis,
+    region_centroid, resolve_placement,
 };
 use crate::OperationsError;
 
@@ -110,13 +110,13 @@ pub fn sweep_sections(
     // another domain it can miss the knot by a rounding.
     let path = &on_unit_domain(path)?;
     let gap = closing_gap(path)?;
-    let profile = Profile::read(topo, face, path.tangent(0.0)?)?;
+    let mut profile = Profile::read(topo, face, path.tangent(0.0)?)?;
     if gap.is_some() {
         require_closed(manner)?;
     }
     let whole = Track::whole(topo, face, path, manner, &profile, gap)?;
 
-    let kinks = detect_kinks(path);
+    let corners = corners_over(path, whole.slight);
     let mut breaks = interior_knots(path);
     if let Some(aux) = manner.options.aux_spine.as_ref() {
         breaks.extend(interior_knots(aux));
@@ -126,20 +126,26 @@ pub fn sweep_sections(
     if whole.keeps_orientation() {
         whole.require_advance(&breaks, profile.normal)?;
     }
+    // Slight corners are mitred whatever the manner: cut, they leave the path
+    // for no reason, and a wall fitted through one folds.
+    let sharp = !detect_kinks(path).is_empty()
+        || (gap.is_some() && turn_at_its_ends(path)? > KINK_ANGLE_RAD);
 
     // A knot span too narrow for the fit's samples to resolve can hold a bend
     // between them; the faceted sweep reads such a span inside.
     let chain = if too_narrow(&breaks) {
         None
-    } else if kinks.is_empty() && !whole.turns_home {
-        Some(whole.fitted(&profile, breaks)?)
-    } else if manner.corners == Corners::Mitred {
-        let spread = whole.mitred(&kinks)?;
+    } else if corners.is_empty() && !whole.turns_home {
+        Some(whole.fitted(&profile, breaks.clone())?)
+    } else if manner.corners == Corners::Mitred || !sharp {
+        let spread = whole.mitred(&corners)?;
         match spread.kept_near(&breaks, &profile)? {
             Some((near, breaks)) if near.mitres_fit(&breaks, &profile)? => {
                 Some(near.fitted(&profile, breaks)?)
             }
-            _ if spread.mitres_fit(&breaks, &profile)? => Some(spread.fitted(&profile, breaks)?),
+            _ if spread.mitres_fit(&breaks, &profile)? => {
+                Some(spread.fitted(&profile, breaks.clone())?)
+            }
             _ => None,
         }
     } else {
@@ -149,6 +155,9 @@ pub fn sweep_sections(
         Some(chain) => chain,
         None => whole.faceted(&profile, path)?,
     };
+    if !whole.moves_onward(&breaks, &profile)? {
+        profile.turn_about();
+    }
     chain.build(topo, &profile)
 }
 
@@ -162,13 +171,14 @@ fn on_unit_domain(curve: &NurbsCurve) -> Result<NurbsCurve, OperationsError> {
 /// not where it closes either, and has no knot span too narrow to sample.
 pub fn runs_smoothly(path: &NurbsCurve) -> Result<bool, OperationsError> {
     let path = &on_unit_domain(path)?;
-    let turns_home = closing_gap(path)?.is_some() && turns_at_its_ends(path)?;
+    let turns_home = closing_gap(path)?.is_some() && turn_at_its_ends(path)? > KINK_ANGLE_RAD;
     Ok(!turns_home && detect_kinks(path).is_empty() && !too_narrow(&interior_knots(path)))
 }
 
-fn turns_at_its_ends(path: &NurbsCurve) -> Result<bool, OperationsError> {
+/// The angle a closed path turns by where it closes.
+fn turn_at_its_ends(path: &NurbsCurve) -> Result<f64, OperationsError> {
     let (d0, d1) = path.domain();
-    Ok(angle_between(path.tangent(d1)?, path.tangent(d0)?) > KINK_ANGLE_RAD)
+    Ok(angle_between(path.tangent(d1)?, path.tangent(d0)?))
 }
 
 /// From a closed path's start to its end, which may miss by a little. `None`
@@ -248,6 +258,9 @@ struct Track<'a> {
     /// The lengths each leg's first and last mitres fade over: the whole leg
     /// where empty.
     fades: Vec<(f64, f64)>,
+    /// The widest corner that parts the walls beside it by no more than the
+    /// fit takes.
+    slight: f64,
     /// Whether a closed path turns a corner where it closes.
     turns_home: bool,
     /// The point and axes the profile is read in.
@@ -277,7 +290,8 @@ impl<'a> Track<'a> {
             gap,
             mitred: false,
             fades: Vec::new(),
-            turns_home: gap.is_some() && turns_at_its_ends(path)?,
+            slight: 0.0,
+            turns_home: false,
             reference: profile.anchor,
             basis: [tangent; 3],
         };
@@ -294,6 +308,13 @@ impl<'a> Track<'a> {
                     (centre, [r, u, t])
                 }
             };
+        let reach = profile
+            .control_points()
+            .iter()
+            .map(|&p| (p - track.reference).length())
+            .fold(profile.extent, f64::max);
+        track.slight = (one_section(profile.extent) / (2.0 * reach)).max(STRAIGHT_RAD);
+        track.turns_home = gap.is_some() && turn_at_its_ends(path)? > track.slight;
         Ok(track)
     }
 
@@ -332,21 +353,36 @@ impl<'a> Track<'a> {
         })
     }
 
-    /// The same track cut into legs at `kinks`, its walls meeting in the
+    /// Whether the profile moves the way its normal points, by the volume it
+    /// sweeps over the whole path. One on the far side of the centre the path
+    /// bends about moves against it.
+    fn moves_onward(&self, breaks: &[f64], profile: &Profile) -> Result<bool, OperationsError> {
+        let maps = self.sections(&between(breaks))?;
+        let swept: f64 = maps
+            .windows(2)
+            .map(|w| {
+                let step = w[1].mul_point(profile.mean) - w[0].mul_point(profile.mean);
+                step.dot(section_area(&w[0], profile.normal) + section_area(&w[1], profile.normal))
+            })
+            .sum();
+        Ok(swept >= 0.0)
+    }
+
+    /// The same track cut into legs at `corners`, its walls meeting in the
     /// plane halving each corner.
-    fn mitred(&self, kinks: &[f64]) -> Result<Self, OperationsError> {
-        let mut legs = Vec::with_capacity(kinks.len() + 1);
+    fn mitred(&self, corners: &[f64]) -> Result<Self, OperationsError> {
+        let mut legs = Vec::with_capacity(corners.len() + 1);
         let mut rest = self.legs[0].clone();
-        for &kink in kinks {
-            let (curve, after) = brepkit_math::nurbs::knot_ops::curve_split(&rest.curve, kink)?;
+        for &corner in corners {
+            let (curve, after) = brepkit_math::nurbs::knot_ops::curve_split(&rest.curve, corner)?;
             legs.push(Leg {
                 curve,
                 from: rest.from,
-                to: kink,
+                to: corner,
             });
             rest = Leg {
                 curve: after,
-                from: kink,
+                from: corner,
                 to: rest.to,
             };
         }
@@ -502,18 +538,15 @@ impl<'a> Track<'a> {
         let mut along = 0.0;
         let mut legs: Vec<Vec<Stand>> = Vec::with_capacity(self.legs.len());
         for leg in &self.legs {
-            let on: Vec<f64> = ts
-                .iter()
-                .copied()
-                .filter(|&t| t >= leg.from && t <= leg.to)
-                .collect();
+            let on =
+                &ts[ts.partition_point(|&t| t < leg.from)..ts.partition_point(|&t| t <= leg.to)];
             if let Some(before) = legs.last().and_then(|l| l.last()) {
                 let tangent = leg.curve.tangent(leg.curve.domain().0)?;
                 up = turned(before.frame.up, before.frame.tangent, tangent);
             }
             let mut stands = Vec::with_capacity(on.len());
             let mut prev = leg.from;
-            for (&t, frame) in on.iter().zip(self.frames(leg, &on, up)?) {
+            for (&t, frame) in on.iter().zip(self.frames(leg, on, up)?) {
                 if measured {
                     along += length_between(&leg.curve, leg.at(prev), leg.at(t));
                 }
