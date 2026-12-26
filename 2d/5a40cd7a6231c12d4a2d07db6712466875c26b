@@ -1,0 +1,22 @@
+crates/operations/tests/sweep_curved_profiles.rs
+  s_2a5bc8ffe28ab3::t_cd514aa92e2b46 36,41-42,53-59,127,165,231,240
+  s_2a5bc8ffe28ab3::t_b8373c0c42dee2 241-243
+.claude/skills/roadmap/SKILL.md
+  s_2a5bc8ffe28ab3::t_9537ef537b312b 207,210
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2d5a40cd7a6231c12d4a2d07db6712466875c26b",
+  "prompts": {},
+  "sessions": {
+    "s_2a5bc8ffe28ab3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2fd2cb7f-4daf-4b12-a29a-581c6914bf32",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
