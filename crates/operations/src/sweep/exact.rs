@@ -462,7 +462,7 @@ impl<'a> Track<'a> {
         let mut legs = self.unrolled_stands(ts)?;
         let rolls = self.rolls(&legs);
         for (i, (stands, (enter, leave))) in legs.iter_mut().zip(rolls).enumerate() {
-            if enter == 0.0 && leave == 0.0 {
+            if enter.abs().max(leave.abs()) <= Tolerance::new().angular {
                 continue;
             }
             let fades = self.fades_over(i, stands);
