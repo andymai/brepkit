@@ -176,14 +176,6 @@ fn on_unit_domain(curve: &NurbsCurve) -> Result<NurbsCurve, OperationsError> {
     super::curve_between(curve, d0, d1)
 }
 
-/// Whether a path's walls can be fitted along all of it: it turns no corner,
-/// not where it closes either, and has no knot span too narrow to sample.
-pub fn runs_smoothly(path: &NurbsCurve) -> Result<bool, OperationsError> {
-    let path = &on_unit_domain(path)?;
-    let turns_home = closing_gap(path)?.is_some() && turn_at_its_ends(path)? > KINK_ANGLE_RAD;
-    Ok(!turns_home && detect_kinks(path).is_empty() && !too_narrow(&interior_knots(path)))
-}
-
 /// The angle a closed path turns by where it closes.
 fn turn_at_its_ends(path: &NurbsCurve) -> Result<f64, OperationsError> {
     let (d0, d1) = path.domain();

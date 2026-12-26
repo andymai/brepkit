@@ -916,6 +916,81 @@ mod tests {
         }
     }
 
+    /// The walls on each side of a corner of a chain meet in the plane halving
+    /// it, so the solid holds the profile's area times the path's length.
+    #[test]
+    fn a_chain_of_edges_is_mitred_at_its_corners() {
+        for pose in Pose::all() {
+            let arc = |x: f64, z: f64, side: f64| {
+                let about = pose.about(0.0, side, 0.0);
+                EdgeCurve::Circle(Circle3D::new(pose.at(x, 0.0, z), about, 10.0).unwrap())
+            };
+            let line = || EdgeCurve::Line;
+            let turn = 5.0 * PI;
+            let closed = vec![
+                (0.0, 0.0),
+                (0.0, 20.0),
+                (30.0, 20.0),
+                (30.0, 0.0),
+                (0.0, 0.0),
+            ];
+            for (name, points, curves, length) in [
+                (
+                    "right angle",
+                    vec![(0.0, 0.0), (0.0, 10.0), (10.0, 10.0)],
+                    vec![line(), line()],
+                    20.0,
+                ),
+                (
+                    "half a right angle",
+                    vec![(0.0, 0.0), (0.0, 10.0), (10.0, 20.0)],
+                    vec![line(), line()],
+                    10.0f64.mul_add(2.0f64.sqrt(), 10.0),
+                ),
+                (
+                    "arc then corner",
+                    vec![(0.0, 0.0), (0.0, 20.0), (10.0, 30.0), (10.0, 50.0)],
+                    vec![line(), arc(10.0, 20.0, 1.0), line()],
+                    40.0 + turn,
+                ),
+                (
+                    "corner then arc",
+                    vec![(0.0, 0.0), (0.0, 20.0), (20.0, 20.0), (30.0, 30.0)],
+                    vec![line(), line(), arc(20.0, 30.0, -1.0)],
+                    40.0 + turn,
+                ),
+                (
+                    "closed",
+                    closed,
+                    vec![line(), line(), line(), line()],
+                    100.0,
+                ),
+            ] {
+                let mut topo = Topology::new();
+                let v: Vec<_> = points
+                    .iter()
+                    .map(|&(x, z)| topo.add_vertex(Vertex::new(pose.at(x, 0.0, z), 1e-7)))
+                    .collect();
+                let edges: Vec<EdgeId> = curves
+                    .into_iter()
+                    .zip(v.windows(2))
+                    .map(|(curve, ends)| topo.add_edge(Edge::new(ends[0], ends[1], curve)))
+                    .collect();
+                for profile in [
+                    pose.stadium(&mut topo),
+                    Profile {
+                        face: pose.rectangle(&mut topo, 0.0, true),
+                        area: 12.0,
+                        moment: 0.0,
+                    },
+                ] {
+                    let solid = sweep_along_edges(&mut topo, profile.face, &edges).unwrap();
+                    check_solid(&topo, solid, profile.area * length, 1e-7, name);
+                }
+            }
+        }
+    }
+
     /// An edge on a closed spline that runs on past the spline's own ends: the
     /// kernel reads it as the whole spline, which its vertices do not bound.
     #[test]

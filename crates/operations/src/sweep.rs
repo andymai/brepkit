@@ -1132,15 +1132,14 @@ pub(crate) fn curve_between(
 /// A closed planar G1 chain of lines and tangent circular arcs (a rounded
 /// rectangle) with an all-line perpendicular profile is swept analytically:
 /// one exact plane / cylinder / cone face per profile edge per spine segment
-/// (the `spine` submodule). Any other chain that turns no corner is swept along
-/// its own curves, joined into one path. A chain with a corner falls back to
-/// sampling the chain, fitting an interpolating NURBS curve, and sweeping along
-/// that.
+/// (the `spine` submodule). Any other chain is swept along its own curves,
+/// joined into one path, and the walls on each side of a corner meet in the
+/// plane halving it, as with [`SweepCornerMode::Miter`].
 ///
 /// # Errors
 ///
-/// Returns an error if the chain has no edges, too few distinct points to fit
-/// a path, or the underlying sweep fails.
+/// Returns an error if the chain has no edges, none of them has a length, one
+/// does not meet the one before it, or the sweep fails as [`sweep`] does.
 pub fn sweep_along_edges(
     topo: &mut Topology,
     profile: FaceId,
@@ -1159,143 +1158,27 @@ pub fn sweep_along_edges(
         return Ok(solid);
     }
 
-    // One curved edge is its own path, run from its start to its end.
-    if let [eid] = edges {
-        let edge = topo.edge(*eid)?;
-        if matches!(edge.curve(), EdgeCurve::NurbsCurve(_)) {
-            let start = topo.vertex(edge.start())?.point();
-            let end = topo.vertex(edge.end())?.point();
-            if runs_nowhere(edge.curve(), start, end) {
-                return Err(crate::OperationsError::InvalidInput {
-                    reason: "sweep_along_edges: the edge has no length along its curve".into(),
-                });
-            }
-            let path = clamped_edge_span(edge.curve(), true, (start, end))?;
-            return sweep(topo, profile, &path);
-        }
-    }
-
     let backward = chain_directions(topo, edges)?;
-
-    if let Some(path) = smooth_chain(topo, edges, &backward)? {
-        return sweep(topo, profile, &path);
+    let path = chain_path(topo, edges, &backward)?;
+    if let Some(solid) = try_straight_extrude(topo, profile, &path, ProfilePlacement::AsPositioned)?
+    {
+        return Ok(solid);
     }
-
-    // Collect ordered points from the edge chain, sampling curved edges.
-    let mut points: Vec<Point3> = Vec::new();
-    for (&eid, &against) in edges.iter().zip(&backward) {
-        let edge_data = topo.edge(eid)?;
-        let start = topo.vertex(edge_data.start())?.point();
-        // Each edge's samples run as it is stored, then as the chain runs it.
-        let mut along: Vec<Point3> = vec![start];
-
-        match edge_data.curve() {
-            EdgeCurve::NurbsCurve(_)
-                if runs_nowhere(
-                    edge_data.curve(),
-                    start,
-                    topo.vertex(edge_data.end())?.point(),
-                ) => {}
-            EdgeCurve::NurbsCurve(curve) => {
-                // Eight samples through each knot span the edge runs over,
-                // however narrow, in the order the edge runs.
-                let end = topo.vertex(edge_data.end())?.point();
-                let (t0, t1) = edge_data.curve().domain_with_endpoints(start, end);
-                let (lo, hi) = (t0.min(t1), t0.max(t1));
-                let mut breaks: Vec<f64> = std::iter::once(t0)
-                    .chain(curve.knots().iter().copied().filter(|&k| k > lo && k < hi))
-                    .chain(std::iter::once(t1))
-                    .collect();
-                if t1 < t0 {
-                    breaks[1..].sort_by(|a, b| b.total_cmp(a));
-                } else {
-                    breaks.sort_by(f64::total_cmp);
-                }
-                breaks.dedup();
-                let last = breaks.len().saturating_sub(2);
-                for (k, w) in breaks.windows(2).enumerate() {
-                    for i in 1..=8 {
-                        if k == last && i == 8 {
-                            continue;
-                        }
-                        along.push(curve.evaluate((w[1] - w[0]).madd(f64::from(i) / 8.0, w[0])));
-                    }
-                }
-            }
-            EdgeCurve::Circle(circle) => {
-                let t_start = circle.project(start);
-                let end_pt = topo.vertex(edge_data.end())?.point();
-                let mut t_end = circle.project(end_pt);
-                if t_end <= t_start {
-                    t_end += std::f64::consts::TAU;
-                }
-                let n_samples = 8;
-                for i in 1..n_samples {
-                    #[allow(clippy::cast_precision_loss)]
-                    let t = t_start + (t_end - t_start) * (i as f64) / (n_samples as f64);
-                    along.push(circle.evaluate(t));
-                }
-            }
-            EdgeCurve::Ellipse(ellipse) => {
-                let t_start = ellipse.project(start);
-                let end_pt = topo.vertex(edge_data.end())?.point();
-                let mut t_end = ellipse.project(end_pt);
-                if t_end <= t_start {
-                    t_end += std::f64::consts::TAU;
-                }
-                let n_samples = 8;
-                for i in 1..n_samples {
-                    #[allow(clippy::cast_precision_loss)]
-                    let t = t_start + (t_end - t_start) * (i as f64) / (n_samples as f64);
-                    along.push(ellipse.evaluate(t));
-                }
-            }
-            EdgeCurve::Line => {}
-        }
-
-        along.push(topo.vertex(edge_data.end())?.point());
-        if against {
-            along.reverse();
-        }
-        // An edge's first sample stands for the previous edge's last across a
-        // gap the chain accepts: a fit through both would bow the whole path.
-        for (k, p) in along.into_iter().enumerate() {
-            let apart = if k == 0 { PATH_JOIN } else { tol.linear };
-            if points
-                .last()
-                .is_none_or(|q: &Point3| (*q - p).length() > apart)
-            {
-                points.push(p);
-            }
-        }
-    }
-
-    if points.len() < 2 {
-        return Err(crate::OperationsError::InvalidInput {
-            reason: "sweep_along_edges: need at least 2 distinct points".into(),
-        });
-    }
-
-    // Samples at one point (a knot within rounding of another, or of an
-    // edge's end) would give the fit's chord parameters a zero step.
-    points.dedup_by(|a, b| (*a - *b).length() <= tol.linear);
-    // Densify long, sparsely-sampled spans so the global interpolating fit
-    // does not overshoot at adjacent high-curvature corners.
-    let points = densify_path_points(&points);
-    let degree = std::cmp::min(3, points.len() - 1);
-    let path_curve = brepkit_math::nurbs::fitting::interpolate(&points, degree)?;
-
-    sweep(topo, profile, &path_curve)
+    let options = SweepOptions::default();
+    let manner = Manner {
+        corners: Corners::Mitred,
+        ..Manner::new(&options, ProfilePlacement::AsPositioned)
+    };
+    exact::sweep_sections(topo, profile, &path, &manner)
 }
 
-/// The curves of a path chain's edges joined into one path, where the chain
-/// turns no corner and walls can be fitted along it. An edge that runs nowhere
-/// adds nothing.
-fn smooth_chain(
+/// The curves of a path chain's edges joined into one path. An edge that runs
+/// nowhere adds nothing.
+fn chain_path(
     topo: &Topology,
     edges: &[brepkit_topology::edge::EdgeId],
     backward: &[bool],
-) -> Result<Option<NurbsCurve>, crate::OperationsError> {
+) -> Result<NurbsCurve, crate::OperationsError> {
     let mut spans = Vec::with_capacity(edges.len());
     for (&eid, &against) in edges.iter().zip(backward) {
         let edge = topo.edge(eid)?;
@@ -1308,10 +1191,11 @@ fn smooth_chain(
         spans.push(clamped_edge_span(edge.curve(), !against, ends)?);
     }
     if spans.is_empty() {
-        return Ok(None);
+        return Err(crate::OperationsError::InvalidInput {
+            reason: "sweep_along_edges: no edge has a length along its curve".into(),
+        });
     }
-    let path = crate::sheet::joined_path(&spans)?;
-    Ok(exact::runs_smoothly(&path)?.then_some(path))
+    crate::sheet::joined_path(&spans)
 }
 
 /// Whether an edge whose ends meet covers no part of its curve: it is a line,
