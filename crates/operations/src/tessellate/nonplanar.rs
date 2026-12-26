@@ -4122,11 +4122,9 @@ fn cdt_in_surface_frame(
             });
         }
     }
+    let edges_of = edges_of_samples(topo, face_data, &anchored, edge_global_indices)?;
     split_edge_ears(
-        topo,
-        face_data,
-        &anchored,
-        edge_global_indices,
+        &edges_of,
         &mut cdt,
         &cdt_to_global,
         &boundary_uv,
@@ -4186,7 +4184,7 @@ fn cdt_in_surface_frame(
     }
 
     let cdt_verts = cdt.vertices();
-    let triangles = cdt.triangles();
+    let mut triangles = cdt.triangles();
 
     // Constraint recovery can mint Steiner vertices (crossing splits,
     // bisection backstop) whose ids the insert calls above never returned;
@@ -4217,6 +4215,18 @@ fn cdt_in_surface_frame(
             });
             final_global_ids[i] = gid;
         }
+    }
+    if matches!(face_data.surface(), FaceSurface::Nurbs(_)) {
+        // Of the deflection: a cell flatter than this has either diagonal.
+        const LEAST_GAIN: f64 = 0.01;
+        let at = |i: usize| merged.positions[final_global_ids[i] as usize];
+        let on_one_edge = |i: usize, j: usize| {
+            let [i, j] = [i, j].map(|k| edges_of.get(&final_global_ids[k]));
+            i.zip(j)
+                .is_some_and(|(i, j)| i.iter().any(|e| j.contains(e)))
+        };
+        let (surface, least) = (face_data.surface(), LEAST_GAIN * deflection);
+        turn_cell_diagonals(surface, &vert_uv, at, on_one_edge, least, &mut triangles);
     }
     // The CDT's UV winding is internally consistent but can be inverted as
     // a whole against the surface: a pinched parameterization (a horn torus
@@ -4272,31 +4282,76 @@ fn cdt_in_surface_frame(
     Ok(())
 }
 
-/// Gives each triangle whose three corners are samples of one edge a point
-/// at its middle, on the surface.
-///
-/// Such a triangle spans the edge's chord, not the surface: its corners lie
-/// on one curve, so it lies where the curve does. The face across the edge
-/// can span the same chord (a plane face does, along a curve it holds), and
-/// the chord then bounds four triangles. The point joins each corner to the
-/// surface between them. Each pass splits the triangles left, until none is.
-/// The triangulation's points are read back to the face's parameters by
-/// `from_cdt` before they are tested against its trim.
-#[allow(clippy::too_many_arguments)]
-fn split_edge_ears(
+/// Turns the diagonal of each cell of the grid that has its other diagonal
+/// nearer the surface at the cell's middle. A cell's corners lie on one circle,
+/// so the triangulation takes either, and on a twisted face one of the two
+/// leaves the surface. `uv` and `at` give a vertex's parameters and place.
+/// Diagonals whose middles are within `least` stay as they are, and so does one
+/// where it or the other joins two samples of one edge.
+fn turn_cell_diagonals(
+    surface: &FaceSurface,
+    uv: &[brepkit_math::vec::Point2],
+    at: impl Fn(usize) -> Point3,
+    on_one_edge: impl Fn(usize, usize) -> bool,
+    least: f64,
+    triangles: &mut [(usize, usize, usize)],
+) {
+    // A side is level where it rises under this part of the cell.
+    const LEVEL: f64 = 1e-3;
+    // Diagonals this near alike stay as they are: a surface of revolution's
+    // two differ by rounding alone.
+    const NEARER: f64 = 0.99;
+    let mut halves: DetHashMap<(usize, usize), (usize, usize)> = DetHashMap::default();
+    for t in 0..triangles.len() {
+        let (i, j, k) = triangles[t];
+        if i < 3 || j < 3 || k < 3 {
+            continue;
+        }
+        // The corner across from the diagonal has its two sides level.
+        let Some((a, b, c)) = [(i, j, k), (j, k, i), (k, i, j)]
+            .into_iter()
+            .find(|&(a, b, c)| {
+                let (wide, high) = ((uv[b].x() - uv[a].x()).abs(), (uv[b].y() - uv[a].y()).abs());
+                let level = |p: usize, q: usize| {
+                    (uv[c].x() - uv[p].x()).abs() <= LEVEL * wide
+                        && (uv[c].y() - uv[q].y()).abs() <= LEVEL * high
+                };
+                level(a, b) || level(b, a)
+            })
+        else {
+            continue;
+        };
+        let Some((other, e)) = halves.remove(&(b, a)) else {
+            halves.insert((a, b), (t, c));
+            continue;
+        };
+        let middle = |p: usize, q: usize| at(p) + (at(q) - at(p)) * 0.5;
+        let (now, turned) = (middle(a, b), middle(c, e));
+        if (turned - now).length() <= least {
+            continue;
+        }
+        let (u, v) = (
+            f64::midpoint(uv[a].x(), uv[b].x()),
+            f64::midpoint(uv[a].y(), uv[b].y()),
+        );
+        let centre = eval_surface_point(surface, u, v);
+        if (centre - turned).length() < NEARER * (centre - now).length()
+            && !on_one_edge(a, b)
+            && !on_one_edge(c, e)
+        {
+            triangles[t] = (a, e, c);
+            triangles[other] = (e, b, c);
+        }
+    }
+}
+
+/// The edges of a face, by index, whose samples hold each shared point.
+fn edges_of_samples(
     topo: &Topology,
     face_data: &brepkit_topology::face::Face,
     anchored: &DetHashMap<usize, Vec<u32>>,
     edge_global_indices: &DetHashMap<usize, Vec<u32>>,
-    cdt: &mut brepkit_math::cdt::Cdt,
-    cdt_to_global: &[Option<u32>],
-    boundary_uv: &[(f64, f64)],
-    hole_polys: &[Vec<(f64, f64)>],
-    from_cdt: &dyn Fn(brepkit_math::vec::Point2) -> brepkit_math::vec::Point2,
-) -> Result<(), crate::OperationsError> {
-    use brepkit_math::vec::Point2;
-    const MAX_PASSES: usize = 8;
-    // The edges, by index, whose samples hold each shared point.
+) -> Result<DetHashMap<u32, Vec<usize>>, crate::OperationsError> {
     let mut edges_of: DetHashMap<u32, Vec<usize>> = DetHashMap::default();
     for &wire_id in std::iter::once(&face_data.outer_wire()).chain(face_data.inner_wires()) {
         for oe in topo.wire(wire_id)?.edges() {
@@ -4312,6 +4367,29 @@ fn split_edge_ears(
             }
         }
     }
+    Ok(edges_of)
+}
+
+/// Gives each triangle whose three corners are samples of one edge a point
+/// at its middle, on the surface.
+///
+/// Such a triangle spans the edge's chord, not the surface: its corners lie
+/// on one curve, so it lies where the curve does. The face across the edge
+/// can span the same chord (a plane face does, along a curve it holds), and
+/// the chord then bounds four triangles. The point joins each corner to the
+/// surface between them. Each pass splits the triangles left, until none is.
+/// The triangulation's points are read back to the face's parameters by
+/// `from_cdt` before they are tested against its trim.
+fn split_edge_ears(
+    edges_of: &DetHashMap<u32, Vec<usize>>,
+    cdt: &mut brepkit_math::cdt::Cdt,
+    cdt_to_global: &[Option<u32>],
+    boundary_uv: &[(f64, f64)],
+    hole_polys: &[Vec<(f64, f64)>],
+    from_cdt: &dyn Fn(brepkit_math::vec::Point2) -> brepkit_math::vec::Point2,
+) -> Result<(), crate::OperationsError> {
+    use brepkit_math::vec::Point2;
+    const MAX_PASSES: usize = 8;
     if edges_of.is_empty() {
         return Ok(());
     }

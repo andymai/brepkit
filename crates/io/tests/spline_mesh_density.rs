@@ -67,12 +67,10 @@ fn a_revolved_spline_meshes_by_its_own_curvature() {
 }
 
 /// An even mesh of the blade at this tolerance took 1,228 triangles, and
-/// left two edges over-used. Its cells are twisted, so a triangle's volume
-/// error has either sign and the sum depends on how they cancel: over 210
-/// tolerances around this one the error is 0.6% on average and 2.8% at most.
+/// left two edges over-used.
 #[test]
 fn a_lofted_blade_meshes_by_its_own_curvature() {
-    assert_lean("lofted_stator_blade.bin", 0.1, 300, 3e-2);
+    assert_lean("lofted_stator_blade.bin", 0.1, 300, 2e-2);
 }
 
 /// The nacelle's grid rows lie far closer at its tight lip than elsewhere. No
