@@ -1,0 +1,22 @@
+crates/operations/tests/sweep_curved_profiles.rs
+  s_2a5bc8ffe28ab3::t_13a6ebd62da109 919-990
+  s_2a5bc8ffe28ab3::t_03190520528095 916-918
+crates/operations/src/sweep.rs
+  s_2a5bc8ffe28ab3::t_13a6ebd62da109 1135-1137,1141-1142,1162-1165,1167-1172,1175-1177,1181,1194-1196,1198
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3e1786a9016a47923937895f2583bd4cdb8ed300",
+  "prompts": {},
+  "sessions": {
+    "s_2a5bc8ffe28ab3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2fd2cb7f-4daf-4b12-a29a-581c6914bf32",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
