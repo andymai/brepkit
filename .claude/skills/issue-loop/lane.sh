@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Run one heavy command at low priority on cores 0-7, one at a time.
 # Exit 75 without running it when the machine is in use, the disk is low, or
-# another lane command runs. Any other exit code is the command's own.
+# another lane command runs. Exit 124 or 137: the command ran longer than
+# LANE_TIMEOUT (90m by default). Any other exit code is the command's own.
 set -euo pipefail
 
 MAX_BUSY_CORES=8
@@ -58,6 +59,8 @@ export CARGO_PROFILE_PROFILING_STRIP="${CARGO_PROFILE_PROFILING_STRIP:-true}"
 # -o keeps the lock out of the command, so a daemon it starts cannot hold it.
 lock="${XDG_RUNTIME_DIR:-/tmp}/issue-loop.lane"
 code=0
-flock -n -o -E 75 "$lock" nice -n 15 taskset -c 0-7 "$@" || code=$?
+limit="${LANE_TIMEOUT:-90m}"
+flock -n -o -E 75 "$lock" timeout -k 30 "$limit" nice -n 15 taskset -c 0-7 "$@" || code=$?
 [ "$code" -eq 75 ] && echo "lane: yield: another lane command runs" >&2
+[ "$code" -eq 124 ] && echo "lane: stopped after ${limit}" >&2
 exit "$code"

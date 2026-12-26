@@ -36,7 +36,7 @@ run() {
     "$lane" cargo build --quiet --profile profiling -p brepkit-operations \
       --example pose_sweep --example truth_audit
     # shellcheck disable=SC2016
-    "$lane" bash -c '
+    LANE_TIMEOUT=10m "$lane" bash -c '
       bin=target/profiling/examples
       "$bin/pose_sweep" > "$1-pose.part" & pose=$!
       "$bin/truth_audit" > "$1-truth.part" & truth=$!

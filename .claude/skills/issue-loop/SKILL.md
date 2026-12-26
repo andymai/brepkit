@@ -64,6 +64,8 @@ without it. It runs one command at a time.
 
 - Exit code 75: the command did not run. A game runs, the machine is busy, the disk is low,
   or the lane is taken. Do work that needs no build: triage, code reading, PR text, findings.
+- Exit code 124 or 137: the command ran out of time. The limit is 90 minutes, so that a hang
+  does not hold the lane. For a case that can hang, put `LANE_TIMEOUT=5m` in front.
 - Each other code comes from the command. If a test fails, run it on main before you call it
   a regression.
 
