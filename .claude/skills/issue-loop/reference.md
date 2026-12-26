@@ -102,7 +102,8 @@ fact that would reopen the issue. Then run `gh issue close <N> --reason "not pla
 
 1. Take the bench that runs the changed path from the table in the `profiling` skill.
 2. Run `git merge-base HEAD origin/main` in the branch's worktree. Check out that commit with
-   `--detach` in `.worktrees/loop-main`, which `sweeps.sh` makes.
+   `--detach` in the worktree `.worktrees/loop-bench`, and make the worktree if it does not
+   exist. Do not use `loop-main`, because `sweeps.sh` moves it.
 3. Run the bench in the order main, branch, main, branch. Use one lane command at a time:
    `lane.sh cargo bench --profile profiling -p brepkit-operations --bench <file> -- "<filter>"`.
 4. The branch is slower than the limit when both of its medians are more than 5% above both
@@ -176,7 +177,8 @@ If the kernel is right and the adapter is wrong, file the issue in brepjs and fi
    | A new failure, but the kernel call is right | The adapter or the test is wrong. Fix it in the bump PR |
 
 4. Open the PR as step 7 of SKILL.md says, with the label `loop:pr` and a row in the table.
-   Put `Closes andymai/brepkit#N` in its body for each brepjs issue that the bump fixes.
+   Put `Closes <owner>/<repo>#N` in its body for each issue that the bump fixes, with the repo
+   that holds the issue. An issue that came from brepjs can be in either repo.
 5. Use the merge gate in step 7 of SKILL.md. In brepjs, the required check is `ci-pass`.
 6. After the merge, set `Engine PRs since bump` to 0 and `Bump held until` to `none`.
 

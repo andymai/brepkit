@@ -17,11 +17,11 @@ yield() {
   exit 75
 }
 
-# Whole-system CPU use over two seconds, in cores. The load average is no help
-# here: it stays high for minutes after the lane's own last build.
+# Whole-system CPU use over two seconds, in cores, rounded up. The load average
+# is no help here: it stays high for minutes after the lane's own last build.
 busy_cores() {
   local _ user nice system idle iowait irq softirq steal rest
-  local busy0 total0 busy1 total1
+  local busy0 total0 busy1 total1 total
   read -r _ user nice system idle iowait irq softirq steal rest < /proc/stat
   busy0=$((user + nice + system + irq + softirq + steal))
   total0=$((busy0 + idle + iowait))
@@ -29,14 +29,17 @@ busy_cores() {
   read -r _ user nice system idle iowait irq softirq steal rest < /proc/stat
   busy1=$((user + nice + system + irq + softirq + steal))
   total1=$((busy1 + idle + iowait))
-  echo $(((busy1 - busy0) * $(nproc --all) / (total1 - total0 + 1)))
+  total=$((total1 - total0))
+  echo $((((busy1 - busy0) * $(nproc --all) + total - 1) / total))
 }
 
 # Match on the process name first: a shell whose command line only mentions
-# these programs is not a game.
+# these programs is not a game. awk reads to the end, because an early exit
+# kills ps with SIGPIPE, and pipefail then ends this script with 141.
 games=$(ps -eo comm=,args= | awk '
-  $1 == "reaper" && /SteamLaunch AppId=/ { print "a Steam game runs"; exit }
-  $1 ~ /^wineserver/ { print "a Wine or Proton program runs"; exit }')
+  $1 == "reaper" && /SteamLaunch AppId=/ { game = "a Steam game runs" }
+  $1 ~ /^wineserver/ { game = "a Wine or Proton program runs" }
+  END { if (game) print game }')
 [ -n "$games" ] && yield "$games"
 if command -v gamemoded > /dev/null && [[ "$(gamemoded -s 2> /dev/null || true)" == *"is active"* ]]; then
   yield "GameMode is active"

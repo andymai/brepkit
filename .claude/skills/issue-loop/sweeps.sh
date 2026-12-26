@@ -1,9 +1,16 @@
 #!/usr/bin/env bash
 # Compare the pose sweep and the truth audit of this worktree with main's, at
 # the commit where the branch left main. Exit 0: equal. Exit 1: lines differ,
-# and they are printed. Exit 75: lane.sh yielded. Each other code: a build or a
-# sweep failed. Only 0 and 1 mean that a comparison ran.
-set -euo pipefail
+# and they are printed. Exit 75: lane.sh yielded. Exit 2: something failed, so
+# there is no comparison.
+set -Eeuo pipefail
+# shellcheck disable=SC2329
+stop() {
+  [ "$1" -eq 75 ] && exit 75
+  echo "sweeps: failed at line $2, nothing compared" >&2
+  exit 2
+}
+trap 'stop $? $LINENO' ERR
 
 # One comparison at a time: all of them share loop-main and the output files.
 if [ -z "${SWEEPS_LOCKED:-}" ]; then
@@ -38,6 +45,8 @@ run() {
       wait "$truth" || { echo "sweeps: truth_audit failed in $PWD" >&2; code=2; }
       exit "$code"' sweeps "$2"
   )
+  [ -s "$2-pose.part" ]
+  [ -s "$2-truth.part" ]
   mv "$2-pose.part" "$2-pose.txt"
   mv "$2-truth.part" "$2-truth.txt"
 }
@@ -57,12 +66,14 @@ fi
 run "$branch_tree" "$out/branch"
 
 # Errors under 1e-9 differ by rounding alone from build to build.
-plain() { sed -E 's/[0-9.]+e-[1-9][0-9]+|\b0(\.0)?e0\b/tiny/g' "$1"; }
+plain() { sed -E 's/[0-9.]+e-[1-9][0-9]+|\b0(\.0)?e0\b/tiny/g' "$1" > "$2"; }
 
 code=0
 for sweep in pose truth; do
   echo "== $sweep: main ${base:0:9} (<) against the branch (>)"
-  diff -b <(plain "$out/$base-$sweep.txt") <(plain "$out/branch-$sweep.txt") || code=1
+  plain "$out/$base-$sweep.txt" "$out/main.plain"
+  plain "$out/branch-$sweep.txt" "$out/branch.plain"
+  diff -b "$out/main.plain" "$out/branch.plain" || { [ $? -eq 1 ] || exit 2; code=1; }
 done
 [ "$code" -eq 0 ] && echo "sweeps: equal"
 exit "$code"
