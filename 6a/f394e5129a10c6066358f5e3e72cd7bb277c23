@@ -1,0 +1,37 @@
+crates/operations/src/sweep/exact.rs
+  s_2a5bc8ffe28ab3::t_504dbf6dcd5afb 45-52,197,203,205-211,286-287,878-879
+  s_2a5bc8ffe28ab3::t_f86ffb075a79ee 196,204,1042-1044,1052-1055,1057,1060-1064,1066-1067
+  s_2a5bc8ffe28ab3::t_c2da274d068043 317-318,371-378
+  s_2a5bc8ffe28ab3::t_02a0632295fa5b 567
+crates/operations/src/pipe.rs
+  s_2a5bc8ffe28ab3::t_f86ffb075a79ee 77-79,81-82,84-93,95-101,103-105,110-144,147-154,156-167,169-177
+  s_2a5bc8ffe28ab3::t_7876eabff9eb30 168
+  s_2a5bc8ffe28ab3::t_62953062b7d801 9
+crates/operations/src/sweep.rs
+  s_2a5bc8ffe28ab3::t_c2da274d068043 607-609,618-620
+  s_2a5bc8ffe28ab3::t_f86ffb075a79ee 574-576,1075,1165,1173
+crates/operations/src/sweep/tests.rs
+  s_2a5bc8ffe28ab3::t_7876eabff9eb30 2625-2642
+crates/operations/tests/sweep_curved_profiles.rs
+  s_2a5bc8ffe28ab3::t_504dbf6dcd5afb 703-704,707,709,716-718
+  s_2a5bc8ffe28ab3::t_7876eabff9eb30 826-830,950,954-968,972-974,979-980,982-991,993,996-999,1002,1008-1016,1018-1025,1027
+  s_2a5bc8ffe28ab3::t_07a778add820d8 17,20,26,953,969-971,975-978,981,992,994-995,1000-1001,1003-1007,1017,1026,1028
+crates/operations/src/sweep/chain.rs
+  s_2a5bc8ffe28ab3::t_f86ffb075a79ee 39-42,55-57,120,432,435-436,440,442,577,581,583-598,684-715,727
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6af394e5129a10c6066358f5e3e72cd7bb277c23",
+  "prompts": {},
+  "sessions": {
+    "s_2a5bc8ffe28ab3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2fd2cb7f-4daf-4b12-a29a-581c6914bf32",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
