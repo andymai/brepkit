@@ -1,0 +1,18 @@
+crates/operations/src/sweep/chain.rs
+  h_b755e1950659f4 58-60,129-134,153,161-169
+crates/operations/src/sweep/exact.rs
+  h_b755e1950659f4 299
+crates/operations/tests/sweep_curved_profiles.rs
+  h_b755e1950659f4 14,392-438
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ba8655875aea0983c1ffb2da2e4644f0ed504c77",
+  "prompts": {},
+  "humans": {
+    "h_b755e1950659f4": {
+      "author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
