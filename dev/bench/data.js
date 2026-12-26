@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798299368997,
+  "lastUpdate": 1798322426223,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -84293,6 +84293,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 17552412,
             "range": "± 806634",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hi@andymai.com",
+            "name": "Andy Aragon",
+            "username": "andymai"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1a6ff738c86a3f414d0779a62641fbfae53dafe7",
+          "message": "fix(operations): sweep each profile edge on its own curve along any path (#3073)\n\n## What\n\nOn `main`, some sweeps replace the curved edges of a profile with\nstraight lines. The result has the wrong volume, and `validate_solid`\naccepts it. This occurs in `pipe`, in `sweep_smooth`, and in `sweep`\nalong a path that is closed or has corners.\n\nWith this change, each edge of the profile keeps its own curve along any\npath. Arcs, ellipses and rational splines stay exact in each section.\n\nThe profile in this table is a stadium: two arcs of radius 2 and two\nlines 6 long.\n\n| Operation and path | Volume on `main` | Volume with this change |\nCorrect volume |\n|---|---|---|---|\n| `pipe`, line 10 long | 240.0000 | 365.6637 | 365.6637 |\n| `sweep_smooth`, quarter circle of radius 20 | 753.9991 | 1148.7664 |\n1148.7664 |\n| `sweep`, closed circle of radius 20 | 2954.7286 | 4595.0656 |\n4595.0657 |\n| `sweep_with_options` with `Miter`, two lines 20 long at a right angle\n| 960.0000 | 1462.6548 | 1462.6548 |\n\n`sweep_along_edges` had the same fault along a rounded rectangle of\nlines and arcs. A stadium lost 44% of its volume there. A rectangle with\na hole gained 40%, and its solid was not valid. Both are now within 1e-8\nof the correct volume.\n\nThis change also fixes two other wrong results in the same code:\n\n- A profile past the centre that the path bends about came out inside\nout. An example is a rectangle at x = 40 on a circle of radius 20 with\nits centre at x = 20.\n- `sweep_along_edges` along one circle edge lost 2.1% of the volume when\nthe vertex of the edge was not at the circle's parameter 0.\n\nA path now closes only where its ends meet within 1e-5, the gap that\n`sweep_along_edges` already accepts between two edges. On `main`, ends\nup to 3e-4 apart count as closed, so a ring with a slit 1e-4 wide loses\nthe slit. A path that ends near its start now gets four walls to each\nedge, as a closed one does. Its mesh was wrong with one long wall: on\n`main`, that shows on a ring of radius 300 with a slit 1e-3 wide.\n\nCloses #3042\nCloses #3044\n\n## Why it failed\n\nEach of these operations built its own rings of line edges between the\nvertices of the profile. An arc became its chord. `pipe` returned an\nerror for a half disc, because that profile has only two vertices.\n\n## The fix\n\n- Each section is now the profile carried by an affine map. An affine\nmap keeps a rational curve rational with the same weights, so each edge\nstays on its own curve.\n- `sweep/exact.rs` finds the maps along the path: the frames, the scale\nlaws, the guide and the corners. `sweep/chain.rs` makes the rings, the\nwalls and the caps for all of the operations.\n- The walls are fitted along the whole path. Each piece of the path\ntakes only the samples that it needs.\n- `pipe` without a guide is now `sweep`.\n- At a mitred corner, each section slides along the path into the plane\nthat halves the corner. The mitre stays near its corner, so the curved\npart of a path keeps its true shape. Where the two sides of a corner\ndiffer by a turn about the path, each side takes half of it.\n- `sweep_along_edges` joins the edges of a chain without corners into\none exact path. On `main`, it fits one cubic through samples of the\nedges.\n- A sweep reads the spline-encoded lines and arcs of its profile back as\nlines and arcs, as `extrude` does. It does so within 1e-7 and on a copy\nof the profile, so a small bow stays and the caller's face does not\nchange. A straight sweep goes through `extrude` as before, except where\n`extrude` would flatten such a bow.\n- `sweep` and `pipe` close each end of a profile on a curved surface\nwith that surface, a hemisphere included. Such a profile can now have\nholes and more than four edges.\n\n## What else changes for callers\n\n- A sweep along a closed path has fewer faces. The stadium along a\nclosed circle has 16 faces, and 72 on `main`.\n- The mesh of such a sweep follows its curves, so it is larger. At a\ndeflection of 0.01, the same ring takes 18,096 triangles in 50 ms. On\n`main`, it takes 144 flat triangles in 0.4 ms. The build takes 1.2 ms,\nagainst 0.02 ms.\n- `SweepContactMode::Fixed` gives an error on a path that runs along the\nprofile's own plane or turns back across it by more than 1e-7. Each\nclosed path is such a path. On `main`, a closed path ignored the mode\nand turned the profile.\n- A closed path gives an error when its scale law or its guide does not\nend as it starts. On `main`, the closed path ignored the scale law.\n- `pipe` gives an error when its guide comes within 1e-7 of the path\nanywhere. On `main`, it makes this test only at the start of the path.\n- A profile or path edge gives an error when its curve does not end near\nits vertices. An example is an edge that runs across the ends of a\nclosed spline. The kernel reads such an edge as the whole spline.\n- An arc whose vertices stand off it by 1e-5 to 1e-4 now gives a valid\nsolid. On `main`, the solid is not valid.\n- A profile that is more than half a ball gives an error, because its\nwalls run through it.\n\n## How verified\n\nThe new `sweep_curved_profiles.rs` holds 36 tests, and 34 of them fail\non `main`. The other two guard cases that `main` has right. One is a\nclosed path whose corners are cut, and one is a ball cap that a cut\nleaves.\n\nThe tests sweep a stadium, a half disc and an ellipse with a hole. The\npaths are a line, a quarter circle, a closed circle, a closed square, a\nteardrop, a rounded rectangle, and lines with mitred corners. Most tests\nrun in three poses: upright, turned and mirrored. More tests cover\nguides, the sweep options, small corners, a narrow slit, a path of 1200\nspans, and profiles on curved surfaces. In two of them, the profile\ntouches the centre of a bend or lies past it.\n\nEach solid is valid and its mesh is watertight. Its volume is within\n1e-7 of the closed form, relative to the volume. The limit is 1e-6 for\nwalls that twist, for a path of many spans, and for a guide that comes\nnear the path. It is also 1e-6 for a path whose ends miss each other by\n5e-6. For a profile 1e-3 wide and for the ring with a slit, the limit is\n1e-5.\n\nOne old test changed. `sweep_closed_circular_path` counted the flat\nfacets of `main`. It now expects 12 faces and a volume of π, the closed\nform.\n\nA separate review ran about 9000 sweeps on this branch and on `main`. I\nfixed each wrong solid that it found on this branch only. The wrong\nmeshes that remain are in \"Not in this change\". I ran all of its rows\nagain on 6af394e51, and no row that was right before got worse, except\n39 that this change now refuses. Their profile is more than half a ball.\n\nThe output of `pose_sweep` and `truth_audit` is the same as on `main`.\nBoth cover booleans only.\n\nThese review comments led to no change:\n\n- A `Fixed` profile on a straight path that turns back sweeps a prism,\nand that prism is the correct solid.\n- A guide that runs under 1e-7 from the path counts as one that meets\nit.\n- A guide knot a rounding step from a path knot does not break a pipe. I\nran 3360 pipes with such knots, and each volume is right.\n- A loop 1e-4 across with a gap of 5e-6 stays open. The gap is 5% of the\nloop.\n- The guide test reads knots less than 1e-12 apart as one knot. It does\nnot see a guide that crosses the path between two such knots.\n- A guide or path whose weights are all 1e200 gives an error. With\nweights up to 1e150, the volume is right.\n\nI ran the brepkit suite of brepjs on a local build of 6af394e51. The\nsame tests pass and fail as on 4.12.12. The run takes 200 s, against 221\ns on 4.12.12.\n\n## Not in this change\n\n- The mesh of a long swept wall can cut through the inside of the solid\n(#3067). The solid is right. More sweeps now have curved walls, so more\nmeshes can show it. I have a fix, and it is my next PR.\n- `sweep_along_edges` along a chain with a corner still follows a fitted\ncubic (#3069).\n- A high `segments` value on an open path with a corner still gives a\nself-crossing solid (#3071).\n- `extrude` flattens a spline side that bows by less than 1e-5 (#3072).\n- `sweep_smooth` of the stadium along a U 13 wide gives a mesh that is\nnot closed at a deflection of 0.01. The profile reaches 5 to each side,\nso the smoothed corners overlap.",
+          "timestamp": "2026-12-26T13:42:33-08:00",
+          "tree_id": "d80d5073c3a335a3ebbb2dfa2aa4d46918067017",
+          "url": "https://github.com/andymai/brepkit/commit/1a6ff738c86a3f414d0779a62641fbfae53dafe7"
+        },
+        "date": 1798322413940,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 926813,
+            "range": "± 20336",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 962936,
+            "range": "± 17299",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 14648,
+            "range": "± 30",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 579630,
+            "range": "± 10577",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 20820629,
+            "range": "± 69259",
             "unit": "ns/iter"
           }
         ]
