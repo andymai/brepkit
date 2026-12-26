@@ -515,8 +515,9 @@ fn profile_outer_centroid(
 /// volume by ~2% (gh #965).
 ///
 /// Returns `Ok(None)` — fall back to the general sweep — when the path is not
-/// straight or the profile plane is not perpendicular to it (an oblique sweep
-/// is not a prism and has different semantics).
+/// straight, the profile plane is not perpendicular to it (an oblique sweep
+/// is not a prism and has different semantics), or the extrusion would flatten
+/// a spline of the profile.
 fn try_straight_extrude(
     topo: &mut Topology,
     profile: FaceId,
@@ -567,6 +568,10 @@ fn try_straight_extrude(
     // The profile must be perpendicular to the path (normal parallel to the
     // direction); an oblique profile is not a prism.
     if normal.dot(dir).abs() < 1.0 - 1e-6 {
+        return Ok(None);
+    }
+
+    if crate::extrude::flattens_a_spline(topo, profile, tol.linear)? {
         return Ok(None);
     }
 

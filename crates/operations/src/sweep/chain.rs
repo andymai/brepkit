@@ -64,7 +64,6 @@ pub struct Profile {
     pub extent: f64,
     /// The mean of the outline's samples.
     pub mean: Point3,
-    in_plane: bool,
 }
 
 impl Profile {
@@ -135,14 +134,6 @@ impl Profile {
         let all: Vec<Point3> = samples.iter().flatten().copied().collect();
         let anchor = samples[0][0];
         let extent = diagonal(&all);
-        // Every control point, which bound each edge, not samples between them:
-        // a span can leave the plane between any samples.
-        let off_plane = loops
-            .iter()
-            .flat_map(|lp| lp.edges.iter())
-            .flat_map(|le| le.span.control_points().iter())
-            .map(|&p| (p - anchor).dot(normal).abs())
-            .fold(0.0, f64::max);
         for (lp, pts) in loops.iter_mut().zip(&samples) {
             lp.winding = crate::winding::newell_normal(pts).dot(normal);
         }
@@ -154,7 +145,6 @@ impl Profile {
             anchor,
             extent,
             mean: crate::winding::polygon_centroid(&samples[0]),
-            in_plane: off_plane <= 10.0f64.madd(tol.linear, IN_PLANE_REL_TOL * extent),
         })
     }
 
@@ -221,14 +211,7 @@ impl Chain {
         topo: &mut Topology,
         profile: &Profile,
     ) -> Result<SolidId, OperationsError> {
-        let mut rings = Vec::with_capacity(self.sections.len());
-        for (k, map) in self.sections.iter().enumerate() {
-            let before = k
-                .checked_sub(1)
-                .and_then(|i| Some((rings.get(i)?, self.walls.get(i)?.as_slice())));
-            let ring = ring(topo, profile, map, before)?;
-            rings.push(ring);
-        }
+        let rings = self.rings(topo, profile)?;
         let mut faces = Vec::new();
         for (k, rails) in self.walls.iter().enumerate() {
             let next = (k + 1) % rings.len();
@@ -242,6 +225,90 @@ impl Chain {
         }
         let shell = topo.add_shell(Shell::new(faces)?);
         Ok(topo.add_solid(Solid::new(shell, vec![])))
+    }
+
+    /// The first section of those that the walls into section `k` keep in one
+    /// place, for a vertex or an edge that wall `i` moves where `moves(i)`.
+    fn home(&self, k: usize, moves: impl Fn(usize) -> bool) -> usize {
+        let count = self.sections.len();
+        let mut at = k;
+        for _ in 0..count {
+            let into = match at.checked_sub(1) {
+                Some(i) => i,
+                None if self.closed => count - 1,
+                None => return 0,
+            };
+            if moves(into) {
+                return at;
+            }
+            at = into;
+        }
+        0
+    }
+
+    /// The vertices and edges of each section. The sections that a wall leaves
+    /// a vertex or an edge in place between share it, over a closed chain's
+    /// last wall too.
+    fn rings(&self, topo: &mut Topology, profile: &Profile) -> Result<Vec<Ring>, OperationsError> {
+        let tol = Tolerance::new().linear;
+        let moves = |rail: &NurbsCurve| {
+            let points = rail.control_points();
+            points.iter().any(|&p| (p - points[0]).length() > tol)
+        };
+        let count = self.sections.len();
+        let edges: Vec<&LoopEdge> = profile.loops.iter().flat_map(|lp| &lp.edges).collect();
+        let mut vertices: Vec<HashMap<VertexId, VertexId>> = vec![HashMap::new(); count];
+        let mut made: Vec<Vec<OrientedEdge>> = vec![Vec::with_capacity(edges.len()); count];
+        let mut cursor = 0;
+        for le in &edges {
+            if !vertices[0].contains_key(&le.start) {
+                let homes: Vec<usize> = (0..count)
+                    .map(|k| self.home(k, |wall| moves(&self.walls[wall][cursor])))
+                    .collect();
+                let point = topo.vertex(le.start)?.point();
+                let mut own = HashMap::new();
+                for (k, &home) in homes.iter().enumerate() {
+                    let vertex = *own.entry(home).or_insert_with(|| {
+                        let image = self.sections[home].mul_point(point);
+                        topo.add_vertex(Vertex::new(image, tol))
+                    });
+                    vertices[k].insert(le.start, vertex);
+                }
+            }
+            cursor += le.span.control_points().len();
+        }
+        let mut cursor = 0;
+        for le in &edges {
+            let on = cursor..cursor + le.span.control_points().len();
+            cursor = on.end;
+            let homes: Vec<usize> = (0..count)
+                .map(|k| self.home(k, |wall| self.walls[wall][on.clone()].iter().any(moves)))
+                .collect();
+            let mut own: HashMap<usize, OrientedEdge> = HashMap::new();
+            for (k, &home) in homes.iter().enumerate() {
+                let edge = match own.entry(home) {
+                    Entry::Occupied(slot) => *slot.get(),
+                    Entry::Vacant(slot) => {
+                        let ends = (vertices[home][&le.start], vertices[home][&le.end]);
+                        *slot.insert(section_edge(topo, le, &self.sections[home], ends)?)
+                    }
+                };
+                made[k].push(edge);
+            }
+        }
+        Ok(vertices
+            .into_iter()
+            .zip(made)
+            .map(|(vertices, made)| {
+                let mut made = made.into_iter();
+                let loops = profile
+                    .loops
+                    .iter()
+                    .map(|lp| made.by_ref().take(lp.edges.len()).collect())
+                    .collect();
+                Ring { vertices, loops }
+            })
+            .collect())
     }
 
     /// One face per profile edge between two rings.
@@ -337,64 +404,26 @@ impl Chain {
     }
 }
 
-/// The vertices and edges of the section `map` carries `profile` to, those
-/// that the rails from the section `before` leave in place shared with it.
-fn ring(
+/// The edge `map` carries `le` to, between the section's vertices `(start,
+/// end)`.
+fn section_edge(
     topo: &mut Topology,
-    profile: &Profile,
+    le: &LoopEdge,
     map: &Mat4,
-    before: Option<(&Ring, &[NurbsCurve])>,
-) -> Result<Ring, OperationsError> {
-    let tol = Tolerance::new().linear;
-    let still = |rail: &NurbsCurve| {
-        let points = rail.control_points();
-        points.iter().all(|&p| (p - points[0]).length() <= tol)
+    (start, end): (VertexId, VertexId),
+) -> Result<OrientedEdge, OperationsError> {
+    let curve = if is_flattened(&le.span, map)? {
+        EdgeCurve::Line
+    } else {
+        crate::transform::curve_image(topo.edge(le.edge)?.curve(), map)?.0
     };
-    let mut vertices: HashMap<VertexId, VertexId> = HashMap::new();
-    let mut cursor = 0;
-    for le in profile.loops.iter().flat_map(|lp| lp.edges.iter()) {
-        if let Entry::Vacant(slot) = vertices.entry(le.start) {
-            slot.insert(match before {
-                Some((ring, rails)) if still(&rails[cursor]) => ring.vertices[&le.start],
-                _ => {
-                    let image = map.mul_point(topo.vertex(le.start)?.point());
-                    topo.add_vertex(Vertex::new(image, tol))
-                }
-            });
-        }
-        cursor += le.span.control_points().len();
-    }
-    let mut cursor = 0;
-    let mut loops = Vec::with_capacity(profile.loops.len());
-    for (li, lp) in profile.loops.iter().enumerate() {
-        let mut edges = Vec::with_capacity(lp.edges.len());
-        for (i, le) in lp.edges.iter().enumerate() {
-            let count = le.span.control_points().len();
-            let on = cursor..cursor + count;
-            cursor += count;
-            if let Some((ring, rails)) = before
-                && rails[on].iter().all(still)
-            {
-                edges.push(ring.loops[li][i]);
-                continue;
-            }
-            let curve = if is_flattened(&le.span, map)? {
-                EdgeCurve::Line
-            } else {
-                crate::transform::curve_image(topo.edge(le.edge)?.curve(), map)?.0
-            };
-            let (start, end) = (vertices[&le.start], vertices[&le.end]);
-            let ends = if le.forward {
-                (start, end)
-            } else {
-                (end, start)
-            };
-            let edge = topo.add_edge(Edge::new(ends.0, ends.1, curve));
-            edges.push(OrientedEdge::new(edge, le.forward));
-        }
-        loops.push(edges);
-    }
-    Ok(Ring { vertices, loops })
+    let ends = if le.forward {
+        (start, end)
+    } else {
+        (end, start)
+    };
+    let edge = topo.add_edge(Edge::new(ends.0, ends.1, curve));
+    Ok(OrientedEdge::new(edge, le.forward))
 }
 
 /// Whether `map` carries a curve that bends onto the straight segment between
@@ -448,8 +477,22 @@ fn cap(
 ) -> Result<FaceId, OperationsError> {
     let outward = section_normal(map, profile.normal)? * side;
     // `along` is 1 where the surface's own normal faces out of the solid.
-    let (surface, along) = if profile.in_plane {
-        let d = dot_normal_point(outward, map.mul_point(profile.anchor));
+    let d = dot_normal_point(outward, map.mul_point(profile.anchor));
+    let tol = Tolerance::new().linear;
+    // A plane profile's own edges can stray from its plane a little. One on a
+    // curved surface has that surface to close it wherever a plane would not.
+    let slack = if topo.face(profile.face)?.surface().is_planar() {
+        10.0f64.madd(tol, IN_PLANE_REL_TOL * profile.extent)
+    } else {
+        tol
+    };
+    // Every control point, which bound each edge, not samples between them: a
+    // span can leave the plane between any samples.
+    let in_plane = profile
+        .control_points()
+        .into_iter()
+        .all(|p| (dot_normal_point(outward, map.mul_point(p)) - d).abs() <= slack);
+    let (surface, along) = if in_plane {
         (FaceSurface::Plane { normal: outward, d }, 1.0)
     } else {
         let (surface, own) = curved_cap(topo, profile, map)?;

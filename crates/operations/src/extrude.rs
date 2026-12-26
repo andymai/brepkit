@@ -858,6 +858,31 @@ pub(crate) fn recognized_profile(
     Ok(copy)
 }
 
+/// Whether [`extrude`] would sweep some spline of `profile` as the line or
+/// circle it runs near, though it leaves it by over `tol`.
+pub(crate) fn flattens_a_spline(
+    topo: &Topology,
+    profile: FaceId,
+    tol: f64,
+) -> Result<bool, crate::OperationsError> {
+    use brepkit_geometry::convert::{RecognizedCurve, recognize_curve};
+    let is_read = |nc: &brepkit_math::nurbs::curve::NurbsCurve, within: f64| {
+        matches!(
+            recognize_curve(nc, within),
+            RecognizedCurve::Line { .. } | RecognizedCurve::Circle { .. }
+        )
+    };
+    for eid in profile_edges(topo, profile)? {
+        if let EdgeCurve::NurbsCurve(nc) = topo.edge(eid)?.curve()
+            && is_read(nc, tol * 100.0)
+            && !is_read(nc, tol)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Recognize one spline-encoded edge back to its analytic form, in place (see
 /// [`normalize_profile_curves`]).
 pub(crate) fn normalize_edge_curve(

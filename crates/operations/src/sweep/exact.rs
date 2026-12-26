@@ -187,7 +187,7 @@ fn closing_gap(path: &NurbsCurve) -> Result<Option<Vec3>, OperationsError> {
     let tol = Tolerance::new();
     let (d0, d1) = path.domain();
     let start = path.evaluate(d0);
-    let together = |p: Point3| tol.approx_eq((p - start).length_squared(), 0.0);
+    let together = |p: Point3| (p - start).length() <= tol.linear;
     if path.control_points().iter().all(|&p| together(p)) {
         return Err(OperationsError::InvalidInput {
             reason: "sweep path has zero length".into(),
@@ -210,10 +210,12 @@ fn require_closed(manner: &Manner<'_>) -> Result<(), OperationsError> {
     {
         return refuse("scale law");
     }
-    if let Some(aux) = options.aux_spine.as_ref()
-        && closing_gap(aux)?.is_none()
-    {
-        return refuse("guide");
+    // A guide can stand still, at the centre the path turns about.
+    if let Some(aux) = options.aux_spine.as_ref() {
+        let (d0, d1) = aux.domain();
+        if (aux.evaluate(d1) - aux.evaluate(d0)).length() > Tolerance::new().linear {
+            return refuse("guide");
+        }
     }
     Ok(())
 }
@@ -340,10 +342,15 @@ impl<'a> Track<'a> {
             .map(|stand| stand.frame.origin)
             .collect();
         let normal = linear_image(&self.sections(&[0.0])?[0], normal).normalize()?;
-        if origins.windows(2).all(|w| {
+        let rises = origins.windows(2).all(|w| {
             let step = w[1] - w[0];
             step.dot(normal) >= LEAST_RISE * step.length()
-        }) {
+        });
+        let mut back = 0.0;
+        for leg in &self.legs {
+            back += travel_against(&leg.curve, normal)?;
+        }
+        if rises && back <= Tolerance::new().linear {
             return Ok(());
         }
         Err(OperationsError::InvalidInput {
@@ -1002,6 +1009,43 @@ fn between(breaks: &[f64]) -> Vec<f64> {
         ts.push(b);
     }
     ts
+}
+
+/// A bound on how far `curve` runs against `way` in all, within a rounding of
+/// the true distance where that is none.
+///
+/// A plane meets a Bezier piece with positive weights no more often than its
+/// control polygon, so the piece runs back no farther than the polygon does.
+/// Each piece whose polygon runs back is halved, which brings the polygon to
+/// the curve.
+fn travel_against(curve: &NurbsCurve, way: Vec3) -> Result<f64, OperationsError> {
+    const HALVINGS: usize = 24;
+    let linear = Tolerance::new().linear;
+    let back = |piece: &NurbsCurve| -> f64 {
+        let steps = piece.control_points().windows(2);
+        steps.map(|w| (w[0] - w[1]).dot(way).max(0.0)).sum()
+    };
+    let mut open = brepkit_math::nurbs::decompose::curve_to_bezier_segments(curve)?;
+    let mut most = 0.0;
+    for _ in 0..HALVINGS {
+        open.retain(|piece| back(piece) > 0.0);
+        most = open.iter().map(back).sum();
+        let ends_back = open.iter().any(|piece| {
+            let points = piece.control_points();
+            (points[0] - points[points.len() - 1]).dot(way) > linear
+        });
+        if most <= linear || ends_back {
+            break;
+        }
+        let mut halves = Vec::with_capacity(2 * open.len());
+        for piece in &open {
+            let (d0, d1) = piece.domain();
+            let (a, b) = brepkit_math::nurbs::knot_ops::curve_split(piece, f64::midpoint(d0, d1))?;
+            halves.extend([a, b]);
+        }
+        open = halves;
+    }
+    Ok(most)
 }
 
 /// The length of `curve` from `a` to `b`, between which it has no knot.

@@ -572,6 +572,201 @@ mod tests {
         }
     }
 
+    /// A triangle of side 5 with corners rounded at 10, started where a corner
+    /// ends, so that the last quarter of the path turns about the profile's
+    /// inner side. That side stays where it is over the walls' closing.
+    #[test]
+    fn a_side_the_path_closes_about_stays_in_place() {
+        let (side, radius) = (5.0, 10.0);
+        for pose in Pose::all() {
+            let mut at = (0.0, 0.0);
+            let mut points = vec![at];
+            let mut weights = vec![1.0];
+            for corner in 0..3 {
+                let heading = f64::from(corner) * 2.0 * PI / 3.0;
+                let go = |from: (f64, f64), angle: f64, by: f64| {
+                    (
+                        by.mul_add(angle.sin(), from.0),
+                        by.mul_add(angle.cos(), from.1),
+                    )
+                };
+                let straight = go(at, heading, side);
+                let reach = radius * (PI / 3.0).tan();
+                let tip = go(straight, heading, reach);
+                at = go(tip, heading + 2.0 * PI / 3.0, reach);
+                points.extend([
+                    go(points[points.len() - 1], heading, side / 2.0),
+                    straight,
+                    tip,
+                    at,
+                ]);
+                weights.extend([1.0, 1.0, (PI / 3.0).cos(), 1.0]);
+            }
+            let end = points.len() - 1;
+            points[end] = points[0];
+            let mut knots = vec![0.0];
+            for k in 0..=6 {
+                knots.extend([f64::from(k) / 6.0; 2]);
+            }
+            knots.push(1.0);
+            let points = points.iter().map(|&(x, z)| pose.at(x, 0.0, z)).collect();
+            let path = NurbsCurve::new(2, knots, points, weights).unwrap();
+            let corners = [(0.0, -1.5), (radius, -1.5), (radius, 1.5), (0.0, 1.5)];
+            for (name, operation) in OPERATIONS {
+                let mut topo = Topology::new();
+                let lines = vec![EdgeCurve::Line; 4];
+                let wire = pose.wire(&mut topo, &corners, lines);
+                let face = pose.face(&mut topo, wire, vec![]);
+                let solid = operation(&mut topo, face, &path);
+                let volume = 3.0 * radius * 3.0f64.mul_add(side, PI * radius);
+                check(&topo, solid, volume, name);
+                for face in solid_faces(&topo, solid).unwrap() {
+                    let wire = topo.face(face).unwrap().outer_wire();
+                    for oe in topo.wire(wire).unwrap().edges() {
+                        let edge = topo.edge(oe.edge()).unwrap();
+                        let [a, b] =
+                            [edge.start(), edge.end()].map(|v| topo.vertex(v).unwrap().point());
+                        assert!((b - a).length() > 1e-6, "{name}: no length at {a:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The sides of a patch 100 wide bow 5e-5 out of its corners' plane, so no
+    /// plane holds them: each end is closed by the patch's own surface.
+    #[test]
+    fn a_shallow_patch_is_closed_by_its_own_surface() {
+        for pose in Pose::all() {
+            let mut topo = Topology::new();
+            let at = |i: usize, j: usize| {
+                let bow = if (i + j) % 2 == 1 { 1e-4 } else { 0.0 };
+                pose.at(50.0 * i as f64 - 50.0, 50.0 * j as f64 - 50.0, bow)
+            };
+            let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+            let rows = (0..3).map(|i| (0..3).map(|j| at(i, j)).collect()).collect();
+            let weights = vec![vec![1.0; 3]; 3];
+            let surface =
+                NurbsSurface::new(2, 2, knots.clone(), knots.clone(), rows, weights).unwrap();
+            let sides = [
+                [(0, 0), (1, 0), (2, 0)],
+                [(2, 0), (2, 1), (2, 2)],
+                [(2, 2), (1, 2), (0, 2)],
+                [(0, 2), (0, 1), (0, 0)],
+            ]
+            .map(|side| side.map(|(i, j)| at(i, j)));
+            let v = sides.map(|side| topo.add_vertex(Vertex::new(side[0], 1e-7)));
+            let edges = (0..4)
+                .map(|i| {
+                    let curve =
+                        NurbsCurve::new(2, knots.clone(), sides[i].to_vec(), vec![1.0; 3]).unwrap();
+                    let edge = Edge::new(v[i], v[(i + 1) % 4], EdgeCurve::NurbsCurve(curve));
+                    OrientedEdge::new(topo.add_edge(edge), true)
+                })
+                .collect();
+            let wire = topo.add_wire(Wire::new(edges, true).unwrap());
+            let face = topo.add_face(Face::new(wire, vec![], FaceSurface::Nurbs(surface)));
+            let path = pose.polyline(&[(0.0, 0.0), (0.0, 30.0)]);
+            for (name, operation) in OPERATIONS {
+                let solid = operation(&mut topo, face, &path);
+                check(&topo, solid, 300_000.0, name);
+                for face in solid_faces(&topo, solid).unwrap() {
+                    let face = topo.face(face).unwrap();
+                    for oe in topo.wire(face.outer_wire()).unwrap().edges() {
+                        let edge = topo.edge(oe.edge()).unwrap();
+                        let [a, b] =
+                            [edge.start(), edge.end()].map(|v| topo.vertex(v).unwrap().point());
+                        let (t0, t1) = edge.curve().domain_with_endpoints(a, b);
+                        let middle =
+                            edge.curve()
+                                .evaluate_with_endpoints(f64::midpoint(t0, t1), a, b);
+                        let off = match face.surface() {
+                            FaceSurface::Plane { normal, d } => {
+                                let v = middle - Point3::new(0.0, 0.0, 0.0);
+                                (v.dot(*normal) - d).abs()
+                            }
+                            surface => {
+                                let (u, v) = surface.project_point(middle).unwrap();
+                                (surface.evaluate(u, v).unwrap() - middle).length()
+                            }
+                        };
+                        assert!(off < 1e-6, "{name}: an edge lies {off:e} off its face");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The ends of a ring slit 1e-4 wide do not meet, and each has a cap.
+    #[test]
+    fn a_path_whose_ends_nearly_meet_is_open() {
+        for pose in Pose::all() {
+            let ring = pose.ring(4);
+            let slit = 1.0 - 1e-4 / (2.0 * PI * 20.0);
+            let (path, _) = brepkit_math::nurbs::knot_ops::curve_split(&ring, slit).unwrap();
+            for (name, operation) in OPERATIONS {
+                let mut topo = Topology::new();
+                let profile = pose.stadium(&mut topo);
+                let solid = operation(&mut topo, profile.face, &path);
+                let whole = 2.0 * PI * 20.0f64.mul_add(profile.area, -profile.moment);
+                check_solid(&topo, solid, whole, 1e-5, name);
+                assert_eq!(solid_faces(&topo, solid).unwrap().len(), 6, "{name}");
+            }
+        }
+    }
+
+    /// The path of a square that keeps its orientation turns back across the
+    /// square's plane by 1.3e-6, between any even samples of it.
+    #[test]
+    fn a_fixed_profile_is_refused_along_a_path_that_turns_back_a_little() {
+        for pose in Pose::all() {
+            let path = |slow: f64| {
+                let points = [
+                    (0.0, 0.0),
+                    (0.0, slow / 3.0),
+                    (1.0 / 3.0, 2.0 * slow / 3.0 - 0.1),
+                ];
+                let mut points: Vec<Point3> =
+                    points.iter().map(|&(x, z)| pose.at(x, 0.0, z)).collect();
+                points.push(pose.at(1.0, 0.0, 1.0 / 3.0 - 0.3 + slow));
+                let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+                NurbsCurve::new(3, knots, points, vec![1.0; 4]).unwrap()
+            };
+            let options = SweepOptions {
+                contact_mode: SweepContactMode::Fixed,
+                ..SweepOptions::default()
+            };
+            let mut topo = Topology::new();
+            let square = [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)];
+            let wire = pose.wire(&mut topo, &square, vec![EdgeCurve::Line; 4]);
+            let face = pose.face(&mut topo, wire, vec![]);
+            assert!(sweep_with_options(&mut topo, face, &path(0.0899), &options).is_err());
+            let rising = sweep_with_options(&mut topo, face, &path(0.0901), &options).unwrap();
+            check_solid(&topo, rising, 1.0 / 3.0 - 0.3 + 0.0901, 1e-7, "rising");
+        }
+    }
+
+    /// A guide that stands at the centre of a ring gives each section its
+    /// direction there.
+    #[test]
+    fn a_guide_can_stand_at_the_centre_of_a_ring() {
+        for pose in Pose::all() {
+            let mut topo = Topology::new();
+            let profile = pose.stadium(&mut topo);
+            let centre = pose.at(20.0, 0.0, 0.0);
+            let knots = vec![0.0, 0.0, 1.0, 1.0];
+            let guide = NurbsCurve::new(1, knots, vec![centre; 2], vec![1.0; 2]).unwrap();
+            let options = SweepOptions {
+                aux_spine: Some(guide),
+                ..SweepOptions::default()
+            };
+            let path = pose.ring(4);
+            let solid = sweep_with_options(&mut topo, profile.face, &path, &options).unwrap();
+            let volume = 2.0 * PI * 20.0f64.mul_add(profile.area, -profile.moment);
+            check(&topo, solid, volume, "ring");
+        }
+    }
+
     /// A side of a square 1e-3 wide that bows out by 8e-6 is no line, and the
     /// face it bounds keeps the splines that are.
     #[test]
@@ -600,15 +795,19 @@ mod tests {
             let bowed = 4.0 / 3.0 * bow * h;
             let moment = bowed * 0.4f64.mul_add(bow, h);
             let volume = PI / 2.0 * radius.mul_add(4.0f64.mul_add(h * h, bowed), -moment);
-            for (name, operation) in OPERATIONS {
-                let solid = operation(&mut topo, face, &path);
-                let report = validate_solid(&topo, solid).unwrap();
-                assert!(report.is_valid(), "{name}: {:?}", report.issues);
-                let held = solid_volume(&topo, solid, 1e-6).unwrap();
-                assert!(
-                    (held - volume).abs() < 1e-5 * volume,
-                    "{name}: {held:e} against {volume:e}"
-                );
+            let straight = pose.polyline(&[(0.0, 0.0), (0.0, radius)]);
+            let prism = radius * 4.0f64.mul_add(h * h, bowed);
+            for (path, volume) in [(path, volume), (straight, prism)] {
+                for (name, operation) in OPERATIONS {
+                    let solid = operation(&mut topo, face, &path);
+                    let report = validate_solid(&topo, solid).unwrap();
+                    assert!(report.is_valid(), "{name}: {:?}", report.issues);
+                    let held = solid_volume(&topo, solid, 1e-6).unwrap();
+                    assert!(
+                        (held - volume).abs() < 1e-5 * volume,
+                        "{name}: {held:e} against {volume:e}"
+                    );
+                }
             }
             let splines = topo
                 .wire(wire)
