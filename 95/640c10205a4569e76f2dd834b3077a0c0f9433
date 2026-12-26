@@ -1,0 +1,23 @@
+crates/algo/src/builder/face_splitter/special_cases.rs
+  s_16e4c3aefa66e5::t_2db06b690c8f4a 4698-4715,4985-4997,5027-5031,5033-5034,5037-5039,5042-5045,5060,5180-5181,5699-5706,6434-6464,9694-9861
+crates/operations/tests/eccentric_tangent_bores.rs
+  s_16e4c3aefa66e5::t_80187a62085227 111-112,114-120,123
+crates/operations/tests/hole_near_a_pocket_corner.rs
+  s_16e4c3aefa66e5::t_f7befe9e73cefe 1-149
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "95640c10205a4569e76f2dd834b3077a0c0f9433",
+  "prompts": {},
+  "sessions": {
+    "s_16e4c3aefa66e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d1e0bb5d-a6d5-415e-99cf-262d4d8a7573",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
