@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797882594917,
+  "lastUpdate": 1798299368997,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -84239,6 +84239,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 28792236,
             "range": "± 110452",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hi@andymai.com",
+            "name": "Andy Aragon",
+            "username": "andymai"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b9a689177f82f386d4f897170210ad85b75982e5",
+          "message": "docs(skills): add a skill that works through the open GitHub issues (#3065)\n\n## Summary\n\nThe repo has 101 open issues, and no written procedure tells an\nunsupervised session how to work through them. Each session decides\nagain what to take first, when a fix is ready to merge, and when to\nstop.\n\nThis PR adds the `issue-loop` skill. `/loop /issue-loop` takes issues\nfrom repro to merged fix with one set of rules:\n\n- **Order.** Wrong results come first, then hangs and regressions,\nrefusals, slow paths, and proof gaps. Issues that share one root go in\none PR.\n- **Proof gaps.** The loop probes each one through a public call with\nrealistic input. It fixes the ones that fail. It closes the rest as not\nplanned, with the probe's numbers.\n- **Local gate.** An engine change needs a regression test in three\nposes and the suites of the touched crates. The pose sweep and the truth\naudit must match main. A hot path can be at most 5% slower.\n- **Review.** Each finding runs as a test. After five rounds with real\nfindings, the loop changes the approach and does not patch again.\n- **Give-up rule.** After three passes in a row that find nothing new,\nthe loop writes its findings on the issue and takes the next one.\n\nThe loop merges and closes only its own PRs, which have the label\n`loop:pr`.\n\n## Changes\n\n- `.claude/skills/issue-loop/SKILL.md` has the steps of one iteration.\n`reference.md` has the parts that only some iterations need, such as the\nfirst run and the brepjs version bump.\n- `lane.sh` runs one heavy command at a time on 8 cores at low priority.\nIt does not start the command while a game runs, more than 8 cores are\nbusy, or less than 150 GB of disk is free. It stops a command after 90\nminutes.\n- `sweeps.sh` compares the pose sweep and the truth audit of a branch\nwith main's, at the commit where the branch left main. Only one\ncomparison runs at a time.\n- The `roadmap` skill gets one exception. Work on a GitHub issue does\nnot add a line to its Closed list, because the PR and the issue hold\nthat record.\n- The `pr-workflow` skill names `Greptile Review` as an AI review check,\nbecause it ran on this PR.\n- The skill index gets one row.\n\nNo kernel code changes.",
+          "timestamp": "2026-12-26T07:31:56-08:00",
+          "tree_id": "f1f0145e699bd782ff019e4630019f81264d8d5e",
+          "url": "https://github.com/andymai/brepkit/commit/b9a689177f82f386d4f897170210ad85b75982e5"
+        },
+        "date": 1798299349285,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 745901,
+            "range": "± 10874",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 761976,
+            "range": "± 7840",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 12426,
+            "range": "± 120",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 484990,
+            "range": "± 2948",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 17552412,
+            "range": "± 806634",
             "unit": "ns/iter"
           }
         ]
