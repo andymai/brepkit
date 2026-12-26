@@ -19,7 +19,7 @@ mod tests {
         SweepContactMode, SweepCornerMode, SweepOptions, sweep, sweep_along_edges, sweep_smooth,
         sweep_with_options,
     };
-    use brepkit_operations::tessellate::{is_watertight, tessellate_solid};
+    use brepkit_operations::tessellate::{TriangleMesh, is_watertight, tessellate_solid};
     use brepkit_operations::validate::validate_solid;
     use brepkit_topology::Topology;
     use brepkit_topology::edge::{Edge, EdgeCurve, EdgeId};
@@ -274,11 +274,13 @@ mod tests {
         ("pipe", |t, f, p| pipe(t, f, p, None).unwrap()),
     ];
 
-    fn check(topo: &Topology, solid: SolidId, volume: f64, label: &str) {
-        check_within(topo, solid, volume, 1e-7, label);
-    }
-
-    fn check_within(topo: &Topology, solid: SolidId, volume: f64, within: f64, label: &str) {
+    fn check_solid(
+        topo: &Topology,
+        solid: SolidId,
+        volume: f64,
+        within: f64,
+        label: &str,
+    ) -> TriangleMesh {
         let report = validate_solid(topo, solid).unwrap();
         assert!(report.is_valid(), "{label}: {:?}", report.issues);
         let exact = solid_volume(topo, solid, 0.01).unwrap();
@@ -288,6 +290,11 @@ mod tests {
         );
         let mesh = tessellate_solid(topo, solid, 0.01).unwrap();
         assert!(is_watertight(&mesh), "{label}");
+        mesh
+    }
+
+    fn check(topo: &Topology, solid: SolidId, volume: f64, label: &str) {
+        let mesh = check_solid(topo, solid, volume, 1e-7, label);
         let meshed = oriented_mesh_volume(&mesh);
         assert!(
             (meshed - volume).abs() < 0.01 * volume,
@@ -713,7 +720,7 @@ mod tests {
                 let solid = sweep_with_options(&mut topo, profile.face, &path, &options).unwrap();
                 assert_eq!(solid_faces(&topo, solid).unwrap().len(), 14);
                 let volume = length * profile.area;
-                check_within(&topo, solid, volume, 1e-6, "constant normal");
+                check_solid(&topo, solid, volume, 1e-6, "constant normal");
             }
         }
     }
