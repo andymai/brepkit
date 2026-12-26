@@ -135,10 +135,13 @@ cases are parked.
 
 1. Comment on the issue with the decision in one sentence. Give two or three options and what
    each one breaks. Recommend one, with one reason.
-2. Add the label `loop:needs-andy`, and add one line under "Needs Andy" in the state file.
+2. Add the label `loop:needs-andy`. In the state file, move the root from "Current root" to
+   "Needs Andy", with its phase, its branch, and the URL of your comment.
 3. Send one push notification. Then take the next root. Do not wait.
 
-When Andy answers on the issue or in the session, remove the label and resume the root.
+Your comments use Andy's account. So a comment is an answer only if it is later than your
+comment and the loop did not post it. When Andy answers there or in the session, remove the
+label. Move the root back to "Current root" when no other root is there.
 
 ## Run brepjs on a local kernel
 
@@ -167,7 +170,9 @@ If the kernel is right and the adapter is wrong, file the issue in brepjs and fi
    entries, restore the lockfile and edit four lines by hand. They are the pin in the root
    `devDependencies`, and the version, URL, and integrity of `node_modules/brepkit-wasm`. Then
    run `npm ci`.
-3. Run the whole brepkit project and the baseline check, as above.
+3. Run the whole brepkit project and the baseline check on the package from npm. Use the
+   commands of the section above, but without the alias. Make sure that
+   `node_modules/brepkit-wasm/package.json` has the new version.
 
    | The check reports | Do this |
    |---|---|
