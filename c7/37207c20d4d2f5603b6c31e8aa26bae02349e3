@@ -1,0 +1,25 @@
+.claude/skills/issue-loop/SKILL.md
+  s_fe1eed7c56e374::t_669fa38367d5b7 222-223
+.claude/skills/issue-loop/reference.md
+  s_fe1eed7c56e374::t_7a7fd93a88011b 166-167,173
+.claude/skills/issue-loop/sweeps.sh
+  s_fe1eed7c56e374::t_7e89e4597be430 8-16
+.claude/skills/pr-workflow/SKILL.md
+  s_fe1eed7c56e374::t_7cd6a83bf0570f 52
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c737207c20d4d2f5603b6c31e8aa26bae02349e3",
+  "prompts": {},
+  "sessions": {
+    "s_fe1eed7c56e374": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "28dc27f5-e8e4-4b77-93b4-fee174bdde15",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
