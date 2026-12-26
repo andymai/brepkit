@@ -1,0 +1,35 @@
+.claude/skills/roadmap/SKILL.md
+  s_fe1eed7c56e374::t_36e9ee0a6843bb 22-26
+.claude/skills/issue-loop/sweeps.sh
+  s_fe1eed7c56e374::t_7809f18246fcb3 1-58
+.claude/skills/issue-loop/SKILL.md
+  s_fe1eed7c56e374::t_06ef189c9af143 11,13-15,74,152-153,163-164,235
+  s_fe1eed7c56e374::t_5269ae4248a687 18-34,39,41-43,45,47-51,57,62-68,87,91,94,96-98,101-104,115-116,118,122,154,165-166,168,173-178,182-183,190,192,212-215,221,225-226,231-232,264-266,268-271,273-276,284-285
+  s_fe1eed7c56e374::t_dd0268e4414b3e 61
+  s_fe1eed7c56e374::t_c3eadff2eb8dd6 1-10,12,16-17,35-38,40,44,46,52-56,58-60,69-73,78-86,88-90,92-93,95,99-100,105-114,117,119-121,123-151,155-162,167,169-172,179-181,184-189,191,193-211,216-220,222-224,227-230,233-234,238-263,267,272,277-283,286
+  s_fe1eed7c56e374::t_ec56c7d04bb8f7 75-77,236-237
+.claude/skills/issue-loop/lane.sh
+  s_fe1eed7c56e374::t_31b67fce89283e 1-60
+.claude/skills/issue-loop/reference.md
+  s_fe1eed7c56e374::t_033faf42941e8f 1-2,6-9,11-16,20-23,25-30,32-48,50-53,56-59,65,70-88,90,94-101,105-111,114-126,128-132,135-140,146,151-170,174-176,178-192
+  s_fe1eed7c56e374::t_7809f18246fcb3 3-5,10,17-19,24,31,49,54-55,60-64,66-69,89,91-93,102-104,112-113,127,141-145,147-150,171-173,177
+  s_fe1eed7c56e374::t_06ef189c9af143 133-134
+.claude/skills/README.md
+  s_fe1eed7c56e374::t_36e9ee0a6843bb 13
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e263ccb7560ea0aab7a0b692d7fbc7ff469af02e",
+  "prompts": {},
+  "sessions": {
+    "s_fe1eed7c56e374": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "28dc27f5-e8e4-4b77-93b4-fee174bdde15",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
