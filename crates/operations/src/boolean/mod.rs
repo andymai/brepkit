@@ -5931,9 +5931,10 @@ fn mesh_volume_within(mesh: &crate::tessellate::TriangleMesh) -> (f64, f64) {
 
 /// Whether `result` is no less valid than its operands where one of them has a
 /// B-spline wall closed on its own seam: the Euler count balances though a
-/// hole round that seam crosses the wall's outline.
+/// hole round that seam crosses the wall's outline. A fitted section's ends
+/// are covered first, as every boolean leaves them.
 fn closed_wall_result_holds(
-    topo: &Topology,
+    topo: &mut Topology,
     result: SolidId,
     operands: &[SolidId],
 ) -> Result<bool, crate::OperationsError> {
@@ -5942,6 +5943,11 @@ fn closed_wall_result_holds(
         closed |= has_closed_spline_wall(topo, operand)?;
     }
     if !closed || crate::validate::validate_solid(topo, result)?.is_valid() {
+        return Ok(true);
+    }
+    let held = inputs_vertex_tolerance(topo, operands);
+    cover_fitted_end_gaps(topo, result, held)?;
+    if crate::validate::validate_solid(topo, result)?.is_valid() {
         return Ok(true);
     }
     for &operand in operands {
