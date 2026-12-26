@@ -296,7 +296,7 @@ impl<'a> Track<'a> {
             basis: [tangent; 3],
         };
         (track.reference, track.basis) =
-            match resolve_placement(manner.placement, profile.normal, tangent) {
+            match resolve_placement(manner.placement, profile.facing(tangent), tangent) {
                 ProfilePlacement::AsPositioned => {
                     let first = &track.frames(&track.legs[0], &[0.0], track.up)?[0];
                     (first.origin, [first.right, first.up, first.tangent])

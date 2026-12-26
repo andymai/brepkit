@@ -55,6 +55,9 @@ pub struct Profile {
     loops: Vec<ProfileLoop>,
     /// The boundary's own normal, on the side the sweep leaves it.
     pub normal: Vec3,
+    /// The normal of the outline's corners alone, on either side. `None` where
+    /// they bound no area.
+    corners_normal: Option<Vec3>,
     /// A point of the boundary.
     pub anchor: Point3,
     /// The boundary's diagonal.
@@ -123,6 +126,12 @@ impl Profile {
         if normal.dot(toward) < 0.0 {
             normal = -normal;
         }
+        let corners: Vec<Point3> = loops[0]
+            .edges
+            .iter()
+            .map(|le| le.span.control_points()[0])
+            .collect();
+        let corners_normal = crate::winding::newell_normal(&corners).normalize().ok();
         let all: Vec<Point3> = samples.iter().flatten().copied().collect();
         let anchor = samples[0][0];
         let extent = diagonal(&all);
@@ -141,11 +150,21 @@ impl Profile {
             face,
             loops,
             normal,
+            corners_normal,
             anchor,
             extent,
             mean: crate::winding::polygon_centroid(&samples[0]),
             in_plane: off_plane <= 10.0f64.madd(tol.linear, IN_PLANE_REL_TOL * extent),
         })
+    }
+
+    /// The boundary's normal or its corners', whichever is nearer `way`. Edges
+    /// that bow out of their corners' plane tilt the first, though the profile
+    /// stands square to the path.
+    pub fn facing(&self, way: Vec3) -> Vec3 {
+        self.corners_normal
+            .filter(|n| n.dot(way).abs() > self.normal.dot(way).abs())
+            .unwrap_or(self.normal)
     }
 
     /// Take the boundary's normal on its other side, for a sweep that leaves

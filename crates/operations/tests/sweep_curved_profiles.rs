@@ -11,6 +11,7 @@ mod tests {
     use brepkit_math::mat::Mat4;
     use brepkit_math::nurbs::curve::NurbsCurve;
     use brepkit_math::nurbs::fitting::interpolate;
+    use brepkit_math::nurbs::surface::NurbsSurface;
     use brepkit_math::surfaces::CylindricalSurface;
     use brepkit_math::vec::{Point3, Vec3};
     use brepkit_operations::measure::{oriented_mesh_volume, solid_volume};
@@ -386,6 +387,53 @@ mod tests {
             [16, 8, 32],
             |area, moment| 2.0 * PI * 20.0f64.mul_add(area, -moment),
         );
+    }
+
+    /// The sides of a patch 4 by 3 bow out of its corners' plane and tilt its
+    /// boundary by 9 degrees. It is swept from where it lies, as its corners
+    /// stand square to the path.
+    #[test]
+    fn a_patch_with_bowed_sides_is_swept_from_where_it_lies() {
+        for pose in Pose::all() {
+            let mut topo = Topology::new();
+            let at = |i: i32, j: i32| {
+                let (x, y) = (2.0 * f64::from(i - 1), 1.5 * f64::from(j - 1));
+                let z = match (i, j) {
+                    (1, 1) => 1.0,
+                    (1, _) | (_, 1) => 0.6 * (x - y).signum(),
+                    _ => 0.2 * x * y / 3.0,
+                };
+                pose.at(x, y, z)
+            };
+            let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+            let rows = (0..3).map(|i| (0..3).map(|j| at(i, j)).collect()).collect();
+            let weights = vec![vec![1.0; 3]; 3];
+            let surface =
+                NurbsSurface::new(2, 2, knots.clone(), knots.clone(), rows, weights).unwrap();
+            let sides = [
+                [(0, 0), (1, 0), (2, 0)],
+                [(2, 0), (2, 1), (2, 2)],
+                [(2, 2), (1, 2), (0, 2)],
+                [(0, 2), (0, 1), (0, 0)],
+            ]
+            .map(|side| side.map(|(i, j)| at(i, j)));
+            let v = sides.map(|side| topo.add_vertex(Vertex::new(side[0], 1e-7)));
+            let edges = (0..4)
+                .map(|i| {
+                    let curve =
+                        NurbsCurve::new(2, knots.clone(), sides[i].to_vec(), vec![1.0; 3]).unwrap();
+                    let edge = Edge::new(v[i], v[(i + 1) % 4], EdgeCurve::NurbsCurve(curve));
+                    OrientedEdge::new(topo.add_edge(edge), true)
+                })
+                .collect();
+            let wire = topo.add_wire(Wire::new(edges, true).unwrap());
+            let face = topo.add_face(Face::new(wire, vec![], FaceSurface::Nurbs(surface)));
+            let path = pose.polyline(&[(0.0, 0.0), (0.0, 12.0)]);
+            for (name, operation) in OPERATIONS {
+                let solid = operation(&mut topo, face, &path);
+                check(&topo, solid, 144.0, name);
+            }
+        }
     }
 
     /// Curved, pierced and spline-encoded profiles along a chain of lines and
