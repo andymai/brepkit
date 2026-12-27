@@ -1055,6 +1055,7 @@ fn try_build_composite_classifier(topo: &Topology, solid: SolidId) -> Option<Ana
     let mut inner_cylinders: Vec<(Point3, Vec3, f64, f64, f64)> = Vec::new();
     let mut outer_cones: Vec<(Point3, Vec3, f64, f64, f64, f64)> = Vec::new();
     let mut inner_cones: Vec<(Point3, Vec3, f64, f64, f64, f64)> = Vec::new();
+    let mut cavity_corners: Vec<Point3> = Vec::new();
 
     for &fid in shell.faces() {
         let face = topo.face(fid).ok()?;
@@ -1071,6 +1072,10 @@ fn try_build_composite_classifier(topo: &Topology, solid: SolidId) -> Option<Ana
                     outer_planes.push((n, dv));
                 } else {
                     inner_planes.push((n, dv));
+                    for oe in topo.wire(face.outer_wire()).ok()?.edges() {
+                        let edge = topo.edge(oe.edge()).ok()?;
+                        cavity_corners.push(topo.vertex(edge.start()).ok()?.point());
+                    }
                 }
             }
             FaceSurface::Cylinder(cyl) => {
@@ -1130,71 +1135,49 @@ fn try_build_composite_classifier(topo: &Topology, solid: SolidId) -> Option<Ana
                     inner_cones.push((apex, axis, z_min, z_max, r_min, r_max));
                 }
             }
-            // Sphere, Torus, NURBS — skip for composite classifier
-            FaceSurface::Sphere(_) | FaceSurface::Torus(_) | FaceSurface::Nurbs(_) => {}
+            // Neither model holds such a face: a dent it leaves would read as
+            // material.
+            FaceSurface::Sphere(_) | FaceSurface::Torus(_) | FaceSurface::Nurbs(_) => return None,
         }
     }
 
-    // A box model is only valid when the plane set actually IS a box:
-    // every plane axis-aligned with at most 2 distinct offsets per axis.
-    // Plane soups from solids with extra features (e.g. an oblique-walled
-    // hole cut through a cavity wall) previously collapsed into a garbage
-    // min/max box that confidently misclassified interior cavity points,
-    // poisoning every subsequent boolean on the solid.
-    let build_box = |planes: &[(Vec3, f64)]| -> Option<AnalyticClassifier> {
+    // A box model is only valid when the plane set actually IS a box: every
+    // plane axis-aligned, with at most one offset for each of the six ways a
+    // plane can face. Plane soups from solids with extra features (e.g. an
+    // oblique-walled hole cut through a cavity wall) would otherwise collapse
+    // into a garbage box that misclassifies interior cavity points, poisoning
+    // every subsequent boolean on the solid.
+    //
+    // The planes face out of the solid, so a cavity's face into the cavity.
+    // A cavity can be open on a side, and has no bound there.
+    let build_box = |planes: &[(Vec3, f64)], cavity: bool| -> Option<AnalyticClassifier> {
         if planes.len() < 4 {
             return None;
         }
         let axis_tol = 1e-9;
-        let mut x_vals = Vec::new();
-        let mut y_vals = Vec::new();
-        let mut z_vals = Vec::new();
+        let mut bounds = [[None::<f64>; 2]; 3];
         for &(normal, d) in planes {
-            if normal.x().abs() > 1.0 - axis_tol {
-                x_vals.push(d / normal.x());
-            } else if normal.y().abs() > 1.0 - axis_tol {
-                y_vals.push(d / normal.y());
-            } else if normal.z().abs() > 1.0 - axis_tol {
-                z_vals.push(d / normal.z());
-            } else {
-                // Oblique plane — this is not a box.
+            let n = [normal.x(), normal.y(), normal.z()];
+            let axis = n.iter().position(|c| c.abs() > 1.0 - axis_tol)?;
+            let at = d / n[axis];
+            let upper = (n[axis] > 0.0) != cavity;
+            let bound = &mut bounds[axis][usize::from(upper)];
+            if bound.is_some_and(|b| (b - at).abs() >= tol.linear) {
                 return None;
             }
+            *bound = Some(at);
         }
-        if x_vals.is_empty() || y_vals.is_empty() || z_vals.is_empty() {
-            return None;
-        }
-        // Sort and dedup within tolerance; more than 2 distinct offsets on
-        // an axis means extra faces the box cannot represent.
-        let sort_dedup = |v: &mut Vec<f64>| -> bool {
-            v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-            v.dedup_by(|a, b| (*a - *b).abs() < tol.linear);
-            v.len() <= 2
+        let closed = |side: [Option<f64>; 2]| match side {
+            [Some(lo), Some(hi)] => (lo < hi).then_some((lo, hi)),
+            [Some(lo), None] if cavity => Some((lo, f64::INFINITY)),
+            [None, Some(hi)] if cavity => Some((f64::NEG_INFINITY, hi)),
+            [_, _] => None,
         };
-        if !sort_dedup(&mut x_vals) || !sort_dedup(&mut y_vals) || !sort_dedup(&mut z_vals) {
-            return None;
-        }
-        let x_min = *x_vals.first()?;
-        let x_max = if x_vals.len() >= 2 {
-            *x_vals.last()?
-        } else {
-            x_min + 1e6
-        };
-        let y_min = *y_vals.first()?;
-        let y_max = if y_vals.len() >= 2 {
-            *y_vals.last()?
-        } else {
-            y_min + 1e6
-        };
-        let z_min = *z_vals.first()?;
-        let z_max = if z_vals.len() >= 2 {
-            *z_vals.last()?
-        } else {
-            z_min + 1e6
-        };
+        let [x, y, z] = bounds.map(closed);
+        let (x, y, z) = (x?, y?, z?);
         Some(AnalyticClassifier::Box {
-            min: Point3::new(x_min, y_min, z_min),
-            max: Point3::new(x_max, y_max, z_max),
+            min: Point3::new(x.0, y.0, z.0),
+            max: Point3::new(x.1, y.1, z.1),
         })
     };
 
@@ -1234,12 +1217,28 @@ fn try_build_composite_classifier(topo: &Topology, solid: SolidId) -> Option<Ana
                 cones: cones.to_vec(),
             })
         } else {
-            build_box(planes)
+            build_box(planes, reversed)
         }
     };
 
     let outer = build_classifier(&outer_planes, &outer_cylinders, &outer_cones, false)?;
     let inner = build_classifier(&inner_planes, &inner_cylinders, &inner_cones, true)?;
+    // Two slots that meet leave faces past the box their planes bound.
+    if let AnalyticClassifier::Box { min, max } = &inner {
+        let band = tol.linear * 10.0;
+        let holds = |p: &Point3| {
+            [
+                (p.x(), min.x(), max.x()),
+                (p.y(), min.y(), max.y()),
+                (p.z(), min.z(), max.z()),
+            ]
+            .iter()
+            .all(|&(c, lo, hi)| c >= lo - band && c <= hi + band)
+        };
+        if !cavity_corners.iter().all(holds) {
+            return None;
+        }
+    }
 
     Some(AnalyticClassifier::Composite {
         outer: std::boxed::Box::new(outer),
