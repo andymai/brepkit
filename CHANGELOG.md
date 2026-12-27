@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.12.14](https://github.com/andymai/brepkit/compare/v4.12.13...v4.12.14) (2026-12-27)
+
+
+### Bug Fixes
+
+* **blend,operations,offset:** correct rounds at rough corners and offsets of rounded rims ([#3078](https://github.com/andymai/brepkit/issues/3078)) ([d3b38d0](https://github.com/andymai/brepkit/commit/d3b38d0bda6ca89a7c33e8c2ec697e7177296ce6))
+
 ## [4.12.13](https://github.com/andymai/brepkit/compare/v4.12.12...v4.12.13) (2026-12-27)
 
 
