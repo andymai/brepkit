@@ -13,6 +13,7 @@ use brepkit_math::nurbs::fitting::interpolate;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_operations::blend_ops::fillet_v2;
 use brepkit_operations::boolean::{BooleanOp, boolean};
+use brepkit_operations::extrude::extrude;
 use brepkit_operations::measure::solid_volume;
 use brepkit_operations::offset_v2::offset_solid_v2;
 use brepkit_operations::primitives::{make_box, make_cone, make_cylinder, make_sphere, make_torus};
@@ -21,12 +22,12 @@ use brepkit_operations::tessellate::{is_watertight, tessellate_solid};
 use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
-use brepkit_topology::edge::{EdgeCurve, EdgeId};
+use brepkit_topology::edge::{Edge, EdgeCurve, EdgeId};
 use brepkit_topology::explorer::{solid_edges, solid_faces};
-use brepkit_topology::face::{FaceId, FaceSurface};
+use brepkit_topology::face::{Face, FaceId, FaceSurface};
 use brepkit_topology::solid::SolidId;
 use brepkit_topology::vertex::Vertex;
-use brepkit_topology::wire::OrientedEdge;
+use brepkit_topology::wire::{OrientedEdge, Wire};
 
 type Make = fn(&mut Topology) -> SolidId;
 type Build<'a> = &'a dyn Fn(&mut Topology) -> SolidId;
@@ -76,10 +77,15 @@ fn poses() -> [(&'static str, Mat4); 3] {
 /// Every check the tests share: valid, watertight, no face refit as NURBS,
 /// and the volume within `1e-9` of `truth`.
 fn assert_exact(topo: &Topology, solid: SolidId, truth: f64, label: &str) {
-    let report = validate_solid(topo, solid).unwrap();
-    assert!(report.is_valid(), "{label}: {:?}", report.issues);
     let mesh = tessellate_solid(topo, solid, 0.01).unwrap();
     assert!(is_watertight(&mesh), "{label}: open or non-manifold mesh");
+    assert_exact_unmeshed(topo, solid, truth, label);
+}
+
+/// The checks of [`assert_exact`] that read the solid without its mesh.
+fn assert_exact_unmeshed(topo: &Topology, solid: SolidId, truth: f64, label: &str) {
+    let report = validate_solid(topo, solid).unwrap();
+    assert!(report.is_valid(), "{label}: {:?}", report.issues);
     for f in solid_faces(topo, solid).unwrap() {
         let surface = topo.face(f).unwrap().surface();
         assert!(
@@ -630,6 +636,200 @@ fn cavities_shrink_as_their_solid_grows() {
                 "{label}"
             );
             assert_material(&topo, offset, &place, probes, &label);
+        }
+    }
+}
+
+/// A prism's base set out by a distance: its area, and its centroid along x.
+type Base = fn(f64) -> (f64, f64);
+
+/// A plane through `(0, 0, 10)` tilted by `tilt` cuts the top off `solid`.
+fn cut_top(topo: &mut Topology, solid: SolidId, tilt: &Mat4) -> SolidId {
+    let block = make_box(topo, 60.0, 60.0, 60.0).unwrap();
+    let place = Mat4::translation(0.0, 0.0, 10.0) * *tilt * Mat4::translation(-30.0, -30.0, 0.0);
+    transform_solid(topo, block, &place).unwrap();
+    boolean(topo, BooleanOp::Cut, solid, block).unwrap()
+}
+
+/// A slab 20 tall over a rectangle 6 by 4 about the axis, with a half circle
+/// on each of its short sides.
+fn round_ended_slab(topo: &mut Topology) -> SolidId {
+    let up = Vec3::new(0.0, 0.0, 1.0);
+    let [a, b, c, d] = [(-3.0, -2.0), (3.0, -2.0), (3.0, 2.0), (-3.0, 2.0)]
+        .map(|(x, y)| topo.add_vertex(Vertex::new(Point3::new(x, y, 0.0), 1e-7)));
+    let end = |x: f64| EdgeCurve::Circle(Circle3D::new(Point3::new(x, 0.0, 0.0), up, 2.0).unwrap());
+    let edges = [
+        (a, b, EdgeCurve::Line),
+        (b, c, end(3.0)),
+        (c, d, EdgeCurve::Line),
+        (d, a, end(-3.0)),
+    ]
+    .map(|(from, to, curve)| OrientedEdge::new(topo.add_edge(Edge::new(from, to, curve)), true));
+    let wire = topo.add_wire(Wire::new(edges.to_vec(), true).unwrap());
+    let plane = FaceSurface::Plane { normal: up, d: 0.0 };
+    let base = topo.add_face(Face::new(wire, vec![], plane));
+    extrude(topo, base, up, 20.0).unwrap()
+}
+
+/// A cylinder, a half cylinder, a slab with round ends and a cone, each cut
+/// off by a plane oblique to its axis, offset in and out: the cut's rim stays
+/// an ellipse, or arcs of one, on the moved wall.
+///
+/// A prism cut so holds its base's area by its height over the base's
+/// centroid. A cone of slope `k` is `pi k² p³ / 3 (cos² t - k² sin² t)^1.5`
+/// from its apex to a plane `p` off tilted by `t`.
+#[test]
+fn solids_cut_obliquely_offset_exactly() {
+    let tilts = [
+        ("about x", Mat4::rotation_x(0.4)),
+        ("about y", Mat4::rotation_y(-0.3)),
+        ("about both", Mat4::rotation_x(0.3) * Mat4::rotation_y(0.35)),
+    ];
+    let half: Make = |t| {
+        let c = make_cylinder(t, 3.0, 20.0).unwrap();
+        let b = make_box(t, 10.0, 10.0, 30.0).unwrap();
+        transform_solid(t, b, &Mat4::translation(-10.0, -5.0, -5.0)).unwrap();
+        boolean(t, BooleanOp::Cut, c, b).unwrap()
+    };
+    // A half disc of `r` whose flat side stands `d` behind its centre.
+    let segment: Base = |d| {
+        let r = 3.0 + d;
+        let from_flat = (d / r).acos();
+        let area = r * r * (PI - from_flat) + d * (r * r - d * d).sqrt();
+        (area, 2.0 / 3.0 * (r * r - d * d).powf(1.5) / area)
+    };
+    let prisms: [(&str, Make, Base); 3] = [
+        (
+            "cylinder",
+            |t| make_cylinder(t, 3.0, 20.0).unwrap(),
+            |d| (PI * (3.0 + d).powi(2), 0.0),
+        ),
+        ("half cylinder", half, segment),
+        ("slab", round_ended_slab, |d| {
+            let r = 2.0 + d;
+            (PI * r * r + 12.0 * r, 0.0)
+        }),
+    ];
+    let check = |make: Make, tilt: &Mat4, distance: f64, truth: f64, name: &str| {
+        for (pose, place) in poses() {
+            let label = format!("{name} {pose} {distance}");
+            let mut topo = Topology::new();
+            let whole = make(&mut topo);
+            let solid = cut_top(&mut topo, whole, tilt);
+            transform_solid(&mut topo, solid, &place).unwrap();
+            let offset = offset_solid_v2(&mut topo, solid, distance).expect(&label);
+            assert_exact(&topo, offset, truth, &label);
+        }
+    };
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    for (way, tilt) in &tilts {
+        let n = tilt.mul_point(Point3::new(0.0, 0.0, 1.0)) - origin;
+        for d in [-0.5, 0.5, 1.5] {
+            for &(name, make, base) in &prisms {
+                let (area, x) = base(d);
+                let height = 10.0 + (d - n.x() * x) / n.z() + d;
+                check(make, tilt, d, area * height, &format!("{name} cut {way}"));
+            }
+            let slope = 0.3_f64;
+            let to_plane = |p: f64| {
+                let across = n.z() * n.z() - slope * slope * (1.0 - n.z() * n.z());
+                PI / 3.0 * slope * slope * p.powi(3) / across.powf(1.5)
+            };
+            let rise = d * (1.0 + slope * slope).sqrt() / slope;
+            let apex = 6.0 / slope + rise;
+            let truth =
+                PI / 3.0 * slope * slope * (apex + d).powi(3) - to_plane((apex - 10.0) * n.z() - d);
+            let cone: Make = |t| make_cone(t, 6.0, 0.6, 18.0).unwrap();
+            check(cone, tilt, d, truth, &format!("cone cut {way}"));
+        }
+    }
+}
+
+/// Moves the lower end of a cylinder's straight seam `by` round its rim, a
+/// circle or an ellipse, and runs the seam aslant between its ends.
+fn turn_foot(topo: &mut Topology, wall: FaceId, by: f64) {
+    let surface = topo.face(wall).unwrap().surface().clone();
+    let wire = topo.wire(topo.face(wall).unwrap().outer_wire()).unwrap();
+    let edges: Vec<EdgeId> = wire.edges().iter().map(OrientedEdge::edge).collect();
+    let ends = |e: EdgeId| (topo.edge(e).unwrap().start(), topo.edge(e).unwrap().end());
+    let point = |v| topo.vertex(v).unwrap().point();
+    let seam = edges.iter().copied().find(|&e| ends(e).0 != ends(e).1);
+    let (seam, (start, end)) = seam.map(|e| (e, ends(e))).unwrap();
+    let foot_first = point(start).z() < point(end).z();
+    let (foot, head) = if foot_first {
+        (start, end)
+    } else {
+        (end, start)
+    };
+    let rim = edges.iter().copied().find(|&e| ends(e) == (foot, foot));
+    let rim = rim.unwrap();
+    let (center, normal) = match topo.edge(rim).unwrap().curve() {
+        EdgeCurve::Circle(c) => (c.center(), c.normal()),
+        EdgeCurve::Ellipse(e) => (e.center(), e.normal()),
+        EdgeCurve::Line | EdgeCurve::NurbsCurve(_) => unreachable!("a rim is a conic"),
+    };
+    let (u, top) = surface.project_point(point(head)).unwrap();
+    let at = |u: f64, v: f64| surface.evaluate(u, v).unwrap();
+    let along = at(u, 1.0) - at(u, 0.0);
+    let low = normal.dot(center - at(u + by, 0.0)) / normal.dot(along);
+    let points: Vec<Point3> = (0..=64)
+        .map(|k| {
+            let share = f64::from(if foot_first { 64 - k } else { k }) / 64.0;
+            at(by.mul_add(share, u), (low - top).mul_add(share, top))
+        })
+        .collect();
+    let vertex = topo.add_vertex(Vertex::new(at(u + by, low), 1e-7));
+    let edge = topo.edge_mut(rim).unwrap();
+    edge.set_start(vertex);
+    edge.set_end(vertex);
+    let edge = topo.edge_mut(seam).unwrap();
+    edge.set_curve(EdgeCurve::NurbsCurve(interpolate(&points, 3).unwrap()));
+    if foot_first {
+        edge.set_start(vertex);
+    } else {
+        edge.set_end(vertex);
+    }
+}
+
+/// A cylinder cut off by an oblique plane at one end and at both, its seam
+/// aslant, offset in and out: each is as exact as with the seam straight. The
+/// mesher leaves a wall open whose seam turns 2 radians between oblique rims,
+/// before the offset as after it, so those are read without their mesh.
+#[test]
+fn a_wall_with_an_aslant_seam_cut_obliquely_offsets_exactly() {
+    for by in [0.5_f64, -2.0, 3.6] {
+        for both in [false, true] {
+            for (pose, place) in poses() {
+                let mut topo = Topology::new();
+                let rod = make_cylinder(&mut topo, 3.0, 20.0).unwrap();
+                let mut solid = cut_top(&mut topo, rod, &Mat4::rotation_x(0.4));
+                if both {
+                    let block = make_box(&mut topo, 60.0, 60.0, 60.0).unwrap();
+                    let below = Mat4::translation(0.0, 0.0, 3.0)
+                        * Mat4::rotation_y(0.3)
+                        * Mat4::translation(-30.0, -30.0, -60.0);
+                    transform_solid(&mut topo, block, &below).unwrap();
+                    solid = boolean(&mut topo, BooleanOp::Cut, solid, block).unwrap();
+                }
+                let side = wall(&topo, solid, |s| matches!(s, FaceSurface::Cylinder(_)));
+                turn_foot(&mut topo, side, by);
+                transform_solid(&mut topo, solid, &place).unwrap();
+                for d in [-0.5_f64, 0.5] {
+                    let label = format!("turned by {by}, both ends {both}, {pose}, by {d}");
+                    let foot = if both {
+                        7.0 + d / 0.3_f64.cos()
+                    } else {
+                        10.0 + d
+                    };
+                    let truth = PI * (3.0 + d).powi(2) * (foot + d / 0.4_f64.cos());
+                    let offset = offset_solid_v2(&mut topo, solid, d).expect(&label);
+                    if both && by.abs() > 1.0 {
+                        assert_exact_unmeshed(&topo, offset, truth, &label);
+                    } else {
+                        assert_exact(&topo, offset, truth, &label);
+                    }
+                }
+            }
         }
     }
 }
