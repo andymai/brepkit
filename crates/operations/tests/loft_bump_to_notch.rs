@@ -5,6 +5,7 @@
 
 use std::f64::consts::PI;
 
+use brepkit_check::classify::{ClassifyOptions, PointClassification, classify_point};
 use brepkit_math::curves::Circle3D;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_operations::loft::loft;
@@ -65,10 +66,34 @@ fn a_bump_lofts_to_a_notch_across_their_chord() {
             let bow = PI / 6.0 * (r0 * r0 - r1 * r1);
             let truth = HEIGHT * if out { 60.0 + bow } else { 60.0 - bow };
             let volume = solid_volume(&topo, solid, 1e-3).unwrap();
-            if !report.is_valid() || !closed || (volume - truth).abs() > 1e-4 * truth {
+            // Halfway out over the chord near the bump's end, and halfway into
+            // the notch near the other, with a point past each bow: for equal
+            // radii a loft that leaves out both bows has the same volume.
+            let mut misplaced = Vec::new();
+            for t in [0.05, 0.2, 0.8, 0.95] {
+                let rise = r0 - (r0 + r1) * t;
+                let bow = if out { rise } else { -rise };
+                for (share, within) in [(0.5, bow > 0.0), (1.5, bow < 0.0)] {
+                    let p = Point3::new(5.0, bow.mul_add(share, 6.0), HEIGHT * t);
+                    let read = classify_point(&topo, solid, p, &ClassifyOptions::default());
+                    let expected = if within {
+                        PointClassification::Inside
+                    } else {
+                        PointClassification::Outside
+                    };
+                    if read.unwrap() != expected {
+                        misplaced.push(p);
+                    }
+                }
+            }
+            if !report.is_valid()
+                || !closed
+                || !misplaced.is_empty()
+                || (volume - truth).abs() > 1e-4 * truth
+            {
                 wrong.push(format!(
                     "radii {r0} and {r1}, bump first {out}: volume {volume}, not {truth}; \
-                     closed mesh {closed}; {:?}",
+                     closed mesh {closed}; misplaced {misplaced:?}; {:?}",
                     report.issues
                 ));
             }

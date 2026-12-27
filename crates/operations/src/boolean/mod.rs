@@ -2922,11 +2922,7 @@ fn solids_provably_disjoint(topo: &Topology, a: SolidId, b: SolidId, margin: f64
     let boxes = |comps: &[Vec<FaceId>]| -> Option<Vec<brepkit_math::aabb::Aabb3>> {
         comps
             .iter()
-            .map(|faces| {
-                crate::measure::face_set_bounding_box(topo, faces)
-                    .and_then(|b| crate::measure::hold_nurbs_faces(topo, faces, b))
-                    .ok()
-            })
+            .map(|faces| crate::measure::face_set_outer_bounds(topo, faces).ok())
             .collect()
     };
     let (Some(boxes_a), Some(boxes_b)) = (boxes(&comps_a), boxes(&comps_b)) else {
@@ -3747,9 +3743,7 @@ fn outer_faces_hold(
         let Ok(face) = topo.face(fid) else {
             return false;
         };
-        let Ok(bounds) = crate::measure::face_set_bounding_box(topo, &[fid])
-            .and_then(|b| crate::measure::hold_nurbs_faces(topo, &[fid], b))
-        else {
+        let Ok(bounds) = crate::measure::face_set_outer_bounds(topo, &[fid]) else {
             return false;
         };
         if !bounds.intersects(near) {
@@ -4239,9 +4233,7 @@ impl Bore {
         let mut least = f64::INFINITY;
         for &fid in faces {
             let face = topo.face(fid).ok()?;
-            let bounds = crate::measure::face_set_bounding_box(topo, &[fid])
-                .and_then(|b| crate::measure::hold_nurbs_faces(topo, &[fid], b))
-                .ok()?;
+            let bounds = crate::measure::face_set_outer_bounds(topo, &[fid]).ok()?;
             let middle = bounds.min + (bounds.max - bounds.min) * 0.5;
             let mut bound = self.away(middle) - 0.5 * (bounds.max - bounds.min).length();
             match face.surface() {
@@ -5493,9 +5485,7 @@ fn components_are_disjoint_pieces(topo: &Topology, components: &[Vec<FaceId>]) -
         let Some(on) = vertex_box(topo, comp) else {
             return false;
         };
-        let Ok(whole) = crate::measure::face_set_bounding_box(topo, comp)
-            .and_then(|tight| crate::measure::hold_nurbs_faces(topo, comp, tight))
-        else {
+        let Ok(whole) = crate::measure::face_set_outer_bounds(topo, comp) else {
             return false;
         };
         boxes.push((on, whole));

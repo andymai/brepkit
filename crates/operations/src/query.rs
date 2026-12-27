@@ -2,8 +2,9 @@
 
 use std::collections::{HashMap, HashSet};
 
+use brepkit_math::vec::Point3;
 use brepkit_topology::Topology;
-use brepkit_topology::edge::EdgeId;
+use brepkit_topology::edge::{EdgeCurve, EdgeId};
 use brepkit_topology::face::{FaceId, FaceSurface};
 use brepkit_topology::solid::SolidId;
 
@@ -123,10 +124,7 @@ fn edge_is_tangent(
     let edge = topo.edge(eid)?;
     let a = topo.vertex(edge.start())?.point();
     let b = topo.vertex(edge.end())?.point();
-    let (t0, t1) = edge.curve().domain_with_endpoints(a, b);
-    let mid = edge
-        .curve()
-        .evaluate_with_endpoints(f64::midpoint(t0, t1), a, b);
+    let mid = middle_of_edge(edge.curve(), a, b);
 
     let normal = |fid: FaceId| outward_normal_near(topo, fid, mid);
 
@@ -140,6 +138,35 @@ fn edge_is_tangent(
         // will decide.
         _ => Ok(false),
     }
+}
+
+/// The point halfway in parameter along the edge from `a` to `b` on `curve`.
+///
+/// An edge that runs on over the start of its closed spline has no one range
+/// of parameters, and [`EdgeCurve::domain_with_endpoints`] gives the whole
+/// curve for it, whose middle can lie off the edge.
+fn middle_of_edge(curve: &EdgeCurve, a: Point3, b: Point3) -> Point3 {
+    const ON_CURVE: f64 = 1e-5;
+    let (t0, t1) = curve.domain_with_endpoints(a, b);
+    let at = |t: f64| curve.evaluate_with_endpoints(t, a, b);
+    if let EdgeCurve::NurbsCurve(spline) = curve {
+        let (d0, d1) = spline.domain();
+        let closed = (spline.evaluate(d1) - spline.evaluate(d0)).length() < ON_CURVE;
+        let off_ends = (at(t0) - a).length().max((at(t1) - b).length()) > ON_CURVE;
+        let foot = |p: Point3| {
+            let foot = brepkit_math::nurbs::projection::project_point_to_curve(spline, p, 1e-9);
+            foot.ok().map(|foot| foot.parameter)
+        };
+        if closed
+            && off_ends
+            && (b - a).length() > ON_CURVE
+            && let (Some(from), Some(to)) = (foot(a), foot(b))
+        {
+            let half = 0.5 * (to - from).rem_euclid(d1 - d0);
+            return spline.evaluate(d0 + (from + half - d0).rem_euclid(d1 - d0));
+        }
+    }
+    at(f64::midpoint(t0, t1))
 }
 
 /// Whether the two faces of an edge run on smoothly into the two faces of
@@ -1052,6 +1079,82 @@ mod tests {
             filter_filletable_edges(&topo, cut, &halves).unwrap(),
             halves
         );
+    }
+
+    /// A flat disc in a wall that leans over from upright to flat round the
+    /// disc's rim, which is one closed spline in two edges: the one over the
+    /// spline's start, and the one over its middle. Only the edge whose own
+    /// middle lies where the wall is upright has an angle to round.
+    #[test]
+    fn an_edge_over_the_start_of_its_closed_spline_is_read_on_itself() {
+        use brepkit_math::nurbs::curve::NurbsCurve;
+        use brepkit_math::nurbs::surface::NurbsSurface;
+        use brepkit_math::vec::Vec3;
+        use brepkit_topology::edge::Edge;
+        use brepkit_topology::face::Face;
+        use brepkit_topology::shell::Shell;
+        use brepkit_topology::solid::Solid;
+        use brepkit_topology::vertex::Vertex;
+        use brepkit_topology::wire::{OrientedEdge, Wire};
+        use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_4};
+
+        for upright_at_the_start in [true, false] {
+            let up = Vec3::new(0.0, 0.0, 1.0);
+            let quarters = [
+                0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0,
+            ];
+            let (mut rim, mut weights, mut wall) = (Vec::new(), Vec::new(), Vec::new());
+            for k in 0..9_u32 {
+                let (sin, cos) = (f64::from(k) * FRAC_PI_4).sin_cos();
+                let out = Vec3::new(cos, sin, 0.0);
+                let corner = k % 2 == 1;
+                let far = if corner { 5.0 / FRAC_1_SQRT_2 } else { 5.0 };
+                let p = Point3::new(0.0, 0.0, 0.0) + out * far;
+                let flat = 0.5
+                    * if upright_at_the_start {
+                        1.0 - cos
+                    } else {
+                        1.0 + cos
+                    };
+                rim.push(p);
+                weights.push(if corner { FRAC_1_SQRT_2 } else { 1.0 });
+                wall.push(vec![p, p + out * flat + up * (1.0 - flat)]);
+            }
+            let spline = NurbsCurve::new(2, quarters.to_vec(), rim, weights.clone()).unwrap();
+            let rows = weights.iter().map(|&w| vec![w; 2]).collect();
+            let across = vec![0.0, 0.0, 1.0, 1.0];
+            let leaning = NurbsSurface::new(2, 1, quarters.to_vec(), across, wall, rows).unwrap();
+
+            let mut topo = Topology::new();
+            let ends = [0.9, 0.1].map(|t| topo.add_vertex(Vertex::new(spline.evaluate(t), 1e-7)));
+            let edges = [(ends[0], ends[1]), (ends[1], ends[0])].map(|(from, to)| {
+                topo.add_edge(Edge::new(from, to, EdgeCurve::NurbsCurve(spline.clone())))
+            });
+            let disc = FaceSurface::Plane { normal: up, d: 0.0 };
+            let runs = [
+                (disc, edges.map(|e| OrientedEdge::new(e, true))),
+                (
+                    FaceSurface::Nurbs(leaning),
+                    [edges[1], edges[0]].map(|e| OrientedEdge::new(e, false)),
+                ),
+            ];
+            let faces = runs.map(|(surface, run)| {
+                let wire = topo.add_wire(Wire::new(run.to_vec(), true).unwrap());
+                topo.add_face(Face::new(wire, vec![], surface))
+            });
+            let shell = topo.add_shell(Shell::new(faces.to_vec()).unwrap());
+            let solid = topo.add_solid(Solid::new(shell, vec![]));
+            let sharp = if upright_at_the_start {
+                edges[0]
+            } else {
+                edges[1]
+            };
+            assert_eq!(
+                filter_filletable_edges(&topo, solid, &edges).unwrap(),
+                vec![sharp],
+                "upright at the spline's start: {upright_at_the_start}"
+            );
+        }
     }
 
     /// A box with one upright edge and the rim over it rounded: the ball

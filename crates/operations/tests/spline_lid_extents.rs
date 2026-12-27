@@ -5,6 +5,7 @@
 
 use std::f64::consts::TAU;
 
+use brepkit_math::aabb::Aabb3;
 use brepkit_math::mat::Mat4;
 use brepkit_math::nurbs::curve::NurbsCurve;
 use brepkit_math::nurbs::surface::NurbsSurface;
@@ -42,8 +43,8 @@ fn hump(x: f64, y: f64) -> f64 {
     8.0 * across * (y / 10.0) * (1.0 - y / 10.0)
 }
 
-/// A box 10 by 10 by 2 whose lid rises by [`hump`].
-fn humped_block(topo: &mut Topology) -> SolidId {
+/// A box 10 by 10 by 2 whose lid lies on `surface`.
+fn block_under(topo: &mut Topology, surface: NurbsSurface) -> SolidId {
     let block = make_box(topo, 10.0, 10.0, 2.0).unwrap();
     let lid = solid_faces(topo, block)
         .unwrap()
@@ -52,23 +53,37 @@ fn humped_block(topo: &mut Topology) -> SolidId {
             matches!(topo.face(f).unwrap().surface(), FaceSurface::Plane { normal, .. } if normal.z() > 0.5)
         })
         .unwrap();
-    let knots = [0.0, 0.0, 0.0, 0.05, 0.1, 0.15, 0.2, 1.0, 1.0, 1.0];
-    let rows = (0..7)
-        .map(|i| {
+    topo.face_mut(lid)
+        .unwrap()
+        .set_surface(FaceSurface::Nurbs(surface));
+    block
+}
+
+/// A box 10 by 10 by 2 whose lid lies on the quadratic spline surface with
+/// these knots across `x`, in tenths of the block, and this height over the
+/// lid at the middle control point of each row: it rises by half of that at
+/// `y = 5`, and the lid's rim is the box's own.
+fn lidded_block(topo: &mut Topology, knots: &[f64], tops: &[f64]) -> SolidId {
+    let rows = tops
+        .iter()
+        .enumerate()
+        .map(|(i, top)| {
             let x = 5.0 * (knots[i + 1] + knots[i + 2]);
-            let top = if i == 2 || i == 3 { 6.0 } else { 2.0 };
-            [(0.0, 2.0), (5.0, top), (10.0, 2.0)]
+            [(0.0, 2.0), (5.0, 2.0 + top), (10.0, 2.0)]
                 .map(|(y, z)| Point3::new(x, y, z))
                 .to_vec()
         })
         .collect();
     let flat = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
-    let surface =
-        NurbsSurface::new(2, 2, knots.to_vec(), flat, rows, vec![vec![1.0; 3]; 7]).unwrap();
-    topo.face_mut(lid)
-        .unwrap()
-        .set_surface(FaceSurface::Nurbs(surface));
-    block
+    let weights = vec![vec![1.0; 3]; tops.len()];
+    let surface = NurbsSurface::new(2, 2, knots.to_vec(), flat, rows, weights).unwrap();
+    block_under(topo, surface)
+}
+
+/// A box 10 by 10 by 2 whose lid rises by [`hump`].
+fn humped_block(topo: &mut Topology) -> SolidId {
+    let knots = [0.0, 0.0, 0.0, 0.05, 0.1, 0.15, 0.2, 1.0, 1.0, 1.0];
+    lidded_block(topo, &knots, &[0.0, 0.0, 4.0, 4.0, 0.0, 0.0, 0.0])
 }
 
 /// A bar 4 by 4 by 6 whose floor is at z = 3, over the hump's top.
@@ -123,11 +138,132 @@ fn the_box_of_a_block_holds_its_lids_hump() {
     assert!((-1e-12..1e-4).contains(&past), "{placed:?}, not {far}");
 }
 
+/// Two humps, the lower with its top on a knot and the higher with its top
+/// in the middle of a knot span: samples at the span's ends and thirds read
+/// the higher one lower.
+#[test]
+fn the_box_holds_the_higher_of_two_humps() {
+    let knots = [
+        0.0, 0.0, 0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.0, 1.0,
+    ];
+    let mut tops = [0.0; 12];
+    // Two rows raised alike reach their own height at the knot between them;
+    // one alone reaches three quarters of it, and 13/18 at a third.
+    (tops[3], tops[4], tops[7]) = (2.95, 2.95, 4.0);
+    let mut topo = Topology::new();
+    let block = lidded_block(&mut topo, &knots, &tops);
+    let read = solid_bounding_box(&topo, block).unwrap();
+    assert!((read.max.z() - 3.5).abs() < 1e-9, "{read:?}");
+}
+
+/// The lid's surface runs on past the block, as a file's often does, and
+/// rises there higher than anywhere on the lid.
+#[test]
+fn the_box_holds_the_lids_hump_beside_a_higher_one_past_its_rim() {
+    let knots = [
+        0.0, 0.0, 0.0, 0.05, 0.1, 0.15, 0.2, 1.0, 1.1, 1.15, 1.2, 1.25, 1.3, 2.0, 2.0, 2.0,
+    ];
+    let mut tops = [0.0; 13];
+    (tops[2], tops[3], tops[8], tops[9]) = (4.0, 4.0, 16.0, 16.0);
+    let mut topo = Topology::new();
+    let block = lidded_block(&mut topo, &knots, &tops);
+    let read = solid_bounding_box(&topo, block).unwrap();
+    assert!((read.max.z() - 4.0).abs() < 1e-9, "{read:?}");
+}
+
+/// Lids of many humps and hollows: no point of the lid lies outside the
+/// block's box, upright or turned. Half of the surfaces run on past two sides
+/// of the block and rise higher there; the box fits a lid on one that does
+/// not.
+#[test]
+fn no_point_of_a_rough_lid_lies_outside_the_box() {
+    let turn = Mat4::rotation_y(0.4) * Mat4::rotation_x(-0.3);
+    let mut wrong = Vec::new();
+    let mut state = 7_u64;
+    let mut next = || {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        f64::from(u32::try_from(state >> 33).unwrap()) / f64::from(1_u32 << 31)
+    };
+    for lid in 0..60 {
+        let runs_on = lid % 2 == 0;
+        let spans = if runs_on { 16 } else { 10 };
+        let rows = spans + 2;
+        let knots: Vec<f64> = (0..rows + 3)
+            .map(|k| (k as f64 - 2.0).clamp(0.0, spans as f64) / 10.0)
+            .collect();
+        // The rows and columns that shape the lines over the block's sides.
+        let on_rim = |i: usize| {
+            i == 0 || i == rows - 1 || (knots[i] < 1.0 - 1e-9 && knots[i + 3] > 1.0 + 1e-9)
+        };
+        let points: Vec<Vec<Point3>> = (0..rows)
+            .map(|i| {
+                (0..rows)
+                    .map(|j| {
+                        let [x, y] = [i, j].map(|k| 5.0 * (knots[k + 1] + knots[k + 2]));
+                        let most = if x.max(y) > 10.0 { 20.0 } else { 5.0 };
+                        let rise = most * next() - 1.0;
+                        let z = if on_rim(i) || on_rim(j) {
+                            2.0
+                        } else {
+                            2.0 + rise
+                        };
+                        Point3::new(x, y, z)
+                    })
+                    .collect()
+            })
+            .collect();
+        let weights = vec![vec![1.0; rows]; rows];
+        let surface =
+            NurbsSurface::new(2, 2, knots.clone(), knots.clone(), points, weights).unwrap();
+        let mut topo = Topology::new();
+        let block = block_under(&mut topo, surface.clone());
+        for (name, pose) in [("upright", Mat4::identity()), ("turned", turn)] {
+            let read = solid_bounding_box_transformed(&topo, block, &pose).unwrap();
+            let mut held = [0.0, 10.0].into_iter().flat_map(|x| {
+                [0.0, 10.0]
+                    .into_iter()
+                    .flat_map(move |y| [0.0, 2.0].map(|z| Point3::new(x, y, z)))
+            });
+            let mut truth = Aabb3::from_points(held.by_ref().map(|p| pose.mul_point(p)));
+            for i in 0..=120 {
+                for j in 0..=120 {
+                    let (u, v) = (f64::from(i) / 120.0, f64::from(j) / 120.0);
+                    let p = pose.mul_point(surface.evaluate(u, v));
+                    truth = truth.union(Aabb3 { min: p, max: p });
+                }
+            }
+            let short = [read.min - truth.min, truth.max - read.max]
+                .iter()
+                .flat_map(|d| [d.x(), d.y(), d.z()])
+                .fold(f64::NEG_INFINITY, f64::max);
+            let past = [truth.min - read.min, read.max - truth.max]
+                .iter()
+                .flat_map(|d| [d.x(), d.y(), d.z()])
+                .fold(f64::NEG_INFINITY, f64::max);
+            if short > 1e-9 || (past > 0.02 && !runs_on) {
+                wrong.push(format!(
+                    "lid {lid} {name}: short by {short}, past by {past}"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} of 120: {wrong:#?}", wrong.len());
+}
+
 /// A vase: a spline profile turned round z, widest between its rims, and
 /// the same stretched one way, whose wall reaches past what a few points
-/// sampled round it do.
+/// sampled round it do. Its wall as a file can write it too: no seam, one
+/// rim its outline and the other a hole in it.
 #[test]
 fn the_box_of_a_vase_holds_its_belly() {
+    for seam in [true, false] {
+        a_vases_box_holds_its_belly(seam);
+    }
+}
+
+fn a_vases_box_holds_its_belly(seam: bool) {
     let profile = [(2.0, 0.0), (6.0, 1.0), (1.0, 6.0), (1.5, 8.0)];
     let radius = |t: f64| {
         let s = 1.0 - t;
@@ -163,6 +299,30 @@ fn the_box_of_a_vase_holds_its_belly() {
     };
     let face = topo.add_face(Face::new(wire, vec![], plane));
     let vase = revolve(&mut topo, face, foot, Vec3::new(0.0, 0.0, 1.0), TAU).unwrap();
+    if !seam {
+        let mut walls = Vec::new();
+        for f in solid_faces(&topo, vase).unwrap() {
+            if matches!(topo.face(f).unwrap().surface(), FaceSurface::Nurbs(_)) {
+                walls.push(f);
+            }
+        }
+        assert_eq!(walls.len(), 1);
+        let outline = topo
+            .wire(topo.face(walls[0]).unwrap().outer_wire())
+            .unwrap();
+        let rims: Vec<OrientedEdge> = outline
+            .edges()
+            .iter()
+            .filter(|oe| topo.edge(oe.edge()).unwrap().is_closed())
+            .copied()
+            .collect();
+        assert_eq!(rims.len(), 2);
+        let [outer, hole] =
+            [rims[0], rims[1]].map(|rim| topo.add_wire(Wire::new(vec![rim], true).unwrap()));
+        let wall = topo.face_mut(walls[0]).unwrap();
+        wall.set_outer_wire(outer);
+        *wall.inner_wires_mut() = vec![hole];
+    }
     for (name, stretch) in [("round", 1.0), ("stretched", 1.3)] {
         if stretch > 1.0 {
             transform_solid(&mut topo, vase, &Mat4::scale(stretch, 1.0, 1.0)).unwrap();
@@ -178,7 +338,7 @@ fn the_box_of_a_vase_holds_its_belly() {
         ];
         assert!(
             past.iter().all(|p| (-1e-9..0.04).contains(p)),
-            "{name}: {read:?} reaches past the belly by {past:?}"
+            "{name}, seam {seam}: {read:?} reaches past the belly by {past:?}"
         );
     }
 }

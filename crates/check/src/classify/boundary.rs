@@ -900,10 +900,12 @@ fn same_curve(
     matches(false) || matches(true)
 }
 
-/// A NURBS face's outer loop and holes in its patch's parameters, as
-/// [`face_contains_each`] reads them, built once for a face tested at many
-/// points. Built only when every loop samples: a hole that fails to sample
-/// is reached by `face_contains_each` only for points inside the outer loop.
+/// A NURBS face's outer loop and holes in its patch's parameters.
+///
+/// They are read as [`face_contains_each`] reads them, once for a face tested
+/// at many points. Built only when every loop samples: a hole that fails to
+/// sample is reached by `face_contains_each` only for points inside the outer
+/// loop.
 pub struct NurbsFaceRegion {
     boundary: Vec<(f64, f64)>,
     whole: bool,

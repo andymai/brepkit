@@ -8347,7 +8347,7 @@ fn face_and_net_boxes(
     comp: &[FaceId],
 ) -> (brepkit_math::aabb::Aabb3, brepkit_math::aabb::Aabb3) {
     let faces = crate::measure::face_set_bounding_box(topo, comp).unwrap();
-    let nets = crate::measure::hold_nurbs_faces(topo, comp, faces).unwrap();
+    let nets = crate::measure::face_set_outer_bounds(topo, comp).unwrap();
     (faces, nets)
 }
 
