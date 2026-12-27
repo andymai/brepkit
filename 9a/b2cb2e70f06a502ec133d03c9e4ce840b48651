@@ -1,0 +1,36 @@
+crates/io/tests/step_edge_round_closed_spline.rs
+  s_2a5bc8ffe28ab3::t_f750e2b8a70ed9 1-2,18,23,26-27,88-89,101,106-115,117-120,124-125,134-142,146,150,153,160-163,165,167-170,172,254-266,287-288,296-304,306,346-352,357,407-408
+  s_2a5bc8ffe28ab3::t_1149d93f2da7ee 86
+  s_2a5bc8ffe28ab3::t_93a6e7b7244c73 15-16,22,24,30-32,217-224,267-286,289-295,305,309,321,344,355-356,362-364,367-378,381-406
+  s_2a5bc8ffe28ab3::t_202155de487919 3-9,20,178-216,225-226,307-308,310-320,322-343,345,353-354,358-361,365-366,379-380,409
+  s_2a5bc8ffe28ab3::t_9193597a55027e 76-79,81,83-85,87,90-91,93-97,102-104,121,126-133,145,149,164,166,244
+crates/math/src/nurbs/knot_ops.rs
+  s_2a5bc8ffe28ab3::t_74fcf0d424e915 611-615
+  s_2a5bc8ffe28ab3::t_5dec6cab0cfb60 554,558-580
+  s_2a5bc8ffe28ab3::t_f750e2b8a70ed9 586-610,616-626
+  s_2a5bc8ffe28ab3::t_a834adbb169963 553,555-557
+crates/blend/src/tight_tip.rs
+  s_2a5bc8ffe28ab3::t_5dec6cab0cfb60 20,579
+crates/math/src/nurbs/mod.rs
+  s_2a5bc8ffe28ab3::t_f750e2b8a70ed9 32-33
+crates/io/src/step/reader.rs
+  s_2a5bc8ffe28ab3::t_5dec6cab0cfb60 1672-1680,1691,1719,1724-1737,1746-1750,1752-1754,1757
+  s_2a5bc8ffe28ab3::t_202155de487919 1705-1708,1738-1745
+  s_2a5bc8ffe28ab3::t_34bffd1c986c79 1681-1684,1702-1704,1709-1711
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9ab2cb2e70f06a502ec133d03c9e4ce840b48651",
+  "prompts": {},
+  "sessions": {
+    "s_2a5bc8ffe28ab3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2fd2cb7f-4daf-4b12-a29a-581c6914bf32",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
