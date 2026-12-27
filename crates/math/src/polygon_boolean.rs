@@ -253,12 +253,14 @@ fn lerp(a: Point2, b: Point2, t: f64) -> Point2 {
 // ===========================================================================
 
 /// The vertices and crossings of both polygons, each run of points within
-/// `tol` of the next made one vertex. Nearness is measured, not read from a
-/// grid: two points next to each other can lie in two cells, whatever the
-/// cells' size.
+/// `tol` of the next made one vertex. Nearness is measured, not read from the
+/// grid that finds what is near: two points next to each other can lie in two
+/// cells, whatever the cells' size.
 struct Weld {
     tol: f64,
     points: Vec<Point2>,
+    /// The points in each cell, `tol` wide, of a grid.
+    cells: HashMap<[i64; 2], Vec<usize>>,
     /// The point each point is welded to, itself where it is a vertex.
     joined: Vec<usize>,
 }
@@ -268,20 +270,43 @@ impl Weld {
         Self {
             tol,
             points: Vec::new(),
+            cells: HashMap::new(),
             joined: Vec::new(),
         }
+    }
+
+    fn cell(&self, p: Point2) -> [i64; 2] {
+        #[allow(clippy::cast_possible_truncation)]
+        [p.x(), p.y()].map(|x| (x / self.tol).floor() as i64)
+    }
+
+    /// The points that can lie within `tol` of `p`.
+    fn near(&self, p: Point2) -> Vec<usize> {
+        let [column, row] = self.cell(p);
+        (0..9)
+            .map(|k| {
+                [
+                    column.saturating_add(k % 3 - 1),
+                    row.saturating_add(k / 3 - 1),
+                ]
+            })
+            .filter_map(|cell| self.cells.get(&cell))
+            .flatten()
+            .copied()
+            .collect()
     }
 
     fn add(&mut self, p: Point2) -> usize {
         let index = self.points.len();
         self.points.push(p);
         self.joined.push(index);
-        for other in 0..index {
+        for other in self.near(p) {
             if dist_sq(self.points[other], p) <= self.tol * self.tol {
                 let (one, two) = (self.vertex(other), self.vertex(index));
                 self.joined[one.max(two)] = one.min(two);
             }
         }
+        self.cells.entry(self.cell(p)).or_default().push(index);
         index
     }
 
@@ -736,6 +761,26 @@ mod tests {
             (got - expected).abs() <= eps,
             "area mismatch: got {got}, expected {expected}"
         );
+    }
+
+    /// Each vertex is measured against the few beside it, not against every
+    /// one before it, on either side of the origin.
+    #[test]
+    fn a_long_outline_is_welded_vertex_by_vertex() {
+        let mut weld = Weld::new(1e-7);
+        let rim = |k: u32, r: f64| {
+            let a = std::f64::consts::TAU * f64::from(k) / 10_000.0;
+            Point2::new(r * a.cos(), r * a.sin())
+        };
+        for k in 0..10_000 {
+            assert_eq!(weld.near(rim(k, 50.0)), [], "vertex {k}");
+            weld.add(rim(k, 50.0));
+        }
+        for k in 0..10_000 {
+            let again = weld.add(rim(k, 50.0 + 0.9e-7));
+            assert_eq!(weld.vertex(again), weld.vertex(k as usize), "vertex {k}");
+        }
+        assert_eq!(weld.vertex(9_999), 9_999);
     }
 
     #[test]
