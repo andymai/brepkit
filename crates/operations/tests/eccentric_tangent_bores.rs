@@ -130,6 +130,37 @@ fn a_bore_down_from_the_floor_of_a_wider_one_it_touches_inside() {
     }
 }
 
+/// The two rims on the floor lie nowhere farther apart than 0.002 or 0.0002.
+#[test]
+fn a_bore_a_hair_narrower_than_the_one_it_touches_inside() {
+    let probes = [
+        (Point3::new(0.0, 0.0, -1.5), false),
+        (Point3::new(-2.5, 0.0, -4.0), true),
+        (Point3::new(0.0, 0.0, -4.0), false),
+        (Point3::new(0.0, 0.0, -8.0), true),
+    ];
+    for (name, pose) in poses() {
+        for r in [1.999, 1.9999] {
+            let wide = ((0.0, 2.0), (-3.0, 1.0));
+            let narrow = |top: f64| ((2.0 - r, r), (-7.0, top));
+            for (order, rods) in [
+                ("narrow up to the floor", [wide, narrow(-3.0)]),
+                ("narrow first", [narrow(1.0), wide]),
+            ] {
+                let what = format!("{name}, radius {r}, {order}");
+                let mut topo = Topology::new();
+                let mut part = block(&mut topo, &pose);
+                for (at, span) in rods {
+                    let tool = rod(&mut topo, &pose, at, span);
+                    part = exact(&mut topo, BooleanOp::Cut, part, tool, &what);
+                }
+                let volume = 1000.0 - PI * 4.0 * 3.0 - PI * r * r * 4.0;
+                assert_exact(&topo, part, volume, &pose, &probes, &what);
+            }
+        }
+    }
+}
+
 #[test]
 fn a_boss_up_from_the_top_of_a_wider_one_it_touches_inside() {
     let probes = [

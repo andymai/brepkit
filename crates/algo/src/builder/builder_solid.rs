@@ -4910,8 +4910,7 @@ fn project_angle_on_curve(curve: &brepkit_topology::edge::EdgeCurve, p: Point3) 
 }
 
 /// How far apart edges `a` and `b` lie, two whole circles or ellipses from one
-/// vertex, with the larger one's size. `None` where either is open or is
-/// another curve.
+/// vertex. `None` where either is open or is another curve.
 ///
 /// Such a curve is fixed by its vertex, the point across its centre from the
 /// vertex, and the radius a quarter turn on, whose sign is the curve's sense.
@@ -4919,7 +4918,7 @@ fn closed_conics_gap(
     topo: &Topology,
     a: brepkit_topology::edge::EdgeId,
     b: brepkit_topology::edge::EdgeId,
-) -> Option<(f64, f64)> {
+) -> Option<f64> {
     let read = |e: brepkit_topology::edge::EdgeId| {
         let edge = topo.edge(e).ok()?;
         let at = topo.vertex(edge.start()).ok()?.point();
@@ -4927,19 +4926,16 @@ fn closed_conics_gap(
         if quantize_point(at, MERGE_TOL) != quantize_point(end, MERGE_TOL) {
             return None;
         }
-        let (centre, quarter, size) = match edge.curve() {
-            EdgeCurve::Circle(c) => {
-                let quarter = c.tangent(c.project(at)) * c.radius();
-                (c.center(), quarter, 2.0 * c.radius())
-            }
-            EdgeCurve::Ellipse(e) => (e.center(), e.tangent(e.project(at)), 2.0 * e.semi_major()),
+        let (centre, quarter) = match edge.curve() {
+            EdgeCurve::Circle(c) => (c.center(), c.tangent(c.project(at)) * c.radius()),
+            EdgeCurve::Ellipse(e) => (e.center(), e.tangent(e.project(at))),
             EdgeCurve::Line | EdgeCurve::NurbsCurve(_) => return None,
         };
-        Some((centre + (centre - at), quarter, size))
+        Some((centre + (centre - at), quarter))
     };
-    let ((pa, qa, sa), (pb, qb, sb)) = (read(a)?, read(b)?);
+    let ((pa, qa), (pb, qb)) = (read(a)?, read(b)?);
     let turned = (qa - qb).length().min((qa + qb).length());
-    Some(((pa - pb).length().max(turned), sa.max(sb)))
+    Some((pa - pb).length().max(turned))
 }
 
 /// An edge's middle and size, as `merge_duplicate_edges` compares copies.
@@ -5216,9 +5212,10 @@ fn merge_duplicate_edges(topo: &mut Topology, face_ids: &mut [FaceId]) -> Result
         };
         // Whole circles or ellipses from one vertex (a bore's rim touching a
         // wider one's from inside) have no middles to compare: they are told
-        // apart by the curves, to the same shares of their size.
-        let apart = |x: EdgeId, y: EdgeId, share: f64| {
-            closed_conics_gap(topo, x, y).is_some_and(|(gap, size)| gap > share * size + 10.0 * tol)
+        // apart by the curves. No chord stands for a whole one, so however
+        // wide they are, a gap between them makes them two rims.
+        let apart = |x: EdgeId, y: EdgeId| {
+            closed_conics_gap(topo, x, y).is_some_and(|gap| gap > 10.0 * tol)
         };
         let mut sets: Vec<(EdgeId, EdgeMiddle, Vec<EdgeId>, usize)> = Vec::new();
         for &e in &unique {
@@ -5226,7 +5223,7 @@ fn merge_duplicate_edges(topo: &mut Topology, face_ids: &mut [FaceId]) -> Result
             let n = uses.get(&e).copied().unwrap_or(0);
             if let Some(set) = sets
                 .iter_mut()
-                .find(|set| same(mid, set.1) && one_kind(e, set.0) && !apart(e, set.0, 1e-4))
+                .find(|set| same(mid, set.1) && one_kind(e, set.0) && !apart(e, set.0))
             {
                 set.2.push(e);
                 set.3 += n;
@@ -5258,9 +5255,9 @@ fn merge_duplicate_edges(topo: &mut Topology, face_ids: &mut [FaceId]) -> Result
             let into = if chords_of_arc {
                 canonicals.first_mut()
             } else if n % 2 == 1 {
-                canonicals.iter_mut().find(|(c, cm, cn)| {
-                    *cn % 2 == 1 && alongside(mid, *cm) && !apart(head, *c, 0.25)
-                })
+                canonicals
+                    .iter_mut()
+                    .find(|(c, cm, cn)| *cn % 2 == 1 && alongside(mid, *cm) && !apart(head, *c))
             } else {
                 None
             };
@@ -7867,9 +7864,10 @@ mod tests {
         }
     }
 
-    /// Two whole circles or ellipses from one vertex, each the rim of one face:
-    /// one edge where they are copies of one curve, whichever way each runs,
-    /// and two edges where they only meet at the vertex.
+    /// Two whole circles or ellipses from one vertex, each the rim of two
+    /// faces, or of one that still lacks its partner: one edge where they are
+    /// copies of one curve, whichever way each runs, and two edges where they
+    /// only meet at the vertex, however near they run.
     #[test]
     fn whole_curves_from_one_vertex_merge_only_where_they_are_one_curve() {
         use brepkit_math::curves::{Circle3D, Ellipse3D};
@@ -7893,6 +7891,9 @@ mod tests {
             ("a copy the other way round", wide(), circle(2.0, -z), true),
             ("a rounding step apart", wide(), circle(2.0 + 1e-9, z), true),
             ("a circle touching inside", wide(), circle(1.0, z), false),
+            ("one a little smaller", wide(), circle(1.9, z), false),
+            ("one smaller by 1e-4", wide(), circle(1.9999, z), false),
+            ("one smaller by 1e-5", wide(), circle(1.99999, z), false),
             (
                 "one circle leaning on the other",
                 wide(),
@@ -7902,35 +7903,41 @@ mod tests {
             ("ellipse copies", oval(), ellipse(3.0, 1.5, -z), true),
             ("a flatter ellipse", oval(), ellipse(3.0, 1.0, z), false),
             (
+                "one flatter by 1e-4",
+                oval(),
+                ellipse(3.0, 1.4999, z),
+                false,
+            ),
+            (
                 "an ellipse about a circle",
                 wide(),
                 ellipse(2.5, 2.0, z),
                 false,
             ),
         ] {
-            let mut topo = Topology::new();
-            let mut disc_and_wall = |curve: EdgeCurve| {
-                let v = topo.add_vertex(Vertex::new(at, 1e-7));
-                let e = topo.add_edge(Edge::new(v, v, curve));
-                [true, false].map(|forward| {
-                    let rim = Wire::new(vec![OrientedEdge::new(e, forward)], true).unwrap();
-                    let rim = topo.add_wire(rim);
-                    topo.add_face(Face::new(
-                        rim,
-                        vec![],
-                        FaceSurface::Plane { normal: z, d: 0.0 },
-                    ))
-                })
-            };
-            let mut face_ids = [disc_and_wall(a), disc_and_wall(b)].concat();
-            merge_duplicate_edges(&mut topo, &mut face_ids).unwrap();
-            let rims: Vec<EdgeId> = face_ids
-                .iter()
-                .map(|&f| face_edge_uses(&topo, f).unwrap()[0].0)
-                .collect();
-            assert_eq!(rims[0], rims[1], "{what}");
-            assert_eq!(rims[2], rims[3], "{what}");
-            assert_eq!(rims[0] == rims[2], one, "{what}");
+            for uses in [1, 2] {
+                let mut topo = Topology::new();
+                let mut faces_of = |curve: &EdgeCurve| {
+                    let v = topo.add_vertex(Vertex::new(at, 1e-7));
+                    let e = topo.add_edge(Edge::new(v, v, curve.clone()));
+                    let mut face = |forward| {
+                        let rim = Wire::new(vec![OrientedEdge::new(e, forward)], true).unwrap();
+                        let rim = topo.add_wire(rim);
+                        let plane = FaceSurface::Plane { normal: z, d: 0.0 };
+                        topo.add_face(Face::new(rim, vec![], plane))
+                    };
+                    (0..uses).map(|k| face(k == 0)).collect::<Vec<_>>()
+                };
+                let mut face_ids = [faces_of(&a), faces_of(&b)].concat();
+                merge_duplicate_edges(&mut topo, &mut face_ids).unwrap();
+                let rims: Vec<EdgeId> = face_ids
+                    .iter()
+                    .map(|&f| face_edge_uses(&topo, f).unwrap()[0].0)
+                    .collect();
+                assert_eq!(rims[0], rims[uses - 1], "{what}, {uses}");
+                assert_eq!(rims[uses], rims[2 * uses - 1], "{what}, {uses}");
+                assert_eq!(rims[0] == rims[uses], one, "{what}, {uses}");
+            }
         }
     }
 
