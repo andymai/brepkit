@@ -908,7 +908,7 @@ fn beside_curve_end(
 /// The size of a closed curve as a whole, wherever its ends lie on it and
 /// in any pose: a circle's diameter, an ellipse's longer axis, and the
 /// largest distance between two of a B-spline's control points.
-fn closed_curve_size(curve: &EdgeCurve) -> f64 {
+pub(crate) fn closed_curve_size(curve: &EdgeCurve) -> f64 {
     match curve {
         EdgeCurve::Line => 0.0,
         EdgeCurve::Circle(circle) => 2.0 * circle.radius(),

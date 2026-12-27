@@ -140,12 +140,23 @@ pub fn boolean(
     a: SolidId,
     b: SolidId,
 ) -> Result<SolidId, crate::OperationsError> {
-    let held = inputs_vertex_tolerance(topo, &[a, b]);
-    let result = boolean_inner(topo, op, a, b);
+    let result = covered_boolean(topo, op, a, b);
     if LAST_USED_MESH_FALLBACK.with(std::cell::Cell::take) {
         MESH_FALLBACK_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
-    let result = result?;
+    result
+}
+
+/// [`boolean_inner`] with the gaps at the ends of its result's curves covered
+/// (see [`cover_fitted_end_gaps`]).
+fn covered_boolean(
+    topo: &mut Topology,
+    op: BooleanOp,
+    a: SolidId,
+    b: SolidId,
+) -> Result<SolidId, crate::OperationsError> {
+    let held = inputs_vertex_tolerance(topo, &[a, b]);
+    let result = boolean_inner(topo, op, a, b)?;
     cover_fitted_end_gaps(topo, result, held)?;
     Ok(result)
 }
@@ -168,29 +179,41 @@ fn inputs_vertex_tolerance(topo: &Topology, solids: &[SolidId]) -> f64 {
 
 /// Raises each vertex of `solid` that an edge's curve ends off to that gap,
 /// where the gap is within `held`, the largest tolerance an input vertex
-/// held, or, for a B-spline edge, under a ten-thousandth of the edge. A
-/// fitted section's pieces end where the pave filler merged their vertices,
-/// a fitting error away (6e-5 off a piece 8 long), and an input's edges keep
-/// gaps their vertices covered (2.7e-4, read from a file), while the
-/// result's vertices took the linear tolerance. A larger gap is a fault,
-/// not a fit, and stays.
+/// held, plus, for a B-spline edge, a ten-thousandth of the edge. A fitted
+/// section's pieces end where the pave filler merged their vertices, a fitting
+/// error away (6e-5 off a piece 8 long), and an input's edges keep gaps their
+/// vertices covered (2.7e-4, read from a file), while the result's vertices
+/// took the linear tolerance. A piece that ends on such an edge has both. A
+/// larger gap is a fault, not a fit, and stays. An edge's size is the distance
+/// between its two vertices, and a closed edge's is the size of its whole
+/// curve.
+///
+/// A vertex moved by the fit of one edge stands off every edge there, a short
+/// one too (1.3e-5 off an edge 0.03 long). But a gap of a tenth of an edge's
+/// size or more means that the vertex does not stand at that edge's end, as in
+/// [`crate::heal::cover_curve_end_gaps`]: such a vertex keeps its tolerance, so
+/// that the gap is still reported.
 fn cover_fitted_end_gaps(
     topo: &mut Topology,
     solid: SolidId,
     held: f64,
 ) -> Result<(), crate::OperationsError> {
     const PART_OF_EDGE: f64 = 1e-4;
+    const AT_ITS_END: f64 = 0.1;
     let linear = brepkit_math::tolerance::Tolerance::new().linear;
-    let mut raise: std::collections::HashMap<brepkit_topology::vertex::VertexId, f64> =
+    // The largest gap at each vertex within its edge's limit, or `None` once
+    // the vertex does not stand at an edge's end.
+    let mut gaps: std::collections::HashMap<brepkit_topology::vertex::VertexId, Option<f64>> =
         std::collections::HashMap::new();
     for eid in brepkit_topology::explorer::solid_edges(topo, solid)? {
         let edge = topo.edge(eid)?;
-        if edge.start() == edge.end() {
-            continue;
-        }
         let fitted = matches!(edge.curve(), EdgeCurve::NurbsCurve(_));
         let (start, end) = (edge.start(), edge.end());
-        let size = (topo.vertex(end)?.point() - topo.vertex(start)?.point()).length();
+        let size = if start == end {
+            crate::heal::closed_curve_size(edge.curve())
+        } else {
+            (topo.vertex(end)?.point() - topo.vertex(start)?.point()).length()
+        };
         for vid in [start, end] {
             let found = brepkit_check::validate::check_vertex_on_curve(topo, vid, eid, 0.0)
                 .map_err(|e| crate::OperationsError::InvalidInput {
@@ -200,21 +223,28 @@ fn cover_fitted_end_gaps(
                 continue;
             };
             let allowed = if fitted {
-                held.max(PART_OF_EDGE * size)
+                held + PART_OF_EDGE * size
             } else {
                 held
             };
-            if gap <= topo.vertex(vid)?.tolerance() || gap > allowed {
+            if gap <= topo.vertex(vid)?.tolerance() {
                 continue;
             }
-            let entry = raise.entry(vid).or_insert(0.0);
-            *entry = entry.max(gap);
+            let entry = gaps.entry(vid).or_insert(Some(0.0));
+            if gap <= allowed {
+                *entry = entry.map(|largest| largest.max(gap));
+            } else if gap >= AT_ITS_END * size {
+                *entry = None;
+            }
         }
     }
-    for (vid, gap) in raise {
+    for (vid, gap) in gaps {
         let vertex = topo.vertex_mut(vid)?;
-        let covered = vertex.tolerance().max(gap + linear);
-        vertex.set_tolerance(covered);
+        if let Some(gap) = gap
+            && gap > vertex.tolerance()
+        {
+            vertex.set_tolerance(gap + linear);
+        }
     }
     Ok(())
 }
@@ -1345,6 +1375,7 @@ pub fn compound_cut(
     // batching is comfortably faster for an identical result. Replay it with
     // the captured operands under `kumiko-goma` in the parity-capture cache.
     // Any failure falls back to the sequential loop.
+    let held = inputs_vertex_tolerance(topo, tools).max(inputs_vertex_tolerance(topo, &[target]));
     let mut result = target;
     let mut batched = false;
     let mut batch_tool = None;
@@ -1366,7 +1397,7 @@ pub fn compound_cut(
         if tools_at_most_touch(&boxes) {
             let (shortcut, declined) = without_mesh_fallback(|| {
                 crate::compound_ops::merge_disjoint_solids(topo, tools)
-                    .and_then(|tool| boolean_inner(topo, BooleanOp::Cut, target, tool))
+                    .and_then(|tool| covered_boolean(topo, BooleanOp::Cut, target, tool))
             });
             match shortcut {
                 Ok(cut) if !declined && !LAST_USED_MESH_FALLBACK.with(std::cell::Cell::take) => {
@@ -1404,7 +1435,7 @@ pub fn compound_cut(
                     None => Ok(Some(fused)),
                     Some(prev) => {
                         let (m, declined) = without_mesh_fallback(|| {
-                            boolean_inner(topo, BooleanOp::Fuse, prev, fused)
+                            covered_boolean(topo, BooleanOp::Fuse, prev, fused)
                         });
                         let m = m?;
                         if declined || LAST_USED_MESH_FALLBACK.with(std::cell::Cell::take) {
@@ -1421,7 +1452,8 @@ pub fn compound_cut(
             // where the one cut against the merged tool cannot (the kumiko
             // band against its 19 overlapping slot boxes).
             if let Ok(Some(tool)) = merged {
-                match without_mesh_fallback(|| boolean_inner(topo, BooleanOp::Cut, target, tool)) {
+                match without_mesh_fallback(|| covered_boolean(topo, BooleanOp::Cut, target, tool))
+                {
                     (Ok(cut), false) => {
                         result = cut;
                         batched = true;
@@ -1472,6 +1504,9 @@ pub fn compound_cut(
             log::debug!("compound_cut unify_faces failed: {e}");
         }
     }
+    if result != target {
+        cover_fitted_end_gaps(topo, result, held)?;
+    }
     Ok(result)
 }
 
@@ -1499,7 +1534,7 @@ fn cut_piecewise(
         };
         let start = timer_now();
         let (cut, declined) =
-            without_mesh_fallback(|| boolean_inner(topo, BooleanOp::Cut, cur, tool));
+            without_mesh_fallback(|| covered_boolean(topo, BooleanOp::Cut, cur, tool));
         let fell_back = LAST_USED_MESH_FALLBACK.with(std::cell::Cell::take);
         log::debug!(
             "cut_piecewise: {} piece(s) {} in {:.1}ms",
@@ -1602,7 +1637,12 @@ pub(crate) fn fuse_cluster(
     topo: &mut Topology,
     cluster: &[SolidId],
 ) -> Result<SolidId, crate::OperationsError> {
-    fuse_cluster_with(topo, cluster, brepkit_algo::gfa::fuse_n)
+    let held = inputs_vertex_tolerance(topo, cluster);
+    let fused = fuse_cluster_with(topo, cluster, brepkit_algo::gfa::fuse_n)?;
+    if !cluster.contains(&fused) {
+        cover_fitted_end_gaps(topo, fused, held)?;
+    }
+    Ok(fused)
 }
 
 /// [`fuse_cluster`] with `fuse_n` as the one-pass fuse.
@@ -1628,7 +1668,7 @@ pub(crate) fn fuse_cluster_with(
     // remaining pair. `boolean_inner` + the taint flag keeps the discarded
     // probe out of the public fallback counter entirely.
     rest.iter().try_fold(first, |a, &t| {
-        let fused = boolean_inner(topo, BooleanOp::Fuse, a, t)?;
+        let fused = covered_boolean(topo, BooleanOp::Fuse, a, t)?;
         if LAST_USED_MESH_FALLBACK.with(std::cell::Cell::take) {
             return Err(crate::OperationsError::InvalidInput {
                 reason: "cluster fuse degraded to mesh fallback".to_string(),
@@ -1876,6 +1916,7 @@ fn boolean_with_sources(
     if op == BooleanOp::Intersect && topo.is_empty_solid(result) {
         return Ok(Some((result, Vec::new())));
     }
+    let held = inputs_vertex_tolerance(topo, operands);
     // Apply the face-id-preserving result heals so the evolution result is as
     // correct as the standard boolean (manifold, no #801 wire spurs). These
     // rewrite wires in place, so the provenance, keyed by face ID, survives.
@@ -1889,7 +1930,11 @@ fn boolean_with_sources(
         && crate::heal::remove_wire_spurs(topo, result).is_ok()
         && validate_boolean_result(topo, result).is_ok()
         && closed_wall_result_holds(topo, result, operands)?;
-    Ok(holds.then_some((result, origins)))
+    if !holds {
+        return Ok(None);
+    }
+    cover_fitted_end_gaps(topo, result, held)?;
+    Ok(Some((result, origins)))
 }
 
 /// [`boolean_with_sources`] with each closed B-spline wall of `a` and `b`
@@ -5931,9 +5976,10 @@ fn mesh_volume_within(mesh: &crate::tessellate::TriangleMesh) -> (f64, f64) {
 
 /// Whether `result` is no less valid than its operands where one of them has a
 /// B-spline wall closed on its own seam: the Euler count balances though a
-/// hole round that seam crosses the wall's outline.
+/// hole round that seam crosses the wall's outline. A fitted section's ends
+/// are covered first, as each boolean's result has them.
 fn closed_wall_result_holds(
-    topo: &Topology,
+    topo: &mut Topology,
     result: SolidId,
     operands: &[SolidId],
 ) -> Result<bool, crate::OperationsError> {
@@ -5942,6 +5988,11 @@ fn closed_wall_result_holds(
         closed |= has_closed_spline_wall(topo, operand)?;
     }
     if !closed || crate::validate::validate_solid(topo, result)?.is_valid() {
+        return Ok(true);
+    }
+    let held = inputs_vertex_tolerance(topo, operands);
+    cover_fitted_end_gaps(topo, result, held)?;
+    if crate::validate::validate_solid(topo, result)?.is_valid() {
         return Ok(true);
     }
     for &operand in operands {
