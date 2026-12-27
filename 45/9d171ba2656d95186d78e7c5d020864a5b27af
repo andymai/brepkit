@@ -1,0 +1,14 @@
+crates/algo/src/builder/face_splitter/mod.rs
+  h_b755e1950659f4 890,893,16227-16254
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "459d171ba2656d95186d78e7c5d020864a5b27af",
+  "prompts": {},
+  "humans": {
+    "h_b755e1950659f4": {
+      "author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
