@@ -110,7 +110,9 @@ pub enum AnalyticClassifier {
 
 impl AnalyticClassifier {
     /// Classify a point as Inside, Outside, or On (within tolerance of the
-    /// boundary).
+    /// boundary). A sphere, cylinder, cone, torus or convex polyhedron gives
+    /// `None` within tolerance of its boundary, as does a composite of one:
+    /// the caller must decide such a point another way.
     #[must_use]
     pub fn classify(&self, centroid: Point3, tol: Tolerance) -> Option<FaceClass> {
         match self {
@@ -232,10 +234,9 @@ impl AnalyticClassifier {
                 {
                     Some(FaceClass::Outside)
                 } else {
-                    // Within the tolerance band of a face: on the boundary,
-                    // the same verdict the convex polyhedron gives. A ray
-                    // cast from here is a coin toss, and the builder can
-                    // re-sample a sub-face whose sample landed on a face.
+                    // Within the tolerance band of a face: on the boundary.
+                    // A ray cast from here is a coin toss, and the builder
+                    // can re-sample a sub-face whose sample landed on a face.
                     Some(FaceClass::On)
                 }
             }
@@ -262,25 +263,22 @@ impl AnalyticClassifier {
             } => Some(classify_convex_analytic(
                 centroid, tol, planes, cylinders, cones,
             )),
-            Self::Composite { outer, inner } => {
-                let outer_class = outer.classify(centroid, tol);
-                match outer_class {
-                    Some(FaceClass::Outside) => Some(FaceClass::Outside),
-                    Some(FaceClass::Inside) => {
-                        let inner_class = inner.classify(centroid, tol);
-                        match inner_class {
-                            Some(FaceClass::Inside) => Some(FaceClass::Outside),
-                            Some(FaceClass::Outside) => Some(FaceClass::Inside),
-                            // Inner boundary → on the boundary of the composite
-                            None => None,
-                            _ => None,
-                        }
+            Self::Composite { outer, inner } => match outer.classify(centroid, tol)? {
+                FaceClass::Outside => Some(FaceClass::Outside),
+                // A point of the outer model's boundary within the cavity is
+                // at the mouth of a pocket, in the open.
+                within @ (FaceClass::Inside | FaceClass::On) => {
+                    match inner.classify(centroid, tol)? {
+                        FaceClass::Inside => Some(FaceClass::Outside),
+                        FaceClass::Outside => Some(within),
+                        FaceClass::On => Some(FaceClass::On),
+                        FaceClass::CoplanarSame
+                        | FaceClass::CoplanarOpposite
+                        | FaceClass::Unknown => None,
                     }
-                    // Outer boundary → on the boundary of the composite
-                    None => None,
-                    _ => None,
                 }
-            }
+                FaceClass::CoplanarSame | FaceClass::CoplanarOpposite | FaceClass::Unknown => None,
+            },
         }
     }
 }
@@ -1387,6 +1385,45 @@ fn wire_cone_extent(
         (r_min - slope * (z_min - lo)).max(0.0),
         (r_max + slope * (hi - z_max)).max(0.0),
     ))
+}
+
+#[cfg(test)]
+mod composite_tests {
+    use super::*;
+
+    /// A block with a pocket open at the top, so that the pocket's box has no
+    /// upper bound.
+    #[test]
+    fn a_pockets_wall_is_the_solids_boundary_and_its_mouth_is_not() {
+        let solid = AnalyticClassifier::Composite {
+            outer: std::boxed::Box::new(AnalyticClassifier::Box {
+                min: Point3::new(0.0, 0.0, 0.0),
+                max: Point3::new(10.0, 10.0, 10.0),
+            }),
+            inner: std::boxed::Box::new(AnalyticClassifier::Box {
+                min: Point3::new(2.0, 2.0, 5.0),
+                max: Point3::new(8.0, 8.0, f64::INFINITY),
+            }),
+        };
+        for (at, want) in [
+            ((1.0, 5.0, 7.0), FaceClass::Inside),
+            ((5.0, 5.0, 7.0), FaceClass::Outside),
+            ((2.0, 5.0, 7.0), FaceClass::On),
+            ((5.0, 5.0, 5.0), FaceClass::On),
+            ((0.0, 5.0, 7.0), FaceClass::On),
+            ((1.0, 5.0, 10.0), FaceClass::On),
+            ((2.0, 5.0, 10.0), FaceClass::On),
+            ((5.0, 5.0, 10.0), FaceClass::Outside),
+            ((11.0, 5.0, 7.0), FaceClass::Outside),
+        ] {
+            let point = Point3::new(at.0, at.1, at.2);
+            assert_eq!(
+                solid.classify(point, Tolerance::new()),
+                Some(want),
+                "at {at:?}"
+            );
+        }
+    }
 }
 
 #[cfg(test)]
