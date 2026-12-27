@@ -1,0 +1,25 @@
+crates/offset/src/assemble.rs
+  s_16e4c3aefa66e5::t_9ea9a698feb643 25-26,35-43,45
+crates/offset/src/image.rs
+  s_16e4c3aefa66e5::t_9c648e81865761 19,30-36,48-63,65-80,82-109,767,769,781-813
+crates/offset/src/lib.rs
+  s_16e4c3aefa66e5::t_71d1b9fe6613b1 54-55,60-61,150,158-162
+crates/operations/tests/offset_exact.rs
+  s_16e4c3aefa66e5::t_13415bff4222fb 26,292-393
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6da40418bf457d5db098eee397acb0cd284117e9",
+  "prompts": {},
+  "sessions": {
+    "s_16e4c3aefa66e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d1e0bb5d-a6d5-415e-99cf-262d4d8a7573",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
