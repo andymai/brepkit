@@ -1369,6 +1369,19 @@ fn loop_containment(loop_pts: &[Point2], outer: &[Point2]) -> LoopContainment {
     }
 }
 
+/// The first of `pieces` whose outline, sampled by `outline`, holds the whole
+/// hole of points `hole`.
+fn piece_holding(
+    hole: &[Point2],
+    pieces: &[usize],
+    outline: impl Fn(usize) -> Vec<Point2>,
+) -> Option<usize> {
+    pieces
+        .iter()
+        .copied()
+        .find(|&i| loop_containment(hole, &outline(i)) == LoopContainment::Nested)
+}
+
 /// Whether a `(u, v)` point lies inside a loop on a surface periodic in u
 /// (and in v, a torus): a hole's samples and a split piece's outer wire can sit
 /// whole turns apart when one was unwrapped into another period, so the point
@@ -3932,19 +3945,6 @@ fn without_twin_loops(loops: &[Vec<OrientedPCurveEdge>], tol: f64) -> Vec<Vec<Or
     out
 }
 
-/// Whether one loop's edges are entirely duplicated by another loop — the
-/// signature of a full ring section whose twin copies closed as a bare circle
-/// while a band tour consumed the same arcs (a box tangent to a cone/cylinder
-/// on all four walls: the section circle splits into four arcs, the greedy
-/// spends them on an out-and-back seam tour, and the twins close as a
-/// duplicate ring that later nests as an inner wire equal to the outer's own
-/// rim while the true far rim is dropped from every loop).
-///
-/// Edge identity is the unordered pair of quantized UV endpoints plus the 3D
-/// curve kind, so a chord and its co-endpoint arc never alias.
-///
-/// Also detects the WITHIN-loop form: the same geometric circle arc traversed
-/// twice inside one loop (the 2-tangency grand tour, where the greedy hands
 /// Whether loop `b` is loop `a` run the other way round.
 fn runs_back(a: &[OrientedPCurveEdge], b: &[OrientedPCurveEdge], tol: f64) -> bool {
     let near = |p: Point3, q: Point3| (p - q).length() <= tol;
@@ -3959,6 +3959,19 @@ fn runs_back(a: &[OrientedPCurveEdge], b: &[OrientedPCurveEdge], tol: f64) -> bo
         })
 }
 
+/// Whether one loop's edges are entirely duplicated by another loop — the
+/// signature of a full ring section whose twin copies closed as a bare circle
+/// while a band tour consumed the same arcs (a box tangent to a cone/cylinder
+/// on all four walls: the section circle splits into four arcs, the greedy
+/// spends them on an out-and-back seam tour, and the twins close as a
+/// duplicate ring that later nests as an inner wire equal to the outer's own
+/// rim while the true far rim is dropped from every loop).
+///
+/// Edge identity is the unordered pair of quantized UV endpoints plus the 3D
+/// curve kind, so a chord and its co-endpoint arc never alias.
+///
+/// Also detects the WITHIN-loop form: the same geometric circle arc traversed
+/// twice inside one loop (the 2-tangency grand tour, where the greedy hands
 /// back a single loop that rides the section ring out and back instead of
 /// splitting). Within-loop identity additionally includes the arc's 3D
 /// midpoint: the two half-rims of one full circle share both endpoints inside
@@ -13360,20 +13373,21 @@ fn split_face_2d_chart(
         keys.sort_unstable();
         keys
     };
-    let loop_area_abs = |wl: &[OrientedPCurveEdge]| -> f64 {
-        let pts = if is_plane {
+    let loop_points = |wl: &[OrientedPCurveEdge]| -> Vec<Point2> {
+        if is_plane {
             sampling::sample_wire_loop_uv_via_frame(wl, frame)
         } else {
             sample_wire_loop_uv(wl)
-        };
-        signed_area_2d(&pts).abs()
+        }
     };
+    let loop_area_abs =
+        |wl: &[OrientedPCurveEdge]| -> f64 { signed_area_2d(&loop_points(wl)).abs() };
     for hole in holes {
         if let Some(first_pt) = hole.first().map(|e| e.start_uv) {
             let hole_key = loop_key(&hole);
             let hole_area = loop_area_abs(&hole);
             let mut assigned = false;
-            let mut fallback_idx: Option<usize> = None;
+            let mut large_enough: Vec<usize> = Vec::new();
             for (i, sf) in sub_faces.iter_mut().enumerate() {
                 // Never attach a hole to the sub-face whose outer wire IS the
                 // hole's own geometry (the reversed twin of a section loop):
@@ -13398,9 +13412,7 @@ fn split_face_2d_chart(
                 if loop_area_abs(&sf.outer_wire) < hole_area * (1.0 - 1e-6) {
                     continue;
                 }
-                if fallback_idx.is_none() {
-                    fallback_idx = Some(i);
-                }
+                large_enough.push(i);
                 let outer_pts = sample_wire_loop_uv(&sf.outer_wire);
                 if super::classify_2d::point_in_polygon_2d(first_pt, &outer_pts) {
                     sf.inner_wires.push(hole.clone());
@@ -13409,10 +13421,17 @@ fn split_face_2d_chart(
                 }
             }
             if !assigned {
-                // Last resort mirrors the pre-gate behaviour (never silently
-                // drop a hole): the first area-passing candidate, else the
-                // largest non-twin sub-face.
-                let idx = fallback_idx.or_else(|| {
+                // The hole's first vertex lies on the outline of its own
+                // piece, where the probe can read it as outside: the piece
+                // that holds the whole hole takes it. A hole is never
+                // dropped: without such a piece it goes to the first one
+                // large enough, else to the largest one but its twin.
+                let hole_pts = loop_points(&hole);
+                let idx = piece_holding(&hole_pts, &large_enough, |i| {
+                    loop_points(&sub_faces[i].outer_wire)
+                })
+                .or_else(|| large_enough.first().copied())
+                .or_else(|| {
                     sub_faces
                         .iter()
                         .enumerate()
