@@ -22,7 +22,9 @@ mod tests {
         SweepContactMode, SweepCornerMode, SweepOptions, sweep, sweep_along_edges, sweep_smooth,
         sweep_with_options,
     };
-    use brepkit_operations::tessellate::{TriangleMesh, is_watertight, tessellate_solid};
+    use brepkit_operations::tessellate::{
+        TriangleMesh, is_watertight, tessellate, tessellate_solid,
+    };
     use brepkit_operations::transform::transform_solid;
     use brepkit_operations::validate::validate_solid;
     use brepkit_topology::Topology;
@@ -1069,6 +1071,133 @@ mod tests {
             let profile = pose.stadium(&mut topo);
             let solid = sweep_along_edges(&mut topo, profile.face, &edges).unwrap();
             check_solid(&topo, solid, profile.area * length, 1e-7, "rolled corner");
+        }
+    }
+
+    /// The walls beside a short edge stand off the path by the profile's half
+    /// width, and by no more than one mitre of the whole turn does.
+    #[test]
+    fn the_walls_beside_a_short_edge_stay_beside_the_path() {
+        for (pose, degrees) in Pose::all().into_iter().zip([2.0, 10.0, 20.0]) {
+            let mut topo = Topology::new();
+            let parts = [(10.0, 0.0, 0.0), (0.02, degrees, 0.0), (10.0, degrees, 0.0)];
+            let (edges, _) = chain(pose, &mut topo, &parts);
+            let legs: Vec<(Point3, Point3)> = edges
+                .iter()
+                .map(|&e| {
+                    let edge = topo.edge(e).unwrap();
+                    let [a, b] =
+                        [edge.start(), edge.end()].map(|v| topo.vertex(v).unwrap().point());
+                    (a, b)
+                })
+                .collect();
+            let off_path = |p: Point3| {
+                let to_leg = |&(a, b): &(Point3, Point3)| {
+                    let along = b - a;
+                    let f = (p - a).dot(along) / along.dot(along);
+                    (p - (a + along * f.clamp(0.0, 1.0))).length()
+                };
+                legs.iter().map(to_leg).fold(f64::MAX, f64::min)
+            };
+            let across = pose.along(0.0, 1.0, 0.0);
+            let level = |p: Point3| (p - pose.at(0.0, 0.0, 0.0)).dot(across);
+            let profile = pose.rectangle(&mut topo, 0.0, true);
+            let solid = sweep_along_edges(&mut topo, profile, &edges).unwrap();
+            let most = 2.0 / degrees.to_radians().cos();
+            let mut walls = 0;
+            for face in solid_faces(&topo, solid).unwrap() {
+                let mesh = tessellate(&topo, face, 0.002).unwrap();
+                let levels = mesh.positions.iter().map(|&p| level(p));
+                let (lo, hi) =
+                    levels.fold((f64::MAX, f64::MIN), |(lo, hi), y| (lo.min(y), hi.max(y)));
+                assert!(
+                    lo > -1.5 - 1e-6 && hi < 1.5 + 1e-6,
+                    "{degrees}: {lo} to {hi}"
+                );
+                if hi - lo < 1.0 {
+                    continue;
+                }
+                walls += 1;
+                for &p in &mesh.positions {
+                    let off = off_path(p - across * level(p));
+                    assert!(
+                        off > 2.0 - 1e-3 && off < most + 1e-3,
+                        "{degrees}: a wall {off} off the path, {most} at most"
+                    );
+                }
+            }
+            assert!(walls >= 8, "{degrees}: {walls} walls");
+        }
+    }
+
+    /// Each edge of the path has a third of its parameter, so nearly all of
+    /// each law's bend lies on the short middle one.
+    #[test]
+    fn a_scale_law_keeps_its_shape_on_an_edge_too_short_to_mitre() {
+        type Law = fn(f64) -> f64;
+        let laws: [(&str, Law, f64); 2] = [
+            (
+                "peak",
+                |t| 1.0 + (1.0 - ((t - 0.5) / 0.15).powi(2)).max(0.0),
+                3.0,
+            ),
+            ("sine", |t| 1.0 + 0.5 * (PI * t).sin(), 2.25),
+        ];
+        let short = 0.02;
+        for pose in Pose::all() {
+            for (name, law, half_width) in laws {
+                let (a, b) = (2.0f64.to_radians(), 4.0f64.to_radians());
+                let (x, z) = (short * a.sin(), 20.0 + short * a.cos());
+                let end = (x + 20.0 * b.sin(), z + 20.0 * b.cos());
+                let path = pose.polyline(&[(0.0, 0.0), (0.0, 20.0), (x, z), end]);
+                let steps = 3000;
+                let volume: f64 = (0..steps)
+                    .map(|i| {
+                        let length = if i / (steps / 3) == 1 { short } else { 20.0 };
+                        let size = law((f64::from(i) + 0.5) / f64::from(steps));
+                        12.0 * size * size * length * 3.0 / f64::from(steps)
+                    })
+                    .sum();
+                let mut topo = Topology::new();
+                let profile = pose.rectangle(&mut topo, 0.0, true);
+                let options = SweepOptions {
+                    corner_mode: SweepCornerMode::Miter,
+                    scale_law: Some(Box::new(law)),
+                    ..SweepOptions::default()
+                };
+                let solid = sweep_with_options(&mut topo, profile, &path, &options).unwrap();
+                let mesh = check_solid(&topo, solid, volume, 2e-5, name);
+                let across = pose.along(0.0, 1.0, 0.0);
+                let widest = mesh
+                    .positions
+                    .iter()
+                    .map(|&p| (p - pose.at(0.0, 0.0, 0.0)).dot(across).abs())
+                    .fold(0.0, f64::max);
+                assert!(
+                    (widest - half_width).abs() < 0.01 * half_width,
+                    "{name}: {widest} wide to one side, {half_width} wanted"
+                );
+            }
+        }
+    }
+
+    /// At 175 degrees the mitre reaches 46 back along each edge.
+    #[test]
+    fn a_path_that_all_but_turns_back_is_mitred_and_past_the_limit_an_error() {
+        for pose in Pose::all() {
+            for (degrees, fits) in [(175.0, true), (179.5, false), (180.0, false)] {
+                let mut topo = Topology::new();
+                let parts = [(100.0, 0.0, 0.0), (100.0, degrees, 0.0)];
+                let (edges, length) = chain(pose, &mut topo, &parts);
+                let profile = pose.rectangle(&mut topo, 0.0, true);
+                let swept = sweep_along_edges(&mut topo, profile, &edges);
+                if fits {
+                    check_solid(&topo, swept.unwrap(), 12.0 * length, 1e-7, "175 degrees");
+                } else {
+                    let error = swept.unwrap_err().to_string();
+                    assert!(error.contains("turns back at a corner"), "{error}");
+                }
+            }
         }
     }
 

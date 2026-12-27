@@ -751,7 +751,8 @@ impl<'a> Track<'a> {
     }
 
     /// Moves the section where the leg before each bridge ends along the
-    /// bridge, to the one where the leg after it starts.
+    /// bridge, to the one where the leg after it starts, at the size the scale
+    /// law gives on the way.
     fn cross_bridges(&self, legs: &[Vec<Stand>], maps: &mut [Vec<Mat4>]) {
         for bridge in self.bridges() {
             let (Some(&first), Some(&last)) = (bridge.legs.first(), bridge.legs.last()) else {
@@ -768,6 +769,14 @@ impl<'a> Track<'a> {
             let (Some((&from, from_at)), Some((&to, to_at))) = (from, to) else {
                 continue;
             };
+            let law = |s: &Stand| {
+                self.manner
+                    .options
+                    .scale_law
+                    .as_ref()
+                    .map_or(1.0, |l| l(s.t))
+            };
+            let [from_size, to_size] = [from_at, to_at].map(law);
             let [from_at, to_at] = [from_at, to_at].map(|s| components(position(s.frame.origin)));
             let length = |i: usize| {
                 let ends = legs[i].first().zip(legs[i].last());
@@ -786,10 +795,26 @@ impl<'a> Track<'a> {
                         }
                         map.0[r][3] += at[r] - (1.0 - f).madd(from_at[r], f * to_at[r]);
                     }
+                    let size = law(stand) / (1.0 - f).madd(from_size, f * to_size);
+                    *map = *map * self.resized(size);
                 }
                 run += length(i);
             }
         }
+    }
+
+    /// The map that resizes the profile about its reference point, as the
+    /// scale law does.
+    fn resized(&self, size: f64) -> Mat4 {
+        let [right, up, tangent] = self.basis;
+        let frame = Frame {
+            origin: self.reference,
+            tangent,
+            up,
+            right,
+        };
+        let along = if self.manner.scales_along { size } else { 1.0 };
+        section_map(&frame, self.reference, self.basis, (size, along))
     }
 
     /// How far along the path each leg's first and last sections slide to land
@@ -1003,8 +1028,13 @@ impl<'a> Track<'a> {
     }
 
     /// The same track with each leg too short for its mitres bridged. `None`
-    /// where a bridge would lean too far.
+    /// where a bridge would lean too far, and along a guide.
     fn bridged(&self, breaks: &[f64], profile: &Profile) -> Result<Option<Self>, OperationsError> {
+        // A bridge blends the sections at its ends, so it would lose how a
+        // guide turns between them.
+        if self.manner.options.aux_spine.is_some() {
+            return Ok(None);
+        }
         let mut track = self.clone();
         track.short = vec![false; track.legs.len()];
         let stands = self.stands(&between(breaks))?;
