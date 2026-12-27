@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798398668689,
+  "lastUpdate": 1798400241689,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -84779,6 +84779,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 18110347,
             "range": "± 534368",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hi@andymai.com",
+            "name": "Andy Aragon",
+            "username": "andymai"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "84779d2a3495db73784d99b26b483dc83a23f557",
+          "message": "fix: round open rims on their own part and face wires by their winding (#3089)\n\n## What\n\n- **Fillet of an open arc.** The closed forms for a rim between two\nfaces of revolution assumed that the arc runs counter-clockwise. A rim\nthat runs the other way got a band over the rest of the circle, and the\nfillet reported success. The band now covers the part of the rim that\nthe edge covers.\n- **Fillet of an open ridge between curved faces.** Some closed forms\nread the side of a ball only from the orientation of its face. Where the\nfaces meet in a ridge, the band could leave the faces. Such a band is\nnow refused, and the general walker makes the round.\n- **Normal of a planar face built on a wire.** A curved edge was read by\nits chord, or by the short way round its arc. A whole circle gave its\nown direction, not that of the wire. The normal could then point the\nopposite way. It now follows the winding of the curved edges, by the\nright-hand rule. The builder divides the curves until the enclosed area\nis larger than the bound on its error. A thin face between two splines\nthus also gets the correct normal.\n- **Straight spline edges.** The test for straightness lost precision\nwith length, so most straight spline edges past 40 mm read as curved. It\nnow holds at any length.\n- **Docs.** The arc length constraint of a sketch holds arcs up to half\na turn, and its documentation says so.\n\nThe change of volume when a quarter ring gets a round on its rim:\n\n| Rim | main | exact |\n| --- | --- | --- |\n| Cone on a wider cone | -3.1232, open mesh | 0.0061 |\n| Cone on a ball | -23.9073, open mesh | 0.0038 |\n| Rod on a ball, mirrored | -28.3901, open mesh | 0.0118 |\n| Ball on a plate, mirrored | 4.8371 | 0.1330 |\n| Seam of two balls | 6.7883 | 0.0443 |\n| Ridge of two cones | 70.7133, open mesh | -0.0091 |\n| Ridge of a lens, mirrored | 9.0874 | -0.0277 |\n| Flat that cuts a ball, mirrored | 5.2698 | -0.0158 |\n| Rod with a round end, mirrored | 16.6583, open mesh | -0.0084 |\n\nA face built on a wire with curved edges can have the opposite normal\nfrom the one that main gives it.\n\n## How verified\n\n- The nine tests in `fillet_open_rim_arcs` fail on main and pass here,\neach upright, tilted, mirrored and upside down.\n- `a_faces_normal_follows_the_winding_of_its_curved_edges` compares the\nnormal of a face with the winding of splines, whole circles and long\narcs. It fails on main.\n- `a_thin_faces_normal_follows_its_winding` does the same for 20 thin\nstrips between splines with different weights, and for a sliver between\nan arc and a cubic. The sliver fails on main.\n- `a_face_beside_the_start_of_a_closed_spline_follows_its_winding` reads\nan edge that runs over the start of its closed spline.\n- `no_more_area_lies_by_a_chord_than_its_bound` compares the error bound\nwith the area of 60 random rational curves.\n- A new unit test reads straight splines at four lengths, from 5 to\n5,000 mm.\n- The tests of topology, algo, blend, check, heal, offset, operations,\nio and wasm: 5,760 pass and 29 are skipped.",
+          "timestamp": "2026-12-27T11:32:25-08:00",
+          "tree_id": "20451400281112c201b6ba594f0f0a1f554d16a8",
+          "url": "https://github.com/andymai/brepkit/commit/84779d2a3495db73784d99b26b483dc83a23f557"
+        },
+        "date": 1798400227682,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1012294,
+            "range": "± 4829",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1076335,
+            "range": "± 2427",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 16298,
+            "range": "± 191",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 627311,
+            "range": "± 17712",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 22921954,
+            "range": "± 25314",
             "unit": "ns/iter"
           }
         ]
