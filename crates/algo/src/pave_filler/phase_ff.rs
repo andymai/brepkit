@@ -534,8 +534,8 @@ pub fn perform(
                             let trimmed = trim_raw_line(&raw, lo, hi, tol)?;
                             return clip_trimmed_line_to_planes(topo, fa, fb, trimmed, tol);
                         }
-                        let clip_a = clip_line_to_face(topo, fa, &raw);
-                        let clip_b = clip_line_to_face(topo, fb, &raw);
+                        let clip_a = clip_line_to_face(topo, fa, &raw, tol);
+                        let clip_b = clip_line_to_face(topo, fb, &raw, tol);
                         match (clip_a, clip_b) {
                             // A face's polygon was built but the line lies
                             // entirely outside it: the mutual overlap is
@@ -759,8 +759,8 @@ pub fn perform(
                     // so this can only over-admit (downstream trims);
                     // indeterminate polygons keep the historical drop.
                     if matches!(raw.curve, EdgeCurve::Line) {
-                        let ca = clip_line_to_face(topo, fa, raw);
-                        let cb = clip_line_to_face(topo, fb, raw);
+                        let ca = clip_line_to_face(topo, fa, raw, tol);
+                        let cb = clip_line_to_face(topo, fb, raw, tol);
                         return match (ca, cb) {
                             (FaceClip::Range(a), FaceClip::Range(b)) => {
                                 a.0.max(b.0) < a.1.min(b.1) - 1e-9
@@ -11424,8 +11424,8 @@ fn clip_trimmed_line_to_planes(
     raw: RawCurve,
     tol: Tolerance,
 ) -> Option<RawCurve> {
-    let clip_a = clip_line_to_face(topo, fa, &raw);
-    let clip_b = clip_line_to_face(topo, fb, &raw);
+    let clip_a = clip_line_to_face(topo, fa, &raw, tol);
+    let clip_b = clip_line_to_face(topo, fb, &raw, tol);
     match (clip_a, clip_b) {
         (FaceClip::Empty, _) | (_, FaceClip::Empty) => None,
         (FaceClip::Range(a), FaceClip::Range(b)) => {
@@ -11750,8 +11750,9 @@ enum FaceClip {
     Indeterminate,
 }
 
-/// Clip a Line curve to a planar face's boundary polygon.
-fn clip_line_to_face(topo: &Topology, face_id: FaceId, raw: &RawCurve) -> FaceClip {
+/// Clip a Line curve to a planar face's boundary polygon. A line that runs
+/// through the face over no more than `tol.linear` only touches it.
+fn clip_line_to_face(topo: &Topology, face_id: FaceId, raw: &RawCurve, tol: Tolerance) -> FaceClip {
     let Ok(face) = topo.face(face_id) else {
         return FaceClip::Indeterminate;
     };
@@ -11829,15 +11830,14 @@ fn clip_line_to_face(topo: &Topology, face_id: FaceId, raw: &RawCurve) -> FaceCl
     // it untrimmed lets a perpendicular plane×plane section span the union of
     // both faces' bounding boxes and cross a rounded-rect corner arc mid-edge,
     // which forces the downstream planar arrangement to bail.
-    if !polygon_is_convex(&poly) {
-        return match clip_line_to_polygon_general((s.x(), s.y()), (e.x(), e.y()), &poly) {
-            Some(range) => FaceClip::Range(range),
-            None => FaceClip::Empty,
-        };
-    }
-    match clip_line_to_polygon((s.x(), s.y()), (e.x(), e.y()), &poly) {
-        Some(range) => FaceClip::Range(range),
-        None => FaceClip::Empty,
+    let range = if polygon_is_convex(&poly) {
+        clip_line_to_polygon((s.x(), s.y()), (e.x(), e.y()), &poly)
+    } else {
+        clip_line_to_polygon_general((s.x(), s.y()), (e.x(), e.y()), &poly)
+    };
+    match range {
+        Some((lo, hi)) if (hi - lo) * (e - s).length() > tol.linear => FaceClip::Range((lo, hi)),
+        _ => FaceClip::Empty,
     }
 }
 
@@ -12188,14 +12188,11 @@ fn clip_line_to_polygon(
         } else {
             t_max = t_max.min(t);
         }
-        if t_min > t_max + 1e-6 {
+        if t_min > t_max {
             return None;
         }
     }
-    if t_max - t_min < 1e-6 {
-        return None;
-    }
-    Some((t_min.max(0.0), t_max.min(1.0)))
+    (t_min < t_max).then_some((t_min, t_max))
 }
 
 /// Clip a line segment `start`→`end` to an arbitrary (possibly non-convex)
@@ -12265,10 +12262,7 @@ fn clip_line_to_polygon_general(
             hi = hi.max(tb);
         }
     }
-    if hi - lo < 1e-6 {
-        return None;
-    }
-    Some((lo.max(0.0), hi.min(1.0)))
+    (lo < hi).then_some((lo, hi))
 }
 
 /// Which side of `piece`'s curve `p` lies, by sign, and the curve's unit
@@ -14784,6 +14778,52 @@ mod tests {
 
         // A line entirely outside returns None.
         assert!(clip_line_to_polygon_general((-5.0, 3.0), (5.0, 3.0), &poly).is_none());
+    }
+
+    /// A line 1000 long across the side of a groove 5e-4 wide keeps the
+    /// 5e-4 that it runs on it, on a convex face and on one with a step.
+    /// Within the linear tolerance of a corner it only touches the face.
+    #[test]
+    fn a_long_line_across_a_narrow_face_is_clipped_to_the_face() {
+        use brepkit_topology::builder::{make_face_from_wire, make_polygon_wire};
+        let tol = Tolerance::default();
+        let (from, to) = (Point3::new(-500.0, 1.0, 0.0), Point3::new(500.0, 1.0, 0.0));
+        let raw = RawCurve {
+            curve: EdgeCurve::Line,
+            bbox: Aabb3 { min: from, max: to },
+            t_range: (0.0, 1000.0),
+            p_start: from,
+            p_end: to,
+        };
+        let clip = |outline: &[(f64, f64)]| {
+            let mut topo = Topology::new();
+            let pts: Vec<Point3> = outline
+                .iter()
+                .map(|&(x, y)| Point3::new(x, y, 0.0))
+                .collect();
+            let wire = make_polygon_wire(&mut topo, &pts, 1e-7).unwrap();
+            let face = make_face_from_wire(&mut topo, wire).unwrap();
+            clip_line_to_face(&topo, face, &raw, tol)
+        };
+        let wide = 5e-4;
+        let groove = [(0.0, 0.0), (wide, 0.0), (wide, 2.0), (0.0, 2.0)];
+        let step = [
+            (0.0, 0.0),
+            (3.0, 0.0),
+            (3.0, 0.5),
+            (wide, 0.5),
+            (wide, 2.0),
+            (0.0, 2.0),
+        ];
+        for outline in [&groove[..], &step[..]] {
+            let (lo, hi) = match clip(outline) {
+                FaceClip::Range(range) => range,
+                FaceClip::Empty | FaceClip::Indeterminate => (0.0, 0.0),
+            };
+            assert!((1000.0 * (hi - lo) - wide).abs() < 1e-9, "{lo} to {hi}");
+        }
+        let tip = [(-0.5, 0.0), (0.5, 0.0), (0.0, 1.0 + 5e-8)];
+        assert!(matches!(clip(&tip), FaceClip::Empty));
     }
 
     /// A unit circle in the plane of a square inscribed in it meets the
