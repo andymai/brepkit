@@ -9,8 +9,9 @@ use brepkit_topology::solid::SolidId;
 use crate::tessellate;
 
 use super::helpers::{
-    collect_solid_face_ids, collect_wire_positions, compute_angular_range, on_torus_axis,
-    planar_wire_signed_area2, torus_band_v_range, torus_sector_u_range, traversal_spans,
+    angular_range_from_wire_arcs, collect_solid_face_ids, collect_wire_positions,
+    compute_angular_range, on_torus_axis, planar_wire_signed_area2, torus_band_v_range,
+    torus_patch_ranges, torus_sector_u_range, traversal_spans,
 };
 
 /// Compute the area of a single face.
@@ -819,7 +820,8 @@ fn analytic_cone_face_area(
         return Ok(0.0);
     }
 
-    let u_range = compute_angular_range(&mut u_vals);
+    let u_range = angular_range_from_wire_arcs(topo, wire, |p| cone.project_point(p).0)
+        .unwrap_or_else(|| compute_angular_range(&mut u_vals));
     let (u0, u1) = u_range;
 
     let cos_a = cone.half_angle().cos();
@@ -857,6 +859,10 @@ fn analytic_torus_face_area(
         return Ok(tor.minor_radius() * (u1 - u0) * tube);
     }
     let wire = topo.wire(face.outer_wire())?;
+    if let Some(((u0, u1), (v0, v1))) = torus_patch_ranges(topo, wire, tor) {
+        let (big, small) = (tor.major_radius(), tor.minor_radius());
+        return Ok(small * (u1 - u0) * big.madd(v1 - v0, small * (v1.sin() - v0.sin())));
+    }
 
     let mut u_vals = Vec::new();
     let mut v_vals = Vec::new();

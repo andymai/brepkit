@@ -733,6 +733,36 @@ pub(super) fn torus_band_v_range(
     }))
 }
 
+/// The ring-angle and tube-angle ranges `((u0, u1), (v0, v1))` of a torus
+/// face bounded by open arcs of parallels and meridians, as far round as the
+/// arcs themselves run. `None` for any other torus face: one with a whole
+/// circle or another curve on its boundary, or a corner on the torus's axis,
+/// where the ring angle is undefined.
+pub(super) fn torus_patch_ranges(
+    topo: &Topology,
+    wire: &brepkit_topology::wire::Wire,
+    torus: &brepkit_math::surfaces::ToroidalSurface,
+) -> Option<((f64, f64), (f64, f64))> {
+    use brepkit_topology::edge::EdgeCurve;
+
+    for oe in wire.edges() {
+        let edge = topo.edge(oe.edge()).ok()?;
+        let EdgeCurve::Circle(circle) = edge.curve() else {
+            return None;
+        };
+        let along = circle.normal().dot(torus.z_axis()).abs();
+        let on_grid = along < 1e-9 || circle.normal().cross(torus.z_axis()).length() < 1e-9;
+        let start = topo.vertex(edge.start()).ok()?.point();
+        if edge.is_closed() || !on_grid || on_torus_axis(torus, start) {
+            return None;
+        }
+    }
+    Some((
+        angular_range_from_wire_arcs(topo, wire, |p| torus.project_point(p).0)?,
+        angular_range_from_wire_arcs(topo, wire, |p| torus.project_point(p).1)?,
+    ))
+}
+
 /// The ring-angle range `(u0, u1)`, `u0 < u1 < u0 + 2 pi`, of a torus sector
 /// bounded by two tube cross-sections (meridian circles) and seamed by open
 /// arcs along a latitude: of the two arcs of `u` between the cross-sections,
