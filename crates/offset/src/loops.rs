@@ -832,7 +832,12 @@ mod tests {
                                 let across = (to - from).cross(cylinder.axis()).length();
                                 assert!(across < 1e-4, "{what}: a seam {across} aslant");
                             }
-                            _ => {}
+                            FaceSurface::Plane { .. } => {}
+                            FaceSurface::Cone(_)
+                            | FaceSurface::Sphere(_)
+                            | FaceSurface::Nurbs(_) => {
+                                unreachable!("{what}: the post has no face of this kind")
+                            }
                         }
                     }
                     assert_eq!(bands, 1, "{what}");
