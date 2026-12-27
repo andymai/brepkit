@@ -141,7 +141,7 @@ pub fn polygon_boolean(
         None => return degenerate_fallback(a, b, op, tol),
     };
 
-    let mut weld = Weld::new(tol);
+    let mut weld = Weld::new(tol, &[&poly_a.verts, &poly_b.verts]);
     let mut ring_a = weld.ring(&poly_a);
     let mut ring_b = weld.ring(&poly_b);
     for _ in 0..CUTTING_PASSES {
@@ -259,37 +259,46 @@ fn lerp(a: Point2, b: Point2, t: f64) -> Point2 {
 struct Weld {
     tol: f64,
     points: Vec<Point2>,
-    /// The points in each cell, `tol` wide, of a grid.
+    origin: Point2,
+    width: f64,
+    /// The points in each cell, `width` wide, of a grid from `origin`.
     cells: HashMap<[i64; 2], Vec<usize>>,
     /// The point each point is welded to, itself where it is a vertex.
     joined: Vec<usize>,
 }
 
 impl Weld {
-    fn new(tol: f64) -> Self {
+    /// A weld for points no farther out than `rings`. Its cells are `tol` wide,
+    /// or wider where the rings reach so far that a cell's number would pass
+    /// what a float counts one by one.
+    fn new(tol: f64, rings: &[&[Point2]]) -> Self {
+        let mut points = rings.iter().copied().flatten();
+        let origin = points.next().copied().unwrap_or(Point2::new(0.0, 0.0));
+        let reach = points.fold(0.0_f64, |reach, &p| {
+            let off = p - origin;
+            reach.max(off.x().abs()).max(off.y().abs())
+        });
         Self {
             tol,
             points: Vec::new(),
+            origin,
+            width: tol.max(1e-15 * reach),
             cells: HashMap::new(),
             joined: Vec::new(),
         }
     }
 
     fn cell(&self, p: Point2) -> [i64; 2] {
+        let off = p - self.origin;
         #[allow(clippy::cast_possible_truncation)]
-        [p.x(), p.y()].map(|x| (x / self.tol).floor() as i64)
+        [off.x(), off.y()].map(|x| (x / self.width).floor() as i64)
     }
 
     /// The points that can lie within `tol` of `p`.
     fn near(&self, p: Point2) -> Vec<usize> {
         let [column, row] = self.cell(p);
         (0..9)
-            .map(|k| {
-                [
-                    column.saturating_add(k % 3 - 1),
-                    row.saturating_add(k / 3 - 1),
-                ]
-            })
+            .map(|k| [column + k % 3 - 1, row + k / 3 - 1])
             .filter_map(|cell| self.cells.get(&cell))
             .flatten()
             .copied()
@@ -767,20 +776,39 @@ mod tests {
     /// one before it, on either side of the origin.
     #[test]
     fn a_long_outline_is_welded_vertex_by_vertex() {
-        let mut weld = Weld::new(1e-7);
-        let rim = |k: u32, r: f64| {
-            let a = std::f64::consts::TAU * f64::from(k) / 10_000.0;
-            Point2::new(r * a.cos(), r * a.sin())
-        };
-        for k in 0..10_000 {
-            assert_eq!(weld.near(rim(k, 50.0)), [], "vertex {k}");
-            weld.add(rim(k, 50.0));
+        for centre in [0.0, 1e12] {
+            let rim = |k: u32, r: f64| {
+                let a = std::f64::consts::TAU * f64::from(k) / 10_000.0;
+                Point2::new(r.madd(a.cos(), centre), r.madd(a.sin(), centre))
+            };
+            let outline: Vec<Point2> = (0..10_000).map(|k| rim(k, 50.0)).collect();
+            let mut weld = Weld::new(1e-7, &[&outline]);
+            for (k, &p) in outline.iter().enumerate() {
+                assert_eq!(weld.near(p), [], "vertex {k} about {centre}");
+                weld.add(p);
+            }
+            for k in 0..10_000 {
+                let again = weld.add(rim(k, 50.0 + 0.9e-7));
+                assert_eq!(weld.vertex(again), weld.vertex(k as usize), "vertex {k}");
+            }
+            assert_eq!(weld.vertex(9_999), 9_999);
         }
-        for k in 0..10_000 {
-            let again = weld.add(rim(k, 50.0 + 0.9e-7));
-            assert_eq!(weld.vertex(again), weld.vertex(k as usize), "vertex {k}");
+    }
+
+    /// A ring that reaches farther than its tolerance can count still has each
+    /// vertex beside another measured once.
+    #[test]
+    fn a_weld_reaches_as_far_as_its_rings() {
+        for far in [1e12, 1e200, f64::MAX] {
+            let ring = [(0.0, 0.0), (far, far), (0.0, far)].map(|(x, y)| Point2::new(x, y));
+            let mut weld = Weld::new(1e-7, &[&ring]);
+            for p in ring {
+                weld.add(p);
+            }
+            for (k, p) in ring.into_iter().enumerate() {
+                assert_eq!(weld.near(p), [k], "{far}");
+            }
         }
-        assert_eq!(weld.vertex(9_999), 9_999);
     }
 
     #[test]
