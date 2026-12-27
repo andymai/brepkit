@@ -5703,6 +5703,136 @@ fn plane_cone_fillet_open_arc_sweeps_its_own_quarter_either_way_round() {
     }
 }
 
+/// A quarter of the rim `rho` from z at height `z`, run from +x to +y or
+/// back, between two faces on the surfaces given.
+fn quarter_rim(
+    topo: &mut Topology,
+    (rho, z): (f64, f64),
+    clockwise: bool,
+    surfaces: [FaceSurface; 2],
+) -> (Spine, FaceId, FaceId) {
+    let a = topo.add_vertex(Vertex::new(Point3::new(rho, 0.0, z), 1e-7));
+    let b = topo.add_vertex(Vertex::new(Point3::new(0.0, rho, z), 1e-7));
+    let (from, to, side) = if clockwise { (b, a, -1.0) } else { (a, b, 1.0) };
+    let center = Point3::new(0.0, 0.0, z);
+    let circle =
+        brepkit_math::curves::Circle3D::new(center, Vec3::new(0.0, 0.0, side), rho).unwrap();
+    let rim = topo.add_edge(Edge::new(from, to, EdgeCurve::Circle(circle)));
+    let [face1, face2] = surfaces.map(|surface| {
+        let wire = topo.add_wire(Wire::new(vec![OrientedEdge::new(rim, true)], false).unwrap());
+        topo.add_face(Face::new(wire, vec![], surface))
+    });
+    (Spine::from_single_edge(topo, rim).unwrap(), face1, face2)
+}
+
+/// An open quarter of the rim between two faces of revolution, run either
+/// way round: one of the two runs clockwise about the round's axis, and both
+/// contacts must sweep the quarter they span, not the three quarters outside
+/// it, which share their ends.
+#[test]
+fn fillets_of_an_open_arc_sweep_its_own_quarter_either_way_round() {
+    use brepkit_math::surfaces::{ConicalSurface, CylindricalSurface, SphericalSurface};
+    use std::f64::consts::{FRAC_PI_3, FRAC_PI_4};
+
+    let up = Vec3::new(0.0, 0.0, 1.0);
+    let at = |z: f64| Point3::new(0.0, 0.0, z);
+    let ball = |z: f64, r: f64| SphericalSurface::new(at(z), r).unwrap();
+    let cone = |z: f64, half: f64| ConicalSurface::new(at(z), up, half).unwrap();
+    let r = 0.3;
+
+    let mut astray = Vec::new();
+    for clockwise in [false, true] {
+        let mut stripes = Vec::new();
+
+        let mut topo = Topology::new();
+        let sphere = ball(1.0, 2.0);
+        let plate = FaceSurface::Plane { normal: up, d: 0.0 };
+        let (spine, f1, f2) = quarter_rim(
+            &mut topo,
+            (3.0_f64.sqrt(), 0.0),
+            clockwise,
+            [plate, FaceSurface::Sphere(sphere.clone())],
+        );
+        let round = plane_sphere_fillet(-up, 0.0, &sphere, &spine, &topo, r, f1, f2);
+        stripes.push(("plane and sphere", round));
+
+        let mut topo = Topology::new();
+        let (s1, s2) = (ball(0.0, 2.0), ball(3.0, 2.5));
+        let (spine, f1, f2) = quarter_rim(
+            &mut topo,
+            ((4.0 - 1.125_f64.powi(2)).sqrt(), 1.125),
+            clockwise,
+            [s1.clone(), s2.clone()].map(FaceSurface::Sphere),
+        );
+        let round = sphere_sphere_fillet(&s1, &s2, &spine, &topo, r, f1, f2);
+        stripes.push(("sphere and sphere", round));
+
+        let mut topo = Topology::new();
+        let sphere = ball(0.0, 3.0);
+        let rod = CylindricalSurface::new(at(0.0), up, 2.0).unwrap();
+        let (spine, f1, f2) = quarter_rim(
+            &mut topo,
+            (2.0, 5.0_f64.sqrt()),
+            clockwise,
+            [
+                FaceSurface::Sphere(sphere.clone()),
+                FaceSurface::Cylinder(rod.clone()),
+            ],
+        );
+        let round = sphere_cylinder_fillet(&sphere, &rod, &spine, &topo, r, f1, f2);
+        stripes.push(("sphere and cylinder", round));
+
+        // A cone whose apex is 2 below the ball's centre, its radius
+        // `(z + 2) / sqrt(3)`, meets the ball of 3 where `4z² + 4z = 23`.
+        let mut topo = Topology::new();
+        let wall = cone(-2.0, FRAC_PI_3);
+        let z = (24.0_f64.sqrt() - 1.0) / 2.0;
+        let (spine, f1, f2) = quarter_rim(
+            &mut topo,
+            ((z + 2.0) / 3.0_f64.sqrt(), z),
+            clockwise,
+            [
+                FaceSurface::Sphere(sphere.clone()),
+                FaceSurface::Cone(wall.clone()),
+            ],
+        );
+        let round = sphere_cone_fillet(&sphere, &wall, &spine, &topo, r, f1, f2);
+        stripes.push(("sphere and cone", round));
+
+        // `z / sqrt(3) = z - 2` where the cones meet.
+        let mut topo = Topology::new();
+        let (c1, c2) = (cone(0.0, FRAC_PI_3), cone(2.0, FRAC_PI_4));
+        let z = 2.0 / (1.0 - 3.0_f64.sqrt().recip());
+        let (spine, f1, f2) = quarter_rim(
+            &mut topo,
+            (z - 2.0, z),
+            clockwise,
+            [c1.clone(), c2.clone()].map(FaceSurface::Cone),
+        );
+        let round = cone_cone_coaxial_fillet(&c1, &c2, &spine, &topo, r, f1, f2);
+        stripes.push(("cone and cone", round));
+
+        for (name, round) in stripes {
+            let stripe = round
+                .unwrap()
+                .expect("an axisymmetric rim's quarter has a closed form")
+                .stripe;
+            for contact in [&stripe.contact1, &stripe.contact2] {
+                let (t0, t1) = contact.domain();
+                let middle = contact.evaluate(0.5 * (t0 + t1));
+                let angle = middle.y().atan2(middle.x()).to_degrees();
+                if (angle - 45.0).abs() > 1e-6 {
+                    astray.push(format!("{name}, clockwise {clockwise}: at {angle}"));
+                }
+            }
+        }
+    }
+    assert!(
+        astray.is_empty(),
+        "contacts whose middle is not at 45 degrees: {astray:#?}"
+    );
+}
+
 /// The corner of a D-shaped hole where its flat `y = 5` meets its bore of
 /// radius 10 about `z`, both reversed faces (the hole's walls, their
 /// surfaces' normals pointing into the material) whose wires wind about

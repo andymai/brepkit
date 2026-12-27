@@ -138,7 +138,7 @@ Quick reference — find the right file for any task:
 | Builder helpers | `builder.rs` |
 | Shape explorer (iterate children) | `explorer.rs` |
 | PCurve registry | `pcurve.rs` |
-| Planar face boundary in its plane (segments, arcs) | `planar.rs` |
+| Planar face boundary in its plane (segments, arcs), its area, and the proved way round of a flat loop | `planar.rs` |
 | Topology validation | `validation.rs` |
 | Test utilities (`test-utils` feature) | `test_utils.rs` |
 

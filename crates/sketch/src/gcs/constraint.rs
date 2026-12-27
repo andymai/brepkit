@@ -79,7 +79,9 @@ pub enum Constraint {
 
     /// Arc length must equal a target value. Produces 1 residual:
     /// `r * theta - target` where `r = dist(center, start)` and
-    /// `theta = |atan2(cross, dot)|` of start/end vectors from center.
+    /// `theta = |atan2(cross, dot)|` of start/end vectors from center: the
+    /// angle between them, at most half a turn. An arc has no direction, so
+    /// one past half a turn reads as the rest of its circle.
     ArcLength(ArcId, f64),
 
     /// Two arcs must be concentric. Produces 2 residuals: `[c1.x - c2.x, c1.y - c2.y]`.

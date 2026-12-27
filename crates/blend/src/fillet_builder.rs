@@ -9789,7 +9789,10 @@ fn compute_stripe_for_spine(
                 )?
                 .is_empty())
             };
-            if fits && (on_faces || (!spine.is_closed() && !open_band()?)) {
+            if fits
+                && contacts_leave_into_faces(topo, &spine, &result.stripe)?
+                && (on_faces || (!spine.is_closed() && !open_band()?))
+            {
                 return Ok(result);
             }
         }
@@ -11000,6 +11003,35 @@ pub(crate) fn join_bands(
         points,
         weights,
     )?)
+}
+
+/// Whether the band's contacts lie on its faces' sides of the spine where it
+/// starts. The closed forms between two curved faces, and between a plane and
+/// a ball, read the ball's side off the faces' `reversed` flags alone: right
+/// where the two walls meet in a crook, but across the walls where they meet
+/// in a ridge (a flat that cuts a ball, a lens), where the ball rolls inside
+/// both.
+fn contacts_leave_into_faces(
+    topo: &Topology,
+    spine: &Spine,
+    stripe: &Stripe,
+) -> Result<bool, BlendError> {
+    let (Some(&edge), Some(&forward), Some(section)) = (
+        spine.edges().first(),
+        spine.directions().first(),
+        stripe.sections.first(),
+    ) else {
+        return Ok(true);
+    };
+    let at = if forward { 0.0 } else { 1.0 };
+    let start = spine.evaluate(topo, 0.0)?;
+    for (face, contact) in [(stripe.face1, section.p1), (stripe.face2, section.p2)] {
+        let into = crate::builder_utils::into_face_along_edge(topo, face, edge, at)?;
+        if into.is_some_and(|into| into.dot(contact - start) < 0.0) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Whether every contact a band leaves on a plane face lies inside that

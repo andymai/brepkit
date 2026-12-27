@@ -887,11 +887,10 @@ pub fn edge_curve_is_straight(curve: &EdgeCurve) -> bool {
             if len < 1e-12 {
                 return false;
             }
+            let dir = chord * (1.0 / len);
             pts.iter().all(|p| {
                 let v = *p - *first;
-                let along = v.dot(chord) / len;
-                let dev_sq = along.madd(-along, v.dot(v));
-                dev_sq < 1e-14
+                (v - dir * v.dot(dir)).length() < 1e-7
             })
         }
         EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_) => false,
@@ -16235,6 +16234,34 @@ mod tests {
     use brepkit_math::curves2d::Line2D;
     use brepkit_math::vec::Vec2;
     use brepkit_topology::test_utils::make_unit_square_face;
+
+    /// A spline whose control points lie on one line reads as straight
+    /// however long it is and whichever way it runs, and one bent by 1e-6
+    /// reads as curved.
+    #[test]
+    fn a_straight_spline_reads_straight_at_any_length() {
+        use brepkit_math::nurbs::curve::NurbsCurve;
+        let spline = |length: f64, turn: f64, bend: f64| {
+            let along = Vec3::new(turn.cos() * 0.8, turn.sin() * 0.8, 0.6);
+            let aside = Vec3::new(-turn.sin(), turn.cos(), 0.0);
+            let from = Point3::new(1.3, -7.7, 20.1);
+            let points = [(0.0, 0.0), (0.3, bend), (1.0, 0.0)]
+                .map(|(s, off)| from + along * (length * s) + aside * off);
+            let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+            let curve = NurbsCurve::new(2, knots, points.to_vec(), vec![1.0; 3]).unwrap();
+            EdgeCurve::NurbsCurve(curve)
+        };
+        let misread = [5.0, 42.0, 500.0, 5000.0].map(|length| {
+            (0..100)
+                .map(|k| f64::from(k) * 0.063)
+                .filter(|&turn| {
+                    !edge_curve_is_straight(&spline(length, turn, 0.0))
+                        || edge_curve_is_straight(&spline(length, turn, 1e-6))
+                })
+                .count()
+        });
+        assert_eq!(misread, [0; 4], "of 100 directions at each length");
+    }
 
     fn dummy_pcurve() -> brepkit_math::curves2d::Curve2D {
         brepkit_math::curves2d::Curve2D::Line(
