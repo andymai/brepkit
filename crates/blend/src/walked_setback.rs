@@ -29,7 +29,11 @@ use crate::stripe::Stripe;
 const ON_CENTRELINE: f64 = 5e-3;
 
 /// The foot of `point` on `face`'s surface.
-fn foot(topo: &Topology, face: FaceId, point: Point3) -> Result<(Point3, (f64, f64)), BlendError> {
+pub fn foot(
+    topo: &Topology,
+    face: FaceId,
+    point: Point3,
+) -> Result<(Point3, (f64, f64)), BlendError> {
     let surface = topo.face(face)?.surface().clone();
     if let FaceSurface::Plane { normal, d } = surface {
         let off = normal.dot(Vec3::new(point.x(), point.y(), point.z())) - d;
