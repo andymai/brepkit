@@ -5712,11 +5712,20 @@ fn cap_partial_overlap_free_loops(
     // Only loops whose every vertex has degree exactly 2 are unambiguous closed
     // cycles. A vertex of higher degree means the free edges branch (a T or a
     // pinch); capping those is ambiguous, so skip such components.
-    if adj.values().any(|v| v.len() != 2) {
-        return Ok(());
+    let mut used_edge: Vec<bool> = vec![false; free_edges.len()];
+    let mut branched: Vec<&[(usize, QPos)]> = adj
+        .values()
+        .filter(|v| v.len() != 2)
+        .map(Vec::as_slice)
+        .collect();
+    while let Some(edges) = branched.pop() {
+        for &(edge, other) in edges {
+            if !std::mem::replace(&mut used_edge[edge], true) {
+                branched.extend(adj.get(&other).map(Vec::as_slice));
+            }
+        }
     }
 
-    let mut used_edge: Vec<bool> = vec![false; free_edges.len()];
     let mut pos3d: HashMap<QPos, Point3> = HashMap::new();
     for &fid in face_ids.iter() {
         let face = topo.face(fid)?;
@@ -7616,6 +7625,53 @@ mod tests {
             assert_eq!(uses.len(), 2);
             assert_ne!(uses[0], uses[1], "edge {:?} runs one way twice", oe.edge());
         }
+    }
+
+    /// Two stray triangles that meet at one point leave free edges that
+    /// branch there: they get no cap, and the open cube beside them still
+    /// gets its own.
+    #[test]
+    fn a_loop_beside_a_branched_one_gets_its_cap() {
+        use brepkit_topology::edge::{Edge, EdgeCurve};
+        use brepkit_topology::vertex::Vertex;
+        use brepkit_topology::wire::Wire;
+
+        let mut topo = Topology::new();
+        let solid = brepkit_topology::test_utils::make_unit_cube_manifold(&mut topo);
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        let mut face_ids: Vec<FaceId> = brepkit_topology::explorer::solid_faces(&topo, solid)
+            .unwrap()
+            .into_iter()
+            .filter(|&f| match topo.face(f).unwrap().surface() {
+                FaceSurface::Plane { normal, d } => normal.dot(up) * d < 0.5,
+                other => unreachable!("a cube has no {}", other.type_tag()),
+            })
+            .collect();
+        assert_eq!(face_ids.len(), 5);
+        let mut vertex = |x, y| topo.add_vertex(Vertex::new(Point3::new(x, y, 1.0), 1e-7));
+        let (middle, left, right) = (
+            vertex(5.0, 0.0),
+            [vertex(4.0, 1.0), vertex(4.0, -1.0)],
+            [vertex(6.0, -1.0), vertex(6.0, 1.0)],
+        );
+        for [a, b] in [left, right] {
+            let edges = [(middle, a), (a, b), (b, middle)]
+                .map(|(p, q)| topo.add_edge(Edge::new(p, q, EdgeCurve::Line)))
+                .map(|e| OrientedEdge::new(e, true));
+            let wire = topo.add_wire(Wire::new(edges.to_vec(), true).unwrap());
+            let plane = FaceSurface::Plane { normal: up, d: 1.0 };
+            face_ids.push(topo.add_face(Face::new(wire, vec![], plane)));
+        }
+        let mut sources = vec![None; face_ids.len()];
+        let plane = CapPlane {
+            normal: up,
+            d: 1.0,
+            out_normal: up,
+        };
+        cap_partial_overlap_free_loops(&mut topo, &mut face_ids, &mut sources, &[plane]).unwrap();
+        assert_eq!(face_ids.len(), 8, "the cube alone gets a cap");
+        let cap = topo.face(face_ids[7]).unwrap().outer_wire();
+        assert_eq!(topo.wire(cap).unwrap().edges().len(), 4);
     }
 
     /// A square wall missing its top, with a pillar standing in its middle
