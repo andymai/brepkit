@@ -2845,6 +2845,16 @@ fn assemble(
     // TODO: use a `Compound` for true multi-region results.
     let mut outer_faces = growth_shells[outer_idx].clone();
     let mut outer_extent: Option<f64> = None;
+    // A sliver is small; an open piece spanning a real share of the result is
+    // part of its boundary that lost its neighbours (a cone's wall split wrong
+    // across its seam, a ball cut into a cap and a wall with no floor), and
+    // dropping it would lose a lump or leave the rest stitched to each other
+    // the wrong way.
+    let mut spans_the_result = |topo: &Topology, open: &[FaceId]| {
+        let outer =
+            *outer_extent.get_or_insert_with(|| shell_extent(topo, &growth_shells[outer_idx]));
+        shell_extent(topo, open) > 0.05 * outer
+    };
     for (i, gs) in growth_shells.iter().enumerate() {
         if i == outer_idx {
             continue;
@@ -2866,14 +2876,7 @@ fn assemble(
                 "open growth shell with {} faces would be dropped; aborting analytic assembly",
                 gs.len()
             )));
-        } else if shell_extent(topo, gs)
-            > 0.05
-                * *outer_extent.get_or_insert_with(|| shell_extent(topo, &growth_shells[outer_idx]))
-        {
-            // A sliver is small; an open piece spanning a real share of the
-            // result is part of its boundary that lost its neighbours (a
-            // cone's wall split wrong across its seam), and dropping it
-            // would leave the rest stitched to each other the wrong way.
+        } else if spans_the_result(topo, gs) {
             log_open_growth_shell(topo, gs, &all_faces, face_source);
             return Err(AlgoError::AssemblyFailed(format!(
                 "open {}-face growth shell spans the result; aborting analytic assembly",
@@ -2906,6 +2909,13 @@ fn assemble(
                 // boundary from a watertight-looking result.
                 return Err(AlgoError::AssemblyFailed(format!(
                     "open hole shell with {} faces would be dropped; aborting analytic assembly",
+                    hole.len()
+                )));
+            }
+            if spans_the_result(topo, hole) {
+                log_open_growth_shell(topo, hole, &all_faces, face_source);
+                return Err(AlgoError::AssemblyFailed(format!(
+                    "open {}-face hole shell spans the result; aborting analytic assembly",
                     hole.len()
                 )));
             }
