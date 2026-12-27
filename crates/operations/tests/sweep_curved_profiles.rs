@@ -15,6 +15,7 @@ mod tests {
     use brepkit_math::surfaces::{CylindricalSurface, SphericalSurface};
     use brepkit_math::vec::{Point3, Vec3};
     use brepkit_operations::boolean::{BooleanOp, boolean};
+    use brepkit_operations::classify::{PointClassification, classify_point};
     use brepkit_operations::measure::{oriented_mesh_volume, solid_volume};
     use brepkit_operations::pipe::pipe;
     use brepkit_operations::primitives::{make_box, make_sphere};
@@ -1177,6 +1178,62 @@ mod tests {
                     (widest - half_width).abs() < 0.01 * half_width,
                     "{name}: {widest} wide to one side, {half_width} wanted"
                 );
+            }
+        }
+    }
+
+    /// The bridge starts on the square profile and ends in the corner's plane,
+    /// where the section is `1 / cos(20)` times as wide along the bend.
+    #[test]
+    fn a_scale_law_does_not_favour_the_larger_end_of_a_short_edge() {
+        let turn = 20.0f64.to_radians();
+        let wide = 1.25 * 2.0 * f64::midpoint(1.0, 1.0 / turn.cos());
+        for pose in Pose::all() {
+            let end = (20.0 * turn.sin(), 0.02 + 20.0 * turn.cos());
+            let path = pose.polyline(&[(0.0, 0.0), (0.0, 0.02), end]);
+            let mut topo = Topology::new();
+            let profile = pose.rectangle(&mut topo, 0.0, true);
+            let options = SweepOptions {
+                corner_mode: SweepCornerMode::Miter,
+                scale_law: Some(Box::new(|t| 1.0 + t)),
+                ..SweepOptions::default()
+            };
+            let solid = sweep_with_options(&mut topo, profile, &path, &options).unwrap();
+            for (x, inside) in [(0.998 * wide, true), (1.002 * wide, false)] {
+                for x in [x, -x] {
+                    let class = classify_point(&topo, solid, pose.at(x, 0.0, 0.01), 0.001, 1e-7);
+                    let wanted = if inside {
+                        PointClassification::Inside
+                    } else {
+                        PointClassification::Outside
+                    };
+                    assert_eq!(class.unwrap(), wanted, "{x} from the path");
+                }
+            }
+        }
+    }
+
+    /// The direction all but follows the short edge, so the frames of the
+    /// edges beside it differ by nearly half a turn.
+    #[test]
+    fn a_constant_normal_keeps_the_section_whole_on_a_short_edge() {
+        let (a, b) = (10.0f64.to_radians(), 20.0f64.to_radians());
+        let short = (0.1 * a.sin(), 20.0 + 0.1 * a.cos());
+        let end = (short.0 + 20.0 * b.sin(), short.1 + 20.0 * b.cos());
+        for pose in Pose::all() {
+            for off in [0.001, 0.05, 0.2] {
+                let path = pose.polyline(&[(0.0, 0.0), (0.0, 20.0), short, end]);
+                let mut topo = Topology::new();
+                let profile = pose.rectangle(&mut topo, 0.0, true);
+                let normal = pose.along(a.sin() + off, off, a.cos());
+                let options = SweepOptions {
+                    contact_mode: SweepContactMode::ConstantNormal(normal),
+                    corner_mode: SweepCornerMode::Miter,
+                    ..SweepOptions::default()
+                };
+                let solid = sweep_with_options(&mut topo, profile, &path, &options).unwrap();
+                let name = format!("{off} off the short edge");
+                check_solid(&topo, solid, 12.0 * 40.1, 1e-4, &name);
             }
         }
     }

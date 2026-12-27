@@ -559,25 +559,66 @@ impl<'a> Track<'a> {
 
     /// How far each leg's first and last frames turn about the path to meet
     /// the frame across the corner halfway. Frames that answer to a direction
-    /// or to a guide differ there by a roll.
+    /// or to a guide differ there by a roll. Those that answer to a direction
+    /// meet across a bridge the same way, or turn all of the way to the end of
+    /// the path that the bridge reaches.
     fn rolls(&self, legs: &[Vec<Stand>]) -> Vec<(f64, f64)> {
         let mut rolls = vec![(0.0, 0.0); legs.len()];
         if !self.mitred {
             return rolls;
         }
-        for (i, next) in self.corners(legs.len()) {
-            let (Some(before), Some(after)) = (legs[i].last(), legs[next].first()) else {
-                continue;
-            };
-            let (from, to) = (&before.frame, &after.frame);
+        let between = |before: Option<&Stand>, after: Option<&Stand>| {
+            let (from, to) = (&before?.frame, &after?.frame);
             let up = turned(from.up, from.tangent, to.tangent);
             let roll = up.cross(to.up).dot(to.tangent).atan2(up.dot(to.up));
-            if roll.abs() > STRAIGHT_RAD {
+            (roll.abs() > STRAIGHT_RAD).then_some(roll)
+        };
+        for (i, next) in self.corners(legs.len()) {
+            if self.is_short(i) || self.is_short(next) {
+                continue;
+            }
+            if let Some(roll) = between(legs[i].last(), legs[next].first()) {
                 rolls[i].1 = roll / 2.0;
                 rolls[next].0 = -roll / 2.0;
             }
         }
+        if !matches!(
+            self.manner.options.contact_mode,
+            SweepContactMode::ConstantNormal(_)
+        ) {
+            return rolls;
+        }
+        for bridge in self.bridges() {
+            let ends = bridge.legs.first().zip(bridge.legs.last());
+            let Some((&first, &last)) = ends else {
+                continue;
+            };
+            let from = bridge
+                .before
+                .map_or_else(|| legs[first].first(), |k| legs[k].last());
+            let to = bridge
+                .after
+                .map_or_else(|| legs[last].last(), |m| legs[m].first());
+            let Some(roll) = between(from, to) else {
+                continue;
+            };
+            let share = if bridge.before.is_some() && bridge.after.is_some() {
+                0.5
+            } else {
+                1.0
+            };
+            if let Some(k) = bridge.before {
+                rolls[k].1 = roll * share;
+            }
+            if let Some(m) = bridge.after {
+                rolls[m].0 = -roll * share;
+            }
+        }
         rolls
+    }
+
+    fn is_short(&self, leg: usize) -> bool {
+        self.short.get(leg).copied().unwrap_or(false)
     }
 
     /// Each leg's frames at those of `ts` on it, its two ends among them. A
@@ -776,7 +817,8 @@ impl<'a> Track<'a> {
                     .as_ref()
                     .map_or(1.0, |l| l(s.t))
             };
-            let [from_size, to_size] = [from_at, to_at].map(law);
+            let from = from * self.resized(1.0 / law(from_at));
+            let to = to * self.resized(1.0 / law(to_at));
             let [from_at, to_at] = [from_at, to_at].map(|s| components(position(s.frame.origin)));
             let length = |i: usize| {
                 let ends = legs[i].first().zip(legs[i].last());
@@ -795,8 +837,7 @@ impl<'a> Track<'a> {
                         }
                         map.0[r][3] += at[r] - (1.0 - f).madd(from_at[r], f * to_at[r]);
                     }
-                    let size = law(stand) / (1.0 - f).madd(from_size, f * to_size);
-                    *map = *map * self.resized(size);
+                    *map = *map * self.resized(law(stand));
                 }
                 run += length(i);
             }
@@ -828,7 +869,6 @@ impl<'a> Track<'a> {
         if !self.mitred || self.keeps_orientation() {
             return Some(slides);
         }
-        let short = |i: usize| self.short.get(i).copied().unwrap_or(false);
         for bridge in self.bridges() {
             let normal = self.bridge_normal(&bridge, legs, square)?;
             let slide = |map: &Mat4, stand: &Stand| {
@@ -843,7 +883,7 @@ impl<'a> Track<'a> {
             }
         }
         for (i, next) in self.corners(n) {
-            if short(i) || short(next) {
+            if self.is_short(i) || self.is_short(next) {
                 continue;
             }
             let (Some(before), Some(after)) = (legs[i].last(), legs[next].first()) else {
