@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798322426223,
+  "lastUpdate": 1798346060921,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -84347,6 +84347,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 20820629,
             "range": "± 69259",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hi@andymai.com",
+            "name": "Andy Aragon",
+            "username": "andymai"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f318bb15179093f2a3fc59bbe3080afda0b4af9c",
+          "message": "fix(operations): keep the exact cut of a closed B-spline wall (#3075)\n\n## What\n\nOn `main`, a cut can lose its exact surfaces when the solid has a\nB-spline wall that closes on its own seam. The result is a mesh of flat\nfaces, although the kernel first finds the right solid.\n\nWith this change, the cut keeps that solid. In this example, a bracket\nis cut out of a frame with a fitted B-spline wall. Both come from STEP\nfiles in the test data.\n\n| | `main` | With this change |\n|---|---|---|\n| Faces of the cut | 12,997 planes | 98: 49 planes, 33 B-splines, 14\ncylinders, 2 spheres |\n| Volume at a deflection of 0.001 (reference: 1037736.5) | 1037769.06 |\n1037736.38 |\n\nThis is a regression. The cut was exact after #3007, and it became a\nmesh with #3046.\n\n## Why it failed\n\nA fitted section ends a small fitting error away from its vertices,\n6.3e-5 here. As its last step, `boolean` gives each such vertex that\nerror as its tolerance.\n\n#3046 keeps a result for a closed B-spline wall only if `validate_solid`\nfinds no error. That check ran before the last step, so a right cut read\nas invalid.\n\n## The fix\n\n`closed_wall_result_holds` now covers the ends of the fitted sections\nfirst, by the same rule as `boolean`, and then asks `validate_solid`. A\nresult that is still invalid goes to the split and to the mesh, as\nbefore.\n\nThree gaps in the same step are closed too:\n\n- `boolean_with_evolution`, `compound_cut` and a fuse of three or more\nsolids did not run it. When a file puts the vertices of a part 1e-4 off\ntheir edges, the first and the last return an invalid solid on `main`.\n- A boolean of many tools works in steps, and each step now covers its\nown gaps. A gap may now be as large as the input's gap and the fitting\nerror together.\n- It skipped an edge that starts and ends on one vertex, such as the rim\nof a closed wall. On `main`, a slanted hole that leaves both rims whole\nbecomes a mesh.\n\n## How verified\n\nThe test for this cut comes from #3007. It asked only for a valid solid\nof about the right volume, and a mesh passes that. It now also asks for\nthe B-spline wall, in three poses: upright, turned and mirrored. A\nsecond test does the same for `boolean_with_evolution`. Both fail on\n`main`.\n\nFour new tests in `cut_keeps_its_inputs_vertex_gaps.rs` cover the three\ngaps, for each function and in three poses. They compare the volume with\na separate calculation, or many tools at once with one tool after\nanother. The new tests with one tool, and the two for the bracket, also\nmake sure that the mesh is closed. They test a grid of points in the\nresult against the two solids that went in.\n\n- `brepkit-operations`: 3002 passed. `brepkit-io`: 717 passed.\n`brepkit-wasm --lib`: 339 passed.\n- The pose sweep and the truth audit give the same lines as `main`.\n- I cut and fused a prism from a file with 2 to 4 random tools, 160\ntimes each. I did it one tool at a time and all at once, on `main` and\non this branch. Of the 640 results, 201 are better on the branch and\nnone is worse. At once, 257 of 320 are exact and valid, against 73 on\n`main`.\n- A reviewer compared the branch with `main` on 700 closed walls from\nfiles with coarse vertices, before the three gaps were closed. 39\nresults differ. All 39 are valid on the branch, and 4 of them are\ninvalid on `main`.\n\nA vertex that a fit moved can stand off a short edge by more than a\nten-thousandth of that edge. In the key-slot test, the gap is 1.3e-5 at\nan edge 0.03 long, and the cut is right. So a vertex keeps its old\ntolerance only if a gap reaches a tenth of an edge there. A gap that the\ninput already had does not count.\n\nI looked for cuts that come near that tenth. I cut two notches side by\nside in a prism, 120 times, and left a fin between them as thin as 1e-3.\nThe largest gap was 3e-4 of its edge. Of the 120 results, 20 are better\nthan on `main` and none is worse.\n\nOne case stays a mesh: the closed wall's rim vertices lie 1e-4 off, and\nthe tool cuts across that rim. There the face splitter stops with \"cut\nby sections but split into nothing\".",
+          "timestamp": "2026-12-26T20:12:21-08:00",
+          "tree_id": "b4c6ea1af39fe3c269646f113ea59dd8e01a6215",
+          "url": "https://github.com/andymai/brepkit/commit/f318bb15179093f2a3fc59bbe3080afda0b4af9c"
+        },
+        "date": 1798346043739,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 960133,
+            "range": "± 28135",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1011091,
+            "range": "± 18275",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 14663,
+            "range": "± 48",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 594207,
+            "range": "± 6072",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 21218557,
+            "range": "± 92139",
             "unit": "ns/iter"
           }
         ]
