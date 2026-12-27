@@ -1564,6 +1564,70 @@ fn partial_revolution_middle(
     Ok(None)
 }
 
+/// The middle of a B-spline tube between two closed rims, each along one `u`
+/// (a revolution part of a turn, stretched out of round): halfway along the
+/// seam that joins the rims, and half a turn round the tube from it. `None`
+/// for any other face.
+fn spline_tube_middle(
+    topo: &Topology,
+    face: &brepkit_topology::face::Face,
+) -> Result<Option<Point3>, AlgoError> {
+    use brepkit_topology::edge::EdgeCurve;
+    /// How far a rim's `u` can stray and still be one `u`, in parts of the
+    /// surface's range: far above a projection's error, far below a band.
+    const ONE_U: f64 = 1e-3;
+
+    let brepkit_topology::face::FaceSurface::Nurbs(surface) = face.surface() else {
+        return Ok(None);
+    };
+    if !face.inner_wires().is_empty() || !surface.is_periodic_v() {
+        return Ok(None);
+    }
+    let (u0, u1) = surface.domain_u();
+    let turn = u1 - u0;
+    let edges = topo.wire(face.outer_wire())?.edges();
+    let mut rims = 0_usize;
+    let mut on_seam = None;
+    for oe in edges {
+        let e = topo.edge(oe.edge())?;
+        let (sp, ep) = (
+            topo.vertex(e.start())?.point(),
+            topo.vertex(e.end())?.point(),
+        );
+        let (t0, t1) = e.curve().domain_with_endpoints(sp, ep);
+        let uv_at = |f: f64| {
+            let p = e
+                .curve()
+                .evaluate_with_endpoints(f.madd(t1 - t0, t0), sp, ep);
+            face.surface().project_point(p)
+        };
+        if e.start() == e.end() && !matches!(e.curve(), EdgeCurve::Line) {
+            let Some(us) = [0.125, 0.375, 0.625, 0.875]
+                .into_iter()
+                .map(|f| uv_at(f).map(|(u, _)| u))
+                .collect::<Option<Vec<_>>>()
+            else {
+                return Ok(None);
+            };
+            let apart = |u: f64| ((u - us[0]) / turn - ((u - us[0]) / turn).round()).abs();
+            if us.iter().any(|&u| apart(u) > ONE_U) {
+                return Ok(None);
+            }
+            rims += 1;
+        } else if edges.iter().filter(|o| o.edge() == oe.edge()).count() == 2 {
+            on_seam = on_seam.or_else(|| uv_at(0.5));
+        } else {
+            return Ok(None);
+        }
+    }
+    let (2, Some((u, v))) = (rims, on_seam) else {
+        return Ok(None);
+    };
+    let (v0, v1) = surface.domain_v();
+    let across = v0 + (v - v0 + 0.5 * (v1 - v0)).rem_euclid(v1 - v0);
+    Ok(Some(surface.evaluate(u, across)))
+}
+
 /// The side of an outer wire's edge that its face lies on, in the surface's
 /// `(u, v)`.
 struct FaceSide {
@@ -1764,10 +1828,13 @@ fn sample_face_interior(
         // A torus band of a partial revolution is bounded by tube circles
         // that hold `u`, where the cylinder rule below would put the sample
         // on an end circle itself.
-        if closed_mid.is_some()
-            && let Some(pt) = partial_revolution_middle(topo, face)?
-        {
-            return Ok(pt);
+        if closed_mid.is_some() {
+            if let Some(pt) = partial_revolution_middle(topo, face)? {
+                return Ok(pt);
+            }
+            if let Some(pt) = spline_tube_middle(topo, face)? {
+                return Ok(pt);
+            }
         }
         // Only on a surface that wraps round in u: on an open B-spline a
         // closed edge is a hole bridged into the outline (its wire runs out
@@ -2340,6 +2407,70 @@ mod tests {
                 let on_tube = (from_axis - 20.0).hypot(p.z());
                 assert!((on_tube - 5.0).abs() < 1e-9, "{label}");
             }
+        }
+    }
+
+    /// A tube cut from a ring held as a B-spline, between two of its tube
+    /// circles and seamed along the ring: the sample is halfway round the
+    /// ring between the rims and across the tube from the seam, for a short
+    /// tube, for one more than half the ring, and for one over the
+    /// B-spline's own closing side.
+    #[test]
+    fn sample_face_interior_lands_between_the_rims_of_a_b_spline_tube() {
+        use brepkit_math::curves::Circle3D;
+        use brepkit_math::surfaces::ToroidalSurface;
+        use brepkit_topology::edge::{Edge, EdgeCurve};
+        use brepkit_topology::face::{Face, FaceSurface};
+        use brepkit_topology::vertex::Vertex;
+        use brepkit_topology::wire::{OrientedEdge, Wire};
+
+        let tol = Tolerance::default();
+        let origin = Point3::new(0.0, 0.0, 0.0);
+        let ring = ToroidalSurface::new(origin, 20.0, 5.0).unwrap();
+        for (from, to) in [(0.6, 2.0), (0.4, 5.1), (5.5, 7.5)] {
+            let mut topo = Topology::new();
+            let mut rim = |u: f64| {
+                let at = ring.evaluate(u, 0.8);
+                let centre = Point3::new(20.0 * u.cos(), 20.0 * u.sin(), 0.0);
+                let along = Vec3::new(-u.sin(), u.cos(), 0.0);
+                let circle = Circle3D::new_with_ref(centre, along, 5.0, at - centre).unwrap();
+                let v = topo.add_vertex(Vertex::new(at, tol.linear));
+                (v, topo.add_edge(Edge::new(v, v, EdgeCurve::Circle(circle))))
+            };
+            let ((near, near_rim), (far, far_rim)) = (rim(from), rim(to));
+            let seam_circle = Circle3D::new_with_ref(
+                Point3::new(0.0, 0.0, 5.0 * 0.8_f64.sin()),
+                Vec3::new(0.0, 0.0, 1.0),
+                5.0_f64.mul_add(0.8_f64.cos(), 20.0),
+                Vec3::new(from.cos(), from.sin(), 0.0),
+            )
+            .unwrap();
+            let seam = topo.add_edge(Edge::new(near, far, EdgeCurve::Circle(seam_circle)));
+            let wire = topo.add_wire(
+                Wire::new(
+                    vec![
+                        OrientedEdge::new(near_rim, false),
+                        OrientedEdge::new(seam, true),
+                        OrientedEdge::new(far_rim, true),
+                        OrientedEdge::new(seam, false),
+                    ],
+                    true,
+                )
+                .unwrap(),
+            );
+            let surface = FaceSurface::Nurbs(ring.to_rational_nurbs().unwrap());
+            let face = topo.add_face(Face::new(wire, vec![], surface));
+
+            let p = sample_face_interior(&topo, face, tol).unwrap();
+            let (u, v) = ring.project_point(p);
+            let label = format!("{from} to {to}: {p:?} at ({u}, {v})");
+            assert!((ring.evaluate(u, v) - p).length() < 1e-9, "{label}");
+            let off = |angle: f64, about: f64| {
+                let turns = (angle - about) / std::f64::consts::TAU;
+                (turns - turns.round()).abs() * std::f64::consts::TAU
+            };
+            assert!(off(u, f64::midpoint(from, to)) < 0.1, "{label}");
+            assert!(off(v, 0.8 + std::f64::consts::PI) < 0.1, "{label}");
         }
     }
 

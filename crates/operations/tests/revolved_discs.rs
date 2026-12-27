@@ -136,3 +136,26 @@ fn a_disc_revolved_part_way_less_a_smaller_one_is_exact() {
         }
     }
 }
+
+/// Revolved a quarter turn and stretched along one axis, the tubes are
+/// B-spline walls between their end rims, and the engine still reads the
+/// smaller one as inside the larger: the cut keeps both walls and the two
+/// end rings.
+#[test]
+fn a_stretched_quarter_ring_less_a_smaller_one_keeps_both_walls() {
+    let mut topo = Topology::new();
+    let outer = revolved_disc(&mut topo, 5.0, PI / 2.0);
+    let inner = revolved_disc(&mut topo, 4.0, PI / 2.0);
+    for solid in [outer, inner] {
+        transform_solid(&mut topo, solid, &Mat4::scale(1.0, 1.0, 1.4)).unwrap();
+    }
+    let result =
+        brepkit_algo::gfa::boolean(&mut topo, brepkit_algo::bop::BooleanOp::Cut, outer, inner)
+            .unwrap();
+    let faces = solid_faces(&topo, result).unwrap();
+    let walls = faces
+        .iter()
+        .filter(|&&f| matches!(topo.face(f).unwrap().surface(), FaceSurface::Nurbs(_)))
+        .count();
+    assert_eq!((faces.len(), walls), (4, 2));
+}
