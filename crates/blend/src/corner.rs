@@ -2362,10 +2362,9 @@ fn trihedral_ball_centre(topo: &Topology, radius: f64, support_faces: &[FaceId])
 }
 
 /// How near a corner's ball a stripe's centreline must pass to be set back to
-/// the ball, and how near it a section's centre lies once it is. A stripe is
-/// kept with its contacts up to 1e-5 off its faces. That puts its centreline
-/// at most five times as far from the ball where the faces meet at 25 to 155
-/// degrees.
+/// the ball. A stripe is kept with its contacts up to 1e-5 off its faces. That
+/// puts its centreline at most five times as far from the ball where the faces
+/// meet at 25 to 155 degrees.
 const ON_BALL: f64 = 5e-5;
 
 /// The path of a two-section analytic stripe's ball centre: the tube's
@@ -2677,7 +2676,9 @@ fn setback_trimmed_classification(
             let Some(section) = contact_section_at_vertex(vertex_id, &stripes[index], topo) else {
                 return Ok(None);
             };
-            if (section.center - ball_centre).length() <= ON_BALL {
+            // A set-back section is the solved ball's own, so the match only
+            // has to absorb round-off, scaled to the radius.
+            if (section.center - ball_centre).length() <= radius * 1e-6 {
                 at_ball_centre += 1;
             }
         }

@@ -118,6 +118,21 @@ fn every_edge_of_a_block_rounds() {
     }
 }
 
+/// A ball so small beside the block that the rounds hardly shorten.
+#[test]
+fn a_large_block_rounds_by_a_tiny_ball() {
+    for radius in [1e-5, 1e-4] {
+        let topo = &mut Topology::new();
+        let solid = make_box(topo, 200.0, 200.0, 200.0).unwrap();
+        let edges = solid_edges(topo, solid).unwrap();
+        let result = fillet_v2(topo, solid, &edges, radius).unwrap();
+        assert!(result.failed.is_empty(), "{:?}", result.failed);
+        assert_eq!(solid_faces(topo, result.solid).unwrap().len(), 6 + 12 + 8);
+        let report = validate_solid(topo, result.solid).unwrap();
+        assert!(report.is_valid(), "{:?}", report.issues);
+    }
+}
+
 #[test]
 fn a_pockets_corner_rounds() {
     for by in SHIFTS {
