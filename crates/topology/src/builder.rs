@@ -6,6 +6,7 @@ use std::f64::consts::PI;
 
 use brepkit_math::curves::{Circle3D, Ellipse3D};
 use brepkit_math::frame::Frame3;
+use brepkit_math::madd::Madd;
 use brepkit_math::nurbs::curve::NurbsCurve;
 use brepkit_math::nurbs::surface::NurbsSurface;
 use brepkit_math::tolerance::Tolerance;
@@ -365,8 +366,8 @@ struct WireSamples {
     points: Vec<Point3>,
     /// Boundary points in wire-traversal order, used to orient the plane
     /// normal consistently with the wire winding (right-hand rule). Unlike
-    /// `points`, these are strictly ordered along the loop so Newell's method
-    /// yields the correct winding sign.
+    /// `points`, these all lie on the edges and are strictly ordered along
+    /// the loop, so Newell's method yields the correct winding sign.
     ordered: Vec<Point3>,
     /// Squared effective tolerance: `max(base linear, max edge tolerance)²`.
     tol_sq: f64,
@@ -377,8 +378,8 @@ struct WireSamples {
 }
 
 /// A spline lies in a plane iff all its control points do, so the poles are
-/// the exact planarity witnesses; a conic is intrinsically planar and four
-/// well-spaced points pin its inclusion; a line needs only its endpoints.
+/// the exact planarity witnesses; a conic is intrinsically planar and the
+/// points along it pin its inclusion; a line needs only its endpoints.
 fn sample_wire_for_planarity(
     topo: &Topology,
     edges: &[OrientedEdge],
@@ -399,6 +400,14 @@ fn sample_wire_for_planarity(
 
         let start_pt = topo.vertex(oe.oriented_start(edge))?.point();
         let end_pt = topo.vertex(oe.oriented_end(edge))?.point();
+        let along = || {
+            let (from, to) = if oe.is_forward() {
+                (start_pt, end_pt)
+            } else {
+                (end_pt, start_pt)
+            };
+            points_along(edge.curve(), from, to, oe.is_forward())
+        };
 
         match edge.curve() {
             EdgeCurve::Line => {
@@ -411,36 +420,21 @@ fn sample_wire_for_planarity(
                 if conic_plane.is_none() {
                     conic_plane = Some(plane_from(c.center(), c.normal()));
                 }
-                let before = points.len();
-                sample_conic(
-                    start_pt,
-                    end_pt,
-                    edge.is_closed(),
-                    &mut points,
-                    |t| c.evaluate(t),
-                    |p| c.project(p),
-                );
-                ordered.extend_from_slice(&points[before..]);
+                let walked = along();
+                points.extend_from_slice(&walked);
+                ordered.extend(walked);
             }
             EdgeCurve::Ellipse(e) => {
                 if conic_plane.is_none() {
                     conic_plane = Some(plane_from(e.center(), e.normal()));
                 }
-                let before = points.len();
-                sample_conic(
-                    start_pt,
-                    end_pt,
-                    edge.is_closed(),
-                    &mut points,
-                    |t| e.evaluate(t),
-                    |p| e.project(p),
-                );
-                ordered.extend_from_slice(&points[before..]);
+                let walked = along();
+                points.extend_from_slice(&walked);
+                ordered.extend(walked);
             }
             EdgeCurve::NurbsCurve(nc) => {
                 points.extend_from_slice(nc.control_points());
-                ordered.push(start_pt);
-                ordered.push(start_pt + (end_pt - start_pt) * 0.5);
+                ordered.extend(along());
             }
         }
     }
@@ -453,35 +447,35 @@ fn sample_wire_for_planarity(
     })
 }
 
-/// Sample an oriented conic sub-arc at four points along the short way
-/// between its endpoints, so samples lie on the real curve segment rather
-/// than the antipodal arc.
-fn sample_conic(
-    start_pt: Point3,
-    end_pt: Point3,
-    closed: bool,
-    out: &mut Vec<Point3>,
-    evaluate: impl Fn(f64) -> Point3,
-    project: impl Fn(Point3) -> f64,
-) {
-    let tau = std::f64::consts::TAU;
-    if closed {
-        for i in 0..4 {
-            out.push(evaluate(tau * f64::from(i) / 4.0));
-        }
-        return;
+/// Points of the edge from `start` to `end` on `curve`, in the order a wire
+/// passes them that runs the edge `forward` or backward, all but the last:
+/// eight steps to each stretch between a spline's knots, or to an arc.
+fn points_along(curve: &EdgeCurve, start: Point3, end: Point3, forward: bool) -> Vec<Point3> {
+    const STEPS: u32 = 8;
+    let (t0, t1) = curve.domain_with_endpoints(start, end);
+    let mut breaks = vec![t0.min(t1), t0.max(t1)];
+    if let EdgeCurve::NurbsCurve(spline) = curve {
+        let inside = breaks[0]..breaks[1];
+        breaks.extend(spline.knots().iter().filter(|&k| inside.contains(k)));
+        breaks.sort_by(f64::total_cmp);
+        breaks.dedup();
     }
-    let t_a = project(start_pt);
-    let t_b = project(end_pt);
-    let mut delta = t_b - t_a;
-    if delta > PI {
-        delta -= tau;
-    } else if delta < -PI {
-        delta += tau;
+    let mut points: Vec<Point3> = breaks
+        .windows(2)
+        .flat_map(|w| {
+            let (from, step) = (w[0], (w[1] - w[0]) / f64::from(STEPS));
+            (0..STEPS).map(move |k| f64::from(k).madd(step, from))
+        })
+        .chain(breaks.last().copied())
+        .map(|t| curve.evaluate_with_endpoints(t, start, end))
+        .collect();
+    // A spline can run from the edge's end to its start.
+    let runs_back = (points[0] - end).length() < (points[0] - start).length();
+    if runs_back == forward {
+        points.reverse();
     }
-    for i in 0..=3 {
-        out.push(evaluate(t_a + delta * f64::from(i) / 3.0));
-    }
+    points.pop();
+    points
 }
 
 fn plane_from(point: Point3, normal: Vec3) -> (Vec3, f64) {
@@ -805,6 +799,155 @@ mod tests {
     use crate::Topology;
 
     const TOL: f64 = 1e-7;
+
+    /// The normal of a face built on a wire follows the wire's winding, by
+    /// the right-hand rule, whatever curves its edges are on: splines, whole
+    /// circles, and arcs of half a turn and more, run along or against their
+    /// circles.
+    #[test]
+    fn a_faces_normal_follows_the_winding_of_its_curved_edges() {
+        // An edge of a loop: its curve, its own ends, and whether the wire
+        // runs it forward.
+        type Side = (EdgeCurve, (f64, f64), (f64, f64), bool);
+        let origin = Point3::new(3.0, -2.0, 5.0);
+        let up = Vec3::new(0.48, 0.64, 0.6);
+        let e1 = Vec3::new(0.8, -0.6, 0.0);
+        let e2 = up.cross(e1);
+        let at = |x: f64, y: f64| origin + e1 * x + e2 * y;
+        let spline = |points: &[(f64, f64)]| {
+            let points: Vec<Point3> = points.iter().map(|&(x, y)| at(x, y)).collect();
+            let inner = points.len() - 4;
+            let mut knots = vec![0.0; 4];
+            knots.extend((1..=inner).map(|k| k as f64));
+            knots.extend([(inner + 1) as f64; 4]);
+            let weights = vec![1.0; points.len()];
+            EdgeCurve::NurbsCurve(NurbsCurve::new(3, knots, points, weights).unwrap())
+        };
+        let circle = |facing: Vec3| {
+            EdgeCurve::Circle(
+                Circle3D::with_axes(origin, facing, 1.0, e1, facing.cross(e1)).unwrap(),
+            )
+        };
+        let ellipse =
+            EdgeCurve::Ellipse(Ellipse3D::with_axes(origin, up, 2.0, 1.0, e1, e2).unwrap());
+        let line = || EdgeCurve::Line;
+
+        // Each loop runs counterclockwise about `up`.
+        let loops: Vec<(&str, Vec<Side>)> = vec![
+            (
+                "a spline and its chord",
+                vec![
+                    (
+                        spline(&[(0.0, -1.0), (2.0, -1.5), (2.0, 1.5), (0.0, 1.0)]),
+                        (0.0, -1.0),
+                        (0.0, 1.0),
+                        true,
+                    ),
+                    (line(), (0.0, 1.0), (0.0, -1.0), true),
+                ],
+            ),
+            (
+                "a spline stored from its edge's end, and its chord",
+                vec![
+                    (
+                        spline(&[(0.0, 1.0), (2.0, 1.5), (2.0, -1.5), (0.0, -1.0)]),
+                        (0.0, -1.0),
+                        (0.0, 1.0),
+                        true,
+                    ),
+                    (line(), (0.0, 1.0), (0.0, -1.0), true),
+                ],
+            ),
+            (
+                "a closed spline",
+                vec![(
+                    spline(&[
+                        (1.0, 0.0),
+                        (1.0, 2.0),
+                        (-2.0, 1.0),
+                        (-2.0, -1.0),
+                        (1.0, -2.0),
+                        (1.0, 0.0),
+                    ]),
+                    (1.0, 0.0),
+                    (1.0, 0.0),
+                    true,
+                )],
+            ),
+            (
+                "half a circle from a quarter turn",
+                vec![
+                    (circle(up), (0.0, 1.0), (0.0, -1.0), true),
+                    (line(), (0.0, -1.0), (0.0, 1.0), true),
+                ],
+            ),
+            (
+                "three quarters of a circle",
+                vec![
+                    (circle(up), (1.0, 0.0), (0.0, -1.0), true),
+                    (line(), (0.0, -1.0), (1.0, 0.0), true),
+                ],
+            ),
+            (
+                "three quarters of a circle that faces down",
+                vec![
+                    (circle(-up), (0.0, -1.0), (1.0, 0.0), false),
+                    (line(), (0.0, -1.0), (1.0, 0.0), true),
+                ],
+            ),
+            (
+                "three quarters of an ellipse",
+                vec![
+                    (ellipse, (2.0, 0.0), (0.0, -1.0), true),
+                    (line(), (0.0, -1.0), (2.0, 0.0), true),
+                ],
+            ),
+            (
+                "a whole circle",
+                vec![(circle(up), (1.0, 0.0), (1.0, 0.0), true)],
+            ),
+            (
+                "a whole circle that faces down",
+                vec![(circle(-up), (1.0, 0.0), (1.0, 0.0), false)],
+            ),
+        ];
+        let mut wrong = Vec::new();
+        for (name, sides) in loops {
+            for backward in [false, true] {
+                let mut topo = Topology::new();
+                let mut corners: Vec<((f64, f64), VertexId)> = Vec::new();
+                let mut edges = Vec::new();
+                for (curve, from, to, forward) in &sides {
+                    let [from, to] = [*from, *to].map(|p| {
+                        let known = corners.iter().find(|(q, _)| *q == p).map(|&(_, v)| v);
+                        known.unwrap_or_else(|| {
+                            let v = topo.add_vertex(Vertex::new(at(p.0, p.1), TOL));
+                            corners.push((p, v));
+                            v
+                        })
+                    });
+                    let edge = topo.add_edge(Edge::new(from, to, curve.clone()));
+                    edges.push(OrientedEdge::new(edge, *forward != backward));
+                }
+                if backward {
+                    edges.reverse();
+                }
+                let wire = topo.add_wire(Wire::new(edges, true).unwrap());
+                let expected = if backward { -up } else { up };
+                for make in [make_face_from_wire, make_planar_face_from_wire] {
+                    let face = make(&mut topo, wire).unwrap();
+                    let FaceSurface::Plane { normal, .. } = topo.face(face).unwrap().surface()
+                    else {
+                        unreachable!("{name}: a flat wire bounds a plane")
+                    };
+                    if (*normal - expected).length() > 1e-9 {
+                        wrong.push(format!("{name}, backward {backward}"));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "wrong side: {wrong:#?}");
+    }
 
     #[test]
     fn make_line_edge_basic() {
