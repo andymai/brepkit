@@ -13,8 +13,11 @@
 
 use brepkit_io::step::reader::read_step;
 use brepkit_math::mat::Mat4;
+use brepkit_math::vec::Point3;
 use brepkit_operations::boolean::{BooleanOp, boolean, boolean_with_evolution};
-use brepkit_operations::measure::solid_volume;
+use brepkit_operations::classify::{PointClassification, classify_point};
+use brepkit_operations::measure::{solid_bounding_box, solid_volume};
+use brepkit_operations::tessellate::{is_watertight, tessellate_solid};
 use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
@@ -23,6 +26,42 @@ use brepkit_topology::face::FaceSurface;
 use brepkit_topology::solid::SolidId;
 
 type Cut = fn(&mut Topology, SolidId, SolidId) -> SolidId;
+
+/// The result's mesh has no open edge, and the result holds the points that the
+/// two solids say it does, on a grid over the tool, less those within 0.05 of a
+/// face.
+fn check_material(topo: &Topology, op: BooleanOp, [part, tool, result]: [SolidId; 3]) {
+    let mesh = tessellate_solid(topo, result, 0.05).unwrap();
+    assert!(is_watertight(&mesh), "the result's mesh is open");
+    let over = solid_bounding_box(topo, tool).unwrap();
+    let inside = |solid, p| match classify_point(topo, solid, p, 0.01, 0.05).unwrap() {
+        PointClassification::Inside => Some(true),
+        PointClassification::Outside => Some(false),
+        PointClassification::OnBoundary => None,
+    };
+    let steps = 6_u32;
+    let at =
+        |low: f64, high: f64, i: u32| low + (high - low) * (f64::from(i) + 0.5) / f64::from(steps);
+    let mut shared = 0;
+    for i in 0..steps * steps * steps {
+        let p = Point3::new(
+            at(over.min.x(), over.max.x(), i % steps),
+            at(over.min.y(), over.max.y(), i / steps % steps),
+            at(over.min.z(), over.max.z(), i / steps / steps),
+        );
+        let (Some(a), Some(b)) = (inside(part, p), inside(tool, p)) else {
+            continue;
+        };
+        shared += u32::from(a && b);
+        let want = match op {
+            BooleanOp::Cut => a && !b,
+            BooleanOp::Fuse => a || b,
+            BooleanOp::Intersect => a && b,
+        };
+        assert_eq!(inside(result, p), Some(want), "{op:?} at {p:?}");
+    }
+    assert!(shared > 0, "no point of the grid lies in both solids");
+}
 
 fn check(cut: Cut) {
     let turned = Mat4::rotation_z(0.7) * Mat4::rotation_x(0.4);
@@ -56,6 +95,7 @@ fn check(cut: Cut) {
         // meshed measure of the B-spline wall reads within a few tenths of that.
         let taken = before - solid_volume(&topo, left, 0.01).unwrap();
         assert!((taken - 293.7).abs() < 2.0, "took off {taken}");
+        check_material(&topo, BooleanOp::Cut, [frame, bracket, left]);
     }
 }
 

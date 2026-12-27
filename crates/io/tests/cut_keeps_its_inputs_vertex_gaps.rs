@@ -21,11 +21,13 @@ use brepkit_math::vec::{Point3, Vec3};
 use brepkit_operations::boolean::{
     BooleanOp, BooleanOptions, boolean, boolean_with_evolution, compound_cut,
 };
+use brepkit_operations::classify::{PointClassification, classify_point};
 use brepkit_operations::compound_ops::fuse_all;
 use brepkit_operations::copy::copy_solid;
 use brepkit_operations::extrude::extrude;
-use brepkit_operations::measure::solid_volume;
+use brepkit_operations::measure::{solid_bounding_box, solid_volume};
 use brepkit_operations::primitives::{make_box, make_cylinder};
+use brepkit_operations::tessellate::{is_watertight, tessellate_solid};
 use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
@@ -201,11 +203,47 @@ fn outward(by: f64) -> impl Fn(Point3) -> Vec3 {
     move |p| Vec3::new(p.x(), p.y(), 0.0) * (by / p.x().hypot(p.y()))
 }
 
+/// The result's mesh has no open edge, and the result holds the points that the
+/// two solids say it does, on a grid over the tool, less those within 0.05 of a
+/// face.
+fn check_material(topo: &Topology, op: BooleanOp, [part, tool, result]: [SolidId; 3]) {
+    let mesh = tessellate_solid(topo, result, 0.05).unwrap();
+    assert!(is_watertight(&mesh), "the result's mesh is open");
+    let over = solid_bounding_box(topo, tool).unwrap();
+    let inside = |solid, p| match classify_point(topo, solid, p, 0.01, 0.05).unwrap() {
+        PointClassification::Inside => Some(true),
+        PointClassification::Outside => Some(false),
+        PointClassification::OnBoundary => None,
+    };
+    let steps = 7_u32;
+    let at =
+        |low: f64, high: f64, i: u32| low + (high - low) * (f64::from(i) + 0.5) / f64::from(steps);
+    let mut shared = 0;
+    for i in 0..steps * steps * steps {
+        let p = Point3::new(
+            at(over.min.x(), over.max.x(), i % steps),
+            at(over.min.y(), over.max.y(), i / steps % steps),
+            at(over.min.z(), over.max.z(), i / steps / steps),
+        );
+        let (Some(a), Some(b)) = (inside(part, p), inside(tool, p)) else {
+            continue;
+        };
+        shared += u32::from(a && b);
+        let want = match op {
+            BooleanOp::Cut => a && !b,
+            BooleanOp::Fuse => a || b,
+            BooleanOp::Intersect => a && b,
+        };
+        assert_eq!(inside(result, p), Some(want), "{op:?} at {p:?}");
+    }
+    assert!(shared > 0, "no point of the grid lies in both solids");
+}
+
 /// Runs `op` in three poses on the prism, read from a file with its vertices
 /// off their edges, and on the tool. The result is valid, keeps the spline
 /// walls, and has the volume `want`.
 fn check(
-    op: Op,
+    (kind, op): (BooleanOp, Op),
     prism: fn(&mut Topology) -> SolidId,
     off: impl Fn(Point3) -> Vec3,
     tool: impl Fn(&mut Topology) -> SolidId,
@@ -233,6 +271,7 @@ fn check(
         assert!(faces.iter().any(is_spline), "{count} faces, no spline wall");
         let volume = solid_volume(&topo, result, 0.01).unwrap();
         assert!((volume - want).abs() < 0.3, "{volume} against {want}");
+        check_material(&topo, kind, [part, tool, result]);
     }
 }
 
@@ -246,7 +285,7 @@ fn across_the_rim(topo: &mut Topology) -> SolidId {
 #[test]
 fn each_cut_covers_the_gaps_at_a_walls_rims() {
     let (whole, notch) = areas();
-    for op in CUTS {
+    for op in CUTS.map(|cut| (BooleanOp::Cut, cut)) {
         let want = whole * HEIGHT - notch * 5.0;
         check(
             op,
@@ -269,7 +308,7 @@ fn a_fuse_of_many_covers_the_gaps_at_a_walls_rims() {
     let (whole, notch) = areas();
     let want = whole * HEIGHT + 2000.0 - notch * 5.0;
     check(
-        op,
+        (BooleanOp::Fuse, op),
         prism_with_a_wall_in_pieces,
         outward(1e-4),
         across_the_rim,
@@ -291,8 +330,85 @@ fn each_cut_covers_the_gap_of_a_rim_it_leaves_whole() {
         tool
     };
     let want = areas().0 * HEIGHT - 87.23;
-    for op in CUTS {
+    for op in CUTS.map(|cut| (BooleanOp::Cut, cut)) {
         let off = |_| Vec3::new(6e-5, 6e-5, 5e-5);
         check(op, prism_with_one_wall, off, slanted, want);
+        // The hole's section ends on an edge that is 1e-4 off, and misses it by
+        // its own fit's error more: 1.22e-4.
+        check(
+            op,
+            prism_with_a_wall_in_pieces,
+            outward(1e-4),
+            slanted,
+            want,
+        );
+    }
+}
+
+/// Three tools that reach into each other, taken at once: they are fused
+/// first, and each step works on the result of the one before. The answer is
+/// the same as that of one boolean after another.
+#[test]
+fn many_tools_at_once_cover_the_gaps_of_each_step() {
+    let tools = |topo: &mut Topology, pose: &Mat4| {
+        let block = make_box(topo, 11.0, 6.0, 14.2).unwrap();
+        let long = make_cylinder(topo, 4.94, 29.7).unwrap();
+        let short = make_cylinder(topo, 5.53, 15.2).unwrap();
+        let placed = [
+            (block, Mat4::translation(-3.1, -15.9, 3.0)),
+            (
+                long,
+                Mat4::translation(-17.6, 6.2, 7.3)
+                    * Mat4::rotation_z(1.97)
+                    * Mat4::rotation_x(-0.6)
+                    * Mat4::translation(0.0, 0.0, -14.85),
+            ),
+            (
+                short,
+                Mat4::translation(2.85, -12.9, 5.6)
+                    * Mat4::rotation_z(0.93)
+                    * Mat4::rotation_x(-0.47)
+                    * Mat4::translation(0.0, 0.0, -7.6),
+            ),
+        ];
+        placed.map(|(tool, place)| {
+            transform_solid(topo, tool, &(*pose * place)).unwrap();
+            tool
+        })
+    };
+    let turned = Mat4::rotation_z(0.7) * Mat4::rotation_x(0.4);
+    let mirrored = Mat4::scale(-1.0, 1.0, 1.0);
+    for pose in [Mat4::identity(), turned, mirrored] {
+        for kind in [BooleanOp::Cut, BooleanOp::Fuse] {
+            let mut topo = Topology::new();
+            let exact = prism_with_a_wall_in_pieces(&mut topo);
+            let file = write_step(&topo, &[exact]).unwrap();
+            let part = read_step(&with_vertices_off(&file, outward(1e-4)), &mut topo).unwrap()[0];
+            transform_solid(&mut topo, part, &pose).unwrap();
+            let tools = tools(&mut topo, &pose);
+            let one_by_one = tools
+                .iter()
+                .try_fold(part, |left, &tool| boolean(&mut topo, kind, left, tool))
+                .unwrap();
+            let at_once = if kind == BooleanOp::Cut {
+                compound_cut(&mut topo, part, &tools, BooleanOptions::default()).unwrap()
+            } else {
+                let all = std::iter::once(part).chain(tools).collect();
+                let all = topo.add_compound(Compound::new(all));
+                fuse_all(&mut topo, all).unwrap()
+            };
+            let volume = |solid| solid_volume(&topo, solid, 0.01).unwrap();
+            let off = (volume(at_once) - volume(one_by_one)).abs();
+            assert!(off < 0.1, "{kind:?}: {off} between the two ways");
+            for solid in [one_by_one, at_once] {
+                let report = validate_solid(&topo, solid).unwrap();
+                let issues: Vec<_> = report.issues.iter().map(|i| &i.description).collect();
+                assert!(report.is_valid(), "{kind:?}: {issues:?}");
+                let faces = solid_faces(&topo, solid).unwrap();
+                let is_spline =
+                    |&f: &_| matches!(topo.face(f).unwrap().surface(), FaceSurface::Nurbs(_));
+                assert!(faces.iter().any(is_spline), "{kind:?}: no spline wall");
+            }
+        }
     }
 }
