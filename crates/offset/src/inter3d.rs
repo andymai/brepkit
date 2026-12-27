@@ -457,7 +457,14 @@ fn project_point_onto_surface(p: Point3, surface: &FaceSurface) -> Point3 {
                 p.z() + dist * normal.z(),
             )
         }
-        FaceSurface::Cone(_) | FaceSurface::Torus(_) | FaceSurface::Nurbs(_) => surface
+        // A cone reads a point at its own height, off its nearest point but
+        // on that point's ruling, along which the normal holds.
+        FaceSurface::Cone(cone) => {
+            let (u, v) = cone.project_point(p);
+            let normal = cone.normal(u, v);
+            p - normal * (p - cone.evaluate(u, v)).dot(normal)
+        }
+        FaceSurface::Torus(_) | FaceSurface::Nurbs(_) => surface
             .project_point(p)
             .and_then(|(u, v)| surface.evaluate(u, v))
             .unwrap_or(p),
