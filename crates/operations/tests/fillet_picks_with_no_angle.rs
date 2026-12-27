@@ -164,3 +164,33 @@ fn a_seam_picked_with_a_sharp_edge_is_passed_over() {
         }
     }
 }
+
+/// A pick the fillet cannot read as a whole, for an edge of another solid in
+/// it, still passes over a wall's seam and names a smooth edge.
+#[test]
+fn a_foreign_edge_in_the_pick_is_named_and_no_seam_with_it() {
+    for (name, fillet) in FILLETS {
+        let mut topo = Topology::new();
+        let rod = make_cylinder(&mut topo, 5.0, 10.0).unwrap();
+        let (rims, seams): (Vec<_>, Vec<_>) = solid_edges(&topo, rod)
+            .unwrap()
+            .into_iter()
+            .partition(|&e| {
+                let edge = topo.edge(e).unwrap();
+                edge.start() == edge.end()
+            });
+        let (block, sharp, smooth) = rounded_block(&mut topo);
+        let foreign = edge_between(&topo, block, [[20.0, 0.0, 0.0], [20.0, 0.0, 10.0]]);
+        let result = fillet(&mut topo, rod, &[rims[0], seams[0], foreign]).unwrap();
+        assert_eq!(result.succeeded, [rims[0]], "{name}");
+        assert_eq!(failed(&result), [foreign], "{name}");
+
+        let result = fillet(&mut topo, block, &[sharp, smooth, rims[0]]).unwrap();
+        assert_eq!(result.succeeded, [sharp], "{name}");
+        let mut named = failed(&result);
+        named.sort_unstable_by_key(|edge| edge.index());
+        let mut unmet = [smooth, rims[0]];
+        unmet.sort_unstable_by_key(|edge| edge.index());
+        assert_eq!(named, unmet, "{name}");
+    }
+}

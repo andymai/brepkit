@@ -328,6 +328,7 @@ impl<'a> FilletBuilder<'a> {
             }
         } else {
             let mut seen = HashSet::new();
+            let mut no_angle: Vec<EdgeId> = Vec::new();
             let duplicate_edges: HashSet<usize> = all_edges
                 .iter()
                 .filter(|(edge_id, _)| {
@@ -357,7 +358,7 @@ impl<'a> FilletBuilder<'a> {
                 if let &[a, b] = adjacency.faces_for_edge(edge_id)
                     && faces_tangent_along_edge(topo, edge_id, a, b)
                 {
-                    failed.push((edge_id, BlendError::no_angle()));
+                    no_angle.push(edge_id);
                     continue;
                 }
                 match compute_stripe_for_edge(topo, &adjacency, edge_id, &laws[law_idx]) {
@@ -368,6 +369,13 @@ impl<'a> FilletBuilder<'a> {
                     }
                     Err(error) => failed.push((edge_id, error)),
                 }
+            }
+            if stripe_results.is_empty() {
+                failed.extend(
+                    no_angle
+                        .into_iter()
+                        .map(|edge| (edge, BlendError::no_angle())),
+                );
             }
         }
         if let Some(plan) = plan.as_ref() {
