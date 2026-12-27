@@ -552,8 +552,10 @@ fn ordered_face_fan(
     Ok(ordered)
 }
 
-/// Whether two faces share one outward normal along an edge.
-pub(crate) fn faces_tangent_along_edge(
+/// Whether two faces share one outward normal along an edge, which leaves no
+/// angle to round.
+#[must_use]
+pub fn faces_tangent_along_edge(
     topo: &Topology,
     edge_id: EdgeId,
     face_a: FaceId,

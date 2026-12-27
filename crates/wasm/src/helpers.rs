@@ -1666,6 +1666,63 @@ mod fillet_tests {
         }
     }
 
+    /// A wall in two planes that differ by a few millionths of a radian, as an
+    /// imported part can hold, has no angle to round where they meet: a pick
+    /// with that edge is refused, and a wall bent by a degree is rounded.
+    #[test]
+    fn try_fillet_variable_refuses_a_crease_too_slight_to_round() {
+        use brepkit_math::vec::{Point3, Vec3};
+        use brepkit_operations::extrude::extrude;
+        use brepkit_operations::fillet::FilletRadiusLaw;
+        use brepkit_operations::measure::solid_volume;
+        use brepkit_topology::builder::{make_planar_face_from_wire, make_polygon_wire};
+
+        let law = FilletRadiusLaw::Constant(0.5);
+        for (bend, rounds) in [
+            (2e-6_f64, false),
+            (-2e-6, false),
+            (1e-4, false),
+            (-1e-4, false),
+            (0.02, true),
+            (-0.02, true),
+        ] {
+            let mut topo = Topology::new();
+            let outline = [
+                (0.0, 0.0),
+                (10.0, 0.0),
+                (20.0, 10.0 * bend),
+                (20.0, 20.0),
+                (0.0, 20.0),
+            ]
+            .map(|(x, y)| Point3::new(x, y, 0.0));
+            let base = make_polygon_wire(&mut topo, &outline, 1e-7).unwrap();
+            let base = make_planar_face_from_wire(&mut topo, base).unwrap();
+            let solid = extrude(&mut topo, base, Vec3::new(0.0, 0.0, 1.0), 10.0).unwrap();
+            let upright = |x: f64, y: f64| {
+                solid_edge_ids(&topo, solid)
+                    .into_iter()
+                    .find(|&e| {
+                        let edge = topo.edge(e).unwrap();
+                        [edge.start(), edge.end()].iter().all(|&v| {
+                            let p = topo.vertex(v).unwrap().point();
+                            (p.x() - x).hypot(p.y() - y) < 1e-6
+                        })
+                    })
+                    .unwrap()
+            };
+            let laws = [(20.0, 20.0), (10.0, 0.0)].map(|(x, y)| (upright(x, y), law.clone()));
+            let before = solid_volume(&topo, solid, 0.001).unwrap();
+            let rounded = try_fillet_variable(&mut topo, solid, &laws);
+            assert_eq!(rounded.is_ok(), rounds, "bent by {bend}");
+            let sharp = try_fillet_variable(&mut topo, solid, &laws[..1]).unwrap();
+            for solid in rounded.into_iter().chain([sharp]) {
+                let took = before - solid_volume(&topo, solid, 0.001).unwrap();
+                let round = (1.0 - std::f64::consts::FRAC_PI_4) * 0.25 * 10.0;
+                assert!((took - round).abs() < 1e-4, "bent by {bend}: took {took}");
+            }
+        }
+    }
+
     /// An upright edge of two boxes fused into an L, rounded along a law with
     /// a line of the pick where their tops meet in one plane: the round ends
     /// in arcs, as it does alone. That line alone is refused.
