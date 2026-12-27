@@ -1584,7 +1584,7 @@ fn disjoint_groups(
 ) -> Result<Vec<Vec<SolidId>>, crate::OperationsError> {
     let boxes: Vec<brepkit_math::aabb::Aabb3> = solids
         .iter()
-        .map(|&s| crate::measure::solid_bounding_box(topo, s))
+        .map(|&s| crate::measure::solid_overlap_bounds(topo, s))
         .collect::<Result<_, _>>()?;
     let mut groups: Vec<Vec<usize>> = Vec::new();
     for i in 0..solids.len() {
@@ -1710,7 +1710,7 @@ fn tool_bounding_boxes(
 ) -> Option<Vec<brepkit_math::aabb::Aabb3>> {
     tools
         .iter()
-        .map(|&t| crate::measure::solid_bounding_box(topo, t).ok())
+        .map(|&t| crate::measure::solid_overlap_bounds(topo, t).ok())
         .collect()
 }
 

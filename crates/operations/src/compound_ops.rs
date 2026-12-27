@@ -49,7 +49,7 @@ pub fn fuse_all(
     // directly (no boolean needed), while overlapping groups use boolean fuse.
     let bboxes: Vec<Aabb3> = solids
         .iter()
-        .map(|&sid| crate::measure::solid_bounding_box(topo, sid))
+        .map(|&sid| crate::measure::solid_overlap_bounds(topo, sid))
         .collect::<Result<_, _>>()?;
 
     // Per-solid polyhedral bounds (plane normals + vertices), or `None` for any

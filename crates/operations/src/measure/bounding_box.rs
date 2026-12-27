@@ -202,6 +202,28 @@ pub fn solid_outer_bounds(
     hold_nurbs_faces(topo, &faces, solid_bounding_box(topo, solid)?)
 }
 
+/// [`solid_outer_bounds`], or all of space for a solid with a NURBS face that
+/// has no bound: a box for telling solids apart, which may only err toward
+/// an overlap.
+///
+/// # Errors
+///
+/// Returns an error if the solid has no vertices or a topology lookup fails.
+pub fn solid_overlap_bounds(
+    topo: &Topology,
+    solid: SolidId,
+) -> Result<Aabb3, crate::OperationsError> {
+    let faces = brepkit_topology::explorer::solid_faces(topo, solid)?;
+    let measured = solid_bounding_box(topo, solid)?;
+    let far = f64::INFINITY;
+    Ok(
+        hold_nurbs_faces(topo, &faces, measured).unwrap_or_else(|_| Aabb3 {
+            min: Point3::new(-far, -far, -far),
+            max: Point3::new(far, far, far),
+        }),
+    )
+}
+
 /// Expand an AABB to include a point.
 fn aabb_include(aabb: &mut Aabb3, p: Point3) {
     *aabb = aabb.union(Aabb3 { min: p, max: p });
@@ -217,7 +239,8 @@ fn aabb_include(aabb: &mut Aabb3, p: Point3) {
 ///   holds
 /// - **Cylinder/Cone**: wire-bounded expansion (sample edge midpoints
 ///   to avoid over-expanding for partial arcs like fillets)
-/// - **NURBS**: sparse interior grid sampling
+/// - **NURBS**: sparse interior grid sampling, and the surface's farthest
+///   point along each axis when the face holds it
 /// - **Plane**: no expansion needed
 #[allow(clippy::too_many_lines)]
 fn expand_aabb_for_face(
@@ -279,7 +302,8 @@ fn expand_aabb_for_face(
         // already cover the face.
         FaceSurface::Cylinder(_) | FaceSurface::Cone(_) => {}
 
-        // NURBS: sample the surface at a sparse interior grid.
+        // NURBS: sample the surface at a sparse interior grid, then climb to
+        // the farthest points its knot spans reach past that.
         FaceSurface::Nurbs(nurbs) => {
             let (u_min, u_max) = nurbs.domain_u();
             let (v_min, v_max) = nurbs.domain_v();
@@ -292,8 +316,153 @@ fn expand_aabb_for_face(
                     aabb_include(aabb, placement.point(nurbs.evaluate(u, v)));
                 }
             }
+            let mut candidates: Vec<(f64, f64)> = (0..3)
+                .flat_map(|k| [(k, 1.0), (k, -1.0)])
+                .filter_map(|(k, side)| nurbs_extreme(nurbs, aabb, placement, k, side))
+                .collect();
+            if candidates.is_empty() {
+                return;
+            }
+            // The classifier can read a wall that closes round its surface as
+            // the whole of it, past the wall's own rims too.
+            let closes = (nurbs.is_periodic_u(), nurbs.is_periodic_v());
+            if closes.0 != closes.1 {
+                let along = |(u, v): (f64, f64)| if closes.0 { v } else { u };
+                let (low, high) = boundary_span(topo, face_id, surface, along);
+                candidates.retain(|&uv| (low..=high).contains(&along(uv)));
+            }
+            let points: Vec<Point3> = candidates
+                .into_iter()
+                .map(|(u, v)| nurbs.evaluate(u, v))
+                .collect();
+            include_held(topo, aabb, face_id, &points, placement);
         }
     }
+}
+
+/// The least and greatest of what `along` reads from the parameters of points
+/// on a face's outer boundary.
+fn boundary_span(
+    topo: &Topology,
+    face_id: FaceId,
+    surface: &FaceSurface,
+    along: impl Fn((f64, f64)) -> f64,
+) -> (f64, f64) {
+    const STEPS: u32 = 32;
+    let mut span = (f64::INFINITY, f64::NEG_INFINITY);
+    let wire = topo
+        .face(face_id)
+        .and_then(|face| topo.wire(face.outer_wire()));
+    for oe in wire.map_or(&[][..], brepkit_topology::wire::Wire::edges) {
+        let Ok(edge) = topo.edge(oe.edge()) else {
+            continue;
+        };
+        let (Ok(start), Ok(end)) = (topo.vertex(edge.start()), topo.vertex(edge.end())) else {
+            continue;
+        };
+        let (a, b) = (start.point(), end.point());
+        let (t0, t1) = edge.curve().domain_with_endpoints(a, b);
+        for step in 0..=STEPS {
+            let t = (t1 - t0).madd(f64::from(step) / f64::from(STEPS), t0);
+            let p = edge.curve().evaluate_with_endpoints(t, a, b);
+            if let Some(uv) = surface.project_point(p) {
+                let x = along(uv);
+                span = (span.0.min(x), span.1.max(x));
+            }
+        }
+    }
+    span
+}
+
+/// The parameters where a NURBS surface reaches farthest past the box along
+/// the placed axis `k`, toward its high side (`side` 1) or its low one (-1).
+/// `None` where it stays in the box, or has no bound to say so.
+///
+/// The knot spans are read from the one whose control points reach farthest,
+/// until none left can pass the best point found on a grid across them. The
+/// rest is a climb from there in steps that halve where no neighbour is
+/// farther.
+fn nurbs_extreme(
+    nurbs: &brepkit_math::nurbs::surface::NurbsSurface,
+    aabb: &Aabb3,
+    placement: Placement<'_>,
+    k: usize,
+    side: f64,
+) -> Option<(f64, f64)> {
+    const HALVINGS: u32 = 23;
+    let coordinate = |p: Point3| side * [p.x(), p.y(), p.z()][k];
+    let edge = coordinate(if side > 0.0 { aabb.max } else { aabb.min }) + 1e-9;
+    let row = placement.row(k);
+    let farthest = |b: Aabb3| {
+        let half = (b.max - b.min) * 0.5;
+        coordinate(placement.point(b.min + half))
+            + row.x().abs() * half.x()
+            + row.y().abs() * half.y()
+            + row.z().abs() * half.z()
+    };
+    if farthest(nurbs.aabb()) <= edge {
+        return None;
+    }
+    let index = nurbs.span_index()?;
+    let mut reaching: Vec<(f64, usize)> = (0..index.len())
+        .filter_map(|i| Some((farthest(index.control_box(i)?), i)))
+        .filter(|&(reach, _)| reach > edge)
+        .collect();
+    reaching.sort_by(|a, b| b.0.total_cmp(&a.0));
+
+    let height = |(u, v): (f64, f64)| coordinate(placement.point(nurbs.evaluate(u, v)));
+    let (steps_u, steps_v) = (nurbs.degree_u() + 1, nurbs.degree_v() + 1);
+    let mut best = f64::NEG_INFINITY;
+    let mut at = (0.0, 0.0);
+    let mut stride = (0.0, 0.0);
+    for (reach, i) in reaching {
+        if reach <= best {
+            break;
+        }
+        let ((u0, u1), (v0, v1)) = index.span(i)?;
+        #[allow(clippy::cast_precision_loss)]
+        let step = ((u1 - u0) / steps_u as f64, (v1 - v0) / steps_v as f64);
+        for iu in 0..=steps_u {
+            for iv in 0..=steps_v {
+                #[allow(clippy::cast_precision_loss)]
+                let p = (step.0.madd(iu as f64, u0), step.1.madd(iv as f64, v0));
+                let h = height(p);
+                if h > best {
+                    (best, at, stride) = (h, p, step);
+                }
+            }
+        }
+    }
+
+    let ((u0, u1), (v0, v1)) = (nurbs.domain_u(), nurbs.domain_v());
+    let (mut scale, mut halved) = (0.5, 0);
+    while halved < HALVINGS {
+        let from = at;
+        for (a, b) in [
+            (1.0, 0.0),
+            (-1.0, 0.0),
+            (0.0, 1.0),
+            (0.0, -1.0),
+            (1.0, 1.0),
+            (1.0, -1.0),
+            (-1.0, 1.0),
+            (-1.0, -1.0),
+        ] {
+            let p = (
+                (scale * stride.0).madd(a, from.0).clamp(u0, u1),
+                (scale * stride.1).madd(b, from.1).clamp(v0, v1),
+            );
+            let h = height(p);
+            if h > best {
+                (best, at) = (h, p);
+            }
+        }
+        if at == from {
+            scale *= 0.5;
+            halved += 1;
+        }
+    }
+    (best > edge).then_some(at)
 }
 
 /// A torus's farthest points along `d` and against it. Along `d` it is the
