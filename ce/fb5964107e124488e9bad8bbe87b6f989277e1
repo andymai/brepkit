@@ -1,0 +1,21 @@
+crates/blend/src/corner.rs
+  s_16e4c3aefa66e5::t_065fd255e7fc77 2365-2367,2679-2681
+crates/operations/tests/corner_beside_its_planes.rs
+  s_16e4c3aefa66e5::t_2872d04a38d6d4 121-135
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "cefb5964107e124488e9bad8bbe87b6f989277e1",
+  "prompts": {},
+  "sessions": {
+    "s_16e4c3aefa66e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d1e0bb5d-a6d5-415e-99cf-262d4d8a7573",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
