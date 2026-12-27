@@ -1,0 +1,21 @@
+crates/algo/src/classifier/analytic.rs
+  s_16e4c3aefa66e5::t_bf4b8c9466766f 1058,1075-1078,1138-1140,1144-1153,1158,1160-1165,1168,1170-1174,1176-1177,1179-1180,1220,1226-1241
+crates/operations/tests/pin_in_an_open_pocket.rs
+  s_16e4c3aefa66e5::t_3432b09a84bbf0 1-95
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e457156c28d1b6755a9c3b67e2da60b1f3caa989",
+  "prompts": {},
+  "sessions": {
+    "s_16e4c3aefa66e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d1e0bb5d-a6d5-415e-99cf-262d4d8a7573",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
