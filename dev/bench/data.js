@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798368629442,
+  "lastUpdate": 1798370051830,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -84509,6 +84509,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 26647012,
             "range": "± 80669",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hi@andymai.com",
+            "name": "Andy Aragon",
+            "username": "andymai"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6c03ef58c3987e3e41b535853cdba01890785666",
+          "message": "fix(geometry,heal,io): keep a curve when it is recognized, converted or joined (#3076)\n\n## What\n\nOn `main`, three steps that work with imported curves can change a curve\nor leave a solid open:\n\n| Step | On `main` | With this change |\n|---|---|---|\n| Recognition of a conic | A spline that is a 100 by 80 ellipse is not\nrecognized. A small parabola, 0.01 long, is not recognized either. | An\nellipse, a hyperbola or a parabola is recognized at any size. |\n| Conversion of a spline edge to a circle or an ellipse | An ellipse\nalong X comes out turned by 90 degrees, away from its own vertices. An\nedge that runs against its spline gets the other part of the curve. |\nThe edge keeps its axis, its arc and its start point. |\n| Faces that share an edge in an IGES file | A line and a cubic along it\nstay two edges when their parameters run at different speeds. The solid\nstays open. | The two faces share one edge. Two curves that bow apart\nstay two edges. |\n\n## Why\n\n- **Recognition:** the fit compared a value with the linear tolerance,\nbut that value falls with the fourth power of the size. The curve is now\nscaled first.\n- **Conversion:** the axis of the new ellipse came from its normal only,\nand nothing read the direction of the edge.\n- **IGES:** the reader compared points at a quarter, a half and three\nquarters of the parameter range. It now computes a bound on the distance\nbetween the two curves along their whole length, and compares that with\nthe tolerance. So a wave that crosses a line at even steps no longer\njoins that line.\n\n## How verified\n\n- Each fix has new tests that fail with the old code.\n- All tests of `algo`, `geometry`, `heal`, `io`, `operations` and `wasm`\npass on this branch: 5,219 pass, and 29 are skipped.\n- The comparison of two splines of 1,200 and 1,600 points takes 2.2 ms.\n- `pose_sweep` and `truth_audit` give the same output as `main`.\n- I did not test with a real imported file. The tests make their own\ncurves and IGES text.",
+          "timestamp": "2026-12-27T02:37:12-08:00",
+          "tree_id": "c44c9b537f1fe781c65f7ab44679379c4cc90eec",
+          "url": "https://github.com/andymai/brepkit/commit/6c03ef58c3987e3e41b535853cdba01890785666"
+        },
+        "date": 1798370039189,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1085112,
+            "range": "± 10534",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1142344,
+            "range": "± 8614",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 15799,
+            "range": "± 201",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 686954,
+            "range": "± 3530",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 22851816,
+            "range": "± 56048",
             "unit": "ns/iter"
           }
         ]
