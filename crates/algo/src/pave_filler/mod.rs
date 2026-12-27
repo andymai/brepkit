@@ -10,7 +10,7 @@
 
 pub mod fill_face_info;
 pub mod force_interf_ee;
-mod helpers;
+pub mod helpers;
 pub mod link_existing;
 pub mod make_blocks;
 pub mod make_pcurves;

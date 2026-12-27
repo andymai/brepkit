@@ -64,3 +64,11 @@ fn a_rod_less_its_mitred_half_is_the_other_half() {
         cut_by_its_half(tapered, mitre, turn);
     }
 }
+
+#[test]
+fn a_half_with_its_seam_across_from_the_rods_is_cut_too() {
+    for turn in [3.0, 3.1, 3.2, 3.3, 3.4, 3.5] {
+        cut_by_its_half(false, 0.7, turn);
+        cut_by_its_half(false, 0.3, turn);
+    }
+}

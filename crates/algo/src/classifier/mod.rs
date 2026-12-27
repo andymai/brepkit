@@ -19,6 +19,8 @@ pub use ray_cast::{
     ray_cast_inside_votes_cached, ray_parity_cached,
 };
 
+use brepkit_math::aabb::Aabb3;
+use brepkit_math::tolerance::Tolerance;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
 use brepkit_topology::face::FaceSurface;
@@ -493,7 +495,9 @@ fn close_loop_across_pole(samples: &mut [brepkit_math::vec::Point2]) {
 /// A classifier's verdict for a point on the boundary is a coin toss (a ray
 /// cast grazes the face), so the builder re-samples instead of trusting it.
 pub struct BoundaryProbe {
-    faces: Vec<FaceLoops2d>,
+    /// Each face's loops, with a box that holds the whole face; `None` where
+    /// nothing bounds it.
+    faces: Vec<(Option<Aabb3>, FaceLoops2d)>,
 }
 
 impl BoundaryProbe {
@@ -505,7 +509,8 @@ impl BoundaryProbe {
     pub fn new(topo: &Topology, solid: SolidId) -> Result<Self, AlgoError> {
         let mut faces = Vec::new();
         for fid in brepkit_topology::explorer::solid_faces(topo, solid)? {
-            faces.push(FaceLoops2d::fine(topo, fid)?);
+            let loops = FaceLoops2d::fine(topo, fid)?;
+            faces.push((whole_face_box(topo, fid, &loops), loops));
         }
         Ok(Self { faces })
     }
@@ -514,12 +519,41 @@ impl BoundaryProbe {
     /// surface and inside the face's trimmed region.
     #[must_use]
     pub fn point_on_boundary(&self, point: Point3, tol: f64) -> bool {
-        let p = [point.x(), point.y(), point.z()];
-        self.faces.iter().any(|face| {
-            (0..3).all(|a| p[a] >= face.aabb[a] - tol && p[a] <= face.aabb[a + 3] + tol)
+        self.faces.iter().any(|(held, face)| {
+            held.is_none_or(|b| b.expanded(tol).contains_point(point))
                 && face.distance_to_surface(point).is_some_and(|d| d <= tol)
                 && face.to_uv(point).is_some_and(|q| face.contains(q))
         })
+    }
+}
+
+/// A box that holds the whole of a face, `None` where nothing bounds it. The
+/// samples of a curved face's loops do not: a round wall's widest ruling can
+/// stand between two samples of its rims, and a ball's cap rises past its rim.
+fn whole_face_box(
+    topo: &Topology,
+    face: brepkit_topology::face::FaceId,
+    loops: &FaceLoops2d,
+) -> Option<Aabb3> {
+    match &loops.surface {
+        FaceSurface::Plane { .. } => {
+            let [x0, y0, z0, x1, y1, z1] = loops.aabb;
+            Some(Aabb3::from_points([
+                Point3::new(x0, y0, z0),
+                Point3::new(x1, y1, z1),
+            ]))
+        }
+        FaceSurface::Cylinder(_)
+        | FaceSurface::Cone(_)
+        | FaceSurface::Sphere(_)
+        | FaceSurface::Torus(_) => {
+            crate::pave_filler::helpers::analytic_face_box(topo, face, Tolerance::new())
+                .ok()
+                .flatten()
+        }
+        FaceSurface::Nurbs(n) => crate::pave_filler::helpers::weights_bound(face, n)
+            .is_ok()
+            .then(|| n.aabb()),
     }
 }
 
@@ -794,11 +828,73 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use brepkit_math::curves::Circle3D;
-    use brepkit_math::surfaces::ToroidalSurface;
+    use brepkit_math::surfaces::{CylindricalSurface, SphericalSurface, ToroidalSurface};
     use brepkit_topology::edge::{Edge, EdgeCurve};
     use brepkit_topology::face::Face;
+    use brepkit_topology::shell::Shell;
+    use brepkit_topology::solid::Solid;
     use brepkit_topology::vertex::Vertex;
     use brepkit_topology::wire::{OrientedEdge, Wire};
+
+    /// A round wall whose seam stands a little off the x axis, and a ball's
+    /// cap about that axis: the wall's widest ruling and the cap's middle
+    /// stand past every sample of their rims.
+    #[test]
+    fn a_curved_faces_farthest_points_are_on_the_boundary() {
+        let mut topo = Topology::new();
+        let origin = Point3::new(0.0, 0.0, 0.0);
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        let seam = Vec3::new(3.1_f64.cos(), 3.1_f64.sin(), 0.0);
+        let rim = |topo: &mut Topology, z: f64| {
+            let circle = Circle3D::new_with_ref(origin + up * z, up, 2.0, seam).unwrap();
+            let v = topo.add_vertex(Vertex::new(circle.evaluate(0.0), 1e-7));
+            let edge = topo.add_edge(Edge::new(v, v, EdgeCurve::Circle(circle)));
+            (v, edge)
+        };
+        let (low, low_rim) = rim(&mut topo, 0.0);
+        let (high, high_rim) = rim(&mut topo, 5.0);
+        let side = topo.add_edge(Edge::new(low, high, EdgeCurve::Line));
+        let wall = topo.add_wire(
+            Wire::new(
+                vec![
+                    OrientedEdge::new(low_rim, true),
+                    OrientedEdge::new(side, true),
+                    OrientedEdge::new(high_rim, false),
+                    OrientedEdge::new(side, false),
+                ],
+                true,
+            )
+            .unwrap(),
+        );
+        let side_on = Vec3::new(1.0, 0.0, 0.0);
+        let circle = Circle3D::new(origin + side_on, side_on, 3.0_f64.sqrt()).unwrap();
+        let v = topo.add_vertex(Vertex::new(circle.evaluate(0.0), 1e-7));
+        let edge = topo.add_edge(Edge::new(v, v, EdgeCurve::Circle(circle)));
+        let cap = topo.add_wire(Wire::new(vec![OrientedEdge::new(edge, true)], true).unwrap());
+        let cylinder = CylindricalSurface::new(origin, up, 2.0).unwrap();
+        let ball = SphericalSurface::new(origin, 2.0).unwrap();
+        for (wire, surface, on, off) in [
+            (
+                wall,
+                FaceSurface::Cylinder(cylinder),
+                Point3::new(-2.0, 0.0, 2.5),
+                Point3::new(-2.0, 0.0, 5.5),
+            ),
+            (
+                cap,
+                FaceSurface::Sphere(ball),
+                Point3::new(2.0, 0.0, 0.0),
+                Point3::new(-2.0, 0.0, 0.0),
+            ),
+        ] {
+            let face = topo.add_face(Face::new(wire, vec![], surface));
+            let shell = topo.add_shell(Shell::new(vec![face]).unwrap());
+            let solid = topo.add_solid(Solid::new(shell, vec![]));
+            let probe = BoundaryProbe::new(&topo, solid).unwrap();
+            assert!(probe.point_on_boundary(on, 1e-7), "{on:?}");
+            assert!(!probe.point_on_boundary(off, 1e-7), "{off:?}");
+        }
+    }
 
     /// A torus patch spanning u 0.2 to 0.8 and v 0.1 to 5.9, the long way
     /// round its tube, with its v = 0.1 rim split in two: its loop holds its

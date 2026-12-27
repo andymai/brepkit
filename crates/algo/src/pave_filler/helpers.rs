@@ -96,7 +96,7 @@ fn wires_box(topo: &Topology, face_id: FaceId) -> Result<Option<Aabb3>, AlgoErro
 /// Returns [`AlgoError`] if a topology lookup fails, or if a cylinder or a
 /// cone face has a wire edge that cannot be boxed: nothing then bounds the
 /// face along the axis.
-pub(super) fn analytic_face_box(
+pub fn analytic_face_box(
     topo: &Topology,
     face_id: FaceId,
     tol: Tolerance,
@@ -220,7 +220,7 @@ pub(super) fn net_rounding(surface: &NurbsSurface) -> f64 {
 /// # Errors
 ///
 /// Returns [`AlgoError::IntersectionFailed`] for such a weight.
-pub(super) fn weights_bound(face_id: FaceId, surface: &NurbsSurface) -> Result<(), AlgoError> {
+pub fn weights_bound(face_id: FaceId, surface: &NurbsSurface) -> Result<(), AlgoError> {
     if surface
         .weights()
         .iter()
