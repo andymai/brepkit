@@ -589,6 +589,14 @@ fn try_build_planar_classifier(
     try_build_composite_classifier(topo, solid)
 }
 
+/// The coordinate axis (0, 1, 2) that a plane's normal runs along, if any.
+fn axis_along(normal: Vec3, tol: &Tolerance) -> Option<usize> {
+    let n = [normal.x().abs(), normal.y().abs(), normal.z().abs()];
+    (0..3).find(|&k| {
+        n[k] > 1.0 - tol.angular && n[(k + 1) % 3] < tol.angular && n[(k + 2) % 3] < tol.angular
+    })
+}
+
 /// Try to build an axis-aligned box classifier from 6 plane faces.
 fn try_build_box_classifier(
     topo: &Topology,
@@ -598,21 +606,11 @@ fn try_build_box_classifier(
     let mut planes: Vec<(Vec3, f64)> = Vec::with_capacity(6);
     for &fid in faces {
         let face = topo.face(fid).ok()?;
-        if let FaceSurface::Plane { normal, d } = face.surface() {
-            let ax = normal.x().abs();
-            let ay = normal.y().abs();
-            let az = normal.z().abs();
-            if (ax > 1.0 - tol.angular && ay < tol.angular && az < tol.angular)
-                || (ay > 1.0 - tol.angular && ax < tol.angular && az < tol.angular)
-                || (az > 1.0 - tol.angular && ax < tol.angular && ay < tol.angular)
-            {
-                planes.push((*normal, *d));
-            } else {
-                return None;
-            }
-        } else {
+        let FaceSurface::Plane { normal, d } = face.surface() else {
             return None;
-        }
+        };
+        axis_along(*normal, tol)?;
+        planes.push((*normal, *d));
     }
     if planes.len() != 6 {
         return None;
@@ -644,59 +642,45 @@ fn try_build_box_classifier(
     })
 }
 
-/// Returns true if any outer-wire vertex of `faces` lies radially beyond the
-/// classifier's pipe envelope by more than `tol.linear`. For a constant-radius
-/// cylinder pass `r_lo == r_hi`. Radial distance is measured from the axis
-/// through `origin`; the envelope radius is not axially-interpolated here
-/// (cylinder envelope is constant), so callers needing a tapered envelope must
-/// guard inline (see `try_build_cone_classifier`).
-fn any_outer_vertex_beyond_radius(
+/// How far the ends of the outer-wire edges of `faces` lie from the axis
+/// through `origin`, at most. `None` where a face cannot be read.
+fn outer_reach(
     topo: &Topology,
     faces: &[brepkit_topology::face::FaceId],
     origin: Point3,
     axis: Vec3,
-    r_lo: f64,
-    r_hi: f64,
-    tol: &Tolerance,
-) -> bool {
-    let r_env = r_lo.max(r_hi);
+) -> Option<f64> {
+    let mut reach = 0.0_f64;
     for &fid in faces {
-        let Ok(face) = topo.face(fid) else {
-            return true;
-        };
-        let Ok(wire) = topo.wire(face.outer_wire()) else {
-            return true;
-        };
+        let wire = topo.wire(topo.face(fid).ok()?.outer_wire()).ok()?;
         for oe in wire.edges() {
-            let Ok(edge) = topo.edge(oe.edge()) else {
-                return true;
-            };
+            let edge = topo.edge(oe.edge()).ok()?;
             for vid in [edge.start(), edge.end()] {
-                let Ok(v) = topo.vertex(vid) else {
-                    return true;
-                };
-                let diff = v.point() - origin;
-                let axial = axis * diff.dot(axis);
-                let radial = (diff - axial).length();
-                if radial > r_env + tol.linear {
-                    return true;
-                }
+                let diff = topo.vertex(vid).ok()?.point() - origin;
+                reach = reach.max((diff - axis * diff.dot(axis)).length());
             }
         }
     }
-    false
+    Some(reach)
 }
 
-/// Whether every planar face is a cap square to `axis`.
+/// Whether every planar face is a cap square to `axis`: over `reach` from the
+/// axis, it keeps one height within `linear`.
 fn planes_square_to_axis(
     topo: &Topology,
     faces: &[brepkit_topology::face::FaceId],
     axis: Vec3,
+    reach: f64,
+    linear: f64,
 ) -> bool {
     faces.iter().all(|&fid| {
         topo.face(fid).is_ok_and(|face| match face.surface() {
-            FaceSurface::Plane { normal, .. } => normal.dot(axis).abs() >= 1.0 - 1e-9,
-            _ => true,
+            FaceSurface::Plane { normal, .. } => normal.cross(axis).length() * reach <= linear,
+            FaceSurface::Nurbs(_)
+            | FaceSurface::Cylinder(_)
+            | FaceSurface::Cone(_)
+            | FaceSurface::Sphere(_)
+            | FaceSurface::Torus(_) => true,
         })
     })
 }
@@ -715,13 +699,13 @@ fn try_build_cylinder_classifier(
     // a pipe model would wrongly classify those points Outside. If ANY outer-
     // wire vertex of the solid lies beyond `radius + tol`, the pipe model is
     // invalid — bail to the geometrically-exact ray-cast classifier.
-    if any_outer_vertex_beyond_radius(topo, faces, origin, axis, radius, radius, tol) {
+    if outer_reach(topo, faces, origin, axis)? > radius + tol.linear {
         return None;
     }
     // A plane not square to the axis cuts the pipe: a side wall of a sector
     // or an oblique end, which the pipe-between-caps model ignores (a wedge
     // with a cylinder patch for a side read as a whole disc).
-    if !planes_square_to_axis(topo, faces, axis) {
+    if !planes_square_to_axis(topo, faces, axis, radius, tol.linear) {
         return None;
     }
 
@@ -762,7 +746,8 @@ fn try_build_cone_classifier(
 ) -> Option<AnalyticClassifier> {
     let origin = apex;
     let origin_vec = Vec3::new(origin.x(), origin.y(), origin.z());
-    if !planes_square_to_axis(topo, faces, axis) {
+    let reach = outer_reach(topo, faces, origin, axis)?;
+    if !planes_square_to_axis(topo, faces, axis, reach, tol.linear) {
         return None;
     }
 
@@ -1154,11 +1139,10 @@ fn try_build_composite_classifier(topo: &Topology, solid: SolidId) -> Option<Ana
         if planes.len() < 4 {
             return None;
         }
-        let axis_tol = 1e-9;
         let mut bounds = [[None::<f64>; 2]; 3];
         for &(normal, d) in planes {
             let n = [normal.x(), normal.y(), normal.z()];
-            let axis = n.iter().position(|c| c.abs() > 1.0 - axis_tol)?;
+            let axis = axis_along(normal, &tol)?;
             let at = d / n[axis];
             let upper = (n[axis] > 0.0) != cavity;
             let bound = &mut bounds[axis][usize::from(upper)];
