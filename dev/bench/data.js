@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798380973583,
+  "lastUpdate": 1798395897021,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -84671,6 +84671,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 22896287,
             "range": "± 118987",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hi@andymai.com",
+            "name": "Andy Aragon",
+            "username": "andymai"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d3b38d0bda6ca89a7c33e8c2ec697e7177296ce6",
+          "message": "fix(blend,operations,offset): correct rounds at rough corners and offsets of rounded rims (#3078)\n\n## What\n\nThis change corrects four results of `fillet` and `offset`:\n\n- **Corners from a file with rounded coordinates.** The vertices of a\ncorner can lie a few micrometers off its planes. The rounds of the three\nedges then miss their common ball. On `main`, the whole fillet fails\nwith `CornerFailure`. Each round between two planes is now put on its\nplanes first, so all rounds run through the ball. This works for faces\nthat meet at 25 to 155 degrees. A round that is too short to reach its\nvertex is still an error.\n- **Edges with no angle.** An edge between two surfaces that meet\nsmoothly has nothing to round. On `main`, `filletV2` returns success and\ndoes not name that edge. The edge is now in `failed`.\n- **Offset of a solid with a cavity and a rounded rim.** On `main`, the\nround becomes the whole ring. In one test, the area of that face is\n236.9, and the correct area is 73.4. The face is now the correct band.\nThe seam of a cylinder also stays on its wall when the solid is turned.\n- **Offset that is built from face intersections.** On `main`, an offset\nbox has an invalid shell on this path. All faces now point outward, also\nthe wall of a bore and the two sides of a lens.\n- **Offset of a wall whose seam runs aslant.** This occurs on cylinders\nand cones. On `main`, the solid is invalid, because one edge has its\nfaces the wrong way round. The result is now exact and watertight.\n\n## What changes for callers\n\n- A variable fillet returns an error when the pick has an edge with no\nangle.\n- JavaScript `filletV2` now returns an error when the pick has an edge\nwith no angle, as `fillet` already does. The seam of a wall is still\naccepted next to a sharp edge.\n- `offset_solid_v2` and `shell_v2` return an error when the rims of a\ntorus face do not lie on its offset. On `main`, the result is an invalid\nsolid.\n\n## How verified\n\n- Each fix has new tests that fail with the old code.\n- For the corners, the tests move the planes of built solids up to 9e-6.\nThe volumes agree with the formulas.\n- All tests of `blend`, `offset`, `operations`, `wasm` and `io` passed\nat cbb3b1f2e: 4,402 passed, and 29 were skipped. The 171 offset tests of\n`offset` and `operations` pass at e57a2c2ad.\n- `pose_sweep` and `truth_audit` give the same output as `main`.\n- I did not run the built JavaScript package. The `wasm` tests are Rust\ntests.\n\n`offset_solid_v2` still loses a cavity in one case: a 10 mm box with a 2\nmm cavity, offset by 0.5. This change does not touch that fault.",
+          "timestamp": "2026-12-27T10:13:30-08:00",
+          "tree_id": "1ab86fccfa48e0785f91fd7080b93fdb5d91684a",
+          "url": "https://github.com/andymai/brepkit/commit/d3b38d0bda6ca89a7c33e8c2ec697e7177296ce6"
+        },
+        "date": 1798395884942,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 762109,
+            "range": "± 27573",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 764899,
+            "range": "± 6027",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 11740,
+            "range": "± 185",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 470191,
+            "range": "± 24365",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 16633898,
+            "range": "± 202848",
             "unit": "ns/iter"
           }
         ]
