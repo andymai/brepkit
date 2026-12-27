@@ -228,7 +228,6 @@ fn build_torus_band_wire(
         return Err(refused("its edges are not two rims"));
     };
     let axis = torus.z_axis();
-    let slack = tol.max((torus.major_radius() + torus.minor_radius()) * 1e-4);
     let rim = |eid: EdgeId| -> Result<(VertexId, Point3, bool), OffsetError> {
         let edge = topo.edge(eid)?;
         let EdgeCurve::Circle(circle) = edge.curve() else {
@@ -243,8 +242,8 @@ fn build_torus_band_wire(
     let (a, b) = (rim(rim_a)?, rim(rim_b)?);
     let (u, v_a) = torus.project_point(a.1);
     let (_, v_b) = torus.project_point(b.1);
-    if (torus.evaluate(u, v_a) - a.1).length() > slack
-        || (torus.evaluate(u, v_b) - b.1).length() > slack
+    if (torus.evaluate(u, v_a) - a.1).length() > tol
+        || (torus.evaluate(u, v_b) - b.1).length() > tol
     {
         return Err(refused(
             "its rims do not lie on it with their vertices in line",
@@ -855,16 +854,18 @@ mod tests {
             .into_iter()
             .find(|&f| matches!(topo.face(f).unwrap().surface(), FaceSurface::Cylinder(_)))
             .unwrap();
-        let mut data = OffsetData::new(-0.3, OffsetOptions::default(), vec![wall]);
-        crate::analyse::analyse_edges(&topo, solid, &mut data).unwrap();
-        crate::offset::build_offset_faces(&topo, solid, &mut data).unwrap();
-        crate::inter3d::intersect_faces_3d(&topo, solid, &mut data).unwrap();
-        crate::inter2d::intersect_pcurves_2d(&mut topo, solid, &mut data).unwrap();
-        let refused = build_wire_loops(&mut topo, &mut data);
-        assert!(
-            matches!(refused, Err(OffsetError::AssemblyFailed { .. })),
-            "{refused:?}"
-        );
+        for distance in [-0.3, -1e-4, 1e-4, -1e-6, 1e-6] {
+            let mut data = OffsetData::new(distance, OffsetOptions::default(), vec![wall]);
+            crate::analyse::analyse_edges(&topo, solid, &mut data).unwrap();
+            crate::offset::build_offset_faces(&topo, solid, &mut data).unwrap();
+            crate::inter3d::intersect_faces_3d(&topo, solid, &mut data).unwrap();
+            crate::inter2d::intersect_pcurves_2d(&mut topo, solid, &mut data).unwrap();
+            let refused = build_wire_loops(&mut topo, &mut data);
+            assert!(
+                matches!(refused, Err(OffsetError::AssemblyFailed { .. })),
+                "by {distance}: {refused:?}"
+            );
+        }
     }
 
     #[test]
