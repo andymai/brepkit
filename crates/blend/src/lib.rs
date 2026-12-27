@@ -107,7 +107,21 @@ pub enum BlendError {
     Math(#[from] brepkit_math::MathError),
 }
 
+impl BlendError {
+    /// Why an edge whose faces are tangent along it is not rounded.
+    #[must_use]
+    pub fn no_angle() -> Self {
+        Self::PlanningFailure {
+            reason: "the edge's two faces are tangent along it, with no angle to round".to_owned(),
+        }
+    }
+}
+
 /// Result of a blend operation.
+///
+/// A fillet leaves an edge whose two faces are tangent along it out of both
+/// lists where it rounds others: there is no angle to round. Where no edge
+/// has an angle, each is in `failed`.
 pub struct BlendResult {
     /// The resulting solid.
     pub solid: SolidId,

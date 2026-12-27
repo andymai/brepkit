@@ -150,8 +150,12 @@ fn pcurve_off_its_edge(
 /// faces over one area) is refused: the solid comes back with each edge
 /// named in `failed`. Where the fillet fails on a solid that keeps flat
 /// seams at the picked edges (faces of one plane left in pieces by a
-/// boolean), it is made again on a copy with those faces merged; a picked
-/// seam is passed over.
+/// boolean), it is made again on a copy with those faces merged.
+///
+/// An edge inside one surface ([`crate::query::edges_in_one_surface`]), such
+/// as a wall's seam, is passed over: picked with an edge that has an angle, it
+/// is in neither list. An edge where two surfaces meet smoothly has no angle
+/// to round either, and is in `failed`.
 ///
 /// # Errors
 /// Returns `OperationsError` if radius is non-positive, edges are empty,
@@ -172,6 +176,45 @@ pub fn fillet_v2(
             reason: "no edges specified".into(),
         });
     }
+    let result = fillet_some_way(topo, solid, edges, radius)?;
+    name_smooth_edges(topo, solid, edges, result)
+}
+
+/// `result`, a fillet of `edges` of `solid`, with each edge it names nowhere
+/// in `failed`, but for those inside one surface.
+fn name_smooth_edges(
+    topo: &Topology,
+    solid: SolidId,
+    edges: &[EdgeId],
+    mut result: BlendResult,
+) -> Result<BlendResult, OperationsError> {
+    let mut named: HashSet<EdgeId> = result.succeeded.iter().copied().collect();
+    named.extend(result.failed.iter().map(|(edge, _)| *edge));
+    let left_out: Vec<EdgeId> = edges
+        .iter()
+        .copied()
+        .filter(|&edge| named.insert(edge))
+        .collect();
+    let inside = crate::query::edges_in_one_surface(topo, solid, &left_out)?;
+    for edge in left_out {
+        if !inside.contains(&edge.index()) {
+            result
+                .failed
+                .push((edge, brepkit_blend::BlendError::no_angle()));
+            result.is_partial = true;
+        }
+    }
+    Ok(result)
+}
+
+/// [`fillet_v2`] by the first of its engines that rounds every edge with an
+/// angle, else the direct fillet's result.
+fn fillet_some_way(
+    topo: &mut Topology,
+    solid: SolidId,
+    edges: &[EdgeId],
+    radius: f64,
+) -> Result<BlendResult, OperationsError> {
     // The bore path only takes a round it builds exactly: one it declines, or
     // fails on, is left to the direct fillet, which reports its own errors.
     match fillet_over_bores(topo, solid, edges, radius) {
@@ -476,15 +519,23 @@ pub(crate) struct WithoutFlatSeams {
 }
 
 impl WithoutFlatSeams {
-    /// A blend of the copy as a blend of every pick, or `None` where it
-    /// left the copy as it was or any pick out.
+    /// A blend of the copy as a blend of the picks whose edges on the copy
+    /// it blended, or `None` where it left the copy as it was or failed at
+    /// an edge.
     fn whole(self, result: BlendResult) -> Option<BlendResult> {
         if result.solid == self.copy || !result.failed.is_empty() {
             return None;
         }
+        let blended: HashSet<EdgeId> = result.succeeded.into_iter().collect();
         Some(BlendResult {
             solid: result.solid,
-            succeeded: self.picks,
+            succeeded: self
+                .picks
+                .into_iter()
+                .zip(self.targets)
+                .filter(|(_, target)| blended.contains(target))
+                .map(|(pick, _)| pick)
+                .collect(),
             failed: Vec::new(),
             is_partial: false,
         })
@@ -2026,8 +2077,8 @@ fn chamfered_whole(solid: SolidId, pairs: &[(EdgeId, FaceId)]) -> BlendResult {
 
 /// Fillet edges with per-edge radius laws (v2 walking engine).
 ///
-/// A result is refused, and a fillet failing at flat seams made again with
-/// them merged, as in [`fillet_v2`].
+/// A result is refused, a fillet failing at flat seams made again with them
+/// merged, and an edge with no angle to round reported, as in [`fillet_v2`].
 ///
 /// # Errors
 /// Returns `OperationsError` if `edge_laws` is empty or the blend
@@ -2048,16 +2099,16 @@ pub fn fillet_v2_variable(
         .into_iter()
         .map(|(edge, law)| (edge, Arc::new(law)))
         .collect();
-    let direct = fillet_by_laws(topo, solid, laws_of(&shared));
-    if direct.as_ref().is_ok_and(|result| result.failed.is_empty()) {
-        return direct;
+    let edges: Vec<EdgeId> = shared.iter().map(|&(edge, _)| edge).collect();
+    let mut result = fillet_by_laws(topo, solid, laws_of(&shared));
+    if !result.as_ref().is_ok_and(|result| result.failed.is_empty()) {
+        match fillet_by_laws_across_flat_seams(topo, solid, &shared) {
+            Ok(Some(merged)) => result = Ok(merged),
+            Ok(None) => {}
+            Err(e) => log::debug!("variable fillet across flat seams: {e}"),
+        }
     }
-    match fillet_by_laws_across_flat_seams(topo, solid, &shared) {
-        Ok(Some(result)) => return Ok(result),
-        Ok(None) => {}
-        Err(e) => log::debug!("variable fillet across flat seams: {e}"),
-    }
-    direct
+    name_smooth_edges(topo, solid, &edges, result?)
 }
 
 /// Each law of `shared` as a law of its own.

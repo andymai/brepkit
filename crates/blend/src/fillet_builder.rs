@@ -26,7 +26,7 @@ use crate::builder_utils::{
 };
 
 use crate::corner;
-use crate::fillet_plan::FilletPlan;
+use crate::fillet_plan::{FilletPlan, faces_tangent_along_edge};
 use crate::radius_law::RadiusLaw;
 use crate::spine::Spine;
 use crate::stripe::{Stripe, StripeResult};
@@ -328,6 +328,7 @@ impl<'a> FilletBuilder<'a> {
             }
         } else {
             let mut seen = HashSet::new();
+            let mut no_angle: Vec<EdgeId> = Vec::new();
             let duplicate_edges: HashSet<usize> = all_edges
                 .iter()
                 .filter(|(edge_id, _)| {
@@ -354,6 +355,12 @@ impl<'a> FilletBuilder<'a> {
                 if !seen.insert(edge_id.index()) {
                     continue;
                 }
+                if let &[a, b] = adjacency.faces_for_edge(edge_id)
+                    && faces_tangent_along_edge(topo, edge_id, a, b)
+                {
+                    no_angle.push(edge_id);
+                    continue;
+                }
                 match compute_stripe_for_edge(topo, &adjacency, edge_id, &laws[law_idx]) {
                     Ok(sr) => {
                         touched_faces.insert(sr.stripe.face1);
@@ -362,6 +369,13 @@ impl<'a> FilletBuilder<'a> {
                     }
                     Err(error) => failed.push((edge_id, error)),
                 }
+            }
+            if stripe_results.is_empty() {
+                failed.extend(
+                    no_angle
+                        .into_iter()
+                        .map(|edge| (edge, BlendError::no_angle())),
+                );
             }
         }
         if let Some(plan) = plan.as_ref() {

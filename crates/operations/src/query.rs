@@ -315,6 +315,36 @@ fn outward_normal_near(
     n.normalize().ok()
 }
 
+/// The edges of `edge_ids` between two surfaces that are tangent along them,
+/// as at the line where a round runs out on its wall.
+///
+/// A fillet has no angle to round there. An edge inside one surface is not
+/// among them (see [`edges_in_one_surface`]).
+///
+/// # Errors
+///
+/// Returns `OperationsError::Topology` if any entity ID is invalid.
+pub fn smooth_edges(
+    topo: &Topology,
+    solid_id: SolidId,
+    edge_ids: &[EdgeId],
+) -> Result<Vec<EdgeId>, OperationsError> {
+    let inside = edges_in_one_surface(topo, solid_id, edge_ids)?;
+    let uses = brepkit_topology::explorer::edge_to_face_map(topo, solid_id)?;
+    Ok(edge_ids
+        .iter()
+        .copied()
+        .filter(|edge| {
+            !inside.contains(&edge.index())
+                && matches!(
+                    uses.get(&edge.index()).map(std::ops::Deref::deref),
+                    Some(&[f1, f2])
+                        if brepkit_blend::fillet_plan::faces_tangent_along_edge(topo, *edge, f1, f2)
+                )
+        })
+        .collect())
+}
+
 /// The edges of `edge_ids` that lie inside one surface of the solid, so that
 /// they have no angle to round or bevel.
 ///

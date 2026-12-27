@@ -1037,7 +1037,7 @@ fn plane_cylinder_side_fillet(
     let height = |p: Point3| n_p_inward.dot(Vec3::new(p.x(), p.y(), p.z())) - d_plane;
     let p_start = spine.evaluate(topo, 0.0)?;
     let p_end = spine.evaluate(topo, spine_len)?;
-    let match_tol = tol_lin * 1e3 * r_c.max(1.0);
+    let match_tol = tol_lin * 1e3 * r_c.max(10.0);
     for p in [p_start, spine.evaluate(topo, 0.5 * spine_len)?, p_end] {
         if height(p).abs() > match_tol
             || (off_axis(p).length() - r_c).abs() > match_tol
