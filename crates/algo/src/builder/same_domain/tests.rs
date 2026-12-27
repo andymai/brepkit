@@ -37,48 +37,59 @@ fn rect_sub_face(
 
 /// Regression test for issue #696: two same-rank planar faces with one
 /// fully contained inside the other should be reported as a
-/// within-rank duplicate, not as a cross-rank SD pair.
+/// within-rank duplicate, not as a cross-rank SD pair. The larger face stays,
+/// whichever comes first.
 #[test]
 fn detects_within_rank_planar_containment() {
-    let mut topo = Topology::new();
-    let arena = GfaArena::new();
-    let face_ranks: HashMap<FaceId, Rank> = HashMap::new();
-    let tol = Tolerance::new();
-
-    // Large outer face (rank A) and small contained face (also rank A).
     // Edge sets differ (different vertex sets), so the edge-set pass
     // skips them — the geometric containment pass catches the dup.
-    let large = rect_sub_face(
-        &mut topo,
-        0.0,
-        10.0,
-        0.0,
-        10.0,
-        Rank::A,
-        Point3::new(5.0, 5.0, 0.0),
-    );
-    let small = rect_sub_face(
-        &mut topo,
-        3.0,
-        5.0,
-        3.0,
-        5.0,
-        Rank::A,
-        Point3::new(4.0, 4.0, 0.0),
-    );
-    let sub_faces = vec![large, small];
+    for (large_first, larger, smaller) in [(true, 0, 1), (false, 1, 0)] {
+        let mut topo = Topology::new();
+        let large = rect_sub_face(
+            &mut topo,
+            0.0,
+            10.0,
+            0.0,
+            10.0,
+            Rank::A,
+            Point3::new(5.0, 5.0, 0.0),
+        );
+        let small = rect_sub_face(
+            &mut topo,
+            3.0,
+            5.0,
+            3.0,
+            5.0,
+            Rank::A,
+            Point3::new(4.0, 4.0, 0.0),
+        );
+        let sub_faces = if large_first {
+            vec![large, small]
+        } else {
+            vec![small, large]
+        };
 
-    let result = detect_same_domain(&topo, &arena, &sub_faces, &face_ranks, tol);
+        let result = detect_same_domain(
+            &topo,
+            &GfaArena::new(),
+            &sub_faces,
+            &HashMap::new(),
+            Tolerance::new(),
+        );
 
-    assert!(result.pairs.is_empty(), "no cross-rank pair expected");
-    assert_eq!(
-        result.within_rank_dups.len(),
-        1,
-        "expected exactly one within-rank duplicate"
-    );
-    let dup = &result.within_rank_dups[0];
-    assert_eq!(dup.representative, 0, "large face (idx 0) is the rep");
-    assert_eq!(dup.duplicate, 1, "small face (idx 1) is the duplicate");
+        assert!(result.pairs.is_empty(), "no cross-rank pair expected");
+        assert_eq!(
+            result.within_rank_dups.len(),
+            1,
+            "expected exactly one within-rank duplicate"
+        );
+        let dup = &result.within_rank_dups[0];
+        assert_eq!(
+            (dup.representative, dup.duplicate),
+            (larger, smaller),
+            "large first {large_first}: the larger face stands for the smaller"
+        );
+    }
 }
 
 /// A containment-matched same-rank face whose edges serve a face OUTSIDE

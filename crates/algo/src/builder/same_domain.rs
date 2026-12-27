@@ -77,9 +77,10 @@ pub struct SameDomainPair {
 /// (`booleanPipeline` in the consumer) accumulate stale coincident faces in
 /// the input solid; when the next boolean splits its inputs into sub-faces,
 /// these duplicates produce 3+-face junctions in the output topology that
-/// tessellate as branching mesh edges. The `representative` is the lowest-
-/// indexed sub-face in the group; `duplicate` should be excluded from the
-/// boolean result.
+/// tessellate as branching mesh edges. The `representative` is the sub-face of
+/// the group that stands for the others: its pair member in a group of both
+/// operands, else the largest face, or the lowest-indexed one when all have the
+/// same boundary. `duplicate` should be excluded from the boolean result.
 #[derive(Debug, Clone, Copy)]
 pub struct WithinRankDuplicate {
     /// Sub-face index that stays in the result.
@@ -837,10 +838,22 @@ pub fn detect_same_domain_with_shells<S: BuildHasher>(
                 });
             }
             // Within-rank only (A-only or B-only): cumulative boolean residue.
-            // Keep the lowest-indexed face as representative; mark the rest
-            // as duplicates so the BOP selector can drop them before
-            // classification (issue #696).
-            (Some(rep), None) | (None, Some(rep)) => {
+            // Keep one face and mark the rest as duplicates so the BOP
+            // selector can drop them before classification (issue #696). Faces
+            // of one extent keep the lowest index; of faces of different
+            // extent the largest stays, as it covers the most of the group.
+            (Some(lowest), None) | (None, Some(lowest)) => {
+                let rep = if geometric_overlap {
+                    members
+                        .iter()
+                        .filter_map(|&m| Some((repr_face_area(topo, sub_faces[m].face_id)?, m)))
+                        .max_by(|(area_a, a), (area_b, b)| {
+                            area_a.total_cmp(area_b).then_with(|| b.cmp(a))
+                        })
+                        .map_or(lowest, |(_, m)| m)
+                } else {
+                    lowest
+                };
                 for &idx in members {
                     if idx != rep && is_residue(idx, rep, &member_set) {
                         within_rank_dups.push(WithinRankDuplicate {
