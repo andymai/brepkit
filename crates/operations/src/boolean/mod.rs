@@ -249,6 +249,20 @@ fn cover_fitted_end_gaps(
     Ok(())
 }
 
+/// A boolean of `solid` with itself: a copy of it, or nothing left to cut.
+fn with_itself(
+    topo: &mut Topology,
+    op: BooleanOp,
+    solid: SolidId,
+) -> Result<SolidId, crate::OperationsError> {
+    match op {
+        BooleanOp::Fuse | BooleanOp::Intersect => crate::copy::copy_solid(topo, solid),
+        BooleanOp::Cut => Err(crate::OperationsError::EmptyResult {
+            reason: "Cut of identical solids".into(),
+        }),
+    }
+}
+
 #[allow(clippy::too_many_lines)]
 fn boolean_inner(
     topo: &mut Topology,
@@ -259,6 +273,9 @@ fn boolean_inner(
     LAST_USED_MESH_FALLBACK.with(|f| f.set(false));
     if let Some((result, _)) = empty_operand_result(topo, op, a, b)? {
         return Ok(result);
+    }
+    if a == b {
+        return with_itself(topo, op, a);
     }
     let tol = brepkit_math::tolerance::Tolerance::new();
 
@@ -291,12 +308,7 @@ fn boolean_inner(
         // inscribed in a sphere has matching AABBs but cube corners fall
         // outside the sphere) and works for non-convex solids like tori.
         if identical {
-            return match op {
-                BooleanOp::Fuse | BooleanOp::Intersect => Ok(crate::copy::copy_solid(topo, a)?),
-                BooleanOp::Cut => Err(crate::OperationsError::EmptyResult {
-                    reason: "Cut of identical solids".into(),
-                }),
-            };
+            return with_itself(topo, op, a);
         }
         // Containment shortcuts:
         // - Fuse/Intersect with either containment direction: copy the
