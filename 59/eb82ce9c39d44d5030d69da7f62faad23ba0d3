@@ -1,0 +1,23 @@
+crates/algo/src/builder/same_domain/tests.rs
+  s_16e4c3aefa66e5::t_3767846949a313 1921-1929,1935-1955
+  s_16e4c3aefa66e5::t_3a37f9d46cf83e 1933-1934
+  s_16e4c3aefa66e5::t_699267d147e307 1930-1932
+crates/algo/src/builder/same_domain.rs
+  s_16e4c3aefa66e5::t_3767846949a313 706-707,709-718
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "59eb82ce9c39d44d5030d69da7f62faad23ba0d3",
+  "prompts": {},
+  "sessions": {
+    "s_16e4c3aefa66e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d1e0bb5d-a6d5-415e-99cf-262d4d8a7573",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
