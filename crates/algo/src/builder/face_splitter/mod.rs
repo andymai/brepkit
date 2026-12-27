@@ -4913,14 +4913,15 @@ fn arrangement_regions_from_inputs(
         // `evaluate_with_endpoints` takes the curve's NATIVE parameter (radians
         // for Circle/Ellipse, knot value for NURBS), not a normalised [0,1].
         // Sample across the trimmed domain so the probe points lie on the real arc.
-        let (d0, d1) = e.curve_3d.domain_with_endpoints(e.start_3d, e.end_3d);
+        let (c0, c1) = e.curve_ends();
+        let (d0, d1) = e.curve_3d.domain_with_endpoints(c0, c1);
         (0..=ARR_ARC_SAMPLES)
             .map(|k| {
                 #[allow(clippy::cast_precision_loss)]
                 let f = k as f64 / ARR_ARC_SAMPLES as f64;
-                let p3 =
-                    e.curve_3d
-                        .evaluate_with_endpoints(d0 + (d1 - d0) * f, e.start_3d, e.end_3d);
+                let p3 = e
+                    .curve_3d
+                    .evaluate_with_endpoints(d0 + (d1 - d0) * f, c0, c1);
                 (frame.project(p3) - uv).length()
             })
             .fold(f64::MAX, f64::min)
@@ -4958,13 +4959,14 @@ fn arrangement_regions_from_inputs(
         .map(|inp| {
             inp.is_arc.then(|| {
                 let e = &inp.edge;
-                let (d0, d1) = e.curve_3d.domain_with_endpoints(e.start_3d, e.end_3d);
+                let (c0, c1) = e.curve_ends();
+                let (d0, d1) = e.curve_3d.domain_with_endpoints(c0, c1);
                 (0..=ARR_ARC_SAMPLES)
                     .map(|k| {
                         #[allow(clippy::cast_precision_loss)]
                         let f = k as f64 / ARR_ARC_SAMPLES as f64;
                         let t = d0 + (d1 - d0) * f;
-                        let p3 = e.curve_3d.evaluate_with_endpoints(t, e.start_3d, e.end_3d);
+                        let p3 = e.curve_3d.evaluate_with_endpoints(t, c0, c1);
                         (t, frame.project(p3))
                     })
                     .collect()
@@ -4994,6 +4996,7 @@ fn arrangement_regions_from_inputs(
             return Vec::new();
         };
         let e = &inputs[ai].edge;
+        let (c0, c1) = e.curve_ends();
         // An arc endpoint lying ON the line is an endpoint T-junction, owned
         // by the endpoint-break pass; fit-error sign flips near it fabricate
         // a phantom interior crossing that over-splits the arc.
@@ -5016,10 +5019,7 @@ fn arrangement_regions_from_inputs(
             let mut s_lo = side(p0);
             for _ in 0..48 {
                 let mid = 0.5 * (lo + hi);
-                let pm = frame.project(
-                    e.curve_3d
-                        .evaluate_with_endpoints(mid, e.start_3d, e.end_3d),
-                );
+                let pm = frame.project(e.curve_3d.evaluate_with_endpoints(mid, c0, c1));
                 let s_mid = side(pm);
                 if (s_mid > 0.0) == (s_lo > 0.0) {
                     lo = mid;
@@ -5029,7 +5029,7 @@ fn arrangement_regions_from_inputs(
                 }
             }
             let tm = 0.5 * (lo + hi);
-            let uv = frame.project(e.curve_3d.evaluate_with_endpoints(tm, e.start_3d, e.end_3d));
+            let uv = frame.project(e.curve_3d.evaluate_with_endpoints(tm, c0, c1));
             // A genuine crossing converges ONTO the line; a phantom from
             // fit-error sign noise (an arc endpoint sitting on the line makes
             // the initial side() pure noise) converges anywhere in the sample
@@ -5050,6 +5050,7 @@ fn arrangement_regions_from_inputs(
             return false;
         };
         let e = &inputs[ai].edge;
+        let (c0, c1) = e.curve_ends();
         let Some(k) = (0..poly.len()).min_by(|&x, &y| {
             (poly[x].1 - uv)
                 .length()
@@ -5061,10 +5062,8 @@ fn arrangement_regions_from_inputs(
             poly[k.saturating_sub(1)].0,
             poly[(k + 1).min(poly.len() - 1)].0,
         );
-        let off = |t: f64| {
-            (frame.project(e.curve_3d.evaluate_with_endpoints(t, e.start_3d, e.end_3d)) - uv)
-                .length()
-        };
+        let off =
+            |t: f64| (frame.project(e.curve_3d.evaluate_with_endpoints(t, c0, c1)) - uv).length();
         for _ in 0..60 {
             let m1 = lo + (hi - lo) / 3.0;
             let m2 = hi - (hi - lo) / 3.0;
@@ -5335,10 +5334,14 @@ fn arrangement_regions_from_inputs(
             return None;
         }
         let e = &inputs[i].edge;
-        let (d0, d1) = e.curve_3d.domain_with_endpoints(e.start_3d, e.end_3d);
-        let (t_end, t_far) = if forward { (d0, d1) } else { (d1, d0) };
-        let uv =
-            |t: f64| frame.project(e.curve_3d.evaluate_with_endpoints(t, e.start_3d, e.end_3d));
+        let (c0, c1) = e.curve_ends();
+        let (d0, d1) = e.curve_3d.domain_with_endpoints(c0, c1);
+        let (t_end, t_far) = if forward == e.forward {
+            (d0, d1)
+        } else {
+            (d1, d0)
+        };
+        let uv = |t: f64| frame.project(e.curve_3d.evaluate_with_endpoints(t, c0, c1));
         let end = uv(t_end);
         if (end - at).length() > tol * 1000.0 {
             return None;
@@ -22154,6 +22157,66 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// A square plate with one rounded corner, cut from an end of the corner's
+    /// arc halfway along its chord and on to the far corner, falls into two
+    /// pieces, whichever way the outline runs along the arc.
+    #[test]
+    fn the_arrangement_parts_a_rounded_corner_from_a_line_along_its_chord() {
+        use brepkit_math::curves::Circle3D;
+        let p = |x: f64, y: f64| Point3::new(x, y, 0.0);
+        let normal = Vec3::new(0.0, 0.0, 1.0);
+        let expected = [46.0, 38.0 + 4.0 * std::f64::consts::PI];
+        for forward in [true, false] {
+            let axis = if forward { normal } else { -normal };
+            let circle = Circle3D::new(p(6.0, 6.0), axis, 4.0).unwrap();
+            let mut topo = Topology::new();
+            let face_id = make_unit_square_face(&mut topo);
+            let surface = topo.face(face_id).unwrap().surface().clone();
+            let corners = [
+                p(0.0, 0.0),
+                p(10.0, 0.0),
+                p(10.0, 6.0),
+                p(6.0, 10.0),
+                p(0.0, 10.0),
+            ];
+            let frame = PlaneFrame::from_plane_face(normal, &corners);
+            let outline: Vec<OrientedPCurveEdge> = (0..5)
+                .map(|i| {
+                    let (from, to) = (corners[i], corners[(i + 1) % 5]);
+                    let mut edge = cyl_edge(EdgeCurve::Line, from, to);
+                    if i == 2 {
+                        edge.curve_3d = EdgeCurve::Circle(circle.clone());
+                        edge.forward = forward;
+                    }
+                    edge.start_uv = frame.project(from);
+                    edge.end_uv = frame.project(to);
+                    edge
+                })
+                .collect();
+            let cuts = [
+                line_section(p(10.0, 6.0), p(8.0, 8.0)),
+                line_section(p(8.0, 8.0), p(0.0, 0.0)),
+            ];
+            let pieces = split_plane_face_by_arrangement(
+                &surface,
+                &outline,
+                &cuts,
+                Rank::A,
+                false,
+                face_id,
+                &frame,
+                1e-7,
+                None,
+            )
+            .expect("the arrangement traces its regions");
+            assert_areas(
+                &piece_areas(&pieces, normal),
+                &expected,
+                &format!("the arc runs forward {forward}"),
+            );
         }
     }
 
