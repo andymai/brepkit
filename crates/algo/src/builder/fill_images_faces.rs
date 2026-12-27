@@ -4358,7 +4358,8 @@ fn drop_arcs_on_closed_sections(mut sections: Vec<SectionEdge>, tol: f64) -> Vec
 /// the centres' gap plus `cos t A + sin t B`, at most `hypot(|A|, |B|)`, `A`
 /// and `B` the gaps between the semi-axes so read. NaN for any other curve.
 /// The splitter's bounds read a conic in a unit frame, which an ellipse whose
-/// axes a file rounded off unit lacks.
+/// axes a file rounded off unit lacks. Two conics of one definition stand 0
+/// apart however far from the origin, where the rounding alone would part them.
 pub(super) fn whole_conics_apart(a: &EdgeCurve, b: &EdgeCurve) -> f64 {
     use brepkit_math::vec::Vec3;
     let form = |e: &EdgeCurve| -> Option<(Point3, f64, f64, Vec3, Vec3)> {
@@ -4376,9 +4377,13 @@ pub(super) fn whole_conics_apart(a: &EdgeCurve, b: &EdgeCurve) -> f64 {
             EdgeCurve::Line | EdgeCurve::NurbsCurve(_) => None,
         }
     };
-    let (Some((ca, aa, ba, ua, va)), Some((cb, ab, bb, ub, vb))) = (form(a), form(b)) else {
+    let (Some(first), Some(second)) = (form(a), form(b)) else {
         return f64::NAN;
     };
+    if first == second {
+        return 0.0;
+    }
+    let ((ca, aa, ba, ua, va), (cb, ab, bb, ub, vb)) = (first, second);
     let size = |p: Point3| p.x().abs().max(p.y().abs()).max(p.z().abs());
     let reach = |s: f64, u: Vec3, t: f64, v: Vec3| s.madd(u.length(), t * v.length());
     let rounding =
@@ -9088,6 +9093,23 @@ mod tests {
             section_end_uv_hints(&curve, start, true, &surface, &line),
             (None, None)
         );
+    }
+
+    #[test]
+    fn a_whole_conic_lies_on_itself_however_far_out() {
+        use brepkit_math::curves::Ellipse3D;
+        let z = Vec3::new(0.0, 0.0, 1.0);
+        let round = |x: f64, r: f64| {
+            EdgeCurve::Circle(Circle3D::new(Point3::new(x, x, 0.0), z, r).unwrap())
+        };
+        let flat = |x: f64| {
+            EdgeCurve::Ellipse(Ellipse3D::new(Point3::new(x, x, 0.0), z, 3.0, 2.0).unwrap())
+        };
+        for x in [0.0, 1e3, 1e9] {
+            assert!(whole_conics_apart(&round(x, 2.0), &round(x, 2.0)) <= 0.0);
+            assert!(whole_conics_apart(&flat(x), &flat(x)) <= 0.0);
+            assert!(whole_conics_apart(&round(x, 2.0), &round(x, 2.1)) > 0.1);
+        }
     }
 
     /// Circles on a unit ball whose planes nearly hold its axis, or that pass

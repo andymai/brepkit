@@ -4711,7 +4711,7 @@ pub(super) fn split_face_with_internal_loops(
             let outline = chord_outline(l, frame, CHORDS);
             let mut holes = hole_outlines.iter().zip(original_inner_wires);
             !holes.any(|(hole, edges)| {
-                loop_holds(hole, &outline, clear, |chords| {
+                loop_holds(hole, &outline, &[clear, tol_3d], |chords| {
                     [edges, l].map(|e| chord_outline(e, frame, chords))
                 })
             })
@@ -5040,7 +5040,7 @@ pub(super) fn split_face_with_internal_loops(
             for li in enclosers.candidates(&wire.poly) {
                 let finer =
                     |chords| [&loops[li], edges].map(|e: &[_]| chord_outline(e, frame, chords));
-                if Some(li) == skip || !loop_holds(&outlines[li], wire, clear, finer) {
+                if Some(li) == skip || !loop_holds(&outlines[li], wire, &[clear, tol_3d], finer) {
                     continue;
                 }
                 let a = area(&outlines[li].poly);
@@ -5643,7 +5643,7 @@ fn wall_loops_nesting(
                     continue;
                 }
                 let inside = turns_over(outer, inner, turn).any(|by| {
-                    loop_holds(outer, &inner.moved(by), clear, |chords| {
+                    loop_holds(outer, &inner.moved(by), &[clear], |chords| {
                         [outline(li, chords), outline(lj, chords).moved(by)]
                     })
                 });
@@ -6500,24 +6500,37 @@ fn chord_samples(e: &OrientedPCurveEdge, chords: usize) -> Vec<Point3> {
 }
 
 /// Whether the `outer` loop holds the `inner` one, touching it at most.
+/// `clears` gives the clearances to read with, the widest first: the wide one
+/// takes a touching loop that a file rounded a little outside, and the narrow
+/// one tells a loop that lies whole within the wide one of the outer's.
 /// While every point of the inner one lies nearer the outer one's chords
 /// than these sag, as the bore of a tube of foil does, both are read again
 /// with more chords, which `finer` gives.
 fn loop_holds(
     outer: &ChordOutline,
     inner: &ChordOutline,
-    clear: f64,
+    clears: &[f64],
     finer: impl Fn(usize) -> [ChordOutline; 2],
 ) -> bool {
-    let mut holds = outer.holds(inner, clear);
-    let (mut sag, mut chords) = (outer.sag, CHORDS);
-    while holds.is_none() && outer.exact.is_none() && sag > clear && chords < MOST_CHORDS {
-        chords *= 4;
-        let [outer, inner] = finer(chords);
-        holds = outer.holds(&inner, clear);
-        sag = outer.sag;
+    let mut chords = CHORDS;
+    let mut read_again: Option<[ChordOutline; 2]> = None;
+    for &clear in clears {
+        loop {
+            let (outer, inner) = match &read_again {
+                Some([outer, inner]) => (outer, inner),
+                None => (outer, inner),
+            };
+            if let Some(holds) = outer.holds(inner, clear) {
+                return holds;
+            }
+            if outer.exact.is_some() || outer.sag <= clear || chords >= MOST_CHORDS {
+                break;
+            }
+            chords *= 4;
+            read_again = Some(finer(chords));
+        }
     }
-    holds == Some(true)
+    false
 }
 
 impl ChordOutline {
@@ -9887,6 +9900,12 @@ mod tests {
                 true,
             ),
             ("inscribed", round(0.0, 0.0, 2.0), diamond, true),
+            (
+                "4e-6 inside a circle",
+                round(0.0, 0.0, 2.0),
+                round(0.0, 0.0, 2.0 - 4e-6),
+                true,
+            ),
             ("past a corner", square(), round(-3.0, -3.0, 2.0), false),
         ] {
             for as_hole in [true, false] {
