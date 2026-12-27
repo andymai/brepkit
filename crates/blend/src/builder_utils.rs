@@ -7,6 +7,7 @@
 
 use std::collections::HashSet;
 
+use brepkit_math::madd::Madd;
 use brepkit_math::nurbs::curve::NurbsCurve;
 use brepkit_math::traits::ParametricSurface;
 use brepkit_math::vec::{Point3, Vec3};
@@ -1569,6 +1570,17 @@ pub fn into_face_from_edge(
     face: FaceId,
     edge: EdgeId,
 ) -> Result<Option<Vec3>, BlendError> {
+    into_face_along_edge(topo, face, edge, 0.5)
+}
+
+/// The direction [`into_face_from_edge`] gives, at the fraction `at` of the
+/// way along the edge from its stored start.
+pub fn into_face_along_edge(
+    topo: &Topology,
+    face: FaceId,
+    edge: EdgeId,
+    at: f64,
+) -> Result<Option<Vec3>, BlendError> {
     let f = topo.face(face)?;
     let mut forward = None;
     for wid in std::iter::once(f.outer_wire()).chain(f.inner_wires().iter().copied()) {
@@ -1586,8 +1598,8 @@ pub fn into_face_from_edge(
         topo.vertex(e.end())?.point(),
     );
     let (t0, t1) = e.curve().domain_with_endpoints(ps, pe);
-    let t = f64::midpoint(t0, t1);
-    let middle = e.curve().evaluate_with_endpoints(t, ps, pe);
+    let t = (t1 - t0).madd(at, t0);
+    let point = e.curve().evaluate_with_endpoints(t, ps, pe);
     // The curve's derivative runs backward along an edge whose domain runs down.
     let mut along = e.curve().tangent_with_endpoints(t, ps, pe);
     if (t1 < t0) == forward {
@@ -1596,15 +1608,13 @@ pub fn into_face_from_edge(
     // A wire winds about its surface's normal, and a reversed face flips
     // both, so the face lies on the left about the surface normal either way.
     let surface = f.surface();
-    let (u, v) = surface.project_point(middle).unwrap_or((0.0, 0.0));
+    let (u, v) = surface.project_point(point).unwrap_or((0.0, 0.0));
     Ok(surface.normal(u, v).cross(along).normalize().ok())
 }
 
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
-    use brepkit_math::madd::Madd;
-
     use super::*;
     use brepkit_math::vec::{Point3, Vec3};
     use brepkit_topology::edge::EdgeCurve;

@@ -289,4 +289,59 @@ mod tests {
             0.3,
         );
     }
+
+    #[test]
+    fn a_quarter_of_the_rim_where_a_flat_cuts_a_ball() {
+        a_quarter_rounds_its_own_corner(
+            &[
+                ((3.0f64.sqrt(), -1.0), Ball(0.0)),
+                ((3.0f64.sqrt(), 1.0), Line),
+                ((0.5, 1.0), Line),
+                ((0.5, -1.0), Line),
+            ],
+            0.3,
+        );
+    }
+
+    #[test]
+    fn a_quarter_of_the_ridge_of_a_lens() {
+        // Balls of 3 about -2 and 2 meet at z = 0, on a circle of radius
+        // sqrt(5), the lens between them.
+        let (rho, z) = (0.5f64, 8.75f64.sqrt() - 2.0);
+        a_quarter_rounds_its_own_corner(
+            &[
+                ((rho, -z), Ball(2.0)),
+                ((5.0f64.sqrt(), 0.0), Ball(-2.0)),
+                ((rho, z), Line),
+            ],
+            0.2,
+        );
+    }
+
+    #[test]
+    fn a_quarter_of_the_rim_of_a_rod_with_a_round_end() {
+        a_quarter_rounds_its_own_corner(
+            &[
+                ((2.0, -1.0), Line),
+                ((2.0, 5.0f64.sqrt()), Ball(0.0)),
+                ((0.5, 8.75f64.sqrt()), Line),
+                ((0.5, -1.0), Line),
+            ],
+            0.3,
+        );
+    }
+
+    #[test]
+    fn a_quarter_of_the_ridge_of_two_cones() {
+        a_quarter_rounds_its_own_corner(
+            &[
+                ((4.0, 0.0), Line),
+                ((3.0, 3.0), Line),
+                ((1.0, 4.0), Line),
+                ((0.5, 4.0), Line),
+                ((0.5, 0.0), Line),
+            ],
+            0.3,
+        );
+    }
 }
