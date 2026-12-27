@@ -4,10 +4,11 @@ use brepkit_math::vec::Vec3;
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{Edge, EdgeCurve};
 use brepkit_topology::face::{Face, FaceId, FaceSurface};
+use brepkit_topology::orientation::propagate_orientation;
 use brepkit_topology::shell::Shell;
 use brepkit_topology::solid::{Solid, SolidId};
 use brepkit_topology::vertex::{Vertex, VertexId};
-use brepkit_topology::wire::{OrientedEdge, Wire};
+use brepkit_topology::wire::{OrientedEdge, Wire, WireId};
 
 use crate::data::{OffsetData, OffsetStatus};
 use crate::error::OffsetError;
@@ -16,7 +17,8 @@ use crate::error::OffsetError;
 /// faces, and wire loops.
 ///
 /// For each non-excluded offset face that has reconstructed wire loops,
-/// a new [`Face`] is created with the offset surface and wires. All
+/// a new [`Face`] is created with the offset surface and wires, reversed as
+/// its source is. The loops run either way, and are wound here. All
 /// new faces (including any joint faces from Phase 6) are collected
 /// into a [`Shell`], which is then wrapped in a [`Solid`].
 ///
@@ -26,6 +28,7 @@ use crate::error::OffsetError;
 /// assembled or the shell construction fails.
 pub fn assemble_solid(topo: &mut Topology, data: &OffsetData) -> Result<SolidId, OffsetError> {
     let mut new_faces = Vec::new();
+    let mut flat_faces = Vec::new();
 
     for (face_id, offset_face) in &data.offset_faces {
         if offset_face.status == OffsetStatus::Excluded {
@@ -40,13 +43,29 @@ pub fn assemble_solid(topo: &mut Topology, data: &OffsetData) -> Result<SolidId,
             continue;
         }
 
-        let outer_wire = wires[0];
-        let inner_wires = wires[1..].to_vec();
+        let mut wires = wires.clone();
+        let normal = match offset_face.surface {
+            FaceSurface::Plane { normal, .. } => Some(normal),
+            FaceSurface::Cylinder(_)
+            | FaceSurface::Cone(_)
+            | FaceSurface::Sphere(_)
+            | FaceSurface::Torus(_)
+            | FaceSurface::Nurbs(_) => None,
+        };
+        if let Some(normal) = normal {
+            wind_flat_wires(topo, &mut wires, normal)?;
+        }
+        let inner_wires = wires.split_off(1);
 
-        let face = Face::new(outer_wire, inner_wires, offset_face.surface.clone());
+        let mut face = Face::new(wires[0], inner_wires, offset_face.surface.clone());
+        face.set_reversed(topo.face(*face_id)?.is_reversed());
         let face_id = topo.add_face(face);
         new_faces.push(face_id);
+        if normal.is_some() {
+            flat_faces.push(face_id);
+        }
     }
+    wind_beside(topo, &new_faces, &flat_faces)?;
 
     if !data.excluded_faces.is_empty() {
         let wall_faces = build_wall_faces(topo, data)?;
@@ -70,6 +89,89 @@ pub fn assemble_solid(topo: &mut Topology, data: &OffsetData) -> Result<SolidId,
     let solid_id = topo.add_solid(solid);
 
     Ok(solid_id)
+}
+
+/// Puts the widest of a flat face's wires first, as its outline, and winds it
+/// counterclockwise about `normal` and the others clockwise.
+fn wind_flat_wires(
+    topo: &mut Topology,
+    wires: &mut [WireId],
+    normal: Vec3,
+) -> Result<(), OffsetError> {
+    let mut areas = Vec::with_capacity(wires.len());
+    for &wire in wires.iter() {
+        areas.push((area_about(topo, wire, normal)?, wire));
+    }
+    areas.sort_by(|a, b| b.0.abs().total_cmp(&a.0.abs()));
+    for (k, (area, wire)) in areas.into_iter().enumerate() {
+        wires[k] = wire;
+        if (area < 0.0) == (k == 0) {
+            turn(topo, wire)?;
+        }
+    }
+    Ok(())
+}
+
+/// Winds the wires of `faces` so that two faces run each edge they share in
+/// opposite ways, as the wires of the `wound` ones have it.
+fn wind_beside(topo: &mut Topology, faces: &[FaceId], wound: &[FaceId]) -> Result<(), OffsetError> {
+    let mut reversed = Vec::with_capacity(faces.len());
+    for &id in faces {
+        reversed.push(topo.face(id)?.is_reversed());
+    }
+    propagate_orientation(topo, faces, wound)?;
+    for (&id, reversed) in faces.iter().zip(reversed) {
+        let face = topo.face_mut(id)?;
+        if face.is_reversed() == reversed {
+            continue;
+        }
+        face.set_reversed(reversed);
+        let mut wires = vec![face.outer_wire()];
+        wires.extend_from_slice(face.inner_wires());
+        for wire in wires {
+            turn(topo, wire)?;
+        }
+    }
+    Ok(())
+}
+
+/// Turns a wire to run the other way.
+fn turn(topo: &mut Topology, wire: WireId) -> Result<(), OffsetError> {
+    let edges = topo.wire_mut(wire)?.edges_mut();
+    edges.reverse();
+    for oriented in edges {
+        *oriented = OrientedEdge::new(oriented.edge(), !oriented.is_forward());
+    }
+    Ok(())
+}
+
+/// Twice the area that a flat wire encloses, positive where it runs
+/// counterclockwise about `normal`.
+fn area_about(topo: &Topology, wire: WireId, normal: Vec3) -> Result<f64, OffsetError> {
+    const SAMPLES: u32 = 8;
+    let mut points = Vec::new();
+    for oriented in topo.wire(wire)?.edges() {
+        let edge = topo.edge(oriented.edge())?;
+        let start = topo.vertex(edge.start())?.point();
+        let end = topo.vertex(edge.end())?.point();
+        let (t0, t1) = edge.curve().domain_with_endpoints(start, end);
+        let (from, to) = if oriented.is_forward() {
+            (t0, t1)
+        } else {
+            (t1, t0)
+        };
+        points.extend((0..SAMPLES).map(|k| {
+            let t = from + (to - from) * f64::from(k) / f64::from(SAMPLES);
+            edge.curve().evaluate_with_endpoints(t, start, end)
+        }));
+    }
+    let Some(&about) = points.first() else {
+        return Ok(0.0);
+    };
+    Ok(points
+        .windows(2)
+        .map(|pair| normal.dot((pair[0] - about).cross(pair[1] - about)))
+        .sum())
 }
 
 /// Build wall faces connecting excluded face edges to offset vertices.

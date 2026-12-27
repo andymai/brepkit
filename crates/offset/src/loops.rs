@@ -10,7 +10,7 @@ use std::f64::consts::TAU;
 
 use brepkit_math::curves::Circle3D;
 use brepkit_math::surfaces::ToroidalSurface;
-use brepkit_math::vec::Point3;
+use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{Edge, EdgeCurve, EdgeId};
 use brepkit_topology::face::{FaceId, FaceSurface};
@@ -116,7 +116,8 @@ fn build_loops_for_face(
         return Ok(Vec::new());
     }
 
-    if let Some(wires) = try_circle_seam_wire(topo, &face_edges)? {
+    let flat = matches!(topo.face(face_id)?.surface(), FaceSurface::Plane { .. });
+    if let Some(wires) = try_circle_seam_wire(topo, &face_edges, flat)? {
         return Ok(wires);
     }
 
@@ -127,65 +128,61 @@ fn build_loops_for_face(
     build_loops_via_line_intersection(topo, data, face_id)
 }
 
-/// Build wire from Circle edges and seam edges.
+/// Build wires from closed Circle edges, where a face has no other edge.
 ///
-/// Handles two patterns:
-/// - **Single closed circle**: one Circle edge (start == end) → wire = [circle].
-/// - **Two circles + seam** (cylinder lateral): two Circle edges at different
-///   positions → create a seam Line edge connecting their vertices, then
-///   build wire = [circle_a, seam_fwd, circle_b_rev, seam_rev].
+/// - **One circle, or a plane's circles** (a `flat` disc, with its holes):
+///   one wire each.
+/// - **Two circles** (cylinder/cone lateral): create a seam Line edge
+///   connecting their vertices, then build
+///   wire = [circle_a, seam_fwd, circle_b against it, seam_rev].
 fn try_circle_seam_wire(
     topo: &mut Topology,
     edges: &[EdgeId],
+    flat: bool,
 ) -> Result<Option<Vec<WireId>>, OffsetError> {
-    let mut circles: Vec<EdgeId> = Vec::new();
-    let mut others: Vec<EdgeId> = Vec::new();
+    let mut circles: Vec<(EdgeId, Vec3)> = Vec::with_capacity(edges.len());
     for &eid in edges {
         let edge = topo.edge(eid)?;
-        if edge.start() == edge.end() && matches!(edge.curve(), EdgeCurve::Circle(_)) {
-            circles.push(eid);
-        } else {
-            others.push(eid);
+        match edge.curve() {
+            EdgeCurve::Circle(circle) if edge.start() == edge.end() => {
+                circles.push((eid, circle.normal()));
+            }
+            EdgeCurve::Circle(_)
+            | EdgeCurve::Line
+            | EdgeCurve::Ellipse(_)
+            | EdgeCurve::NurbsCurve(_) => return Ok(None),
         }
     }
 
-    if circles.is_empty() {
+    if flat || circles.len() == 1 {
+        let mut wires = Vec::with_capacity(circles.len());
+        for (circle, _) in circles {
+            let wire = Wire::new(vec![OrientedEdge::new(circle, true)], true)?;
+            wires.push(topo.add_wire(wire));
+        }
+        return Ok(Some(wires));
+    }
+
+    let &[(a, normal_a), (b, normal_b)] = circles.as_slice() else {
+        return Ok(None);
+    };
+    let va = topo.edge(a)?.start();
+    let vb = topo.edge(b)?.start();
+    if va == vb {
+        // Degenerate: same vertex — shouldn't happen, but handle gracefully.
         return Ok(None);
     }
-
-    // Single circle: cap face.
-    if circles.len() == 1 && others.is_empty() {
-        let wire = Wire::new(vec![OrientedEdge::new(circles[0], true)], true)?;
-        return Ok(Some(vec![topo.add_wire(wire)]));
-    }
-
-    // Two circles: cylinder/cone lateral face.
-    if circles.len() == 2 && others.is_empty() {
-        let va = topo.edge(circles[0])?.start();
-        let vb = topo.edge(circles[1])?.start();
-
-        if va == vb {
-            // Degenerate: same vertex — shouldn't happen, but handle gracefully.
-            return Ok(None);
-        }
-
-        let seam = topo.add_edge(Edge::new(va, vb, EdgeCurve::Line));
-
-        // Wire: circle_a(fwd) → seam(fwd) → circle_b(rev) → seam(rev)
-        let wire = Wire::new(
-            vec![
-                OrientedEdge::new(circles[0], true),
-                OrientedEdge::new(seam, true),
-                OrientedEdge::new(circles[1], false),
-                OrientedEdge::new(seam, false),
-            ],
-            true,
-        )?;
-        return Ok(Some(vec![topo.add_wire(wire)]));
-    }
-
-    // Mixed circle + non-circle: not handled by this strategy.
-    Ok(None)
+    let seam = topo.add_edge(Edge::new(va, vb, EdgeCurve::Line));
+    let wire = Wire::new(
+        vec![
+            OrientedEdge::new(a, true),
+            OrientedEdge::new(seam, true),
+            OrientedEdge::new(b, normal_a.dot(normal_b) < 0.0),
+            OrientedEdge::new(seam, false),
+        ],
+        true,
+    )?;
+    Ok(Some(vec![topo.add_wire(wire)]))
 }
 
 /// Build the fundamental-polygon wire for a torus face: 1 seam vertex, two
@@ -658,6 +655,8 @@ fn project_boundary_edge(
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use std::f64::consts::PI;
+
     use super::*;
     use brepkit_topology::Topology;
     use brepkit_topology::solid::SolidId;
@@ -795,10 +794,10 @@ mod tests {
 
     /// A quarter of a tube of radius `r` about centres at `big` has the area
     /// `2 pi r (big pi/2 + r)` on its outside and `2 pi r (big pi/2 - r)` on
-    /// its inside.
+    /// its inside. The offset faces out of the tube there and into it here.
     #[test]
     fn a_rounded_rim_offsets_to_a_band_of_its_tube() {
-        use std::f64::consts::FRAC_PI_2;
+        use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
 
         for (foot, big, side) in [(false, 4.0, 1.0), (true, 6.0, -1.0)] {
             for distance in [0.5, -0.3] {
@@ -810,14 +809,28 @@ mod tests {
                     let offset = crate::assemble::assemble_solid(&mut topo, &data).unwrap();
                     let faces = brepkit_topology::explorer::solid_faces(&topo, offset).unwrap();
                     assert_eq!(faces.len(), if foot { 6 } else { 4 }, "{what}");
+
+                    // Between the square and the quarter disc of the tube's
+                    // section, turned about the axis.
+                    let (r, post) = (1.0 + side * distance, 5.0 + distance);
+                    let filled = FRAC_PI_4 * r * r * (big + side * 4.0 * r / (3.0 * PI));
+                    let corner = TAU * (r * r * (post - side * r / 2.0) - filled);
+                    let volume = if foot {
+                        let disc = PI * (12.0 + distance).powi(2) * (3.0 + 2.0 * distance);
+                        disc + PI * post * post * 8.0 + corner
+                    } else {
+                        PI * post * post * (10.0 + 2.0 * distance) - corner
+                    };
+                    assert_closed(&topo, offset, volume, &what);
+
                     let mut bands = 0;
                     for face in faces {
                         let wire = topo.wire(topo.face(face).unwrap().outer_wire()).unwrap();
                         match topo.face(face).unwrap().surface() {
                             FaceSurface::Torus(torus) => {
                                 bands += 1;
-                                let r = 1.0 + side * distance;
                                 assert!((torus.minor_radius() - r).abs() < 1e-9, "{what}");
+                                assert_eq!(topo.face(face).unwrap().is_reversed(), foot, "{what}");
                                 let area = TAU * r * (big * FRAC_PI_2 + side * r);
                                 let got = brepkit_operations::measure::face_area(&topo, face, 1e-4)
                                     .unwrap();
@@ -933,6 +946,68 @@ mod tests {
             data.face_wires.len(),
             2,
             "sphere has 2 faces, each should get a wire loop"
+        );
+    }
+
+    /// The faces of an offset look out of it and run the edges they share in
+    /// opposite ways, the wall of a bore as well.
+    #[test]
+    fn an_offsets_shell_is_closed_and_faces_outward() {
+        use brepkit_math::mat::Mat4;
+        use brepkit_operations::boolean::{BooleanOp, boolean};
+        use brepkit_operations::primitives::{make_box, make_cylinder, make_sphere};
+        use brepkit_operations::transform::transform_solid;
+
+        const BY: f64 = 0.3;
+        let assert_offset = |topo: &mut Topology, solid: SolidId, volume: f64, what: &str| {
+            let data = run_phases_1_to_7(topo, solid, BY);
+            let offset = crate::assemble::assemble_solid(topo, &data).unwrap();
+            assert_closed(topo, offset, volume, what);
+        };
+        let topo = &mut Topology::new();
+        let solid = make_box(topo, 4.0, 5.0, 6.0).unwrap();
+        assert_offset(topo, solid, 4.6 * 5.6 * 6.6, "a box");
+        let solid = make_sphere(topo, 3.0, 16).unwrap();
+        assert_offset(topo, solid, 4.0 / 3.0 * PI * 3.3_f64.powi(3), "a ball");
+        for bores in [vec![], vec![(0.0, 2.0)], vec![(-5.0, 2.0), (5.0, 1.0)]] {
+            let mut solid = make_cylinder(topo, 10.0, 5.0).unwrap();
+            let mut section = (10.0 + BY).powi(2);
+            for &(x, radius) in &bores {
+                let bore = make_cylinder(topo, radius, 5.0).unwrap();
+                transform_solid(topo, bore, &Mat4::translation(x, 0.0, 0.0)).unwrap();
+                solid = boolean(topo, BooleanOp::Cut, solid, bore).unwrap();
+                section -= (radius - BY).powi(2);
+            }
+            let volume = PI * section * (5.0 + 2.0 * BY);
+            assert_offset(topo, solid, volume, &format!("a disc bored {bores:?}"));
+        }
+    }
+
+    /// `solid` is valid and its mesh closed, and both hold `volume`.
+    fn assert_closed(topo: &Topology, solid: SolidId, volume: f64, what: &str) {
+        use brepkit_operations::tessellate::{is_watertight, tessellate_solid};
+
+        let report = brepkit_operations::validate::validate_solid(topo, solid).unwrap();
+        assert!(report.is_valid(), "{what}: {:?}", report.issues);
+        let mesh = tessellate_solid(topo, solid, 1e-3).unwrap();
+        assert!(is_watertight(&mesh), "{what}: its mesh is open");
+        let origin = Point3::new(0.0, 0.0, 0.0);
+        let held: f64 = mesh
+            .indices
+            .chunks_exact(3)
+            .map(|corner| {
+                let [a, b, c] = [0, 1, 2].map(|k| mesh.positions[corner[k] as usize] - origin);
+                a.dot(b.cross(c)) / 6.0
+            })
+            .sum();
+        assert!(
+            (held - volume).abs() < 1e-3 * volume,
+            "{what}: {held}, not {volume}"
+        );
+        let got = brepkit_operations::measure::solid_volume(topo, solid, 1e-3).unwrap();
+        assert!(
+            (got - volume).abs() < 1e-3 * volume,
+            "{what}: {got}, not {volume}"
         );
     }
 }
