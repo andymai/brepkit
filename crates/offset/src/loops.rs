@@ -6,7 +6,10 @@
 //! offset face.
 
 use std::collections::{HashMap, HashSet};
+use std::f64::consts::TAU;
 
+use brepkit_math::curves::Circle3D;
+use brepkit_math::surfaces::ToroidalSurface;
 use brepkit_math::vec::Point3;
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{Edge, EdgeCurve, EdgeId};
@@ -57,7 +60,8 @@ struct LineSeg {
 
 /// Build wire loops for a single face.
 ///
-/// Tries three strategies in order:
+/// A whole torus and a torus band are built on their own. For any other face,
+/// tries three strategies in order:
 /// 1. **Circle/seam pattern** — if the face has Circle edges (closed curves),
 ///    build wires using circle + seam topology (cylinder/cone lateral faces,
 ///    or single-circle cap faces).
@@ -83,20 +87,29 @@ fn build_loops_for_face(
         face_edges.extend_from_slice(boundary);
     }
 
-    // A full doubly-periodic torus offset face carries only degenerate v0->v0
-    // seam edges, which the generic strategies below can't use; rebuild its
-    // fundamental-polygon wire directly from the offset torus surface. Gate on
-    // the absence of any real (non-degenerate) edge so a TRIMMED torus patch
-    // (e.g. a fillet's torus face, which carries real boundary/intersection
-    // edges) still flows through the normal strategies.
-    let has_real_edge = face_edges
-        .iter()
-        .any(|&eid| topo.edge(eid).is_ok_and(|e| e.start() != e.end()));
-    if !has_real_edge
-        && let Some(off) = data.offset_faces.get(&face_id)
-        && let FaceSurface::Torus(tor) = &off.surface
+    // A torus that meets no other face is whole: its wire is the fundamental
+    // polygon, which the strategies below can't build. A band between two
+    // closed rims (a round's, about a cylinder's rim) needs a seam on the
+    // tube. A torus patch with open edges flows through the normal strategies.
+    if let Some(off) = data.offset_faces.get(&face_id)
+        && let FaceSurface::Torus(torus) = &off.surface
     {
-        return build_torus_wire(topo, tor, data.options.tolerance.linear);
+        let tol = data.options.tolerance.linear;
+        let meets_another = data.boundary_edges.contains_key(&face_id)
+            || data
+                .intersections
+                .iter()
+                .any(|meeting| meeting.face_a == face_id || meeting.face_b == face_id);
+        if !meets_another {
+            return build_torus_wire(topo, torus, tol);
+        }
+        let has_open_edge = face_edges
+            .iter()
+            .any(|&eid| topo.edge(eid).is_ok_and(|e| e.start() != e.end()));
+        if !has_open_edge {
+            let wire = build_torus_band_wire(topo, torus, face_id, &face_edges, tol)?;
+            return Ok(vec![wire]);
+        }
     }
 
     if face_edges.is_empty() {
@@ -179,7 +192,7 @@ fn try_circle_seam_wire(
 /// degenerate seam edges, wire `a -> b -> a^-1 -> b^-1` (mirrors `make_torus`).
 fn build_torus_wire(
     topo: &mut Topology,
-    tor: &brepkit_math::surfaces::ToroidalSurface,
+    tor: &ToroidalSurface,
     tol: f64,
 ) -> Result<Vec<WireId>, OffsetError> {
     let seam = tor.evaluate(0.0, 0.0);
@@ -196,6 +209,100 @@ fn build_torus_wire(
         true,
     )?;
     Ok(vec![topo.add_wire(wire)])
+}
+
+/// Build the wire of a torus band between two closed `rims` round the axis,
+/// joined by a seam along the tube. The seam runs over the side of the tube
+/// where the `source` face has its own.
+fn build_torus_band_wire(
+    topo: &mut Topology,
+    torus: &ToroidalSurface,
+    source: FaceId,
+    rims: &[EdgeId],
+    tol: f64,
+) -> Result<WireId, OffsetError> {
+    let refused = |reason: &str| OffsetError::AssemblyFailed {
+        reason: format!("the offset of the torus face {source:?}: {reason}"),
+    };
+    let &[rim_a, rim_b] = rims else {
+        return Err(refused("its edges are not two rims"));
+    };
+    let axis = torus.z_axis();
+    let slack = tol.max((torus.major_radius() + torus.minor_radius()) * 1e-4);
+    let rim = |eid: EdgeId| -> Result<(VertexId, Point3, bool), OffsetError> {
+        let edge = topo.edge(eid)?;
+        let EdgeCurve::Circle(circle) = edge.curve() else {
+            return Err(refused("a rim is not a circle"));
+        };
+        if circle.normal().cross(axis).length() > 1e-4 {
+            return Err(refused("a rim does not run round the axis"));
+        }
+        let at = topo.vertex(edge.start())?.point();
+        Ok((edge.start(), at, circle.normal().dot(axis) > 0.0))
+    };
+    let (a, b) = (rim(rim_a)?, rim(rim_b)?);
+    let (u, v_a) = torus.project_point(a.1);
+    let (_, v_b) = torus.project_point(b.1);
+    if (torus.evaluate(u, v_a) - a.1).length() > slack
+        || (torus.evaluate(u, v_b) - b.1).length() > slack
+    {
+        return Err(refused(
+            "its rims do not lie on it with their vertices in line",
+        ));
+    }
+
+    let Some(middle) = seam_middle(topo, source)? else {
+        return Err(refused("it has no seam to tell the band's side"));
+    };
+    let from_a = |v: f64| (v - v_a).rem_euclid(TAU);
+    let (low, high) = if from_a(torus.project_point(middle).1) < from_a(v_b) {
+        ((rim_a, a), (rim_b, b))
+    } else {
+        ((rim_b, b), (rim_a, a))
+    };
+
+    let (sin, cos) = u.sin_cos();
+    let outward = torus.x_axis() * cos + torus.y_axis() * sin;
+    let tube = Circle3D::new(
+        torus.center() + outward * torus.major_radius(),
+        outward.cross(axis),
+        torus.minor_radius(),
+    )?;
+    let ((low_rim, (low_vertex, _, low_turns_on)), (high_rim, (high_vertex, _, high_turns_on))) =
+        (low, high);
+    let seam = topo.add_edge(Edge::new(low_vertex, high_vertex, EdgeCurve::Circle(tube)));
+    let wire = Wire::new(
+        vec![
+            OrientedEdge::new(low_rim, low_turns_on),
+            OrientedEdge::new(seam, true),
+            OrientedEdge::new(high_rim, !high_turns_on),
+            OrientedEdge::new(seam, false),
+        ],
+        true,
+    )?;
+    Ok(topo.add_wire(wire))
+}
+
+/// The middle of the open edge a face's outer wire runs both ways, or `None`
+/// where it has none.
+fn seam_middle(topo: &Topology, face: FaceId) -> Result<Option<Point3>, OffsetError> {
+    let mut seen = HashSet::new();
+    for oriented in topo.wire(topo.face(face)?.outer_wire())?.edges() {
+        let edge = topo.edge(oriented.edge())?;
+        if seen.insert(oriented.edge()) || edge.start() == edge.end() {
+            continue;
+        }
+        let (start, end) = (
+            topo.vertex(edge.start())?.point(),
+            topo.vertex(edge.end())?.point(),
+        );
+        let (t0, t1) = edge.curve().domain_with_endpoints(start, end);
+        let middle = f64::midpoint(t0, t1);
+        return Ok(Some(
+            edge.curve().evaluate_with_endpoints(middle, start, end),
+        ));
+    }
+    Ok(None)
 }
 
 /// Try to chain edges into closed loops using vertex adjacency.
@@ -645,6 +752,113 @@ mod tests {
             data.face_wires.len(),
             3,
             "cylinder has 3 faces, each should get a wire loop"
+        );
+    }
+
+    /// A post of radius 5 with its rim rounded by 1 (the outside of a tube
+    /// whose centres run at 4), or standing on a disc with its foot rounded
+    /// by 1 (the inside of one whose centres run at 6), turned about its axis
+    /// and tilted.
+    fn rounded_post(topo: &mut Topology, foot: bool, turn: f64) -> SolidId {
+        use brepkit_math::mat::Mat4;
+        use brepkit_operations::blend_ops::fillet_v2;
+        use brepkit_operations::boolean::{BooleanOp, boolean};
+        use brepkit_operations::primitives::make_cylinder;
+        use brepkit_operations::transform::transform_solid;
+
+        let mut solid = make_cylinder(topo, 5.0, 10.0).unwrap();
+        if foot {
+            let disc = make_cylinder(topo, 12.0, 3.0).unwrap();
+            transform_solid(topo, solid, &Mat4::translation(0.0, 0.0, 1.0)).unwrap();
+            solid = boolean(topo, BooleanOp::Fuse, solid, disc).unwrap();
+        }
+        let height = if foot { 3.0 } else { 10.0 };
+        let rim: Vec<EdgeId> = brepkit_topology::explorer::solid_edges(topo, solid)
+            .unwrap()
+            .into_iter()
+            .filter(|&eid| {
+                let edge = topo.edge(eid).unwrap();
+                let at = topo.vertex(edge.start()).unwrap().point();
+                matches!(edge.curve(), EdgeCurve::Circle(_))
+                    && (at.z() - height).abs() < 1e-9
+                    && (at.x().hypot(at.y()) - 5.0).abs() < 1e-9
+            })
+            .collect();
+        assert_eq!(rim.len(), 1);
+        let rounded = fillet_v2(topo, solid, &rim, 1.0).unwrap();
+        assert!(rounded.failed.is_empty(), "{:?}", rounded.failed);
+        let place = Mat4::translation(3.0, -2.0, 1.0)
+            * Mat4::rotation_x(0.4 * turn)
+            * Mat4::rotation_z(turn);
+        transform_solid(topo, rounded.solid, &place).unwrap();
+        rounded.solid
+    }
+
+    /// A quarter of a tube of radius `r` about centres at `big` has the area
+    /// `2 pi r (big pi/2 + r)` on its outside and `2 pi r (big pi/2 - r)` on
+    /// its inside.
+    #[test]
+    fn a_rounded_rim_offsets_to_a_band_of_its_tube() {
+        use std::f64::consts::FRAC_PI_2;
+
+        for (foot, big, side) in [(false, 4.0, 1.0), (true, 6.0, -1.0)] {
+            for distance in [0.5, -0.3] {
+                for turn in [0.0, 0.7, 2.5] {
+                    let what = format!("foot {foot}, by {distance}, turned {turn}");
+                    let mut topo = Topology::new();
+                    let solid = rounded_post(&mut topo, foot, turn);
+                    let data = run_phases_1_to_7(&mut topo, solid, distance);
+                    let offset = crate::assemble::assemble_solid(&mut topo, &data).unwrap();
+                    let faces = brepkit_topology::explorer::solid_faces(&topo, offset).unwrap();
+                    assert_eq!(faces.len(), if foot { 6 } else { 4 }, "{what}");
+                    let mut bands = 0;
+                    for face in faces {
+                        let wire = topo.wire(topo.face(face).unwrap().outer_wire()).unwrap();
+                        match topo.face(face).unwrap().surface() {
+                            FaceSurface::Torus(torus) => {
+                                bands += 1;
+                                let r = 1.0 + side * distance;
+                                assert!((torus.minor_radius() - r).abs() < 1e-9, "{what}");
+                                let area = TAU * r * (big * FRAC_PI_2 + side * r);
+                                let got = brepkit_operations::measure::face_area(&topo, face, 1e-4)
+                                    .unwrap();
+                                assert!((got - area).abs() < 1e-4, "{what}: {got}, not {area}");
+                            }
+                            FaceSurface::Cylinder(cylinder) => {
+                                let seam = wire.edges()[1].edge();
+                                let seam = topo.edge(seam).unwrap();
+                                let [from, to] = [seam.start(), seam.end()]
+                                    .map(|v| topo.vertex(v).unwrap().point());
+                                let across = (to - from).cross(cylinder.axis()).length();
+                                assert!(across < 1e-4, "{what}: a seam {across} aslant");
+                            }
+                            _ => {}
+                        }
+                    }
+                    assert_eq!(bands, 1, "{what}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_torus_face_whose_rim_stays_behind_is_refused() {
+        let mut topo = Topology::new();
+        let solid = rounded_post(&mut topo, false, 0.0);
+        let wall = brepkit_topology::explorer::solid_faces(&topo, solid)
+            .unwrap()
+            .into_iter()
+            .find(|&f| matches!(topo.face(f).unwrap().surface(), FaceSurface::Cylinder(_)))
+            .unwrap();
+        let mut data = OffsetData::new(-0.3, OffsetOptions::default(), vec![wall]);
+        crate::analyse::analyse_edges(&topo, solid, &mut data).unwrap();
+        crate::offset::build_offset_faces(&topo, solid, &mut data).unwrap();
+        crate::inter3d::intersect_faces_3d(&topo, solid, &mut data).unwrap();
+        crate::inter2d::intersect_pcurves_2d(&mut topo, solid, &mut data).unwrap();
+        let refused = build_wire_loops(&mut topo, &mut data);
+        assert!(
+            matches!(refused, Err(OffsetError::AssemblyFailed { .. })),
+            "{refused:?}"
         );
     }
 

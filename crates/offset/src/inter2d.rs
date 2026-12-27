@@ -39,9 +39,19 @@ pub fn intersect_pcurves_2d(
             continue;
         }
 
-        if let Some(edge_id) =
-            create_edge_from_curve_points(topo, &mut vertex_cache, &intersection.curve_points, tol)
-        {
+        let source = topo.edge(intersection.original_edge)?;
+        let rim_vertex = if source.start() == source.end() {
+            Some(topo.vertex(source.start())?.point())
+        } else {
+            None
+        };
+        if let Some(edge_id) = create_edge_from_curve_points(
+            topo,
+            &mut vertex_cache,
+            &intersection.curve_points,
+            rim_vertex,
+            tol,
+        ) {
             intersection.new_edges.push(edge_id);
         }
     }
@@ -55,11 +65,16 @@ pub fn intersect_pcurves_2d(
 /// creates a `Circle` edge. Otherwise creates a `Line` edge between
 /// the first and last points.
 ///
+/// A `Circle` edge has its vertex nearest `rim_vertex`, the vertex of the
+/// closed edge it is the offset of. The rims of one face then keep their
+/// vertices in line, for a seam to join.
+///
 /// Returns `None` if the edge would be degenerate.
 fn create_edge_from_curve_points(
     topo: &mut Topology,
     vertex_cache: &mut Vec<(Point3, VertexId)>,
     points: &[Point3],
+    rim_vertex: Option<Point3>,
     tol: f64,
 ) -> Option<EdgeId> {
     if points.len() < 2 {
@@ -67,9 +82,11 @@ fn create_edge_from_curve_points(
     }
 
     if points.len() >= 8
-        && let Some((circle, seam_pt)) = fit_circle_3d(points, tol)
+        && let Some(circle) = fit_circle_3d(points, tol)
     {
-        let v = find_or_create_vertex(topo, vertex_cache, seam_pt, tol);
+        let nearest = |p: Point3| circle.evaluate(circle.project(p));
+        let at = nearest(rim_vertex.unwrap_or(points[0]));
+        let v = find_or_create_vertex(topo, vertex_cache, at, tol);
         return Some(topo.add_edge(Edge::new(v, v, EdgeCurve::Circle(circle))));
     }
 
@@ -96,11 +113,9 @@ fn dist_sq(a: Point3, b: Point3) -> f64 {
 /// Uses a 3-point circumcircle from well-spaced samples (marching samples
 /// are non-uniform, so centroid ≠ center). Validates against all points.
 ///
-/// Returns `(Circle3D, seam_point)` where `seam_point` is the first point
-/// projected exactly onto the fitted circle. Returns `None` if points
-/// don't form a circle.
+/// Returns `None` if points don't form a circle.
 #[allow(clippy::too_many_lines)]
-fn fit_circle_3d(points: &[Point3], tol: f64) -> Option<(brepkit_math::curves::Circle3D, Point3)> {
+fn fit_circle_3d(points: &[Point3], tol: f64) -> Option<brepkit_math::curves::Circle3D> {
     let n = points.len();
     if n < 8 {
         return None;
@@ -173,26 +188,7 @@ fn fit_circle_3d(points: &[Point3], tol: f64) -> Option<(brepkit_math::curves::C
         return None; // Deviation exceeds tolerance → not a circle
     }
 
-    let circle = brepkit_math::curves::Circle3D::new(center, normal, radius).ok()?;
-
-    // Seam point: project first point exactly onto the circle.
-    let dir = Vec3::new(
-        points[0].x() - center.x(),
-        points[0].y() - center.y(),
-        points[0].z() - center.z(),
-    );
-    let dir_len = dir.length();
-    let seam_pt = if dir_len > 1e-15 {
-        Point3::new(
-            center.x() + radius * dir.x() / dir_len,
-            center.y() + radius * dir.y() / dir_len,
-            center.z() + radius * dir.z() / dir_len,
-        )
-    } else {
-        points[0]
-    };
-
-    Some((circle, seam_pt))
+    brepkit_math::curves::Circle3D::new(center, normal, radius).ok()
 }
 
 #[cfg(test)]
@@ -292,7 +288,7 @@ mod tests {
             })
             .collect();
 
-        let result = create_edge_from_curve_points(&mut topo, &mut cache, &points, tol);
+        let result = create_edge_from_curve_points(&mut topo, &mut cache, &points, None, tol);
         assert!(result.is_some(), "should create an edge from circle points");
         let eid = result.unwrap();
         let edge = topo.edge(eid).unwrap();
