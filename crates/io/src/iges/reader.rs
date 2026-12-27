@@ -9,16 +9,14 @@
 //!
 //! Solids in a file that share an edge come back as one.
 
-use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap};
 
-use brepkit_math::madd::Madd;
 use brepkit_math::nurbs::basis::weight_is_sound;
 use brepkit_math::nurbs::knot_ops::curve_split;
 use brepkit_math::nurbs::{NurbsCurve, NurbsSurface};
-use brepkit_math::quadrature::gauss_legendre_points;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_operations::classify::{PointClassification, classify_point};
+use brepkit_operations::sew::curves_along_one_path;
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{Edge, EdgeCurve, EdgeId};
 use brepkit_topology::explorer::solid_vertices;
@@ -228,7 +226,6 @@ impl Params {
 }
 
 /// One stretch of a boundary, running the way the boundary does.
-#[derive(Clone)]
 enum Stretch {
     Line(Point3, Point3),
     Curve {
@@ -246,42 +243,26 @@ impl Stretch {
         }
     }
 
-    /// The points at [`SHARES`] of the length: two curves along one path pass
-    /// them at parameters of their own.
-    fn marks(&self) -> [Point3; SHARES.len()] {
-        let (curve, from, to) = match self {
-            Self::Line(a, b) => return SHARES.map(|share| *a + (*b - *a) * share),
-            Self::Curve { curve, from, to } => (curve, *from, *to),
-        };
-        let pieces = measured_pieces(curve, from, to);
-        let total: f64 = pieces.iter().map(|piece| piece.length).sum();
-        SHARES.map(|share| {
-            let mut left = share * total;
-            for piece in &pieces {
-                if left <= piece.length {
-                    return curve.evaluate(piece.parameter_at(curve, left));
-                }
-                left -= piece.length;
-            }
-            curve.evaluate(to)
-        })
-    }
-
     /// The curve an edge along this stretch stores. An open edge reads its
     /// span off its two vertices, so it can hold the whole curve. A closed
     /// one has one vertex to read, and a closed curve reads as its whole
-    /// domain run forward: it holds just its span, run the way the file runs it.
-    fn into_curve(self, closed: bool) -> Result<EdgeCurve, IoError> {
+    /// domain run forward: it holds just its span.
+    fn edge_curve(&self, closed: bool) -> Result<EdgeCurve, IoError> {
+        match self {
+            Self::Curve { curve, .. } if !closed => Ok(EdgeCurve::NurbsCurve(curve.clone())),
+            Self::Line(..) | Self::Curve { .. } => self.span(),
+        }
+    }
+
+    /// The curve cut to just this stretch's span, run the way the file runs it.
+    fn span(&self) -> Result<EdgeCurve, IoError> {
         let malformed = |e: brepkit_math::MathError| IoError::ParseError {
             reason: format!("an IGES curve's span cannot be cut out: {e}"),
         };
         let (curve, from, to) = match self {
             Self::Line(..) => return Ok(EdgeCurve::Line),
-            Self::Curve { curve, from, to } => (curve, from, to),
+            Self::Curve { curve, from, to } => (curve, *from, *to),
         };
-        if !closed {
-            return Ok(EdgeCurve::NurbsCurve(curve));
-        }
         // A span may reach `SPAN_SLACK` past the domain, which splitting
         // cannot take, and may be empty, which bounds nothing.
         let (start, end) = curve.domain();
@@ -295,7 +276,7 @@ impl Stretch {
                 reason: "an IGES closed curve runs over no span".to_string(),
             });
         }
-        let mut span = curve;
+        let mut span = curve.clone();
         if low > start + margin {
             span = curve_split(&span, low).map_err(malformed)?.1;
         }
@@ -311,102 +292,11 @@ impl Stretch {
     }
 }
 
-/// The shares of its length at which a stretch is compared with another. They
-/// read the same from either end, and are no even steps, where a wave across a
-/// line meets it.
-const SHARES: [f64; 5] = [0.137, 0.327, 0.5, 0.673, 0.863];
-
-/// Most times a knot span is halved to measure it.
-const MAX_HALVINGS: u32 = 10;
-
-/// The length of `curve` between two parameters with no knot between them.
-fn length_between(curve: &NurbsCurve, a: f64, b: f64) -> f64 {
-    let (half, middle) = ((b - a) / 2.0, f64::midpoint(a, b));
-    let speeds = gauss_legendre_points(8)
-        .iter()
-        .map(|g| g.w * curve.derivatives(half.madd(g.x, middle), 1)[1].length());
-    speeds.sum::<f64>() * half.abs()
-}
-
-/// A piece of a curve short enough that quadrature reads its length.
-struct MeasuredPiece {
-    from: f64,
-    to: f64,
-    length: f64,
-}
-
-impl MeasuredPiece {
-    /// The parameter `along` in from the piece's start.
-    fn parameter_at(&self, curve: &NurbsCurve, along: f64) -> f64 {
-        let (mut low, mut high) = (self.from, self.to);
-        let mut at = f64::midpoint(low, high);
-        for _ in 0..64 {
-            let over = length_between(curve, self.from, at) - along;
-            if over.abs() <= SEW_TOL * 1e-4 {
-                break;
-            }
-            if over > 0.0 {
-                high = at;
-            } else {
-                low = at;
-            }
-            let speed = curve.derivatives(at, 1)[1].length();
-            let step = (over / speed).copysign(over * (self.to - self.from));
-            let next = at - step;
-            at = if (next - low) * (next - high) < 0.0 {
-                next
-            } else {
-                f64::midpoint(low, high)
-            };
-        }
-        at
-    }
-}
-
-/// `curve` from `from` to `to`, either way round, in pieces between its knots.
-fn measured_pieces(curve: &NurbsCurve, from: f64, to: f64) -> Vec<MeasuredPiece> {
-    let (low, high) = (from.min(to), from.max(to));
-    let mut breaks = vec![low];
-    breaks.extend(curve.knots().iter().filter(|&&k| low < k && k < high));
-    breaks.push(high);
-    breaks.dedup();
-    if from > to {
-        breaks.reverse();
-    }
-    let measure = |from: f64, to: f64| MeasuredPiece {
-        from,
-        to,
-        length: length_between(curve, from, to),
-    };
-    let mut open: Vec<(MeasuredPiece, u32)> = breaks
-        .windows(2)
-        .rev()
-        .map(|pair| (measure(pair[0], pair[1]), MAX_HALVINGS))
-        .collect();
-    let mut pieces = Vec::new();
-    while let Some((whole, halvings)) = open.pop() {
-        let middle = f64::midpoint(whole.from, whole.to);
-        let (first, second) = (measure(whole.from, middle), measure(middle, whole.to));
-        let error = (first.length + second.length - whole.length).abs();
-        let settled = error <= (SEW_TOL * 1e-3).max(whole.length * 1e-12);
-        if settled || halvings == 0 || !error.is_finite() {
-            pieces.extend([first, second]);
-        } else {
-            open.push((second, halvings - 1));
-            open.push((first, halvings - 1));
-        }
-    }
-    pieces
-}
-
-/// An edge and the stretch it was made from. The stretch's marks tell it from
-/// another with its ends, and which way it runs when both ends are one vertex.
-/// They take an integral to find: only an edge that meets such another has them.
+/// An edge, the vertex it starts at, and the stretch it was made from.
 struct SewnEdge {
     id: EdgeId,
     start: VertexId,
     stretch: Stretch,
-    marks: OnceCell<[Point3; SHARES.len()]>,
 }
 
 /// How deep a boundary's composite curves may nest. A real file nests one or two
@@ -477,35 +367,38 @@ impl<'a> Sewing<'a> {
         } else {
             (end.index(), start.index())
         };
-        let marks = OnceCell::new();
-        let near = |(p, q): (&Point3, &Point3)| (*p - *q).length() <= 10.0 * SEW_TOL;
         if let Some(sewn) = self.edges.get(&key) {
-            let marks = marks.get_or_init(|| stretch.marks());
+            // Two curves can share their ends and points between (a line and
+            // a wave across it, two closed curves through one far point).
+            let along = |stretch: &Stretch| {
+                let (from, to) = stretch.ends();
+                let to = if start == end { from } else { to };
+                stretch.span().ok().map(|span| (span, from, to))
+            };
+            let this = along(&stretch);
             for edge in sewn {
-                // Two curves can share their ends and a middle point (a line
-                // and an S across it, two closed curves through one far
-                // point): every mark must match. An open edge's ends say which
-                // way this use runs.
-                let others = edge.marks.get_or_init(|| edge.stretch.marks());
-                let with = others.iter().zip(marks).all(near);
-                let against = others.iter().zip(marks.iter().rev()).all(near);
-                let forward = edge.start == start;
-                if (start == end || forward) && with {
-                    return Ok(OrientedEdge::new(edge.id, true));
-                }
-                if (start == end || !forward) && against {
-                    return Ok(OrientedEdge::new(edge.id, false));
+                let (Some(a), Some(b)) = (&this, along(&edge.stretch)) else {
+                    continue;
+                };
+                let same_way =
+                    curves_along_one_path((&a.0, a.1, a.2), (&b.0, b.1, b.2), 10.0 * SEW_TOL);
+                if let Some(same_way) = same_way {
+                    // An open edge's ends say which way this use runs.
+                    let forward = if start == end {
+                        same_way
+                    } else {
+                        edge.start == start
+                    };
+                    return Ok(OrientedEdge::new(edge.id, forward));
                 }
             }
         }
-        let curve = stretch.clone().into_curve(start == end)?;
+        let curve = stretch.edge_curve(start == end)?;
         let id = topo.add_edge(Edge::new(start, end, curve));
-        self.edges.entry(key).or_default().push(SewnEdge {
-            id,
-            start,
-            stretch,
-            marks,
-        });
+        self.edges
+            .entry(key)
+            .or_default()
+            .push(SewnEdge { id, start, stretch });
         Ok(OrientedEdge::new(id, true))
     }
 
@@ -1031,94 +924,143 @@ mod tests {
         .unwrap()
     }
 
-    /// A circle, and three quarters of it, have their marks at the same shares
-    /// of the turn whatever pace they run at, and in reverse from the other end.
+    fn whole(curve: NurbsCurve) -> Stretch {
+        let (from, to) = curve.domain();
+        Stretch::Curve { curve, from, to }
+    }
+
+    /// A spline of `degree` through control points on `points`, with no knot
+    /// inside.
+    fn bezier(points: &[(f64, f64)], weights: Vec<f64>) -> Stretch {
+        let degree = points.len() - 1;
+        let mut knots = vec![0.0; degree + 1];
+        knots.extend(vec![1.0; degree + 1]);
+        let points = points.iter().map(|&(x, y)| Point3::new(x, y, 0.0));
+        whole(NurbsCurve::new(degree, knots, points.collect(), weights).unwrap())
+    }
+
+    /// A circle, and three quarters of it, are one edge whatever pace they run
+    /// at, used backward by a curve that runs the other way.
     #[test]
-    fn a_curves_marks_stand_at_shares_of_its_length() {
+    fn a_curve_is_one_edge_at_any_pace_either_way() {
         for turns in [4.0, 3.0] {
-            for pace in [1.0, 0.3, 4.0] {
-                for (from, to) in [(0.0, turns), (turns, 0.0)] {
+            for made_backward in [false, true] {
+                let run = |pace: f64, backward: bool| {
+                    let (from, to) = if backward { (turns, 0.0) } else { (0.0, turns) };
                     let curve = paced_circle(pace);
-                    let marks = Stretch::Curve { curve, from, to }.marks();
-                    for (share, mark) in SHARES.iter().zip(&marks) {
-                        let along = if from < to { *share } else { 1.0 - share };
-                        let angle = along * turns * std::f64::consts::FRAC_PI_2;
-                        let exact = Point3::new(angle.cos(), angle.sin(), 0.0);
-                        let off = (*mark - exact).length();
-                        assert!(
-                            off < 1e-8,
-                            "{turns} quarters at {pace} from {from}: {share} is {off} off"
-                        );
+                    Stretch::Curve { curve, from, to }
+                };
+                let mut topo = Topology::new();
+                let mut sewing = Sewing::new(&[]);
+                let made = sewing.edge(&mut topo, run(1.0, made_backward)).unwrap();
+                for pace in [1.0, 0.3, 4.0] {
+                    for backward in [false, true] {
+                        let what =
+                            format!("{turns} quarters at {pace}, {made_backward} {backward}");
+                        let again = sewing.edge(&mut topo, run(pace, backward)).unwrap();
+                        assert_eq!(again.edge(), made.edge(), "{what}");
+                        assert_eq!(again.is_forward(), backward == made_backward, "{what}");
                     }
                 }
             }
         }
     }
 
-    /// A curve of no length has its marks at its one point, and one that
-    /// comes to a stop halfway has them at shares of its length.
+    /// A line is one edge with a spline along it that stops halfway, runs back
+    /// on itself, carries weights of any size, or strays by less than the
+    /// tolerance, and a curve of no length with another at its point.
     #[test]
-    fn a_curve_that_stalls_has_its_marks() {
-        let line = |stops: [f64; 4]| Stretch::Curve {
-            curve: NurbsCurve::new(
-                3,
-                vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
-                stops.map(|x| Point3::new(x, 0.0, 0.0)).to_vec(),
-                vec![1.0; 4],
-            )
-            .unwrap(),
-            from: 0.0,
-            to: 1.0,
-        };
-        for mark in line([2.0; 4]).marks() {
-            assert!((mark.x() - 2.0).abs() < 1e-12);
+    fn a_line_is_one_edge_with_any_spline_along_it() {
+        let rough: Vec<Point3> = (0..=1000)
+            .map(|k| {
+                let off = if k < 500 && k % 2 == 1 { 5e-6 } else { 0.0 };
+                Point3::new(f64::from(k) * 1e-3, off, 0.0)
+            })
+            .collect();
+        let mut knots = vec![0.0];
+        knots.extend((0..=1000).map(f64::from));
+        knots.push(1000.0);
+        let rough = NurbsCurve::new(1, knots, rough, vec![1.0; 1001]).unwrap();
+        let ends = [(0.0, 0.0), (1.0, 0.0)];
+        let splines = [
+            bezier(&[ends[0], (1.0, 0.0), (0.0, 0.0), ends[1]], vec![1.0; 4]),
+            bezier(&[ends[0], (0.5, 0.0), (0.5, 0.0), ends[1]], vec![1.0; 4]),
+            bezier(&ends, vec![1.0, 1e5]),
+            bezier(&ends, vec![1.0, 1e-12]),
+            whole(rough),
+        ];
+        let (a, b) = (Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0));
+        for (k, spline) in splines.into_iter().enumerate() {
+            let mut topo = Topology::new();
+            let mut sewing = Sewing::new(&[]);
+            let made = sewing.edge(&mut topo, spline).unwrap();
+            for (line, forward) in [(Stretch::Line(a, b), true), (Stretch::Line(b, a), false)] {
+                let again = sewing.edge(&mut topo, line).unwrap();
+                assert_eq!(
+                    (again.edge(), again.is_forward()),
+                    (made.edge(), forward),
+                    "{k}"
+                );
+            }
         }
-        for (share, mark) in SHARES.iter().zip(line([0.0, 1.0, 0.0, 1.0]).marks()) {
-            assert!((mark.x() - share).abs() < 1e-8, "{share}: {mark:?}");
-        }
-    }
 
-    /// An edge is measured only when another comes with its ends: one along
-    /// it, either way, or one that bows off it.
-    #[test]
-    fn an_edge_is_measured_when_another_has_its_ends() {
-        let bowed = |x: f64, by: f64| Stretch::Curve {
-            curve: NurbsCurve::new(
-                2,
-                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-                [(x, 0.0), (x + by, 0.5), (x, 1.0)]
-                    .map(|(x, y)| Point3::new(x, y, 0.0))
-                    .to_vec(),
-                vec![1.0; 3],
-            )
-            .unwrap(),
-            from: 0.0,
-            to: 1.0,
-        };
         let mut topo = Topology::new();
         let mut sewing = Sewing::new(&[]);
-        let measured = |sewing: &Sewing| {
-            let edges = sewing.edges.values().flatten();
-            edges.filter(|edge| edge.marks.get().is_some()).count()
-        };
-        let made = [0.0, 2.0, 4.0].map(|x| sewing.edge(&mut topo, bowed(x, 0.0)).unwrap());
-        assert_eq!(measured(&sewing), 0);
+        let point = || bezier(&[(2.0, 0.0); 4], vec![1.0; 4]);
+        let made = sewing.edge(&mut topo, point()).unwrap();
+        assert_eq!(sewing.edge(&mut topo, point()).unwrap().edge(), made.edge());
+    }
 
-        let along = sewing.edge(&mut topo, bowed(0.0, 0.0)).unwrap();
-        assert_eq!((along.edge(), along.is_forward()), (made[0].edge(), true));
-        assert_eq!(measured(&sewing), 1);
-
-        let line = Stretch::Line(Point3::new(2.0, 1.0, 0.0), Point3::new(2.0, 0.0, 0.0));
-        let against = sewing.edge(&mut topo, line).unwrap();
-        assert_eq!(
-            (against.edge(), against.is_forward()),
-            (made[1].edge(), false)
-        );
-        assert_eq!(measured(&sewing), 2);
-
-        let aside = sewing.edge(&mut topo, bowed(4.0, 0.5)).unwrap();
-        assert_ne!(aside.edge(), made[2].edge());
-        assert_eq!(measured(&sewing), 4);
+    /// A spline that leaves a line anywhere by more than the tolerance is
+    /// another edge, wherever and however shallow its bows.
+    #[test]
+    fn a_line_and_a_spline_that_bows_off_it_are_two_edges() {
+        let (a, b) = (Point3::new(0.0, 0.0, 0.0), Point3::new(100.0, 0.0, 0.0));
+        let turns = [0.0, 13.7, 32.7, 50.0, 67.3, 86.3, 100.0];
+        let every: Vec<(f64, f64)> = turns
+            .windows(2)
+            .flat_map(|w| {
+                [
+                    (w[0], 0.0),
+                    (f64::midpoint(w[0], w[1]), 5e-3 * (w[1] - w[0])),
+                ]
+            })
+            .chain([(100.0, 0.0)])
+            .collect();
+        let one = [
+            (0.0, 0.0),
+            (36.0, 0.0),
+            (41.0, 1e-2),
+            (46.0, 0.0),
+            (100.0, 0.0),
+        ];
+        let shallow = [
+            (0.0, 0.0),
+            (36.0, 0.0),
+            (41.0, 3e-5),
+            (46.0, 0.0),
+            (100.0, 0.0),
+        ];
+        for (what, points) in [("every", &every[..]), ("one", &one), ("shallow", &shallow)] {
+            let mut knots = vec![0.0];
+            knots.extend((0..points.len()).map(|k| f64::from(u32::try_from(k).unwrap())));
+            knots.push(*knots.last().unwrap());
+            let bent = NurbsCurve::new(
+                1,
+                knots,
+                points
+                    .iter()
+                    .map(|&(x, y)| Point3::new(x, y, 0.0))
+                    .collect(),
+                vec![1.0; points.len()],
+            )
+            .unwrap();
+            let mut topo = Topology::new();
+            let mut sewing = Sewing::new(&[]);
+            let line = sewing.edge(&mut topo, Stretch::Line(a, b)).unwrap();
+            let bent = sewing.edge(&mut topo, whole(bent)).unwrap();
+            assert_ne!(line.edge(), bent.edge(), "{what}");
+        }
     }
 
     #[test]

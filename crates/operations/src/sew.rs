@@ -16,6 +16,34 @@ use brepkit_topology::solid::{Solid, SolidId};
 use brepkit_topology::vertex::{Vertex, VertexId};
 use brepkit_topology::wire::{OrientedEdge, Wire};
 
+/// Whether two edges' curves, each with its start and end point, run along one
+/// path within `tol` of each other at every point, whatever their paces, and
+/// if so whether they run the same way.
+#[must_use]
+pub fn curves_along_one_path(
+    a: (&EdgeCurve, Point3, Point3),
+    b: (&EdgeCurve, Point3, Point3),
+    tol: f64,
+) -> Option<bool> {
+    let span =
+        |(curve, start, end): (&EdgeCurve, Point3, Point3)| Span::new(curve.clone(), start, end);
+    // The bound proves most pairs in one step, and can miss two splines fitted
+    // apart to one path: their points on each other then tell.
+    let one_path = brepkit_algo::curves_one_curve(a, b, tol) || {
+        let (a, b) = (span(a), span(b));
+        a.lies_on(&b, tol) && b.lies_on(&a, tol)
+    };
+    let apart = |p: Point3, q: Point3| (p - q).length();
+    let closed = apart(a.1, a.2).min(apart(b.1, b.2)) <= tol;
+    one_path.then(|| {
+        if closed {
+            span(a).runs_with(&span(b))
+        } else {
+            apart(a.1, b.1) <= apart(a.1, b.2)
+        }
+    })
+}
+
 /// Sew a set of loose faces into a solid.
 ///
 /// Finds geometrically coincident edges between faces (within
@@ -1141,6 +1169,46 @@ mod tests {
         let area = crate::measure::face_area(&topo, first, 0.001).unwrap();
         let exact = 25.0 * std::f64::consts::PI;
         assert!((area - exact).abs() < 1e-3 * exact, "{area}");
+    }
+
+    /// Splines fitted to a circle, or half of it, through different numbers of
+    /// points lie within 1e-6 of each other: they run along one path, and say
+    /// which way. One raised by 2e-5 does not lie on them at 1e-5.
+    #[test]
+    fn splines_fitted_apart_run_along_one_path() {
+        use brepkit_math::nurbs::fitting::interpolate;
+        use std::f64::consts::{PI, TAU};
+        for turn in [PI, TAU] {
+            let fit = |n: u32, lift: f64, back: bool| {
+                let mut points: Vec<Point3> = (0..=n)
+                    .map(|k| {
+                        let (sin, cos) = (turn * f64::from(k % n) / f64::from(n)).sin_cos();
+                        let (x, y) = if k == n {
+                            (turn.cos(), 0.0)
+                        } else {
+                            (cos, sin)
+                        };
+                        Point3::new(5.0 * x, 5.0 * y, lift)
+                    })
+                    .collect();
+                if back {
+                    points.reverse();
+                }
+                let curve = EdgeCurve::NurbsCurve(interpolate(&points, 3).unwrap());
+                (curve, points[0], points[points.len() - 1])
+            };
+            let along = |a: &(EdgeCurve, Point3, Point3), b: &(EdgeCurve, Point3, Point3)| {
+                curves_along_one_path((&a.0, a.1, a.2), (&b.0, b.1, b.2), 1e-5)
+            };
+            for (n, m) in [(150, 150), (150, 200), (150, 210), (180, 200)] {
+                for back in [false, true] {
+                    let (a, b) = (fit(n, 0.0, false), fit(m, 0.0, back));
+                    assert_eq!(along(&a, &b), Some(!back), "{turn}: {n}, {m}, {back}");
+                    let raised = fit(m, 2e-5, back);
+                    assert_eq!(along(&a, &raised), None, "{turn}: {n}, {m}, {back}");
+                }
+            }
+        }
     }
 
     /// A span of a degree-1 curve through `points` in the plane z = 0 over
