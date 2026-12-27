@@ -2281,9 +2281,9 @@ impl FaceExtent {
                             if (first - e3).length() < (first - s3).length() {
                                 std::mem::swap(&mut t0, &mut t1);
                             }
-                            for i in 0..=16 {
-                                #[allow(clippy::cast_precision_loss)]
-                                let f = i as f64 / 16.0;
+                            let chords = outline_chords(curve);
+                            for i in 0..=chords {
+                                let f = f64::from(i) / f64::from(chords);
                                 let t = if oe.is_forward() {
                                     t0 + (t1 - t0) * f
                                 } else {
@@ -2718,6 +2718,22 @@ impl FaceExtent {
                 in_v && in_u && in_poly && !in_hole
             }),
         }
+    }
+}
+
+/// Chords that a plane face's outline reads one curved edge on. Sixteen
+/// round a whole circle sag just less than the outline's margin, a hundredth
+/// of the face's smaller extent. An ellipse's sag with its longer axis while
+/// the margin goes with its shorter one, so a longer ellipse gets more.
+fn outline_chords(curve: &EdgeCurve) -> u32 {
+    match curve {
+        EdgeCurve::Ellipse(e) => {
+            let ratio = e.semi_major().max(e.semi_minor()) / e.semi_major().min(e.semi_minor());
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let chords = (16.0 * ratio.sqrt()).ceil().min(1024.0) as u32;
+            chords
+        }
+        EdgeCurve::Line | EdgeCurve::NurbsCurve(_) | EdgeCurve::Circle(_) => 16,
     }
 }
 
