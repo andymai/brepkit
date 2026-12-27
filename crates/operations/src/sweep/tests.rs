@@ -1784,8 +1784,7 @@ fn analytic_spine_sweep_handles_flipped_chain_edges() {
 
 #[test]
 fn sweep_along_edges_open_chain_falls_back() {
-    // An open chain is outside the analytic gate and must still sweep via the
-    // fitted path.
+    // An open chain is outside the analytic gate and must still sweep.
     let mut topo = Topology::new();
     let t = 1e-7;
     let a = topo.add_vertex(Vertex::new(Point3::new(0.0, 0.0, 0.0), t));
@@ -2318,9 +2317,8 @@ fn miter_offset_elbow_dissect() {
 /// A three-turn helix of radius 20 and pitch 8, interpolated through 16
 /// points a turn, as one spine edge or as two halves of it: sweeping a
 /// circle of radius 2 along the chain follows the curve. One edge gives the
-/// solid sweeping along the curve itself does; two are refit through eight
-/// points a knot span, whose path takes more rings, within 1%. Reading four
-/// points from each curved edge drew the path through five and gave 1489.1.
+/// solid sweeping along the curve itself does, and two give its volume. Reading
+/// four points from each curved edge drew the path through five and gave 1489.1.
 #[test]
 fn sweep_along_curved_edges_follows_them() {
     use brepkit_topology::edge::Edge;
