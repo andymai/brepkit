@@ -4701,15 +4701,20 @@ pub(super) fn split_face_with_internal_loops(
     let hole_outlines: Vec<ChordOutline> = plane_frame.as_ref().map_or_else(Vec::new, |frame| {
         original_inner_wires
             .iter()
-            .map(|hole| chord_outline(hole, frame))
+            .map(|hole| chord_outline(hole, frame, CHORDS))
             .collect()
     });
     if let Some(frame) = plane_frame.as_ref()
         && !hole_outlines.is_empty()
     {
         loops.retain(|l| {
-            let outline = chord_outline(l, frame);
-            !hole_outlines.iter().any(|hole| hole.holds(&outline, clear))
+            let outline = chord_outline(l, frame, CHORDS);
+            let mut holes = hole_outlines.iter().zip(original_inner_wires);
+            !holes.any(|(hole, edges)| {
+                loop_holds(hole, &outline, clear, |chords| {
+                    [edges, l].map(|e| chord_outline(e, frame, chords))
+                })
+            })
         });
     }
 
@@ -4983,7 +4988,10 @@ pub(super) fn split_face_with_internal_loops(
     // sections against the hole. A closed section curve stays here, since that
     // splitter leaves closed curves on a plane to this path.
     let outlines: Vec<ChordOutline> = plane_frame.as_ref().map_or_else(Vec::new, |frame| {
-        loops.iter().map(|l| chord_outline(l, frame)).collect()
+        loops
+            .iter()
+            .map(|l| chord_outline(l, frame, CHORDS))
+            .collect()
     });
     for (li, (loop_edges, outline)) in loops.iter().zip(&outlines).enumerate() {
         if loop_edges.len() < 2 {
@@ -5016,7 +5024,7 @@ pub(super) fn split_face_with_internal_loops(
     // circle inside its wall circle) is a hole of the enclosing disc, not of
     // the remainder; `parent_loop[j]` is the smallest loop enclosing loop j.
     let mut parent_loop: Vec<Option<usize>> = vec![None; loops.len()];
-    if plane_frame.is_some() {
+    if let Some(frame) = plane_frame.as_ref() {
         let area = |poly: &[Point2]| -> f64 {
             poly.iter()
                 .zip(poly.iter().cycle().skip(1))
@@ -5027,10 +5035,12 @@ pub(super) fn split_face_with_internal_loops(
         let reaches: Vec<Vec<Point2>> = outlines.iter().map(|o| o.reach(clear).to_vec()).collect();
         let enclosers = LoopEnclosers::new(&reaches);
         // The smallest loop other than `skip` that holds the wire.
-        let smallest_around = |wire: &ChordOutline, skip: Option<usize>| {
+        let smallest_around = |wire: &ChordOutline, edges: &[_], skip: Option<usize>| {
             let mut best: Option<(f64, usize)> = None;
             for li in enclosers.candidates(&wire.poly) {
-                if Some(li) == skip || !outlines[li].holds(wire, clear) {
+                let finer =
+                    |chords| [&loops[li], edges].map(|e: &[_]| chord_outline(e, frame, chords));
+                if Some(li) == skip || !loop_holds(&outlines[li], wire, clear, finer) {
                     continue;
                 }
                 let a = area(&outlines[li].poly);
@@ -5041,7 +5051,7 @@ pub(super) fn split_face_with_internal_loops(
             best.map(|(_, li)| li)
         };
         for lj in 0..loops.len() {
-            if let Some(li) = smallest_around(&outlines[lj], Some(lj)) {
+            if let Some(li) = smallest_around(&outlines[lj], &loops[lj], Some(lj)) {
                 log::debug!(
                     "split_face_with_internal_loops: face {face_id:?} loop {li} encloses loop {lj}"
                 );
@@ -5056,7 +5066,7 @@ pub(super) fn split_face_with_internal_loops(
             if consumed_holes.contains(&hi) {
                 continue;
             }
-            if let Some(li) = smallest_around(hole, None) {
+            if let Some(li) = smallest_around(hole, &original_inner_wires[hi], None) {
                 log::debug!(
                     "split_face_with_internal_loops: face {face_id:?} loop {li} encloses hole {hi}"
                 );
@@ -5157,32 +5167,20 @@ pub(super) fn split_face_with_internal_loops(
     if matches!(surface, FaceSurface::Cylinder(_) | FaceSurface::Cone(_))
         && parent_loop.iter().all(Option::is_none)
     {
-        let polygons: Vec<Vec<Point2>> = loops
+        let radius = wall_radius(surface, loops.iter());
+        let winds: Vec<bool> = loops
             .iter()
-            .map(|l| {
-                if loop_winds_cylinder(surface, l) {
-                    return Vec::new();
-                }
-                let runs = l
-                    .iter()
-                    .map(|e| {
-                        let (from, to) = (e.start_3d, e.end_3d);
-                        let mut run = vec![from];
-                        run.extend(sample_edges_3d(std::slice::from_ref(e)));
-                        run.push(to);
-                        (&e.curve_3d, run)
-                    })
-                    .collect();
-                lift_loop_runs(runs, surface)
-                    .into_iter()
-                    .flat_map(|run| {
-                        let n = run.len().saturating_sub(1);
-                        run.into_iter().take(n)
-                    })
-                    .collect()
-            })
+            .map(|l| loop_winds_cylinder(surface, l))
             .collect();
-        for (lj, parent) in wall_loops_nesting(&polygons).into_iter().enumerate() {
+        let outline = |li: usize, chords| {
+            let edges: &[_] = if winds[li] { &[] } else { &loops[li] };
+            wall_outline(edges, surface, radius, chords)
+        };
+        for (lj, parent) in
+            wall_loops_nesting(loops.len(), std::f64::consts::TAU * radius, clear, outline)
+                .into_iter()
+                .enumerate()
+        {
             if let Some(li) = parent {
                 log::debug!(
                     "split_face_with_internal_loops: face {face_id:?} loop {li} encloses loop {lj} on the wall"
@@ -5377,8 +5375,9 @@ pub(super) fn split_face_with_internal_loops(
                 nested.push(reverse_loop_edges(&loops[lj]));
             }
         }
-        // A plane ring with no point found on it leaves the generic interior
-        // search to the classifier: the disc's own point lies in its hole.
+        // A plane's or a wall's ring with no point found on it leaves the
+        // generic interior search to the classifier: the disc's own point lies
+        // in its hole.
         let interior = if nested.is_empty() {
             Some(
                 ring_interiors
@@ -5388,7 +5387,13 @@ pub(super) fn split_face_with_internal_loops(
         } else {
             match between_loop_and_holes(surface, loop_edges, &nested) {
                 Some(p) => Some(into_solid(p)),
-                None if matches!(surface, FaceSurface::Plane { .. }) => None,
+                None if matches!(
+                    surface,
+                    FaceSurface::Plane { .. } | FaceSurface::Cylinder(_) | FaceSurface::Cone(_)
+                ) =>
+                {
+                    None
+                }
                 None => Some(disc_interior),
             }
         };
@@ -5594,34 +5599,31 @@ pub(super) fn split_face_with_internal_loops(
 #[cfg(test)]
 fn wall_loop_parents(raw: &[Vec<(f64, f64)>]) -> Vec<Option<usize>> {
     use std::f64::consts::{PI, TAU};
-    let polygons: Vec<Vec<Point2>> = raw
-        .iter()
-        .map(|l| {
-            let mut prev: Option<f64> = None;
-            l.iter()
-                .map(|&(u, v)| {
-                    let u = prev.map_or(u, |p| p + (u - p + PI).rem_euclid(TAU) - PI);
-                    prev = Some(u);
-                    Point2::new(u, v)
-                })
-                .collect()
-        })
-        .collect();
-    wall_loops_nesting(&polygons)
+    let outline = |li: usize, _| {
+        let mut prev: Option<f64> = None;
+        let points = raw[li].iter().map(|&(u, v)| {
+            let u = prev.map_or(u, |p| p + (u - p + PI).rem_euclid(TAU) - PI);
+            prev = Some(u);
+            Point2::new(u, v)
+        });
+        ChordOutline::new(points.collect(), 0.0)
+    };
+    wall_loops_nesting(raw.len(), TAU, 1e-9, outline)
 }
 
-/// For each loop on a cylinder or cone wall, given by its `(u, v)` samples
-/// in order, each already read along the loop, the smallest other loop that
-/// encloses it; an empty loop takes no part. A pair is compared with the
-/// inner loop moved by each whole turn that brings it over the outer one.
-fn wall_loops_nesting(polygons: &[Vec<Point2>]) -> Vec<Option<usize>> {
-    use std::f64::consts::TAU;
-    let u_range = |poly: &[Point2]| {
-        poly.iter()
-            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
-                (lo.min(p.x()), hi.max(p.x()))
-            })
-    };
+/// For each of `count` loops on a cylinder or cone wall the smallest other
+/// loop that encloses it, touching it or not. `outline` reads a loop with a
+/// number of chords an edge, along the loop, `u` as a length whose full
+/// circle is `turn`; one with an empty outline takes no part. A pair is
+/// compared with the inner loop moved by each whole turn that brings it over
+/// the outer one.
+fn wall_loops_nesting(
+    count: usize,
+    turn: f64,
+    clear: f64,
+    outline: impl Fn(usize, usize) -> ChordOutline,
+) -> Vec<Option<usize>> {
+    let outlines: Vec<ChordOutline> = (0..count).map(|li| outline(li, CHORDS)).collect();
     let area = |poly: &[Point2]| -> f64 {
         poly.iter()
             .zip(poly.iter().cycle().skip(1))
@@ -5629,35 +5631,24 @@ fn wall_loops_nesting(polygons: &[Vec<Point2>]) -> Vec<Option<usize>> {
             .sum::<f64>()
             .abs()
     };
-    (0..polygons.len())
+    (0..count)
         .map(|lj| {
-            if polygons[lj].len() < 3 {
+            let inner = &outlines[lj];
+            if inner.poly.len() < 3 {
                 return None;
             }
             let mut best: Option<(f64, usize)> = None;
-            for li in 0..polygons.len() {
-                if li == lj || polygons[li].len() < 3 {
+            for (li, outer) in outlines.iter().enumerate() {
+                if li == lj || outer.poly.len() < 3 {
                     continue;
                 }
-                let ((outer_lo, outer_hi), (inner_lo, inner_hi)) =
-                    (u_range(&polygons[li]), u_range(&polygons[lj]));
-                #[allow(clippy::cast_possible_truncation)]
-                let (first, last) = (
-                    ((outer_lo - inner_hi) / TAU).floor() as i64,
-                    ((outer_hi - inner_lo) / TAU).ceil() as i64,
-                );
-                #[allow(clippy::cast_precision_loss)]
-                let inside = (first..=last).any(|k| {
-                    let shift = TAU * k as f64;
-                    polygons[lj].iter().all(|p| {
-                        super::super::classify_2d::point_in_polygon_2d(
-                            Point2::new(p.x() + shift, p.y()),
-                            &polygons[li],
-                        )
+                let inside = turns_over(outer, inner, turn).any(|by| {
+                    loop_holds(outer, &inner.moved(by), clear, |chords| {
+                        [outline(li, chords), outline(lj, chords).moved(by)]
                     })
                 });
                 if inside {
-                    let a = area(&polygons[li]);
+                    let a = area(&outer.poly);
                     if best.is_none_or(|(ba, _)| a < ba) {
                         best = Some((a, li));
                     }
@@ -6057,12 +6048,16 @@ fn reverse_loop_edges(loop_edges: &[OrientedPCurveEdge]) -> Vec<OrientedPCurveEd
 /// reaches in toward its counter) the way to the nearest hole point can
 /// leave the ring. When no midpoint lands on it (a ring thinner than the
 /// samples' spacing) a point stepped in from the loop is tried, and failing
-/// that there is none.
+/// that there is none. On a cylinder's or cone's wall it is
+/// [`wall_ring_point`].
 fn between_loop_and_holes(
     surface: &FaceSurface,
     loop_edges: &[OrientedPCurveEdge],
     holes: &[Vec<OrientedPCurveEdge>],
 ) -> Option<Point3> {
+    if matches!(surface, FaceSurface::Cylinder(_) | FaceSurface::Cone(_)) {
+        return wall_ring_point(surface, loop_edges, holes);
+    }
     let hole_pts: Vec<Point3> = holes.iter().flat_map(|h| sample_edges_3d(h)).collect();
     let midpoint = |q: Point3| -> Option<Point3> {
         let h = hole_pts.iter().copied().min_by(|a, b| {
@@ -6106,6 +6101,67 @@ fn between_loop_and_holes(
         }
     }
     None
+}
+
+/// A point of a cylinder's or cone's wall between a loop on it and the holes
+/// inside: halfway across where the ring is widest, clear of both rims. The
+/// rims are read with more chords while the ring is no wider than these sag.
+fn wall_ring_point(
+    surface: &FaceSurface,
+    loop_edges: &[OrientedPCurveEdge],
+    holes: &[Vec<OrientedPCurveEdge>],
+) -> Option<Point3> {
+    let clear = super::containment::SEED_CLEARANCE;
+    let radius = wall_radius(surface, std::iter::once(loop_edges));
+    let turn = std::f64::consts::TAU * radius;
+    let mut chords = CHORDS;
+    while chords <= MOST_CHORDS {
+        let outer = wall_outline(loop_edges, surface, radius, chords);
+        let rims: Vec<ChordOutline> = holes
+            .iter()
+            .flat_map(|h| {
+                let rim = wall_outline(h, surface, radius, chords);
+                turns_over(&outer, &rim, turn).map(move |by| rim.moved(by))
+            })
+            .collect();
+        let widest = outer
+            .poly
+            .iter()
+            .filter_map(|&q| {
+                rims.iter()
+                    .filter_map(|rim| nearest_on_polygon(q, &rim.poly))
+                    .min_by(|a, b| a.0.total_cmp(&b.0))
+                    .map(|(gap, p)| (gap, q + (p - q) * 0.5))
+            })
+            .filter(|&(_, m)| {
+                outer.side(m, clear) == Some(true)
+                    && rims.iter().all(|rim| rim.side(m, clear) == Some(false))
+            })
+            .max_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((_, m)) = widest {
+            return surface.evaluate(m.x() / radius, m.y());
+        }
+        chords *= 4;
+    }
+    None
+}
+
+/// How far `q` lies from the polygon's sides, and the point nearest to it.
+fn nearest_on_polygon(q: Point2, polygon: &[Point2]) -> Option<(f64, Point2)> {
+    let sides = polygon.iter().zip(polygon.iter().cycle().skip(1));
+    sides
+        .map(|(&a, &b)| {
+            let (ab, aq) = (b - a, q - a);
+            let along = ab.dot(ab);
+            let t = if along > 0.0 {
+                (aq.dot(ab) / along).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let p = a + ab * t;
+            ((q - p).length(), p)
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
 }
 
 /// A loop seen in a plane frame: exact pieces when its edges are lines and
@@ -6365,49 +6421,142 @@ struct ChordOutline {
     exact: Option<Vec<brepkit_math::region2d::Boundary2>>,
 }
 
-fn chord_outline(edges: &[OrientedPCurveEdge], frame: &PlaneFrame) -> ChordOutline {
-    const CHORDS: usize = 64;
-    let mut poly = Vec::new();
-    let mut sag = 0.0_f64;
-    for e in edges {
-        let n = if matches!(e.curve_3d, EdgeCurve::Line) {
-            1
-        } else {
-            CHORDS
-        };
-        let pts: Vec<Point2> = edge_samples(e, 2 * n)
-            .into_iter()
-            .map(|p| frame.project(p))
-            .collect();
-        for k in 0..n {
-            let (a, mid, b) = (pts[2 * k], pts[2 * k + 1], pts[2 * k + 2]);
-            sag = sag.max(point_seg_dist_2d(mid, a, b));
-            poly.push(a);
-        }
-    }
-    let (lo, hi) = poly.iter().fold(
-        (
-            Point2::new(f64::INFINITY, f64::INFINITY),
-            Point2::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
-        ),
-        |(lo, hi), p| {
-            (
-                Point2::new(lo.x().min(p.x()), lo.y().min(p.y())),
-                Point2::new(hi.x().max(p.x()), hi.y().max(p.y())),
-            )
-        },
-    );
-    let exact = super::containment::exact_hole(edges, frame);
+/// The chords a curved edge of an outline has at first.
+const CHORDS: usize = 64;
+
+/// The most it gets where fewer do not tell on which side a loop lies.
+const MOST_CHORDS: usize = 1024;
+
+fn chord_outline(edges: &[OrientedPCurveEdge], frame: &PlaneFrame, chords: usize) -> ChordOutline {
+    let runs = edges.iter().map(|e| {
+        let pts = chord_samples(e, chords).into_iter();
+        pts.map(|p| frame.project(p)).collect()
+    });
     ChordOutline {
-        poly,
-        sag,
-        lo,
-        hi,
-        exact,
+        exact: super::containment::exact_hole(edges, frame),
+        ..ChordOutline::along(runs)
     }
 }
 
+/// The radius at which `u` on a cylinder's or cone's wall is read as a length:
+/// the farthest the loops reach from the axis.
+fn wall_radius<'a, L: AsRef<[OrientedPCurveEdge]> + ?Sized + 'a>(
+    surface: &FaceSurface,
+    loops: impl Iterator<Item = &'a L>,
+) -> f64 {
+    match surface {
+        FaceSurface::Cylinder(c) => c.radius(),
+        FaceSurface::Cone(c) => loops
+            .flat_map(|l| sample_edges_3d(l.as_ref()))
+            .map(|p| c.radius_at(c.project_point(p).1).abs())
+            .fold(0.0, f64::max),
+        _ => 1.0,
+    }
+}
+
+/// The moves along `u` by whole turns that bring `inner` over `outer`.
+fn turns_over(
+    outer: &ChordOutline,
+    inner: &ChordOutline,
+    turn: f64,
+) -> impl Iterator<Item = f64> + use<> {
+    #[allow(clippy::cast_possible_truncation)]
+    let (first, last) = (
+        ((outer.lo.x() - inner.hi.x()) / turn).floor() as i64,
+        ((outer.hi.x() - inner.lo.x()) / turn).ceil() as i64,
+    );
+    #[allow(clippy::cast_precision_loss)]
+    (first..=last).map(move |k| turn * k as f64)
+}
+
+/// The outline of a loop on a cylinder's or cone's wall, `u` read along the
+/// loop and as a length at `radius`.
+fn wall_outline(
+    edges: &[OrientedPCurveEdge],
+    surface: &FaceSurface,
+    radius: f64,
+    chords: usize,
+) -> ChordOutline {
+    let runs = edges
+        .iter()
+        .map(|e| (&e.curve_3d, chord_samples(e, chords)))
+        .collect();
+    let lifted = lift_loop_runs(runs, surface).into_iter();
+    ChordOutline::along(lifted.map(|run| {
+        run.into_iter()
+            .map(|q| Point2::new(q.x() * radius, q.y()))
+            .collect()
+    }))
+}
+
+/// The ends of each of an edge's chords and the points of the edge halfway
+/// between them: `chords` of them along a curve, one along a line.
+fn chord_samples(e: &OrientedPCurveEdge, chords: usize) -> Vec<Point3> {
+    let line = matches!(e.curve_3d, EdgeCurve::Line);
+    edge_samples(e, 2 * if line { 1 } else { chords })
+}
+
+/// Whether the `outer` loop holds the `inner` one, touching it at most.
+/// While every point of the inner one lies nearer the outer one's chords
+/// than these sag, as the bore of a tube of foil does, both are read again
+/// with more chords, which `finer` gives.
+fn loop_holds(
+    outer: &ChordOutline,
+    inner: &ChordOutline,
+    clear: f64,
+    finer: impl Fn(usize) -> [ChordOutline; 2],
+) -> bool {
+    let mut holds = outer.holds(inner, clear);
+    let (mut sag, mut chords) = (outer.sag, CHORDS);
+    while holds.is_none() && outer.exact.is_none() && sag > clear && chords < MOST_CHORDS {
+        chords *= 4;
+        let [outer, inner] = finer(chords);
+        holds = outer.holds(&inner, clear);
+        sag = outer.sag;
+    }
+    holds == Some(true)
+}
+
 impl ChordOutline {
+    fn new(poly: Vec<Point2>, sag: f64) -> Self {
+        let far = f64::INFINITY;
+        let (lo, hi) = poly.iter().fold(
+            (Point2::new(far, far), Point2::new(-far, -far)),
+            |(lo, hi), p| {
+                (
+                    Point2::new(lo.x().min(p.x()), lo.y().min(p.y())),
+                    Point2::new(hi.x().max(p.x()), hi.y().max(p.y())),
+                )
+            },
+        );
+        Self {
+            poly,
+            sag,
+            lo,
+            hi,
+            exact: None,
+        }
+    }
+
+    /// The outline along each edge's [`chord_samples`].
+    fn along(runs: impl Iterator<Item = Vec<Point2>>) -> Self {
+        let mut poly = Vec::new();
+        let mut sag = 0.0_f64;
+        for run in runs {
+            for chord in run.windows(3).step_by(2) {
+                sag = sag.max(point_seg_dist_2d(chord[1], chord[0], chord[2]));
+                poly.push(chord[0]);
+            }
+        }
+        Self::new(poly, sag)
+    }
+
+    /// This outline moved along `u`, read against its chords.
+    fn moved(&self, by: f64) -> Self {
+        let poly = self.poly.iter().map(|p| Point2::new(p.x() + by, p.y()));
+        Self::new(poly.collect(), self.sag)
+    }
+
     /// Some(true) when `p` lies clearly inside, Some(false) clearly outside,
     /// None within `clear` of the boundary. Read against the wire's own
     /// curves where it has them, else against its chords less their sag.
@@ -6426,9 +6575,10 @@ impl ChordOutline {
     /// Whether `wire` lies inside this one, touching it at most: no point of
     /// it clearly outside, and one clearly inside. Its chords' ends lie on its
     /// curves, and [`crossing_witnesses`] reads the chords between them.
-    fn holds(&self, wire: &Self, clear: f64) -> bool {
+    /// `None` where no point of it is clearly on either side.
+    fn holds(&self, wire: &Self, clear: f64) -> Option<bool> {
         if self.poly.len() < 3 {
-            return false;
+            return Some(false);
         }
         let [lo, hi] = self.reach(clear);
         if wire
@@ -6436,7 +6586,7 @@ impl ChordOutline {
             .iter()
             .any(|p| p.x() < lo.x() || p.y() < lo.y() || p.x() > hi.x() || p.y() > hi.y())
         {
-            return false;
+            return Some(false);
         }
         let mut some_inside = false;
         let mut stays = |points: &[Point2], clear: f64| {
@@ -6446,9 +6596,13 @@ impl ChordOutline {
                 side != Some(false)
             })
         };
-        stays(&wire.poly, clear)
-            && stays(&crossing_witnesses(&wire.poly, self), clear + wire.sag)
-            && some_inside
+        let all_stay = stays(&wire.poly, clear)
+            && stays(&crossing_witnesses(&wire.poly, self), clear + wire.sag);
+        if all_stay {
+            some_inside.then_some(true)
+        } else {
+            Some(false)
+        }
     }
 
     /// Two corners of a box that holds every point within `clear` of the
@@ -9639,20 +9793,9 @@ mod tests {
         sag: f64,
         exact: Option<Vec<brepkit_math::region2d::Boundary2>>,
     ) -> ChordOutline {
-        let lo = Point2::new(
-            poly.iter().map(|p| p.x()).fold(f64::INFINITY, f64::min),
-            poly.iter().map(|p| p.y()).fold(f64::INFINITY, f64::min),
-        );
-        let hi = Point2::new(
-            poly.iter().map(|p| p.x()).fold(f64::NEG_INFINITY, f64::max),
-            poly.iter().map(|p| p.y()).fold(f64::NEG_INFINITY, f64::max),
-        );
         ChordOutline {
-            poly,
-            sag,
-            lo,
-            hi,
             exact,
+            ..ChordOutline::new(poly, sag)
         }
     }
 
@@ -9986,6 +10129,30 @@ mod tests {
             super::wall_loop_parents(&winding),
             vec![None, None, Some(1)]
         );
+    }
+
+    /// A diamond in a square window on a wall, a turn away from it in `u`:
+    /// inside it, touching any of its sides or not, and across that side.
+    #[test]
+    fn a_wall_loop_that_touches_its_window_is_inside_it() {
+        let around = |(u, v): (f64, f64), corners: [(f64, f64); 4]| -> Vec<(f64, f64)> {
+            corners.map(|(du, dv)| (u + du, v + dv)).to_vec()
+        };
+        let window = around(
+            (1.0, 20.0),
+            [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)],
+        );
+        for (du, dv) in [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)] {
+            for (off, inside) in [(0.0, true), (0.29, true), (0.3, true), (0.31, false)] {
+                let at = (1.0 + TAU + off * du, 20.0 + off * dv);
+                let diamond = around(at, [(0.0, -0.2), (0.2, 0.0), (0.0, 0.2), (-0.2, 0.0)]);
+                assert_eq!(
+                    super::wall_loop_parents(&[window.clone(), diamond]),
+                    [None, inside.then_some(0)],
+                    "moved by {off} toward ({du}, {dv})"
+                );
+            }
+        }
     }
 
     #[test]
