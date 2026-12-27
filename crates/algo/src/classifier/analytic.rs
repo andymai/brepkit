@@ -1057,7 +1057,9 @@ fn try_build_composite_classifier(topo: &Topology, solid: SolidId) -> Option<Ana
                     inner_planes.push((n, dv));
                     for oe in topo.wire(face.outer_wire()).ok()?.edges() {
                         let edge = topo.edge(oe.edge()).ok()?;
-                        cavity_corners.push(topo.vertex(edge.start()).ok()?.point());
+                        for end in [edge.start(), edge.end()] {
+                            cavity_corners.push(topo.vertex(end).ok()?.point());
+                        }
                     }
                 }
             }
