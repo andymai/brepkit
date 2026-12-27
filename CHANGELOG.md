@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.12.15](https://github.com/andymai/brepkit/compare/v4.12.14...v4.12.15) (2026-12-27)
+
+
+### Bug Fixes
+
+* round open rims on their own part and face wires by their winding ([#3089](https://github.com/andymai/brepkit/issues/3089)) ([84779d2](https://github.com/andymai/brepkit/commit/84779d2a3495db73784d99b26b483dc83a23f557))
+
 ## [4.12.14](https://github.com/andymai/brepkit/compare/v4.12.13...v4.12.14) (2026-12-27)
 
 
