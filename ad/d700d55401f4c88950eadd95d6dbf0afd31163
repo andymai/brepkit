@@ -1,0 +1,19 @@
+crates/topology/src/builder.rs
+  s_16e4c3aefa66e5::t_e0bc1b47a4b713 9,369-370,381-382,403-410,423-425,431-433,437,450-461,463-475,477-478,803-951
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "add700d55401f4c88950eadd95d6dbf0afd31163",
+  "prompts": {},
+  "sessions": {
+    "s_16e4c3aefa66e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d1e0bb5d-a6d5-415e-99cf-262d4d8a7573",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
