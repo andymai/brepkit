@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798346060921,
+  "lastUpdate": 1798363392580,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -84401,6 +84401,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 21218557,
             "range": "± 92139",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hi@andymai.com",
+            "name": "Andy Aragon",
+            "username": "andymai"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8c4da04f67eb79eebb3cd024a41f5ec2aaa64c4b",
+          "message": "ci: run the timed volume test with no other test beside it (#3083)\n\n## What\n\n`a_spline_walled_part_measures_promptly` has a limit of 60 s, and it\noften fails the Coverage job on a slow runner. I read the last 8\nCoverage runs up to 26 December. 5 of them failed, on five branches, and\neach time on this test alone.\n\nWith this change, nextest runs this test with no other test beside it.\nThe limit stays at 60 s.\n\n## Why it failed\n\nThe test reads a part and measures it, which takes 15 to 20 s on a\nnormal runner. In the failed runs, each long test took 3.4 to 4.3 times\nas long. Three other heavy tests ran beside this one, with coverage\ninstrumentation on.\n\n## The change\n\n- The new file `.config/nextest.toml` gives this test all test threads\n(`threads-required`).\n- The two tests in `cut_through_a_spline_wall_section_pieces.rs` check a\ngrid of 216 points in three poses. They read both input solids at each\npoint in each pose. Now they read the input solids once, in the upright\npose. Then they read each result at the same points, moved with the\nsolids.\n\n## How verified\n\nI ran this test and the two bracket tests on 4 threads. With the\nsetting, the run took 12.11 s: the slower bracket test took 10.67 s, and\nthen the timed test took 1.44 s. So the timed test ran alone. Without\nthe setting, on the first commit, the run took 10.60 s, as long as the\nslower bracket test. There the tests ran side by side.\n\n`brepkit-io`: 717 passed.\n\nThe first Coverage run of this PR passed. The timed test took 9.8 s\nthere, and it took 15.1 to 20.0 s in four earlier runs that passed.\n\nThat run had a fast runner, so I did not measure a slow one. In five\nfailed runs, long tests took 3.9 to 4.9 times as long as in this run. If\nthe timed test slows down as much, it needs 38 to 49 s.",
+          "timestamp": "2026-12-27T00:59:20-08:00",
+          "tree_id": "12cda77de2817b387cb2559ca93f978ba18338b4",
+          "url": "https://github.com/andymai/brepkit/commit/8c4da04f67eb79eebb3cd024a41f5ec2aaa64c4b"
+        },
+        "date": 1798363372770,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 759268,
+            "range": "± 22763",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 781743,
+            "range": "± 35590",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 11940,
+            "range": "± 1016",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 476707,
+            "range": "± 9968",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 17002644,
+            "range": "± 408624",
             "unit": "ns/iter"
           }
         ]
