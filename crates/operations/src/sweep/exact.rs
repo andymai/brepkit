@@ -11,6 +11,8 @@
 //! edge's nonnegative rational basis, so the surface stays within the
 //! trajectories' fit error of the true sweep.
 
+use std::f64::consts::{PI, TAU};
+
 use brepkit_math::madd::Madd;
 use brepkit_math::mat::Mat4;
 use brepkit_math::nurbs::curve::NurbsCurve;
@@ -568,9 +570,7 @@ impl<'a> Track<'a> {
             return rolls;
         }
         let between = |before: Option<&Stand>, after: Option<&Stand>| {
-            let (from, to) = (&before?.frame, &after?.frame);
-            let up = turned(from.up, from.tangent, to.tangent);
-            let roll = up.cross(to.up).dot(to.tangent).atan2(up.dot(to.up));
+            let roll = roll_between(&before?.frame, &after?.frame);
             (roll.abs() > STRAIGHT_RAD).then_some(roll)
         };
         for (i, next) in self.corners(legs.len()) {
@@ -791,9 +791,38 @@ impl<'a> Track<'a> {
             .then_some(normal)
     }
 
+    /// How far each frame along a bridge, and then the one it ends at, has
+    /// rolled from the one it starts at: a path that winds rolls a
+    /// rotation-minimizing frame, more than once round if it winds enough.
+    /// Frames that answer to a direction meet across the bridge
+    /// ([`rolls`](Self::rolls)).
+    fn bridge_rolls(
+        &self,
+        bridge: &Bridge,
+        legs: &[Vec<Stand>],
+        from: &Stand,
+        to: &Stand,
+    ) -> Vec<f64> {
+        let level = matches!(
+            self.manner.options.contact_mode,
+            SweepContactMode::ConstantNormal(_)
+        );
+        let mut roll = 0.0;
+        let on = bridge.legs.iter().flat_map(|&i| &legs[i]);
+        on.chain(std::iter::once(to))
+            .map(|stand| {
+                let further = roll_between(&from.frame, &stand.frame) - roll;
+                if !level && further.abs() > STRAIGHT_RAD {
+                    roll += (further + PI).rem_euclid(TAU) - PI;
+                }
+                roll
+            })
+            .collect()
+    }
+
     /// Moves the section where the leg before each bridge ends along the
-    /// bridge, to the one where the leg after it starts, at the size the scale
-    /// law gives on the way.
+    /// bridge, to the one where the leg after it starts, rolled as the frames
+    /// are and at the size the scale law gives on the way.
     fn cross_bridges(&self, legs: &[Vec<Stand>], maps: &mut [Vec<Mat4>]) {
         for bridge in self.bridges() {
             let (Some(&first), Some(&last)) = (bridge.legs.first(), bridge.legs.last()) else {
@@ -817,8 +846,10 @@ impl<'a> Track<'a> {
                     .as_ref()
                     .map_or(1.0, |l| l(s.t))
             };
-            let from = from * self.resized(1.0 / law(from_at));
-            let to = to * self.resized(1.0 / law(to_at));
+            let rolls = self.bridge_rolls(&bridge, legs, from_at, to_at);
+            let whole_roll = rolls.last().copied().unwrap_or(0.0);
+            let from = from * self.resized(1.0 / law(from_at), 0.0);
+            let to = to * self.resized(1.0 / law(to_at), 0.0);
             let [from_at, to_at] = [from_at, to_at].map(|s| components(position(s.frame.origin)));
             let length = |i: usize| {
                 let ends = legs[i].first().zip(legs[i].last());
@@ -826,33 +857,45 @@ impl<'a> Track<'a> {
             };
             let whole: f64 = bridge.legs.iter().map(|&i| length(i)).sum();
             let mut run = 0.0;
+            let mut rolls = rolls.as_slice();
             for &i in &bridge.legs {
                 let start = legs[i].first().map_or(0.0, |s| s.along);
-                for (stand, map) in legs[i].iter().zip(&mut maps[i]) {
+                let (on, onward) = rolls.split_at(legs[i].len());
+                // The next leg's frame has rolled this much further. One
+                // corner of a bridge rolls it too little to narrow a section
+                // blended across it, and a blend leaves a straight leg's
+                // walls ruled.
+                let corner = onward[0] - on[on.len() - 1];
+                for ((stand, map), roll) in legs[i].iter().zip(&mut maps[i]).zip(on) {
                     let f = ((run + stand.along - start) / whole).clamp(0.0, 1.0);
+                    let g = ((stand.along - start) / length(i)).clamp(0.0, 1.0);
+                    let size = law(stand);
+                    let rolled = |m: &Mat4, roll: f64| {
+                        let next = *m * self.resized(size, roll + corner);
+                        blend(&(*m * self.resized(size, roll)), &next, g)
+                    };
+                    *map = blend(&rolled(&from, *roll), &rolled(&to, roll - whole_roll), f);
                     let at = components(position(stand.frame.origin));
                     for r in 0..3 {
-                        for c in 0..4 {
-                            map.0[r][c] = (1.0 - f).madd(from.0[r][c], f * to.0[r][c]);
-                        }
                         map.0[r][3] += at[r] - (1.0 - f).madd(from_at[r], f * to_at[r]);
                     }
-                    *map = *map * self.resized(law(stand));
                 }
                 run += length(i);
+                rolls = onward;
             }
         }
     }
 
     /// The map that resizes the profile about its reference point, as the
-    /// scale law does.
-    fn resized(&self, size: f64) -> Mat4 {
+    /// scale law does, and rolls it there in its own plane.
+    fn resized(&self, size: f64, roll: f64) -> Mat4 {
         let [right, up, tangent] = self.basis;
+        let (sin, cos) = roll.sin_cos();
         let frame = Frame {
             origin: self.reference,
             tangent,
-            up,
-            right,
+            up: up * cos + right * sin,
+            right: right * cos - up * sin,
         };
         let along = if self.manner.scales_along { size } else { 1.0 };
         section_map(&frame, self.reference, self.basis, (size, along))
@@ -1386,6 +1429,24 @@ fn turned(v: Vec3, from: Vec3, to: Vec3) -> Vec3 {
     from.cross(to).normalize().map_or(v, |axis| {
         crate::revolve::rotate_vec(v, axis, angle_between(from, to))
     })
+}
+
+/// How far `to` is turned about its tangent from `from` brought onto that
+/// tangent by the shortest way.
+fn roll_between(from: &Frame, to: &Frame) -> f64 {
+    let up = turned(from.up, from.tangent, to.tangent);
+    up.cross(to.up).dot(to.tangent).atan2(up.dot(to.up))
+}
+
+/// The affine map a part `f` of the way from `a` to `b`, entry by entry.
+fn blend(a: &Mat4, b: &Mat4, f: f64) -> Mat4 {
+    let mut m = *a;
+    for (row, to) in m.0.iter_mut().zip(&b.0) {
+        for (cell, to) in row.iter_mut().zip(to) {
+            *cell = (1.0 - f).madd(*cell, f * to);
+        }
+    }
+    m
 }
 
 /// A length along the path as an affine function of the profile's point.

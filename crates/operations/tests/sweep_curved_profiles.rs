@@ -1238,6 +1238,39 @@ mod tests {
         }
     }
 
+    /// The short edges wind nine times round the path's direction, which rolls
+    /// the profile by about half a turn. Every section across that direction
+    /// is the whole profile.
+    #[test]
+    fn a_winding_run_of_short_edges_keeps_the_section_whole() {
+        let lean = 20.0f64.to_radians();
+        for pose in Pose::all() {
+            for short in [0.1, 0.3] {
+                let mut points = vec![(0.0, 0.0, 0.0), (0.0, 0.0, 20.0)];
+                let mut end = points[1];
+                for k in 0..72 {
+                    let round = f64::from(k) * PI / 4.0;
+                    end.0 += short * lean.sin() * round.cos();
+                    end.1 += short * lean.sin() * round.sin();
+                    end.2 += short * lean.cos();
+                    points.push(end);
+                }
+                points.push((end.0, end.1, end.2 + 20.0));
+                let knots: Vec<f64> = (0..75).map(f64::from).collect();
+                let path = pose.lines(&points, &knots);
+                let mut topo = Topology::new();
+                let profile = pose.rectangle(&mut topo, 0.0, true);
+                let options = SweepOptions {
+                    corner_mode: SweepCornerMode::Miter,
+                    ..SweepOptions::default()
+                };
+                let solid = sweep_with_options(&mut topo, profile, &path, &options).unwrap();
+                let name = format!("winding edges of {short}");
+                check_solid(&topo, solid, 12.0 * (end.2 + 20.0), 5e-4, &name);
+            }
+        }
+    }
+
     /// At 175 degrees the mitre reaches 46 back along each edge.
     #[test]
     fn a_path_that_all_but_turns_back_is_mitred_and_past_the_limit_an_error() {
