@@ -17,6 +17,7 @@
 //! wall with a pole at each end, or two rims round a ring. The face then lies
 //! to the left of its loops about the surface's normal, as on a sphere.
 
+use brepkit_math::aabb::Aabb3;
 use brepkit_math::madd::Madd;
 use brepkit_math::nurbs::projection::project_point_to_surface_from;
 use brepkit_math::nurbs::surface::NurbsSurface;
@@ -43,10 +44,15 @@ const SHUT: f64 = 1e-6;
 /// A share this near a seam is on it.
 const ON_SEAM: f64 = 1e-9;
 
+/// How many times a chord's stray a point may lie from it and still count as
+/// by the edge: room past the farthest of the few points that tell the stray.
+const ROOM: f64 = 2.0;
+
 /// A B-spline face's loops in the parameters of its surface.
 pub struct NurbsFaceRegion {
     chart: Chart,
     reading: Reading,
+    /// The chords that an edge strays from.
     chords: Vec<Chord>,
 }
 
@@ -57,6 +63,10 @@ struct Chord {
     /// How far, along the surface, the face's edge strays from it: the most
     /// at points between its ends.
     stray: f64,
+    /// A ball that holds every point within [`ROOM`] times the stray of the
+    /// chord: a point outside it needs no look at the chord itself.
+    middle: Point3,
+    radius: f64,
 }
 
 enum Reading {
@@ -183,14 +193,14 @@ impl NurbsFaceRegion {
     /// which a file can have wrong.
     #[must_use]
     pub fn may_contain_at(&self, surface: &NurbsSurface, at: (f64, f64)) -> bool {
-        /// Room past the farthest of the few points that tell a chord's
-        /// stray.
-        const ROOM: f64 = 2.0;
         matches!(self.reading, Reading::Sides { .. }) || self.contains_at(at) || {
             let q = self.chart.share(at);
+            let p = self.chart.point(surface, q);
             self.chords.iter().any(|chord| {
-                chord.stray > 0.0
-                    && self.chart.off_chord(surface, q, chord.from, chord.step)
+                (p - chord.middle).length() <= chord.radius
+                    && self
+                        .chart
+                        .off_chord(surface, (q, p), chord.from, chord.step)
                         <= ROOM * chord.stray
             })
         }
@@ -207,11 +217,13 @@ struct Chart {
 }
 
 impl Chart {
-    fn of(surface: &NurbsSurface, sides: &Sides, near: f64) -> Self {
-        let meets = |[a, b]: &[Vec<Point3>; 2]| {
-            a.iter().zip(b).all(|(p, q)| (*p - *q).length() <= near) && !shrinks(a, near)
+    fn of(surface: &NurbsSurface, sides: &Sides<'_>, near: f64) -> Self {
+        let meets = |across| {
+            let [start, end] = [0, 1].map(|end| sides.along(across, end));
+            start.zip(end).all(|(p, q)| (p - q).length() <= near)
+                && !shrinks(sides.along(across, 0), near)
         };
-        let closes = [meets(&sides.across_u), meets(&sides.across_v)];
+        let closes = [0, 1].map(meets);
         let turned = closes == [false, true];
         Self {
             u: surface.domain_u(),
@@ -272,9 +284,15 @@ impl Chart {
         })
     }
 
-    /// How far, along the surface, `at` lies from the chord that starts at
-    /// `start` and runs by `step`.
-    fn off_chord(&self, surface: &NurbsSurface, at: Share, start: Share, step: Share) -> f64 {
+    /// How far, along the surface, its point `p` at `at` lies from the chord
+    /// that starts at `start` and runs by `step`.
+    fn off_chord(
+        &self,
+        surface: &NurbsSurface,
+        (at, p): (Share, Point3),
+        start: Share,
+        step: Share,
+    ) -> f64 {
         let to = self.step(start, at);
         let long = step[0].madd(step[0], step[1] * step[1]);
         let f = if long > 0.0 {
@@ -283,7 +301,34 @@ impl Chart {
             0.0
         };
         let foot = [step[0].madd(f, start[0]), step[1].madd(f, start[1])];
-        (self.point(surface, at) - self.point(surface, foot)).length()
+        (p - self.point(surface, foot)).length()
+    }
+
+    /// The point of the surface at the middle of a chord, and a distance that
+    /// no point of the chord lies past from it: infinite for a chord that
+    /// comes to a seam, where the surface can part by its tolerance.
+    fn ball(&self, surface: &NurbsSurface, from: Share, step: Share) -> (Point3, f64) {
+        let over: [_; 2] = std::array::from_fn(|k| {
+            let end = from[k] + step[k];
+            (from[k].min(end), from[k].max(end))
+        });
+        let middle = [step[0].madd(0.5, from[0]), step[1].madd(0.5, from[1])];
+        let middle = self.point(surface, middle);
+        if (0..2).any(|k| self.closes[k] && (over[k].0 < 0.0 || over[k].1 >= 1.0)) {
+            return (middle, f64::INFINITY);
+        }
+        let (low, high) = (
+            self.parameters([over[0].0, over[1].0]),
+            self.parameters([over[0].1, over[1].1]),
+        );
+        let [along_u, along_v] = speeds(surface, (low.0, high.0), (low.1, high.1));
+        let radius = 0.5 * along_u.madd(high.0 - low.0, along_v * (high.1 - low.1));
+        let radius = if radius.is_finite() {
+            radius
+        } else {
+            f64::INFINITY
+        };
+        (middle, radius)
     }
 
     /// Where the chord crosses the line of the first share `at`, if it does.
@@ -305,23 +350,93 @@ impl Chart {
     }
 }
 
-/// Points along each side of a surface, as many to a span of its knots as fix
-/// the side's curve there.
-struct Sides {
-    /// Those at the start and at the end of `u`.
-    across_u: [Vec<Point3>; 2],
-    across_v: [Vec<Point3>; 2],
+/// The most the surface moves for a step of one in `u`, and in `v`, over a
+/// rectangle of its parameters. Its derivative there is a mean of the steps
+/// between the control points that shape it, each over the knots it spans;
+/// where the weights differ, a step also turns the surface about its own
+/// point, which lies within the box of those control points.
+fn speeds(surface: &NurbsSurface, u: (f64, f64), v: (f64, f64)) -> [f64; 2] {
+    let (net, weights) = (surface.control_points(), surface.weights());
+    let columns = net.first().map_or(0, Vec::len);
+    // The first and the last control point that shape the surface over a span.
+    let shaping = |knots: &[f64], degree: usize, n: usize, (from, to): (f64, f64)| {
+        let past = |t: f64| knots[degree + 1..n].partition_point(|&k| k <= t);
+        (past(from), past(to) + degree)
+    };
+    let (p, q) = (surface.degree_u(), surface.degree_v());
+    let rows = shaping(surface.knots_u(), p, net.len(), u);
+    let cols = shaping(surface.knots_v(), q, columns, v);
+    let mut least = f64::INFINITY;
+    let mut hull = Aabb3 {
+        min: net[rows.0][cols.0],
+        max: net[rows.0][cols.0],
+    };
+    for i in rows.0..=rows.1 {
+        for j in cols.0..=cols.1 {
+            least = least.min(weights[i][j]);
+            hull = hull.union(Aabb3 {
+                min: net[i][j],
+                max: net[i][j],
+            });
+        }
+    }
+    if least <= 0.0 {
+        return [f64::INFINITY; 2];
+    }
+    let across = (hull.max - hull.min).length();
+    let step = |a: (usize, usize), b: (usize, usize)| {
+        let (w, x) = (weights[a.0][a.1], weights[b.0][b.1]);
+        let moved = (net[b.0][b.1] - net[a.0][a.1]).length();
+        x.madd(moved, (x - w).abs() * across) / least
+    };
+    #[allow(clippy::cast_precision_loss)]
+    let rate = |knots: &[f64], degree: usize, i: usize| {
+        degree as f64 / (knots[i + degree + 1] - knots[i + 1])
+    };
+    let mut most = [0.0_f64; 2];
+    for i in rows.0..=rows.1 {
+        for j in cols.0..=cols.1 {
+            if i < rows.1 {
+                let rate = rate(surface.knots_u(), p, i);
+                most[0] = most[0].max(rate * step((i, j), (i + 1, j)));
+            }
+            if j < cols.1 {
+                let rate = rate(surface.knots_v(), q, j);
+                most[1] = most[1].max(rate * step((i, j), (i, j + 1)));
+            }
+        }
+    }
+    most
 }
 
-impl Sides {
-    fn of(surface: &NurbsSurface) -> Self {
-        let ((u0, u1), (v0, v1)) = (surface.domain_u(), surface.domain_v());
-        let us = along(surface.knots_u(), surface.degree_u(), (u0, u1));
-        let vs = along(surface.knots_v(), surface.degree_v(), (v0, v1));
+/// Points along each side of a surface, as many to a span of its knots as fix
+/// the side's curve there.
+struct Sides<'s> {
+    surface: &'s NurbsSurface,
+    /// The points' parameters: `u` along the sides at the ends of `v`, and
+    /// `v` along those at the ends of `u`.
+    at: [Vec<f64>; 2],
+}
+
+impl<'s> Sides<'s> {
+    fn of(surface: &'s NurbsSurface) -> Self {
+        let us = along(surface.knots_u(), surface.degree_u(), surface.domain_u());
+        let vs = along(surface.knots_v(), surface.degree_v(), surface.domain_v());
         Self {
-            across_u: [u0, u1].map(|u| vs.iter().map(|&v| surface.evaluate(u, v)).collect()),
-            across_v: [v0, v1].map(|v| us.iter().map(|&u| surface.evaluate(u, v)).collect()),
+            surface,
+            at: [us, vs],
         }
+    }
+
+    /// The side at the start of a parameter, or at its end. Each point is
+    /// found as it is asked for: the first two tell most surfaces open.
+    fn along(&self, across: usize, end: usize) -> impl Iterator<Item = Point3> + '_ {
+        let domain = [self.surface.domain_u(), self.surface.domain_v()][across];
+        let fixed = [domain.0, domain.1][end];
+        self.at[1 - across].iter().map(move |&t| {
+            let (u, v) = if across == 0 { (fixed, t) } else { (t, fixed) };
+            self.surface.evaluate(u, v)
+        })
     }
 }
 
@@ -354,8 +469,9 @@ fn size(surface: &NurbsSurface) -> f64 {
 }
 
 /// Whether a side of a surface draws together to a point.
-fn shrinks(side: &[Point3], near: f64) -> bool {
-    side.iter().all(|p| (*p - side[0]).length() <= near)
+fn shrinks(mut side: impl Iterator<Item = Point3>, near: f64) -> bool {
+    let first = side.next();
+    first.is_some_and(|first| side.all(|p| (p - first).length() <= near))
 }
 
 /// The points that the ends of a surface draw together to: for each share,
@@ -366,15 +482,14 @@ struct Ends {
 }
 
 impl Ends {
-    fn of(sides: &Sides, chart: &Chart, near: f64) -> Self {
-        let pole = |side: &Vec<Point3>| {
-            let first = side.first().copied();
-            first.filter(|_| shrinks(side, near))
+    fn of(sides: &Sides<'_>, chart: &Chart, near: f64) -> Self {
+        let poles = |across| {
+            [0, 1].map(|end| {
+                let first = sides.along(across, end).next();
+                first.filter(|_| shrinks(sides.along(across, end), near))
+            })
         };
-        let (u, v) = (
-            sides.across_u.each_ref().map(pole),
-            sides.across_v.each_ref().map(pole),
-        );
+        let [u, v] = [0, 1].map(poles);
         Self {
             poles: if chart.turned { [v, u] } else { [u, v] },
             near,
@@ -620,7 +735,10 @@ impl<'t> Tracer<'_, 't> {
         let stray = at[1..4]
             .iter()
             .filter(|mark| mark.pole.is_none())
-            .map(|mark| self.chart.off_chord(self.surface, mark.at, from, step))
+            .map(|mark| {
+                let at = (mark.at, self.chart.point(self.surface, mark.at));
+                self.chart.off_chord(self.surface, at, from, step)
+            })
             .fold(0.0, f64::max);
         let far = (0..2).any(|k| self.chart.closes[k] && step[k].abs() > FAR);
         if halvings > 0 && (far || stray > close) {
@@ -633,15 +751,16 @@ impl<'t> Tracer<'_, 't> {
             }
             return;
         }
-        self.chords.push(Chord {
-            from,
-            step,
-            stray: if stray > 1e-3 * self.ends.near {
-                stray
-            } else {
-                0.0
-            },
-        });
+        if stray > 1e-3 * self.ends.near {
+            let (middle, reach) = self.chart.ball(self.surface, from, step);
+            self.chords.push(Chord {
+                from,
+                step,
+                stray,
+                middle,
+                radius: ROOM.madd(stray, reach) + self.ends.near,
+            });
+        }
         marks.push(at[4]);
     }
 }
@@ -780,4 +899,114 @@ fn in_copies(polygon: &[Point2], q: Share) -> impl Iterator<Item = [bool; 4]> + 
                 .map(|(du, dv)| point_in_polygon(Point2::new(u + du, v + dv), polygon))
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+    use brepkit_geometry::convert::cylinder_to_nurbs;
+    use brepkit_math::surfaces::CylindricalSurface;
+    use brepkit_math::vec::Vec3;
+
+    /// A stream of numbers in `[0, 1)`, the same each run.
+    fn numbers(mut state: u64) -> impl FnMut() -> f64 {
+        move || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            f64::from(u32::try_from(state >> 33).unwrap()) / f64::from(1u32 << 31)
+        }
+    }
+
+    /// A bumpy sheet, its knots `crowded` toward one side or even, its weights
+    /// all one or up to `heavy` apart.
+    fn sheet(next: &mut impl FnMut() -> f64, crowded: bool, heavy: f64) -> NurbsSurface {
+        const N: u32 = 9;
+        let mut knots = |degree: usize| {
+            let spans = N as usize - degree;
+            let mut inner: Vec<f64> = if crowded {
+                (1..spans).map(|_| 1e-3 * next().powi(3)).collect()
+            } else {
+                let even = subdivided(&[0.0, 1.0], spans);
+                even[1..spans].to_vec()
+            };
+            if crowded {
+                inner[1] = inner[0];
+            }
+            inner.sort_by(f64::total_cmp);
+            let ends = |t: f64| std::iter::repeat_n(t, degree + 1);
+            ends(0.0).chain(inner).chain(ends(1.0)).collect::<Vec<_>>()
+        };
+        let (us, vs) = (knots(3), knots(2));
+        let net = (0..N)
+            .map(|i| {
+                let point = |j| Point3::new(f64::from(i), f64::from(j), next());
+                (0..N).map(point).collect()
+            })
+            .collect();
+        let weights = (0..N)
+            .map(|_| (0..N).map(|_| (heavy - 1.0).madd(next(), 1.0)).collect())
+            .collect();
+        NurbsSurface::new(3, 2, us, vs, net, weights).unwrap()
+    }
+
+    /// No point of a chord lies outside its ball, whatever the knots and the
+    /// weights, and on an even sheet the ball is not much larger than the
+    /// chord.
+    #[test]
+    fn a_chords_ball_holds_the_chord() {
+        let mut next = numbers(7);
+        let axis = Vec3::new(0.0, 0.0, 1.0);
+        let wall = CylindricalSurface::new(Point3::new(0.0, 0.0, 0.0), axis, 4.0).unwrap();
+        let wall = cylinder_to_nurbs(&wall, (0.0, 5.0)).unwrap();
+        let mut unbounded = 0;
+        for k in 0..60 {
+            let (crowded, heavy) = (k % 2 == 1, if k % 3 == 0 { 1.0 } else { 20.0 });
+            let closed = k >= 50;
+            let surface = if closed {
+                wall.clone()
+            } else {
+                sheet(&mut next, crowded, heavy)
+            };
+            let near = SHUT * size(&surface);
+            let chart = Chart::of(&surface, &Sides::of(&surface), near);
+            assert_eq!(chart.closes, [closed, false]);
+            for _ in 0..200 {
+                let from = [next(), next()];
+                let long = if next() < 0.5 { 0.02 } else { 0.4 };
+                let step: Share = std::array::from_fn(|k| {
+                    let end = from[k] + long * (next() - 0.5);
+                    let end = if chart.closes[k] {
+                        end
+                    } else {
+                        end.clamp(0.0, 1.0)
+                    };
+                    end - from[k]
+                });
+                let (middle, reach) = chart.ball(&surface, from, step);
+                if reach.is_infinite() {
+                    let end = from[0] + step[0];
+                    assert!(closed && !(0.0..1.0).contains(&end), "{from:?} {step:?}");
+                    unbounded += 1;
+                    continue;
+                }
+                let on = |f: f64| {
+                    let at = [step[0].madd(f, from[0]), step[1].madd(f, from[1])];
+                    chart.point(&surface, at)
+                };
+                let chord: Vec<Point3> = (0..=64).map(|k| on(f64::from(k) / 64.0)).collect();
+                let farthest = chord
+                    .iter()
+                    .fold(0.0_f64, |far, p| far.max((*p - middle).length()));
+                assert!(farthest <= reach + near, "{farthest} past {reach}");
+                if !crowded && !closed && heavy < 2.0 {
+                    let length: f64 = chord.windows(2).map(|w| (w[1] - w[0]).length()).sum();
+                    assert!(reach <= 2.0 * length, "{reach} for a chord of {length}");
+                }
+            }
+        }
+        assert!(unbounded > 0);
+    }
 }
