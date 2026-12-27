@@ -30,7 +30,7 @@ use brepkit_topology::wire::WireId;
 
 use crate::CheckError;
 use crate::classify::boundary::{uv_area, uv_extent};
-use crate::properties::boundary::{BoundaryEdge, wires_of};
+use crate::properties::boundary::{BoundaryEdge, edges_along};
 
 /// Shares of a surface's two parameters: first the one it closes round, if
 /// it closes round one alone, and then the other.
@@ -491,22 +491,7 @@ struct Tracer<'s, 't> {
 
 impl<'t> Tracer<'_, 't> {
     fn trace(&mut self, topo: &'t Topology, wire: WireId) -> Result<Loop, CheckError> {
-        let Some(edges) = wires_of(topo, &[wire])? else {
-            let points = crate::util::wire_polygon(topo, wire)?;
-            let next = points.iter().cycle().skip(1);
-            let mut marks: Vec<Mark> = Vec::new();
-            for (&start, &end) in points.iter().zip(next) {
-                marks.extend(self.follow_anew(&BoundaryEdge {
-                    curve: &EdgeCurve::Line,
-                    start,
-                    end,
-                    from: 0.0,
-                    to: 1.0,
-                }));
-            }
-            return Ok(Loop::through(&marks, true));
-        };
-        let edges: Vec<BoundaryEdge<'t>> = edges.into_iter().flatten().collect();
+        let (edges, _) = edges_along(topo, wire)?;
         let same = |a: &BoundaryEdge<'_>, b: &BoundaryEdge<'_>| std::ptr::eq(a.curve, b.curve);
         let bounds = edges.iter().any(|edge| {
             let runs = edges.iter().filter(|other| same(edge, other));

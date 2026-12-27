@@ -602,15 +602,20 @@ fn a_cap_over_a_pole_with_no_seam() {
     });
 }
 
-#[test]
-fn a_cap_over_a_pole_with_a_seam() {
+/// `tip` adds an edge at the pole that is a point, as a file can have it.
+fn cap_with_a_seam(tip: bool) {
     each(Wall::Dome, Told::ByPlace, |mut cut, random, case| {
         let [low, _] = rims(random, case);
         let from = random.next();
         let (a, b) = (cut.vertex((from, low.at(from))), cut.vertex((from, 1.0)));
         let under = cut.edge((a, a), |t| (from + t, low.at(from + t)));
         let seam = cut.edge((a, b), |t| (from, blend(low.at(from), 1.0, t)));
-        let outline = cut.wire(&[(under, true), (seam, true), (seam, false)]);
+        let mut edges = vec![(under, true), (seam, true), (seam, false)];
+        if tip {
+            let point = cut.topo.add_edge(Edge::new(b, b, EdgeCurve::Line));
+            edges.insert(2, (point, true));
+        }
+        let outline = cut.wire(&edges);
         let solid = cut.solid(outline, vec![]);
         Case {
             cut,
@@ -618,6 +623,16 @@ fn a_cap_over_a_pole_with_a_seam() {
             holds: Box::new(move |(u, v)| v > low.at(u)),
         }
     });
+}
+
+#[test]
+fn a_cap_over_a_pole_with_a_seam() {
+    cap_with_a_seam(false);
+}
+
+#[test]
+fn a_cap_whose_seam_meets_a_point_edge_at_the_pole() {
+    cap_with_a_seam(true);
 }
 
 #[test]

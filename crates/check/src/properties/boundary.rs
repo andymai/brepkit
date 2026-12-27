@@ -992,80 +992,97 @@ pub fn wires_of<'t>(
 ) -> Result<Option<Vec<Vec<BoundaryEdge<'t>>>>, CheckError> {
     let mut wires = Vec::new();
     for &wid in ids {
-        let mut edges = Vec::new();
-        let mut cursor: Option<Point3> = None;
-        for oe in topo.wire(wid)?.edges() {
-            let edge = topo.edge(oe.edge())?;
-            let start = topo.vertex(edge.start())?.point();
-            let end = topo.vertex(edge.end())?.point();
-            let curve = edge.curve();
-            if edge.start() == edge.end() {
-                let spans = match curve {
-                    EdgeCurve::Circle(c) => {
-                        let at = c.project(start);
-                        vec![(at, at + TAU)]
-                    }
-                    EdgeCurve::Ellipse(e) => {
-                        let at = e.project(start);
-                        vec![(at, at + TAU)]
-                    }
-                    // A closed NURBS rim runs from its vertex to its domain's
-                    // end and on from its start back to the vertex.
-                    EdgeCurve::NurbsCurve(nc) => {
-                        let (u0, u1) = nc.domain();
-                        let at = crate::util::nurbs_seam_parameter(nc, start, u0, u1);
-                        vec![(at, u1), (u0, at)]
-                    }
-                    EdgeCurve::Line => return Ok(None),
-                };
-                let spans: Vec<(f64, f64)> = if oe.is_forward() {
-                    spans
-                } else {
-                    spans.into_iter().rev().map(|(a, b)| (b, a)).collect()
-                };
-                for (from, to) in spans {
-                    if (to - from).abs() > 0.0 {
-                        edges.push(BoundaryEdge {
-                            curve,
-                            start,
-                            end,
-                            from,
-                            to,
-                        });
-                    }
-                }
-                cursor = Some(start);
-                continue;
-            }
-            if matches!(curve, EdgeCurve::Line) && (end - start).length() < 1e-12 {
-                continue;
-            }
-            let (t0, t1) = curve.domain_with_endpoints(start, end);
-            let first = curve.evaluate_with_endpoints(t0, start, end);
-            let runs_start_to_end = (first - start).length() <= (first - end).length();
-            let forward = cursor.map_or_else(
-                || oe.is_forward(),
-                |c| (start - c).length() <= (end - c).length(),
-            );
-            let (from, to) = if forward == runs_start_to_end {
-                (t0, t1)
-            } else {
-                (t1, t0)
-            };
-            edges.push(BoundaryEdge {
-                curve,
-                start,
-                end,
-                from,
-                to,
-            });
-            cursor = Some(if forward { end } else { start });
+        let (edges, point_edge) = edges_along(topo, wid)?;
+        if point_edge {
+            return Ok(None);
         }
         if !edges.is_empty() {
             wires.push(edges);
         }
     }
     Ok(Some(wires))
+}
+
+/// A wire's edges as [`boundary_wires`] gives them, and whether the wire has
+/// a closed line, which is a point and not among them.
+pub fn edges_along(
+    topo: &Topology,
+    wid: brepkit_topology::wire::WireId,
+) -> Result<(Vec<BoundaryEdge<'_>>, bool), CheckError> {
+    let mut edges = Vec::new();
+    let mut point_edge = false;
+    let mut cursor: Option<Point3> = None;
+    for oe in topo.wire(wid)?.edges() {
+        let edge = topo.edge(oe.edge())?;
+        let start = topo.vertex(edge.start())?.point();
+        let end = topo.vertex(edge.end())?.point();
+        let curve = edge.curve();
+        if edge.start() == edge.end() {
+            let spans = match curve {
+                EdgeCurve::Circle(c) => {
+                    let at = c.project(start);
+                    vec![(at, at + TAU)]
+                }
+                EdgeCurve::Ellipse(e) => {
+                    let at = e.project(start);
+                    vec![(at, at + TAU)]
+                }
+                // A closed NURBS rim runs from its vertex to its domain's
+                // end and on from its start back to the vertex.
+                EdgeCurve::NurbsCurve(nc) => {
+                    let (u0, u1) = nc.domain();
+                    let at = crate::util::nurbs_seam_parameter(nc, start, u0, u1);
+                    vec![(at, u1), (u0, at)]
+                }
+                EdgeCurve::Line => {
+                    point_edge = true;
+                    vec![]
+                }
+            };
+            let spans: Vec<(f64, f64)> = if oe.is_forward() {
+                spans
+            } else {
+                spans.into_iter().rev().map(|(a, b)| (b, a)).collect()
+            };
+            for (from, to) in spans {
+                if (to - from).abs() > 0.0 {
+                    edges.push(BoundaryEdge {
+                        curve,
+                        start,
+                        end,
+                        from,
+                        to,
+                    });
+                }
+            }
+            cursor = Some(start);
+            continue;
+        }
+        if matches!(curve, EdgeCurve::Line) && (end - start).length() < 1e-12 {
+            continue;
+        }
+        let (t0, t1) = curve.domain_with_endpoints(start, end);
+        let first = curve.evaluate_with_endpoints(t0, start, end);
+        let runs_start_to_end = (first - start).length() <= (first - end).length();
+        let forward = cursor.map_or_else(
+            || oe.is_forward(),
+            |c| (start - c).length() <= (end - c).length(),
+        );
+        let (from, to) = if forward == runs_start_to_end {
+            (t0, t1)
+        } else {
+            (t1, t0)
+        };
+        edges.push(BoundaryEdge {
+            curve,
+            start,
+            end,
+            from,
+            to,
+        });
+        cursor = Some(if forward { end } else { start });
+    }
+    Ok((edges, point_edge))
 }
 
 /// Points along every wire, sixty-five to an edge.
