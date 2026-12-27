@@ -844,8 +844,9 @@ pub(crate) fn coaxial_corner_surface(
     tol: Tolerance,
 ) -> Option<FaceSurface> {
     let n = c0.normal().normalize().ok()?;
-    // Both arcs must share the same axis direction.
-    if (c1.normal().normalize().ok()?.dot(n)).abs() < 1.0 - tol.angular {
+    // Both arcs must turn the same way about the same axis: arcs that bow
+    // opposite ways lie on opposite sides of a cylinder or a cone.
+    if c1.normal().normalize().ok()?.dot(n) < 1.0 - tol.angular {
         return None;
     }
     let (o0, o1) = (c0.center(), c1.center());
