@@ -1131,6 +1131,11 @@ pub(super) fn find_splits_on_nurbs_section(
     nurbs_splits(edge, &candidates, tol, junction_bands)
 }
 
+/// The share of an open edge that a split at its own end must cut off. Less
+/// is the vertex's own distance along the curve from the curve's end, and the
+/// piece would start and end at that one vertex.
+const OWN_END_SPAN: f64 = 1e-3;
+
 /// [`find_splits_on_nurbs_section`] with the broad phase chosen per point:
 /// `(point, true)` takes the sampling step, `(point, false)` the weld band.
 fn nurbs_splits(
@@ -1183,9 +1188,9 @@ fn nurbs_splits(
         // A closed edge's own vertex splits nothing off it. Found by its
         // samples on a spline whose parameter runs unevenly, it can read at a
         // middle parameter, and mint a piece that ends where it starts and
-        // reads as the whole loop. An open edge keeps these splits: on a
-        // section a micron long its own ends read at middle parameters too,
-        // and its arrangement depends on the pieces.
+        // reads as the whole loop. An open edge keeps the splits its own ends
+        // read at middle parameters: on a section a micron long they do, and
+        // its arrangement depends on the pieces.
         if (edge.start_3d - edge.end_3d).length() <= tol && (sp - edge.start_3d).length() <= tol {
             continue;
         }
@@ -1221,6 +1226,13 @@ fn nurbs_splits(
             continue;
         }
         if t <= tol || t >= 1.0 - tol {
+            continue;
+        }
+        let own_end = (sp - edge.start_3d)
+            .length()
+            .min((sp - edge.end_3d).length())
+            <= tol;
+        if own_end && t.min(1.0 - t) < OWN_END_SPAN {
             continue;
         }
         splits.push((t, sp));
@@ -1664,6 +1676,30 @@ mod tests {
             "a pave vertex between samples splits the edge"
         );
         assert!((splits[0].1 - sp).length() < 1e-6);
+    }
+
+    /// A section's vertex a hair along it from its curve's end, where the ends
+    /// still read as the whole curve, splits no piece off: that piece would
+    /// start and end at one vertex and read as the whole section.
+    #[test]
+    fn a_sections_own_ends_split_nothing_off_it() {
+        let points: Vec<Point3> = (0..=8)
+            .map(|k| (f64::from(k) / 8.0, 0.0))
+            .map(|(x, z)| Point3::new(x, 0.3 * x * x, z))
+            .collect();
+        let whole = spline_edge(interpolate(&points, 3).unwrap());
+        let (first, last) = (whole.start_3d, whole.end_3d);
+        for along in [2e-7, 4e-7, 6e-7] {
+            let step = |from: Point3, t: f64| {
+                let to = evaluate_edge_at_t(&whole.curve_3d, first, last, t);
+                from + (to - from).normalize().unwrap() * along
+            };
+            let mut edge = whole.clone();
+            (edge.start_3d, edge.end_3d) = (step(first, 1e-4), step(last, 1.0 - 1e-4));
+            let own = [edge.start_3d, edge.end_3d];
+            let splits = find_splits_on_nurbs_section(&edge, &own, 1e-7, true);
+            assert!(splits.is_empty(), "{along} along it: {splits:?}");
+        }
     }
 
     /// A split point's distance from the ends is a length: on a 166 mm
