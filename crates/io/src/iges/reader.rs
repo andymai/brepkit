@@ -9,6 +9,7 @@
 //!
 //! Solids in a file that share an edge come back as one.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap};
 
 use brepkit_math::madd::Madd;
@@ -227,6 +228,7 @@ impl Params {
 }
 
 /// One stretch of a boundary, running the way the boundary does.
+#[derive(Clone)]
 enum Stretch {
     Line(Point3, Point3),
     Curve {
@@ -397,12 +399,14 @@ fn measured_pieces(curve: &NurbsCurve, from: f64, to: f64) -> Vec<MeasuredPiece>
     pieces
 }
 
-/// An edge and the points along it that tell it from another with its ends,
-/// and which way it runs when both ends are one vertex.
+/// An edge and the stretch it was made from. The stretch's marks tell it from
+/// another with its ends, and which way it runs when both ends are one vertex.
+/// They take an integral to find: only an edge that meets such another has them.
 struct SewnEdge {
     id: EdgeId,
     start: VertexId,
-    marks: [Point3; SHARES.len()],
+    stretch: Stretch,
+    marks: OnceCell<[Point3; SHARES.len()]>,
 }
 
 /// How deep a boundary's composite curves may nest. A real file nests one or two
@@ -473,16 +477,18 @@ impl<'a> Sewing<'a> {
         } else {
             (end.index(), start.index())
         };
-        let marks = stretch.marks();
+        let marks = OnceCell::new();
         let near = |(p, q): (&Point3, &Point3)| (*p - *q).length() <= 10.0 * SEW_TOL;
         if let Some(sewn) = self.edges.get(&key) {
+            let marks = marks.get_or_init(|| stretch.marks());
             for edge in sewn {
                 // Two curves can share their ends and a middle point (a line
                 // and an S across it, two closed curves through one far
                 // point): every mark must match. An open edge's ends say which
                 // way this use runs.
-                let with = edge.marks.iter().zip(&marks).all(near);
-                let against = edge.marks.iter().zip(marks.iter().rev()).all(near);
+                let others = edge.marks.get_or_init(|| edge.stretch.marks());
+                let with = others.iter().zip(marks).all(near);
+                let against = others.iter().zip(marks.iter().rev()).all(near);
                 let forward = edge.start == start;
                 if (start == end || forward) && with {
                     return Ok(OrientedEdge::new(edge.id, true));
@@ -492,11 +498,14 @@ impl<'a> Sewing<'a> {
                 }
             }
         }
-        let id = topo.add_edge(Edge::new(start, end, stretch.into_curve(start == end)?));
-        self.edges
-            .entry(key)
-            .or_default()
-            .push(SewnEdge { id, start, marks });
+        let curve = stretch.clone().into_curve(start == end)?;
+        let id = topo.add_edge(Edge::new(start, end, curve));
+        self.edges.entry(key).or_default().push(SewnEdge {
+            id,
+            start,
+            stretch,
+            marks,
+        });
         Ok(OrientedEdge::new(id, true))
     }
 
@@ -1067,6 +1076,49 @@ mod tests {
         for (share, mark) in SHARES.iter().zip(line([0.0, 1.0, 0.0, 1.0]).marks()) {
             assert!((mark.x() - share).abs() < 1e-8, "{share}: {mark:?}");
         }
+    }
+
+    /// An edge is measured only when another comes with its ends: one along
+    /// it, either way, or one that bows off it.
+    #[test]
+    fn an_edge_is_measured_when_another_has_its_ends() {
+        let bowed = |x: f64, by: f64| Stretch::Curve {
+            curve: NurbsCurve::new(
+                2,
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                [(x, 0.0), (x + by, 0.5), (x, 1.0)]
+                    .map(|(x, y)| Point3::new(x, y, 0.0))
+                    .to_vec(),
+                vec![1.0; 3],
+            )
+            .unwrap(),
+            from: 0.0,
+            to: 1.0,
+        };
+        let mut topo = Topology::new();
+        let mut sewing = Sewing::new(&[]);
+        let measured = |sewing: &Sewing| {
+            let edges = sewing.edges.values().flatten();
+            edges.filter(|edge| edge.marks.get().is_some()).count()
+        };
+        let made = [0.0, 2.0, 4.0].map(|x| sewing.edge(&mut topo, bowed(x, 0.0)).unwrap());
+        assert_eq!(measured(&sewing), 0);
+
+        let along = sewing.edge(&mut topo, bowed(0.0, 0.0)).unwrap();
+        assert_eq!((along.edge(), along.is_forward()), (made[0].edge(), true));
+        assert_eq!(measured(&sewing), 1);
+
+        let line = Stretch::Line(Point3::new(2.0, 1.0, 0.0), Point3::new(2.0, 0.0, 0.0));
+        let against = sewing.edge(&mut topo, line).unwrap();
+        assert_eq!(
+            (against.edge(), against.is_forward()),
+            (made[1].edge(), false)
+        );
+        assert_eq!(measured(&sewing), 2);
+
+        let aside = sewing.edge(&mut topo, bowed(4.0, 0.5)).unwrap();
+        assert_ne!(aside.edge(), made[2].edge());
+        assert_eq!(measured(&sewing), 4);
     }
 
     #[test]
