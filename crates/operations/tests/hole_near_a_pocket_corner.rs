@@ -2,7 +2,8 @@
 //! its top round the hole, which lies near the pocket's corner: the pocket's
 //! floor holds the hole. Then a square post with a round bore near its corner
 //! standing on a plate: the plate's top under the bore is a disc inside the
-//! post's foot.
+//! post's foot. Last, a pocket centred on a hole of radius 10, which it runs
+//! past by its corners, by two ends, all round, or not at all.
 //!
 //! Each boolean runs upright, turned and mirrored.
 
@@ -145,5 +146,61 @@ fn a_bored_post_near_whose_corner_the_bore_lies_cuts_a_pocket_with_a_pin() {
             (Point3::new(1.0, 1.0, 6.0), true),
         ];
         assert_exact(&topo, part, (volume, 12), &pose, &probes, name);
+    }
+}
+
+/// How much of a `w` x `h` rectangle lies outside the circle of radius `r`
+/// about its centre.
+fn area_past_a_circle(w: f64, h: f64, r: f64) -> f64 {
+    let (a, b) = (w / 2.0, h / 2.0);
+    if a.hypot(b) <= r {
+        return 0.0;
+    }
+    let under_the_arc = |x: f64| {
+        let x = x.min(r);
+        0.5 * (x * (r * r - x * x).sqrt() + r * r * (x / r).asin())
+    };
+    let from = (r * r - b * b).max(0.0).sqrt();
+    4.0 * (b * (a - from) - under_the_arc(a) + under_the_arc(from))
+}
+
+#[test]
+fn a_pocket_round_the_centre_of_a_wider_hole_cuts_what_lies_past_it() {
+    let square = |past: f64| (10.0 + past) * 2.0_f64.sqrt();
+    let cases = [
+        (16.0, 16.0, 18),
+        (18.0, 14.0, 18),
+        (square(0.1), square(0.1), 18),
+        (square(1e-3), square(1e-3), 18),
+        (square(-1e-3), square(-1e-3), 6),
+        (12.0, 12.0, 6),
+        (16.0, 30.0, 14),
+        (24.0, 24.0, 11),
+    ];
+    for (name, pose) in poses() {
+        for (w, h, planes) in cases {
+            for turn in [0.0, 0.3] {
+                let what = format!("{name}, {w} x {h} turned {turn}");
+                let mut topo = Topology::new();
+                let plate = block(&mut topo, &pose, [-30.0, -30.0, 0.0], [30.0, 30.0, 10.0]);
+                let drill = rod(&mut topo, &pose, 10.0, [0.0, 0.0, -1.0], 12.0);
+                let drilled = exact(&mut topo, BooleanOp::Cut, plate, drill, &what);
+                let turned = Mat4::rotation_z(turn);
+                let (lo, hi) = ([-w / 2.0, -h / 2.0, 7.0], [w / 2.0, h / 2.0, 11.0]);
+                let tool = block(&mut topo, &(pose * turned), lo, hi);
+                let cut = exact(&mut topo, BooleanOp::Cut, drilled, tool, &what);
+                let past = area_past_a_circle(w, h, 10.0);
+                let volume = 36000.0 - PI * 1000.0 - 3.0 * past;
+                let corner = (w / 2.0).hypot(h / 2.0);
+                let share = f64::midpoint(10.0, corner) / corner;
+                let at = |z: f64| turned.mul_point(Point3::new(share * hi[0], share * hi[1], z));
+                let probes: &[(Point3, bool)] = if corner > 10.1 {
+                    &[(at(8.0), false), (at(6.0), true)]
+                } else {
+                    &[]
+                };
+                assert_exact(&topo, cut, (volume, planes), &pose, probes, &what);
+            }
+        }
     }
 }
