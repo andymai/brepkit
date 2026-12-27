@@ -530,3 +530,46 @@ fn a_seam_wound_round_a_wall_between_two_rounds_offsets_exactly() {
         }));
     }
 }
+
+/// Offsets that move a cavity's wall into the outer one, close a cavity up,
+/// or move a crossing of two cylinders: each is a valid solid or an error.
+#[test]
+fn an_offset_that_cannot_be_built_is_an_error() {
+    let hollow: Make = |t| {
+        let a = make_box(t, 10.0, 10.0, 10.0).unwrap();
+        let b = make_box(t, 2.0, 2.0, 2.0).unwrap();
+        transform_solid(t, b, &Mat4::translation(4.0, 4.0, 4.0)).unwrap();
+        boolean(t, BooleanOp::Cut, a, b).unwrap()
+    };
+    let shell: Make = |t| {
+        let a = make_sphere(t, 5.0, 32).unwrap();
+        let b = make_sphere(t, 2.0, 32).unwrap();
+        boolean(t, BooleanOp::Cut, a, b).unwrap()
+    };
+    let cross: Make = |t| {
+        let a = make_cylinder(t, 3.0, 20.0).unwrap();
+        let b = make_cylinder(t, 2.0, 10.0).unwrap();
+        let place = Mat4::translation(0.0, 0.0, 10.0) * Mat4::rotation_y(PI / 2.0);
+        transform_solid(t, b, &place).unwrap();
+        boolean(t, BooleanOp::Fuse, a, b).unwrap()
+    };
+    let cases: [(&str, Make, &[f64]); 3] = [
+        ("hollow block", hollow, &[-0.5, -3.0, 1.0, 1.5]),
+        ("hollow ball", shell, &[-0.5, -1.6, 2.0, 2.5]),
+        ("crossed cylinders", cross, &[-0.5, 0.5]),
+    ];
+    let mut wrong = Vec::new();
+    for (name, make, distances) in cases {
+        for &distance in distances {
+            let mut topo = Topology::new();
+            let solid = make(&mut topo);
+            if let Ok(offset) = offset_solid_v2(&mut topo, solid, distance) {
+                let report = validate_solid(&topo, offset).unwrap();
+                if !report.is_valid() {
+                    wrong.push(format!("{name} {distance}: {:?}", report.issues));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
