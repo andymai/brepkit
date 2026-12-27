@@ -19,9 +19,12 @@ fn a_spline_walled_part_measures_promptly() {
         let v = brepkit_operations::measure::solid_volume(&topo, solids[0], 0.001).unwrap();
         tx.send(v).unwrap();
     });
-    // It takes well under a second; without the budget, minutes.
+    // It takes seconds, and a minute or more with coverage counters on a slow
+    // machine.
+    let counted = std::env::var_os("LLVM_PROFILE_FILE").is_some();
+    let limit = Duration::from_secs(if counted { 300 } else { 60 });
     let v = rx
-        .recv_timeout(Duration::from_secs(60))
-        .expect("the volume did not come back within 60 s");
+        .recv_timeout(limit)
+        .expect("the volume did not come back in time");
     assert!((v - 149_078.878_8).abs() <= 1e-6 * v, "volume {v}");
 }

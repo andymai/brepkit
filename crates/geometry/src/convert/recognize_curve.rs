@@ -618,9 +618,8 @@ fn try_recognize_ellipse(
     let theta = solve_5x5(&mat, &rhs)?;
     let (a_c, b_c, c_c, d_c, e_c) = (theta[0], theta[1], theta[2], theta[3], theta[4]);
 
-    // For an ellipse: B² < 4AC (positive discriminant for ellipse).
-    let disc = b_c * b_c - 4.0 * a_c * c_c;
-    if disc >= -tolerance {
+    // For an ellipse: B² < 4AC.
+    if scaled_discriminant([a_c, b_c, c_c], &pts2d) >= -PARABOLIC {
         return None; // Not an ellipse (could be parabola/hyperbola/degenerate).
     }
 
@@ -771,8 +770,7 @@ fn try_recognize_hyperbola(
     let (a_c, b_c, c_c, d_c, e_c) = (theta[0], theta[1], theta[2], theta[3], theta[4]);
 
     // For a hyperbola: B² − 4AC > 0.
-    let disc = b_c * b_c - 4.0 * a_c * c_c;
-    if disc <= tolerance {
+    if scaled_discriminant([a_c, b_c, c_c], &pts2d) <= PARABOLIC {
         return None;
     }
 
@@ -929,12 +927,8 @@ fn try_recognize_parabola(samples: &[Point3], tolerance: f64) -> Option<(Point3,
     // d_c, e_c (linear terms) aren't needed once we rotate into the
     // axis-aligned frame and refit there.
 
-    // Parabola: |B² − 4AC| < tolerance. Use a tolerance scaled to
-    // the magnitude of the coefficients to avoid false positives on
-    // small conics.
-    let disc = b_c * b_c - 4.0 * a_c * c_c;
-    let scale = a_c.abs().max(c_c.abs()).max(1.0);
-    if disc.abs() > tolerance * scale {
+    // Parabola: B² − 4AC ≈ 0.
+    if scaled_discriminant([a_c, b_c, c_c], &pts2d).abs() > PARABOLIC {
         return None;
     }
 
@@ -1038,6 +1032,20 @@ fn try_recognize_parabola(samples: &[Point3], tolerance: f64) -> Option<(Point3,
     let axis_dir = axis_dir * opening_sign;
 
     Some((vertex, n, axis_dir, focal_length))
+}
+
+/// The [`scaled_discriminant`] within which a conic counts as a parabola.
+/// Rounding in the fit of a parabola's arc twenty focal lengths out reads a
+/// few 1e-5, and an ellipse's or hyperbola's arc about `36 (b/a)²` or more.
+const PARABOLIC: f64 = 1e-4;
+
+/// `B² − 4AC` of the conic `A·x² + B·xy + C·y² + D·x + E·y = 1` fitted to
+/// `points`, which lie about their centroid, as it reads once they are scaled
+/// to lie within 1 of it. Unscaled it falls with the fourth power of the
+/// curve's size.
+fn scaled_discriminant([a, b, c]: [f64; 3], points: &[(f64, f64)]) -> f64 {
+    let reach = points.iter().fold(0.0_f64, |r, &(x, y)| r.max(x.hypot(y)));
+    (b * b - 4.0 * a * c) * reach.powi(4)
 }
 
 /// Solve a 5×5 linear system via Gaussian elimination with partial
@@ -1736,6 +1744,40 @@ mod tests {
                 recognize_curve(&scaled(&polygon), 1e-5),
                 RecognizedCurve::NotRecognized,
                 "{scale:e}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_conic_is_recognized_at_any_size() {
+        let (at, normal) = (Point3::new(7.0, 3.0, 2.0), Vec3::new(0.3, 0.2, 1.0));
+        for size in [0.01, 1.0, 100.0, 1e4] {
+            let (a, b) = (size, 0.8 * size);
+            let near = |found: f64, truth: f64| (found - truth).abs() < 1e-6 * size;
+
+            let ellipse = Ellipse3D::new(at, normal, a, b).unwrap();
+            let found = recognize_curve(&ellipse_to_nurbs(&ellipse, 0.0, TAU).unwrap(), 1e-7);
+            assert!(
+                matches!(found, RecognizedCurve::Ellipse { semi_major, semi_minor, .. }
+                    if near(semi_major, a) && near(semi_minor, b)),
+                "{size}: {found:?}"
+            );
+
+            let hyperbola = Hyperbola3D::new(at, normal, a, b).unwrap();
+            let found = recognize_curve(&hyperbola_to_nurbs_inline(&hyperbola, -1.5, 1.5), 1e-7);
+            assert!(
+                matches!(found, RecognizedCurve::Hyperbola { semi_major, semi_minor, .. }
+                    if near(semi_major, a) && near(semi_minor, b)),
+                "{size}: {found:?}"
+            );
+
+            let parabola = Parabola3D::new(at, normal, size).unwrap();
+            let arc = parabola_to_nurbs_inline(&parabola, size, 2.0 * size);
+            let found = recognize_curve(&arc, 1e-7);
+            assert!(
+                matches!(found, RecognizedCurve::Parabola { focal_length, .. }
+                    if near(focal_length, size)),
+                "{size}: {found:?}"
             );
         }
     }
