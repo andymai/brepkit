@@ -16,32 +16,53 @@ use brepkit_topology::solid::{Solid, SolidId};
 use brepkit_topology::vertex::{Vertex, VertexId};
 use brepkit_topology::wire::{OrientedEdge, Wire};
 
-/// Whether two edges' curves, each with its start and end point, run along one
-/// path within `tol` of each other at every point, whatever their paces, and
-/// if so whether they run the same way.
+/// Whether two edges' curves, each with its start and end point, are proved to
+/// run along one path within `tol` of each other at every point, whatever their
+/// paces, and if so whether they run the same way.
 #[must_use]
 pub fn curves_along_one_path(
     a: (&EdgeCurve, Point3, Point3),
     b: (&EdgeCurve, Point3, Point3),
     tol: f64,
 ) -> Option<bool> {
+    let meet = |p: Point3, q: Point3| (p - q).length() <= tol;
+    let with = meet(a.1, b.1) && meet(a.2, b.2);
+    let against = meet(a.1, b.2) && meet(a.2, b.1);
+    if with != against {
+        return brepkit_algo::curves_one_curve(a, b, tol).then_some(with);
+    }
+    if !with {
+        return None;
+    }
+    // A closed curve's ends meet either way round: its halves tell the way.
     let span =
         |(curve, start, end): (&EdgeCurve, Point3, Point3)| Span::new(curve.clone(), start, end);
-    // The bound proves most pairs in one step, and can miss two splines fitted
-    // apart to one path: their points on each other then tell.
-    let one_path = brepkit_algo::curves_one_curve(a, b, tol) || {
-        let (a, b) = (span(a), span(b));
-        a.lies_on(&b, tol) && b.lies_on(&a, tol)
+    let (a, b) = (span(a), span(b));
+    let stays = |s: &Span| s.samples().all(|f| meet(s.at(f), s.start));
+    if stays(&a) && stays(&b) {
+        return Some(true);
+    }
+    let (middle, off) = b.nearest(a.at(0.5));
+    if off > tol {
+        return None;
+    }
+    let halves = |s: &Span, f: f64| {
+        let middle = s.at(f);
+        Some([
+            (s.cut(0.0, f)?, s.start, middle),
+            (s.cut(f, 1.0)?, middle, s.end),
+        ])
     };
-    let apart = |p: Point3, q: Point3| (p - q).length();
-    let closed = apart(a.1, a.2).min(apart(b.1, b.2)) <= tol;
-    one_path.then(|| {
-        if closed {
-            span(a).runs_with(&span(b))
-        } else {
-            apart(a.1, b.1) <= apart(a.1, b.2)
-        }
-    })
+    let [first, last] = halves(&a, 0.5)?;
+    let [start, end] = halves(&b, middle)?;
+    let one = |p: &(EdgeCurve, Point3, Point3), q: &(EdgeCurve, Point3, Point3)| {
+        brepkit_algo::curves_one_curve((&p.0, p.1, p.2), (&q.0, q.1, q.2), tol)
+    };
+    if one(&first, &start) && one(&last, &end) {
+        Some(true)
+    } else {
+        (one(&first, &end) && one(&last, &start)).then_some(false)
+    }
 }
 
 /// Sew a set of loose faces into a solid.
@@ -395,14 +416,7 @@ fn split_closed_edges(faces: &mut [FaceSnapshot], tol: f64) {
             .windows(2)
             .map(|w| {
                 let ((fa, pa), (fb, pb)) = (w[0], w[1]);
-                let curve = match &span.curve {
-                    EdgeCurve::Line => return None,
-                    EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_) => span.curve.clone(),
-                    EdgeCurve::NurbsCurve(c) => {
-                        let at = |f: f64| f.madd(span.t1 - span.t0, span.t0);
-                        EdgeCurve::NurbsCurve(nurbs_between(c, at(fa), at(fb))?)
-                    }
-                };
+                let curve = span.cut(fa, fb)?;
                 let source = next_source;
                 next_source += 1;
                 Some(EdgeSnapshot {
@@ -543,6 +557,19 @@ impl Span {
             .evaluate_with_endpoints(f.madd(self.t1 - self.t0, self.t0), self.start, self.end)
     }
 
+    /// The curve an edge from fraction `fa` to `fb` stores.
+    fn cut(&self, fa: f64, fb: f64) -> Option<EdgeCurve> {
+        match &self.curve {
+            EdgeCurve::Line | EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_) => {
+                Some(self.curve.clone())
+            }
+            EdgeCurve::NurbsCurve(c) => {
+                let at = |f: f64| f.madd(self.t1 - self.t0, self.t0);
+                nurbs_between(c, at(fa), at(fb)).map(EdgeCurve::NurbsCurve)
+            }
+        }
+    }
+
     /// The fractions that decide whether this span lies on another curve:
     /// every piece's ends and points inside it.
     fn samples(&self) -> impl Iterator<Item = f64> + '_ {
@@ -632,9 +659,12 @@ impl Span {
 }
 
 /// `curve` from parameter `t0` to `t1`, run backward when `t1 < t0`, or
-/// `None` if it cannot be cut there. The curve is cut over its domain moved
-/// to `[0, 1]`, so a domain of any scale is cut alike.
-fn nurbs_between(
+/// `None` if it cannot be cut there.
+///
+/// The curve is cut over its domain moved to `[0, 1]`, so a domain of any scale
+/// is cut alike. A whole curve keeps its own knots.
+#[must_use]
+pub fn nurbs_between(
     curve: &brepkit_math::nurbs::curve::NurbsCurve,
     t0: f64,
     t1: f64,
@@ -650,16 +680,19 @@ fn nurbs_between(
         return None;
     }
     let unit = |t: f64| (t - d0) / length;
-    let mut span = NurbsCurve::new(
-        curve.degree(),
-        curve.knots().iter().map(|&k| unit(k)).collect(),
-        curve.control_points().to_vec(),
-        curve.weights().to_vec(),
-    )
-    .ok()?;
     // Cut wherever the span leaves the domain, however near its end: a knot
     // span as narrow as a parameter's noise can hold a long piece.
     let (lo, hi) = (unit(t0.min(t1)), unit(t0.max(t1)));
+    let mut span = curve.clone();
+    if hi < 1.0 - AT_END || lo > AT_END {
+        span = NurbsCurve::new(
+            curve.degree(),
+            curve.knots().iter().map(|&k| unit(k)).collect(),
+            curve.control_points().to_vec(),
+            curve.weights().to_vec(),
+        )
+        .ok()?;
+    }
     if hi < 1.0 - AT_END {
         span = curve_split(&span, hi).ok()?.0;
     }
@@ -1208,6 +1241,87 @@ mod tests {
                     assert_eq!(along(&a, &raised), None, "{turn}: {n}, {m}, {back}");
                 }
             }
+        }
+    }
+
+    /// Two parallel segments whose ends lie a unit apart are not one path.
+    #[test]
+    fn curves_whose_ends_lie_apart_run_along_no_path() {
+        let p = |x: f64, y: f64| Point3::new(x, y, 0.0);
+        let line = EdgeCurve::Line;
+        let (low, high) = ((p(0.0, 0.0), p(1.0, 0.0)), (p(0.0, 1.0), p(1.0, 1.0)));
+        assert_eq!(
+            curves_along_one_path((&line, low.0, low.1), (&line, high.0, high.1), 1e-5),
+            None
+        );
+        assert_eq!(
+            curves_along_one_path((&line, low.0, low.1), (&line, low.1, low.0), 1e-5),
+            Some(false)
+        );
+    }
+
+    /// The cubic whose one raised control point bows it `4/9` of that height
+    /// off the unit segment, a third of the way along.
+    #[test]
+    fn a_shallow_bow_is_one_path_only_within_the_tolerance() {
+        use brepkit_math::nurbs::curve::NurbsCurve;
+        let p = |x: f64, y: f64| Point3::new(x, y, 0.0);
+        let bowed = |off: f64| {
+            let curve = NurbsCurve::new(
+                3,
+                vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+                vec![
+                    p(0.0, 0.0),
+                    p(1.0 / 3.0, 2.25 * off),
+                    p(2.0 / 3.0, 0.0),
+                    p(1.0, 0.0),
+                ],
+                vec![1.0; 4],
+            )
+            .unwrap();
+            curves_along_one_path(
+                (&EdgeCurve::Line, p(0.0, 0.0), p(1.0, 0.0)),
+                (&EdgeCurve::NurbsCurve(curve), p(0.0, 0.0), p(1.0, 0.0)),
+                1e-5,
+            )
+        };
+        for off in [1.02e-5, 1.2e-5, 1e-4] {
+            assert_eq!(bowed(off), None, "{off}");
+        }
+        for off in [0.0, 1e-6, 4e-6] {
+            assert_eq!(bowed(off), Some(true), "{off}");
+        }
+    }
+
+    /// A closed square whose middle knot spans stand still at one corner runs
+    /// with itself, and against itself read backward.
+    #[test]
+    fn a_closed_curve_that_stands_still_halfway_runs_with_itself() {
+        use brepkit_math::nurbs::curve::NurbsCurve;
+        let corners = [
+            (0.0, 0.0),
+            (1.0, 0.0),
+            (1.0, 1.0),
+            (1.0, 1.0),
+            (1.0, 1.0),
+            (0.0, 1.0),
+            (0.0, 0.0),
+        ];
+        let knots = vec![0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 6.0];
+        let points = corners.map(|(x, y)| Point3::new(x, y, 0.0));
+        let corner = points[0];
+        let square = |points: Vec<Point3>| {
+            EdgeCurve::NurbsCurve(
+                NurbsCurve::new(1, knots.clone(), points, vec![1.0; corners.len()]).unwrap(),
+            )
+        };
+        let forward = square(points.to_vec());
+        let backward = square(points.iter().rev().copied().collect());
+        for (other, same_way) in [(&forward, true), (&backward, false)] {
+            assert_eq!(
+                curves_along_one_path((&forward, corner, corner), (other, corner, corner), 1e-5),
+                Some(same_way)
+            );
         }
     }
 
