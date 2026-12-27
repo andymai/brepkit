@@ -103,6 +103,7 @@ pub fn add_dips(
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
+    use brepkit_math::madd::Madd;
 
     fn wave() -> NurbsCurve {
         let heights = [0.0, 3.0, -2.0, 2.5, 0.4, 0.9, -1.5, 1.0];
@@ -122,7 +123,7 @@ mod tests {
     fn sampled(curve: &NurbsCurve, n: u32, (t0, t1): (f64, f64), y: f64) -> Vec<(f64, f64)> {
         (0..=n)
             .map(|i| {
-                let t = (t1 - t0).mul_add(f64::from(i) / f64::from(n), t0);
+                let t = (t1 - t0).madd(f64::from(i) / f64::from(n), t0);
                 (t, curve.evaluate(t).y() - y)
             })
             .collect()
@@ -142,7 +143,7 @@ mod tests {
     fn dips_bring_back_every_crossing_between_samples() {
         let curve = wave();
         let fine = sampled(&curve, 40_000, (0.0, 1.0), 0.0);
-        let mut heights: Vec<f64> = (0..200).map(|k| f64::from(k).mul_add(0.02, -2.0)).collect();
+        let mut heights: Vec<f64> = (0..200).map(|k| f64::from(k).madd(0.02, -2.0)).collect();
         for w in fine.windows(3) {
             if (w[1].1 - w[0].1) * (w[2].1 - w[1].1) < 0.0 {
                 heights.extend([-1e-3, -1e-5, 1e-5, 1e-3].map(|off| w[1].1 + off));

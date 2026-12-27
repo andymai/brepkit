@@ -2430,7 +2430,7 @@ mod tests {
             let seam_circle = Circle3D::new_with_ref(
                 Point3::new(0.0, 0.0, 5.0 * 0.8_f64.sin()),
                 Vec3::new(0.0, 0.0, 1.0),
-                5.0_f64.mul_add(0.8_f64.cos(), 20.0),
+                5.0_f64.madd(0.8_f64.cos(), 20.0),
                 Vec3::new(from.cos(), from.sin(), 0.0),
             )
             .unwrap();
