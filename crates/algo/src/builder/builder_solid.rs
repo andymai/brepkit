@@ -4909,35 +4909,6 @@ fn project_angle_on_curve(curve: &brepkit_topology::edge::EdgeCurve, p: Point3) 
     }
 }
 
-/// How far apart edges `a` and `b` lie, two whole circles or ellipses from one
-/// vertex. `None` where either is open or is another curve.
-///
-/// Such a curve is fixed by its vertex, the point across its centre from the
-/// vertex, and the radius a quarter turn on, whose sign is the curve's sense.
-fn closed_conics_gap(
-    topo: &Topology,
-    a: brepkit_topology::edge::EdgeId,
-    b: brepkit_topology::edge::EdgeId,
-) -> Option<f64> {
-    let read = |e: brepkit_topology::edge::EdgeId| {
-        let edge = topo.edge(e).ok()?;
-        let at = topo.vertex(edge.start()).ok()?.point();
-        let end = topo.vertex(edge.end()).ok()?.point();
-        if quantize_point(at, MERGE_TOL) != quantize_point(end, MERGE_TOL) {
-            return None;
-        }
-        let (centre, quarter) = match edge.curve() {
-            EdgeCurve::Circle(c) => (c.center(), c.tangent(c.project(at)) * c.radius()),
-            EdgeCurve::Ellipse(e) => (e.center(), e.tangent(e.project(at))),
-            EdgeCurve::Line | EdgeCurve::NurbsCurve(_) => return None,
-        };
-        Some((centre + (centre - at), quarter))
-    };
-    let ((pa, qa), (pb, qb)) = (read(a)?, read(b)?);
-    let turned = (qa - qb).length().min((qa + qb).length());
-    Some((pa - pb).length().max(turned))
-}
-
 /// An edge's middle and size, as `merge_duplicate_edges` compares copies.
 type EdgeMiddle = Option<(Point3, f64, u64)>;
 
@@ -5214,8 +5185,14 @@ fn merge_duplicate_edges(topo: &mut Topology, face_ids: &mut [FaceId]) -> Result
         // wider one's from inside) have no middles to compare: they are told
         // apart by the curves. No chord stands for a whole one, so however
         // wide they are, a gap between them makes them two rims.
-        let apart = |x: EdgeId, y: EdgeId| {
-            closed_conics_gap(topo, x, y).is_some_and(|gap| gap > 10.0 * tol)
+        let whole = |e: EdgeId| {
+            let edge = topo.edge(e).ok()?;
+            let at = |v| Some(quantize_point(topo.vertex(v).ok()?.point(), tol));
+            (at(edge.start())? == at(edge.end())?).then(|| edge.curve())
+        };
+        let apart = |x: EdgeId, y: EdgeId| match (whole(x), whole(y)) {
+            (Some(p), Some(q)) => super::fill_images_faces::whole_conics_apart(p, q) > 10.0 * tol,
+            _ => false,
         };
         let mut sets: Vec<(EdgeId, EdgeMiddle, Vec<EdgeId>, usize)> = Vec::new();
         for &e in &unique {
@@ -7886,6 +7863,11 @@ mod tests {
         };
         let wide = || circle(2.0, z);
         let oval = || ellipse(3.0, 1.5, z);
+        let y = Vec3::new(0.0, 1.0, 0.0);
+        let aside = |b: f64, major: Vec3, off: f64| {
+            let centre = at - x * 3.0 + y * off;
+            EdgeCurve::Ellipse(Ellipse3D::new_with_ref(centre, z, 3.0, b, major).unwrap())
+        };
         for (what, a, b, one) in [
             ("copies", wide(), circle(2.0, z), true),
             ("a copy the other way round", wide(), circle(2.0, -z), true),
@@ -7913,6 +7895,24 @@ mod tests {
                 wide(),
                 ellipse(2.5, 2.0, z),
                 false,
+            ),
+            (
+                "a flat ellipse and its copy a rounding step aside",
+                aside(0.01, x, 0.0),
+                aside(0.01, x, 1e-8),
+                true,
+            ),
+            (
+                "a flat ellipse and its copy too far aside",
+                aside(0.01, x, 0.0),
+                aside(0.01, x, 1e-5),
+                false,
+            ),
+            (
+                "a nearly round ellipse and its copy with its axes a little turned",
+                aside(2.999, x, 0.0),
+                aside(2.999, x + y * 1e-5, 0.0),
+                true,
             ),
         ] {
             for uses in [1, 2] {

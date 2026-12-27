@@ -4351,13 +4351,15 @@ fn drop_arcs_on_closed_sections(mut sections: Vec<SectionEdge>, tol: f64) -> Vec
 
 /// A bound on how far apart two whole circles or ellipses lie, each read
 /// as `c + a cos t U + b sin t V` with its axes as stored, of any length.
-/// With the second's axes taken with signs `su`, `sv`, its point at the
-/// parameter `t2` with `cos t2 = su cos t`, `sin t2 = sv sin t` stands from
-/// the first's at `t` by the centres' gap plus `cos t A + sin t B`, at most
-/// `hypot(|A|, |B|)`, `A` and `B` the gaps between the axes so signed and
-/// scaled. NaN for any other curve. The splitter's bounds read a conic in
-/// a unit frame, which an ellipse whose axes a file rounded off unit lacks.
-fn whole_conics_apart(a: &EdgeCurve, b: &EdgeCurve) -> f64 {
+/// The second is read from `t = phase`, either way round, where its two
+/// semi-axes come nearest the first's: a flat ellipse's own parameter runs
+/// far for a small step along it, and a nearly round one's axes turn far for
+/// a small change of shape. Its point there stands from the first's at `t` by
+/// the centres' gap plus `cos t A + sin t B`, at most `hypot(|A|, |B|)`, `A`
+/// and `B` the gaps between the semi-axes so read. NaN for any other curve.
+/// The splitter's bounds read a conic in a unit frame, which an ellipse whose
+/// axes a file rounded off unit lacks.
+pub(super) fn whole_conics_apart(a: &EdgeCurve, b: &EdgeCurve) -> f64 {
     use brepkit_math::vec::Vec3;
     let form = |e: &EdgeCurve| -> Option<(Point3, f64, f64, Vec3, Vec3)> {
         match e {
@@ -4382,13 +4384,15 @@ fn whole_conics_apart(a: &EdgeCurve, b: &EdgeCurve) -> f64 {
     let rounding =
         16.0 * f64::EPSILON * (size(ca) + size(cb) + reach(aa, ua, ba, va) + reach(ab, ub, bb, vb));
     let centres = (ca - cb).length();
-    let mut best = f64::INFINITY;
-    for (su, sv) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
-        let major = ub * (su * ab) - ua * aa;
-        let minor = vb * (sv * bb) - va * ba;
-        best = best.min(centres + major.length().hypot(minor.length()));
-    }
-    best + rounding
+    let (ua, va) = (ua * aa, va * ba);
+    let [with, against] = [1.0, -1.0].map(|way| {
+        let (ub, vb) = (ub * ab, vb * (way * bb));
+        let phase = (ua.dot(vb) - va.dot(ub)).atan2(ua.dot(ub) + va.dot(vb));
+        let (sin, cos) = phase.sin_cos();
+        let (major, minor) = (ub * cos + vb * sin - ua, vb * cos - ub * sin - va);
+        major.length().hypot(minor.length())
+    });
+    centres + with.min(against) + rounding
 }
 
 fn drop_boundary_duplicates_beside_real_sections(
