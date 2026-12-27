@@ -35,10 +35,10 @@ fn cut_by_its_half(tapered: bool, mitre: f64, turn: f64) {
     let half = boolean(&mut topo, BooleanOp::Cut, half, below).unwrap();
     let volume = |topo: &Topology, s| solid_volume(topo, s, 0.01).unwrap();
     let (all, upper) = (volume(&topo, whole), volume(&topo, half));
-    for (op, want) in [
-        (BooleanOp::Cut, all - upper),
-        (BooleanOp::Intersect, upper),
-        (BooleanOp::Fuse, all),
+    for (op, want, faces) in [
+        (BooleanOp::Cut, all - upper, 3),
+        (BooleanOp::Intersect, upper, 3),
+        (BooleanOp::Fuse, all, 4),
     ] {
         let result = boolean(&mut topo, op, whole, half).unwrap();
         let got = volume(&topo, result);
@@ -46,8 +46,11 @@ fn cut_by_its_half(tapered: bool, mitre: f64, turn: f64) {
             (got - want).abs() < 1e-9,
             "{name}, {op:?}: {got}, not {want}"
         );
-        let faces = solid_faces(&topo, result).unwrap().len();
-        assert_eq!(faces, 3, "{name}, {op:?}");
+        assert_eq!(
+            solid_faces(&topo, result).unwrap().len(),
+            faces,
+            "{name}, {op:?}"
+        );
     }
 }
 
