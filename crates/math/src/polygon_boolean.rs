@@ -144,11 +144,19 @@ pub fn polygon_boolean(
     let mut weld = Weld::new(tol, &[&poly_a.verts, &poly_b.verts]);
     let mut ring_a = weld.ring(&poly_a);
     let mut ring_b = weld.ring(&poly_b);
+    let mut outlines = (Vec::new(), Vec::new());
     for _ in 0..CUTTING_PASSES {
+        let known = weld.points.len();
         let (cuts_a, cuts_b) = mutual_cuts(&ring_a, &ring_b, &mut weld);
+        let settled = crosses_only([&cuts_a, &cuts_b], known, &weld);
         let cut_a = cut_ring(&ring_a, cuts_a, &weld);
         let cut_b = cut_ring(&ring_b, cuts_b, &weld);
-        let settled = cut_a == ring_a && cut_b == ring_b;
+        let settled = settled || (cut_a == ring_a && cut_b == ring_b);
+        outlines = if settled {
+            (ring_a, ring_b)
+        } else {
+            (cut_a.clone(), cut_b.clone())
+        };
         (ring_a, ring_b) = (cut_a, cut_b);
         if settled {
             break;
@@ -158,7 +166,7 @@ pub fn polygon_boolean(
 
     let mut selected: Vec<Piece> = Vec::new();
     let points = |ring: &[usize]| ring.iter().map(|&k| weld.points[k]).collect::<Vec<_>>();
-    let (outline_a, outline_b) = (points(&ring_a), points(&ring_b));
+    let (outline_a, outline_b) = (points(&outlines.0), points(&outlines.1));
     let pick = |own, others, outline: &[Point2], source, out: &mut Vec<Piece>| {
         select_pieces(own, others, outline, &weld, op, source, out);
     };
@@ -442,6 +450,16 @@ fn mutual_cuts(
         }
     }
     (cuts_a, cuts_b)
+}
+
+/// Whether the cuts leave every edge where it was: each is a crossing, one of
+/// the points from `known` on, that is a vertex of its own. No edge then bends,
+/// so another pass has nothing to find, and the rings without their cuts have
+/// the same outlines.
+fn crosses_only(cuts: [&[Vec<Cut>]; 2], known: usize, weld: &Weld) -> bool {
+    let bends = |&(t, index): &Cut| index < known && t > 0.0 && t < 1.0;
+    !cuts.into_iter().flatten().flatten().any(bends)
+        && (known..weld.points.len()).all(|k| weld.vertex(k) == k)
 }
 
 /// A directed sub-edge between two welded vertices.
@@ -888,6 +906,21 @@ mod tests {
         assert_eq!(res.outer.len(), 1, "outer boundary preserved");
         assert_eq!(res.holes.len(), 1, "punched void is a hole");
         assert_area_close(res.area(), 96.0, 1e-6);
+    }
+
+    /// A wedge whose slant side runs beside its base, crossed by a slab's edge
+    /// that also runs beside both: each crossing lies within the tolerance of
+    /// the other side, which stays where it is.
+    #[test]
+    fn a_wedge_crossed_beside_both_its_sides_keeps_its_tip() {
+        let p = Point2::new;
+        let wedge = [p(-10.0, 0.0), p(10.0, 0.0), p(8.0, 0.005), p(-10.0, 0.11)];
+        let slab = [p(-9.0, -0.18), p(9.0, 0.18), p(0.0, 5.0)];
+        let union = polygon_boolean(&slab, &wedge, BooleanOp::Union, 0.05);
+        let shared = polygon_boolean(&slab, &wedge, BooleanOp::Intersection, 0.05);
+        assert_eq!((union.outer.len(), union.holes.len()), (1, 0));
+        let apart = signed_area(&slab) + signed_area(&wedge);
+        assert_area_close(union.area() + shared.area(), apart, 1e-9);
     }
 
     #[test]
