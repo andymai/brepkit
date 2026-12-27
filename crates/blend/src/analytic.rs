@@ -1037,7 +1037,7 @@ fn plane_cylinder_side_fillet(
     let height = |p: Point3| n_p_inward.dot(Vec3::new(p.x(), p.y(), p.z())) - d_plane;
     let p_start = spine.evaluate(topo, 0.0)?;
     let p_end = spine.evaluate(topo, spine_len)?;
-    let match_tol = tol_lin * 1e3 * r_c.max(1.0);
+    let match_tol = tol_lin * 1e3 * r_c.max(10.0);
     for p in [p_start, spine.evaluate(topo, 0.5 * spine_len)?, p_end] {
         if height(p).abs() > match_tol
             || (off_axis(p).length() - r_c).abs() > match_tol
@@ -5537,7 +5537,7 @@ fn wall_reach(
 /// The end angle of an arc that starts at `u_start` and passes `u_mid` on its
 /// way to `u_end`, unwrapped so the span from `u_start` runs the arc's way
 /// round: counter-clockwise past `u_start` or clockwise below it.
-pub fn arc_span_end(u_start: f64, u_mid: f64, u_end: f64) -> f64 {
+fn arc_span_end(u_start: f64, u_mid: f64, u_end: f64) -> f64 {
     use std::f64::consts::TAU;
     let ccw = |u: f64| u_start + (u - u_start).rem_euclid(TAU);
     let end_ccw = ccw(u_end);

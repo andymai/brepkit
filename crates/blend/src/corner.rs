@@ -12,12 +12,11 @@
 //!   cross-section and support boundaries.
 //! - **None** — 0-1 stripes; no corner needed.
 
-use brepkit_math::curves::Circle3D;
 use brepkit_math::madd::Madd;
 use brepkit_math::nurbs::curve::NurbsCurve;
 use brepkit_math::nurbs::knot_ops::curve_split;
 use brepkit_math::nurbs::surface::NurbsSurface;
-use brepkit_math::surfaces::{CylindricalSurface, ToroidalSurface};
+use brepkit_math::surfaces::CylindricalSurface;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{Edge, EdgeCurve, EdgeId};
@@ -1869,6 +1868,11 @@ pub fn check_equal_two_edge_admissibility(
 /// which holds on the material's side of a convex corner and in the air of a
 /// pocket's.
 ///
+/// A stripe runs along its edge's vertices, which a file's rounding leaves a
+/// little off the planes beside it. Its end at a ball is put on them, so that
+/// the three stripes of a corner share the ball. Its other end stays at its
+/// vertex, where the round ends or meets the next one.
+///
 /// `solid_faces` scopes the "clean trihedral corner" check to the faces of
 /// the solid this build actually operates on, which an arena shared across a
 /// whole session makes load-bearing (see `incident_face_count`).
@@ -1882,9 +1886,13 @@ pub fn set_back_convex_trihedral_stripes(
         .iter()
         .map(|result| result.stripe.clone())
         .collect();
+    let placed: Vec<Stripe> = original_stripes
+        .iter()
+        .map(|stripe| on_its_planes(topo, stripe))
+        .collect::<Result<_, _>>()?;
     let mut trim_ranges = vec![(0.0_f64, 1.0_f64); original_stripes.len()];
-    let mut balls: Vec<[Option<Point3>; 2]> = vec![[None; 2]; original_stripes.len()];
     let mut setback_edges = std::collections::HashSet::new();
+    let mut corners = vec![None; original_stripes.len()];
     // Each walked round's cuts: the ball's centre, and whether from its start.
     let mut walked_cuts: Vec<(usize, Point3, bool)> = Vec::new();
 
@@ -1919,20 +1927,14 @@ pub fn set_back_convex_trihedral_stripes(
             .iter()
             .any(|&index| matches!(original_stripes[index].surface, FaceSurface::Nurbs(_)))
         {
-            if let Some(centre) = walked_corner(
-                topo,
-                junction.vertex,
-                &indices,
-                &original_stripes,
-                solid_faces,
-            )? {
+            if let Some(centre) =
+                walked_corner(topo, junction.vertex, &indices, &placed, solid_faces)?
+            {
                 let vertex = topo.vertex(junction.vertex)?.point();
                 for &index in &indices {
-                    let stripe = &original_stripes[index];
-                    let spine_start = stripe.spine.evaluate(topo, 0.0)?;
-                    let spine_end = stripe.spine.evaluate(topo, stripe.spine.length())?;
-                    let from_start =
-                        (spine_start - vertex).length() <= (spine_end - vertex).length();
+                    let stripe = &placed[index];
+                    let from_start = starts_at(topo, stripe, vertex)?;
+                    corners[index] = Some(junction.vertex);
                     if matches!(stripe.surface, FaceSurface::Nurbs(_)) {
                         walked_cuts.push((index, centre, from_start));
                         continue;
@@ -1946,7 +1948,6 @@ pub fn set_back_convex_trihedral_stripes(
                         continue;
                     }
                     let fraction = ((centre - first.center).dot(run) / length).clamp(0.0, 1.0);
-                    balls[index][usize::from(!from_start)] = Some(centre);
                     if from_start {
                         trim_ranges[index].0 = trim_ranges[index].0.max(fraction);
                     } else {
@@ -1956,24 +1957,16 @@ pub fn set_back_convex_trihedral_stripes(
             }
             continue;
         }
-        let Some((centre, fractions)) = convex_trihedral_setback(
-            topo,
-            junction.vertex,
-            &indices,
-            &original_stripes,
-            solid_faces,
-        )?
+        let Some(fractions) =
+            convex_trihedral_setback(topo, junction.vertex, &indices, &placed, solid_faces)?
         else {
             continue;
         };
         let vertex = topo.vertex(junction.vertex)?.point();
         for (&index, fraction) in indices.iter().zip(fractions) {
-            let stripe = &original_stripes[index];
-            let spine_start = stripe.spine.evaluate(topo, 0.0)?;
-            let spine_end = stripe.spine.evaluate(topo, stripe.spine.length())?;
-            let from_start = (spine_start - vertex).length() <= (spine_end - vertex).length();
-            balls[index][usize::from(!from_start)] = Some(centre);
-            if from_start {
+            let stripe = &placed[index];
+            corners[index] = Some(junction.vertex);
+            if starts_at(topo, stripe, vertex)? {
                 trim_ranges[index].0 = trim_ranges[index].0.max(fraction);
             } else {
                 trim_ranges[index].1 = trim_ranges[index].1.min(fraction);
@@ -2025,27 +2018,28 @@ pub fn set_back_convex_trihedral_stripes(
             result.stripe.contact2 = contact2;
             result.stripe.sections = vec![first, last];
         } else {
-            let first = result.stripe.sections[0].clone();
-            let last = result.stripe.sections[1].clone();
-            result.stripe.contact1 = trim_nurbs_curve(&result.stripe.contact1, start, end)?;
-            result.stripe.contact2 = trim_nurbs_curve(&result.stripe.contact2, start, end)?;
-            result.stripe.sections = vec![
-                interpolate_section(&first, &last, start),
-                interpolate_section(&first, &last, end),
+            let stripe = &placed[index];
+            let ends = &stripe.sections;
+            let mut trimmed = stripe.clone();
+            trimmed.contact1 = trim_nurbs_curve(&stripe.contact1, start, end)?;
+            trimmed.contact2 = trim_nurbs_curve(&stripe.contact2, start, end)?;
+            trimmed.sections = vec![
+                interpolate_section(&ends[0], &ends[1], start),
+                interpolate_section(&ends[0], &ends[1], end),
             ];
-        }
-        let mut moved = 0.0_f64;
-        for (centre, trimmed, at_start) in [
-            (balls[index][0], start > TOL, true),
-            (balls[index][1], end < 1.0 - TOL, false),
-        ] {
-            if let Some(centre) = centre.filter(|_| trimmed) {
-                let by = put_end_on_ball(topo, &mut result.stripe, centre, at_start)?;
-                moved = moved.max(by);
+            for (side, whole) in [start <= TOL, end >= 1.0 - TOL].into_iter().enumerate() {
+                let section = &original_stripes[index].sections[side];
+                if let Some(vertex) = corners[index].filter(|_| whole)
+                    && section.center != ends[side].center
+                {
+                    trimmed.sections[side] = section.clone();
+                    trimmed = between_its_ends(trimmed)?;
+                    if !contacts_on_band(&trimmed) {
+                        return Err(BlendError::CornerFailure { vertex });
+                    }
+                }
             }
-        }
-        if moved > TOL {
-            run_between_ends(&mut result.stripe)?;
+            result.stripe = trimmed;
         }
         setback_edges.extend(original_stripes[index].spine_edges().iter().copied());
     }
@@ -2063,129 +2057,80 @@ pub fn set_back_convex_trihedral_stripes(
     Ok(setback_edges)
 }
 
-/// Puts the first section (`at_start`) or the last of a set-back stripe on
-/// the ball at `centre`. The stripe runs along its edge's vertices, and where
-/// these lie a little off the faces, as a file's rounding leaves them, the
-/// three stripes of a corner pass beside the ball and beside each other: they
-/// share its contacts only where each contact is the ball's own on its face.
-/// Returns how far the section moved.
-fn put_end_on_ball(
-    topo: &Topology,
-    stripe: &mut Stripe,
-    centre: Point3,
-    at_start: bool,
-) -> Result<f64, BlendError> {
-    let section = if at_start {
-        stripe.sections.first_mut()
-    } else {
-        stripe.sections.last_mut()
-    };
-    let Some(section) = section.filter(|s| (s.center - centre).length() <= ON_BALL) else {
-        return Ok(0.0);
-    };
-    let (p1, _) = crate::walked_setback::foot(topo, stripe.face1, centre)?;
-    let (p2, _) = crate::walked_setback::foot(topo, stripe.face2, centre)?;
-    let moved = [(section.p1, p1), (section.p2, p2), (section.center, centre)]
-        .into_iter()
-        .fold(0.0, |far: f64, (from, to)| far.max((to - from).length()));
-    (section.p1, section.p2, section.center) = (p1, p2, centre);
-    for (contact, foot) in [(&mut stripe.contact1, p1), (&mut stripe.contact2, p2)] {
-        let mut points = contact.control_points().to_vec();
-        let end = if at_start {
-            points.first_mut()
-        } else {
-            points.last_mut()
-        };
-        if let Some(end) = end {
-            *end = foot;
-        }
-        *contact = NurbsCurve::new(
-            contact.degree(),
-            contact.knots().to_vec(),
-            points,
-            contact.weights().to_vec(),
-        )?;
-    }
-    Ok(moved)
+/// Whether `stripe`'s spine starts, and does not end, at `vertex`.
+fn starts_at(topo: &Topology, stripe: &Stripe, vertex: Point3) -> Result<bool, BlendError> {
+    let start = stripe.spine.evaluate(topo, 0.0)?;
+    let end = stripe.spine.evaluate(topo, stripe.spine.length())?;
+    Ok((start - vertex).length() <= (end - vertex).length())
 }
 
-/// Runs a set-back stripe's band and contacts from its first section to its
-/// last again, where one was put on a ball beside the stripe: the tube about
-/// the line or the arc through both centres. A straight contact runs between
-/// its ends already, and a round one becomes an arc about the tube's axis.
-fn run_between_ends(stripe: &mut Stripe) -> Result<(), BlendError> {
-    let [first, last] = stripe.sections.as_slice() else {
-        return Ok(());
+/// A round between two planes, moved by the least step that puts each end's
+/// contacts on them. Any other stripe is made on its faces already, and one
+/// that lies farther off its planes than a file's rounding stays as it is.
+fn on_its_planes(topo: &Topology, stripe: &Stripe) -> Result<Stripe, BlendError> {
+    const ROUNDING: f64 = 5e-5;
+    let faces = [topo.face(stripe.face1)?, topo.face(stripe.face2)?];
+    let (
+        FaceSurface::Plane { normal: n1, d: d1 },
+        FaceSurface::Plane { normal: n2, d: d2 },
+        [first, last],
+    ) = (
+        faces[0].surface(),
+        faces[1].surface(),
+        stripe.sections.as_slice(),
+    )
+    else {
+        return Ok(stripe.clone());
     };
-    let (from, to) = (first.center, last.center);
-    match &stripe.surface {
-        FaceSurface::Cylinder(band) => {
-            let along = to - from;
-            let axis = if along.dot(band.axis()) < 0.0 {
-                -along
-            } else {
-                along
-            };
-            let origin = from + along * ((band.origin() - from).dot(along) / along.dot(along));
-            stripe.surface = FaceSurface::Cylinder(CylindricalSurface::with_ref_dir(
-                origin,
-                axis,
-                band.radius(),
-                band.x_axis(),
-            )?);
-        }
-        FaceSurface::Torus(band) => {
-            let Some(path) = circle_through(band.center(), band.z_axis(), from, to)? else {
-                return Ok(());
-            };
-            let (centre, axis) = (path.center(), path.normal());
-            let run = |contact: &NurbsCurve| -> Result<NurbsCurve, BlendError> {
-                let (t0, t1) = contact.domain();
-                let [start, middle, end] =
-                    [t0, f64::midpoint(t0, t1), t1].map(|t| contact.evaluate(t));
-                let about = centre + axis * (start - centre).dot(axis);
-                let Some(circle) = circle_through(about, axis, start, end)? else {
-                    return Ok(contact.clone());
-                };
-                let [u0, middle, u1] = [start, middle, end].map(|p| circle.project(p));
-                let u1 = crate::analytic::arc_span_end(u0, middle, u1);
-                crate::analytic::circle_arc_to_nurbs(&circle, u0, u1)
-            };
-            let contacts = (run(&stripe.contact1)?, run(&stripe.contact2)?);
-            stripe.surface = FaceSurface::Torus(ToroidalSurface::with_axis_and_ref_dir(
-                centre,
-                path.radius(),
-                band.minor_radius(),
-                axis,
-                band.x_axis(),
-            )?);
-            (stripe.contact1, stripe.contact2) = contacts;
-        }
-        _ => {}
-    }
-    Ok(())
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    let (cos, sin_sq) = (n1.dot(*n2), n1.cross(*n2).length_squared());
+    let moved = |section: &CircSection| {
+        let off1 = d1 - n1.dot(section.p1 - origin);
+        let off2 = d2 - n2.dot(section.p2 - origin);
+        let along = [off1 - cos * off2, off2 - cos * off1].map(|by| by / sin_sq);
+        let step = *n1 * along[0] + *n2 * along[1];
+        (step.length() <= ROUNDING).then(|| CircSection {
+            p1: section.p1 + step,
+            p2: section.p2 + step,
+            center: section.center + step,
+            ..section.clone()
+        })
+    };
+    let (Some(first), Some(last)) = (moved(first), moved(last)) else {
+        return Ok(stripe.clone());
+    };
+    between_its_ends(Stripe {
+        sections: vec![first, last],
+        ..stripe.clone()
+    })
 }
 
-/// The circle through `from` and `to` nearest to the one about `centre` and
-/// `axis` that passes beside them. `None` where its plane would have to turn
-/// so far that it leaves that one elsewhere: where the two lie close
-/// together, across the gap of an arc that all but closes.
-fn circle_through(
-    centre: Point3,
-    axis: Vec3,
-    from: Point3,
-    to: Point3,
-) -> Result<Option<Circle3D>, BlendError> {
-    let chord = (to - from).normalize()?;
-    let normal = (axis - chord * axis.dot(chord)).normalize()?;
-    let middle = from + (to - from) * 0.5;
-    let centre =
-        centre - normal * (centre - from).dot(normal) - chord * (centre - middle).dot(chord);
-    let radius = (from - centre).length();
-    if (normal - axis).length() * radius > ON_BALL {
-        return Ok(None);
-    }
-    Ok(Some(Circle3D::new(centre, normal, radius)?))
+/// `stripe` as the straight round from its first section to its last.
+fn between_its_ends(mut stripe: Stripe) -> Result<Stripe, BlendError> {
+    let (first, last) = (&stripe.sections[0], &stripe.sections[1]);
+    stripe.surface = FaceSurface::Cylinder(CylindricalSurface::new(
+        first.center,
+        last.center - first.center,
+        first.radius,
+    )?);
+    stripe.contact1 = crate::analytic::nurbs_line(first.p1, last.p1)?;
+    stripe.contact2 = crate::analytic::nurbs_line(first.p2, last.p2)?;
+    Ok(stripe)
+}
+
+/// Whether the ends of a straight round's contacts are its radius from its
+/// axis. A contact between two sections that are not square to the axis comes
+/// nearer to it, the more so the shorter the round.
+fn contacts_on_band(stripe: &Stripe) -> bool {
+    let FaceSurface::Cylinder(band) = &stripe.surface else {
+        return false;
+    };
+    stripe.sections.iter().all(|section| {
+        [section.p1, section.p2].into_iter().all(|contact| {
+            let from_axis = (contact - band.origin()).cross(band.axis()).length();
+            (from_axis - band.radius()).abs() <= TOL
+        })
+    })
 }
 
 /// The ball of a convex corner where three walked rounds of one radius meet
@@ -2272,7 +2217,7 @@ fn convex_trihedral_setback(
     indices: &[usize],
     stripes: &[Stripe],
     solid_faces: &[FaceId],
-) -> Result<Option<(Point3, Vec<f64>)>, BlendError> {
+) -> Result<Option<Vec<f64>>, BlendError> {
     // A setback ball only exists when the junction is a clean trihedral
     // corner (three support faces). Junctions where extra faces pass
     // through (e.g. a rib wall meeting a box corner) are not convex
@@ -2332,7 +2277,7 @@ fn convex_trihedral_setback(
             }
         }
         if fractions.len() == indices.len() {
-            return Ok(Some((center, fractions)));
+            return Ok(Some(fractions));
         }
     }
     Ok(None)
@@ -2448,12 +2393,6 @@ fn trihedral_ball_centre(topo: &Topology, radius: f64, support_faces: &[FaceId])
     ))
 }
 
-/// How near a corner's ball a stripe's centreline must pass to be set back to
-/// the ball. A stripe is kept with its contacts up to 1e-5 off its faces. That
-/// puts its centreline at most five times as far from the ball where the faces
-/// meet at 25 to 155 degrees.
-const ON_BALL: f64 = 5e-5;
-
 /// The path of a two-section analytic stripe's ball centre: the tube's
 /// centre circle for a toroidal band (a plane and a cylinder round its rim),
 /// else the straight line between its sections' centres (a cylindrical band
@@ -2538,13 +2477,13 @@ fn centreline_ball_centre(indices: &[usize], stripes: &[Stripe]) -> Option<Point
     let centre = on_first + (on_second - on_first) * 0.5;
     centrelines
         .iter()
-        .all(|centreline| on_centreline(centreline, centre, ON_BALL))
+        .all(|centreline| on_centreline(centreline, centre, TOL * 100.0))
         .then_some(centre)
 }
 
 /// The ball centre of a convex trihedral corner: the three support planes'
-/// common offset, or, when a support is curved, the centre of the ball that
-/// touches all three where the incident stripes' centrelines meet.
+/// common offset, or, when a support is curved, the point the incident
+/// stripes' centrelines share.
 fn junction_ball_centre(
     topo: &Topology,
     radius: f64,
@@ -2552,16 +2491,8 @@ fn junction_ball_centre(
     indices: &[usize],
     stripes: &[Stripe],
 ) -> Option<Point3> {
-    trihedral_ball_centre(topo, radius, support_faces).or_else(|| {
-        let near = centreline_ball_centre(indices, stripes)?;
-        <&[FaceId; 3]>::try_from(support_faces)
-            .ok()
-            .and_then(|faces| {
-                crate::walked_setback::solve_ball(topo, faces, radius.abs(), near).ok()?
-            })
-            .filter(|ball| (*ball - near).length() <= ON_BALL)
-            .or(Some(near))
-    })
+    trihedral_ball_centre(topo, radius, support_faces)
+        .or_else(|| centreline_ball_centre(indices, stripes))
 }
 
 /// Where `centre` lies along `stripe`'s centreline, as a fraction from its
@@ -2570,7 +2501,7 @@ fn junction_ball_centre(
 /// round the same axis). `None` when the centre is off the centreline.
 fn centreline_fraction(topo: &Topology, stripe: &Stripe, centre: Point3) -> Option<f64> {
     let centreline = stripe_centreline(stripe)?;
-    if !on_centreline(&centreline, centre, ON_BALL) {
+    if !on_centreline(&centreline, centre, TOL * 100.0) {
         return None;
     }
     match centreline {
@@ -2771,8 +2702,8 @@ fn setback_trimmed_classification(
             let Some(section) = contact_section_at_vertex(vertex_id, &stripes[index], topo) else {
                 return Ok(None);
             };
-            // A set-back section is the solved ball's own, so the match only
-            // has to absorb round-off, scaled to the radius.
+            // A set-back section centre is the solved ball centre itself, so
+            // the match band only needs to absorb round-off, scaled to the radius.
             if (section.center - ball_centre).length() <= radius * 1e-6 {
                 at_ball_centre += 1;
             }

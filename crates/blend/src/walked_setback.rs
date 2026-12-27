@@ -29,11 +29,7 @@ use crate::stripe::Stripe;
 const ON_CENTRELINE: f64 = 5e-3;
 
 /// The foot of `point` on `face`'s surface.
-pub fn foot(
-    topo: &Topology,
-    face: FaceId,
-    point: Point3,
-) -> Result<(Point3, (f64, f64)), BlendError> {
+fn foot(topo: &Topology, face: FaceId, point: Point3) -> Result<(Point3, (f64, f64)), BlendError> {
     let surface = topo.face(face)?.surface().clone();
     if let FaceSurface::Plane { normal, d } = surface {
         let off = normal.dot(Vec3::new(point.x(), point.y(), point.z())) - d;
@@ -92,7 +88,7 @@ fn along_centres(centres: &[Point3], point: Point3) -> Option<(usize, f64, f64)>
 }
 
 /// The ball of `radius` touching all three `faces`, from a first guess.
-pub fn solve_ball(
+fn solve_ball(
     topo: &Topology,
     faces: &[FaceId; 3],
     radius: f64,

@@ -5,8 +5,10 @@
 
 use std::f64::consts::PI;
 
+use brepkit_blend::BlendError;
 use brepkit_math::mat::Mat4;
 use brepkit_math::vec::{Point3, Vec3};
+use brepkit_operations::OperationsError;
 use brepkit_operations::blend_ops::fillet_v2;
 use brepkit_operations::boolean::{BooleanOp, boolean};
 use brepkit_operations::extrude::extrude;
@@ -19,8 +21,9 @@ use brepkit_topology::Topology;
 use brepkit_topology::builder::{make_planar_face_from_wire, make_polygon_wire};
 use brepkit_topology::edge::EdgeId;
 use brepkit_topology::explorer::{solid_edges, solid_faces};
-use brepkit_topology::face::FaceSurface;
+use brepkit_topology::face::{Face, FaceSurface};
 use brepkit_topology::solid::SolidId;
+use brepkit_topology::wire::OrientedEdge;
 
 fn edges_at(topo: &Topology, solid: SolidId, corner: [f64; 3]) -> Vec<EdgeId> {
     solid_edges(topo, solid)
@@ -81,18 +84,22 @@ fn volume(topo: &Topology, solid: SolidId) -> f64 {
     solid_volume(topo, solid, 0.0005).unwrap()
 }
 
-/// The rounds and balls hold every edge about them, and each corner of a ball
-/// is on the flat face it touches.
-fn assert_edges_on_rounds(topo: &Topology, solid: SolidId, within: f64) {
+/// The rounds and balls hold every edge about them. The flat face beside a
+/// round holds the edge along which the two touch, but for the `loose` it is
+/// off the vertices where a round ends, and each corner of a ball.
+fn assert_edges_on_rounds(topo: &Topology, solid: SolidId, within: f64, loose: f64) {
     let origin = Point3::new(0.0, 0.0, 0.0);
     let faces: Vec<_> = solid_faces(topo, solid)
         .unwrap()
         .into_iter()
         .map(|face| topo.face(face).unwrap())
         .collect();
-    let vertices = |wire| -> Vec<_> {
-        let wire = topo.wire(wire).unwrap();
-        let edges = wire.edges().iter().map(|e| topo.edge(e.edge()).unwrap());
+    let edges = |face: &Face| -> Vec<EdgeId> {
+        let wire = topo.wire(face.outer_wire()).unwrap();
+        wire.edges().iter().map(OrientedEdge::edge).collect()
+    };
+    let vertices = |face: &Face| -> Vec<_> {
+        let edges = edges(face).into_iter().map(|e| topo.edge(e).unwrap());
         edges.flat_map(|e| [e.start(), e.end()]).collect()
     };
     for face in &faces {
@@ -100,8 +107,8 @@ fn assert_edges_on_rounds(topo: &Topology, solid: SolidId, within: f64) {
             continue;
         }
         let kind = face.surface().type_tag();
-        for oriented in topo.wire(face.outer_wire()).unwrap().edges() {
-            let edge = topo.edge(oriented.edge()).unwrap();
+        for id in edges(face) {
+            let edge = topo.edge(id).unwrap();
             let [from, to] = [edge.start(), edge.end()].map(|v| topo.vertex(v).unwrap().point());
             let (t0, t1) = edge.curve().domain_with_endpoints(from, to);
             for k in 0..=16 {
@@ -110,19 +117,29 @@ fn assert_edges_on_rounds(topo: &Topology, solid: SolidId, within: f64) {
                 let (u, v) = face.surface().project_point(at).unwrap();
                 let off = (face.surface().evaluate(u, v).unwrap() - at).length();
                 assert!(off < within, "an edge {off} off a {kind}");
+                for flat in &faces {
+                    if let FaceSurface::Plane { normal, d } = flat.surface()
+                        && edges(flat).contains(&id)
+                        && face.surface().normal(u, v).dot(*normal).abs() > 0.999
+                    {
+                        let off = (normal.dot(at - origin) - d).abs();
+                        let within = loose + 1e-8;
+                        assert!(off < within, "an edge of a {kind} {off} off its flat face");
+                    }
+                }
             }
         }
         if !matches!(face.surface(), FaceSurface::Sphere(_)) {
             continue;
         }
-        for vertex in vertices(face.outer_wire()) {
+        for vertex in vertices(face) {
             let at = topo.vertex(vertex).unwrap().point();
             for flat in &faces {
                 if let FaceSurface::Plane { normal, d } = flat.surface()
-                    && vertices(flat.outer_wire()).contains(&vertex)
+                    && vertices(flat).contains(&vertex)
                 {
                     let off = (normal.dot(at - origin) - d).abs();
-                    assert!(off < within, "a ball's corner {off} off its flat face");
+                    assert!(off < 1e-8, "a ball's corner {off} off its flat face");
                 }
             }
         }
@@ -135,9 +152,10 @@ fn taken(radius: f64, length: f64, corners: f64) -> f64 {
     (1.0 - PI / 4.0) * radius.powi(2) * length + corners * (1.0 - PI / 6.0) * radius.powi(3)
 }
 
-/// What the round takes off, once it is seen to round every edge.
-fn rounded(topo: &mut Topology, solid: SolidId, edges: &[EdgeId], radius: f64) -> f64 {
-    rounded_within(topo, solid, edges, radius, 1e-8)
+/// What the round takes off, once it is seen to round every edge. The planes
+/// lie up to `loose` off the vertices where a round ends without a ball.
+fn rounded(topo: &mut Topology, solid: SolidId, edges: &[EdgeId], radius: f64, loose: f64) -> f64 {
+    rounded_within(topo, solid, edges, radius, 1e-8, loose)
 }
 
 /// [`rounded`], its edges no more than `within` off the rounds.
@@ -147,6 +165,7 @@ fn rounded_within(
     edges: &[EdgeId],
     radius: f64,
     within: f64,
+    loose: f64,
 ) -> f64 {
     let before = volume(topo, solid);
     let result = fillet_v2(topo, solid, edges, radius).unwrap();
@@ -156,12 +175,16 @@ fn rounded_within(
     assert!(report.is_valid(), "{:?}", report.issues);
     let mesh = tessellate_solid(topo, result.solid, 0.01).unwrap();
     assert!(is_watertight(&mesh));
-    assert_edges_on_rounds(topo, result.solid, within);
+    assert_edges_on_rounds(topo, result.solid, within, loose);
     before - volume(topo, result.solid)
 }
 
 fn assert_takes(took: f64, takes: f64) {
     assert!((took - takes).abs() < 0.02, "took {took}, not {takes}");
+}
+
+fn farthest(by: [f64; 3]) -> f64 {
+    by.into_iter().fold(0.0, |far, by| far.max(by.abs()))
 }
 
 const SHIFTS: [[f64; 3]; 6] = [
@@ -182,7 +205,7 @@ fn a_blocks_corner_rounds() {
             shift_planes(topo, solid, by);
             let edges = edges_at(topo, solid, [0.0, 0.0, 10.0]);
             assert_eq!(edges.len(), 3);
-            let took = rounded(topo, solid, &edges, radius);
+            let took = rounded(topo, solid, &edges, radius, farthest(by));
             assert_takes(took, taken(radius, 50.0 - 3.0 * radius, 1.0));
         }
     }
@@ -197,14 +220,16 @@ fn every_edge_of_a_block_rounds() {
             shift_planes(topo, solid, by);
             let edges = solid_edges(topo, solid).unwrap();
             assert_eq!(edges.len(), 12);
-            let took = rounded(topo, solid, &edges, radius);
+            let took = rounded(topo, solid, &edges, radius, 0.0);
             assert_takes(took, taken(radius, 4.0 * (50.0 - 6.0 * radius), 8.0));
         }
     }
 }
 
 /// The corner of a block whose sides meet at 25 to 155 degrees, where a
-/// round lies farthest from its ball for the same error in a plane.
+/// round lies farthest from its ball for the same error in a plane. Two of
+/// the rounds run on past their vertices to an oblique side, a tenth of their
+/// length at most.
 #[test]
 fn a_sharp_or_blunt_corner_rounds() {
     for degrees in [25.0_f64, 60.0, 120.0, 155.0] {
@@ -229,13 +254,53 @@ fn a_sharp_or_blunt_corner_rounds() {
             shift_facing(topo, solid, outward, by);
             let edges = edges_at(topo, solid, [0.0, 0.0, 10.0]);
             assert_eq!(edges.len(), 3);
-            rounded(topo, solid, &edges, radius)
+            rounded(topo, solid, &edges, radius, 1.1 * farthest(by))
         };
         for radius in [0.01, 0.5] {
             let on_its_planes = took([0.0; 3], radius);
             for by in [[9e-6, 0.0, 0.0], [9e-6, -9e-6, 3e-6], [9e-6; 3], [-9e-6; 3]] {
                 assert_takes(took(by, radius), on_its_planes);
             }
+        }
+    }
+}
+
+/// A block hardly wider than two radii leaves its rounds next to no length
+/// between their balls.
+#[test]
+fn a_round_that_all_but_vanishes_between_two_balls_stays_on_its_faces() {
+    for by in SHIFTS {
+        let topo = &mut Topology::new();
+        let solid = make_box(topo, 2.001, 20.0, 10.0).unwrap();
+        shift_planes(topo, solid, by);
+        let edges = solid_edges(topo, solid).unwrap();
+        let took = rounded(topo, solid, &edges, 1.0, 0.0);
+        assert_takes(took, taken(1.0, 4.0 * (32.001 - 6.0), 8.0));
+    }
+}
+
+/// Between a ball and a vertex beside its planes, so short a round would run
+/// aslant, its contacts inside it.
+#[test]
+fn a_round_too_short_to_reach_its_vertex_is_refused() {
+    for by in SHIFTS {
+        let topo = &mut Topology::new();
+        let solid = make_box(topo, 1.001, 20.0, 10.0).unwrap();
+        shift_planes(topo, solid, by);
+        let edges = edges_at(topo, solid, [0.0, 0.0, 10.0]);
+        assert_eq!(edges.len(), 3);
+        if by[1..] == [0.0, 0.0] {
+            let took = rounded(topo, solid, &edges, 1.0, farthest(by));
+            assert_takes(took, taken(1.0, 31.001 - 3.0, 1.0));
+        } else {
+            let refused = fillet_v2(topo, solid, &edges, 1.0).map(|result| result.solid);
+            assert!(
+                matches!(
+                    refused,
+                    Err(OperationsError::Blend(BlendError::CornerFailure { .. }))
+                ),
+                "{by:?}: {refused:?}"
+            );
         }
     }
 }
@@ -267,7 +332,7 @@ fn a_pockets_corner_rounds() {
             shift_planes(topo, solid, by);
             let edges = edges_at(topo, solid, [5.0, 5.0, 4.0]);
             assert_eq!(edges.len(), 3);
-            let took = rounded(topo, solid, &edges, radius);
+            let took = rounded(topo, solid, &edges, radius, farthest(by));
             assert_takes(took, -taken(radius, 26.0 - 3.0 * radius, 1.0));
         }
     }
@@ -285,7 +350,7 @@ fn a_corner_on_a_round_wall_rounds() {
             shift_planes(topo, solid, by);
             let edges = edges_at(topo, solid, [10.0 - 39.0_f64.sqrt(), 0.0, 10.0]);
             assert_eq!(edges.len(), 3);
-            rounded(topo, solid, &edges, radius)
+            rounded(topo, solid, &edges, radius, farthest(by))
         };
         let on_its_planes = took([0.0; 3]);
         for by in SHIFTS {
@@ -308,7 +373,8 @@ fn a_ball_corner_beside_a_mitred_one_rounds() {
         let next = edges_at(topo, solid, [20.0, 0.0, 10.0]);
         edges.push(next.into_iter().find(|edge| !edges.contains(edge)).unwrap());
         let shift = by[0].hypot(by[1]).hypot(by[2]);
-        rounded_within(topo, solid, &edges, 2.0, shift * 2.0 / 18.0 + 1e-8)
+        let within = shift * 2.0 / 18.0 + 1e-8;
+        rounded_within(topo, solid, &edges, 2.0, within, farthest(by))
     };
     let on_its_planes = took([0.0; 3]);
     for by in SHIFTS {
