@@ -730,14 +730,16 @@ impl BrepKernel {
     ///
     /// A closed planar chain of lines and tangent arcs with an all-line
     /// perpendicular profile is swept analytically (exact plane / cylinder /
-    /// cone faces); anything else falls back to fitting an interpolating
-    /// NURBS curve through sampled chain points and sweeping along that.
+    /// cone faces). Any other chain is swept along its own curves, and the walls
+    /// on each side of a corner meet in the plane halving it.
     ///
     /// Returns a solid handle (`u32`).
     ///
     /// # Errors
     ///
-    /// Returns an error if fewer than 2 edges or the fit fails.
+    /// Returns an error if there are no edges, an edge does not meet the one
+    /// before it, or one between two wide corners is too short for the walls to
+    /// meet at both.
     #[wasm_bindgen(js_name = "sweepAlongEdges")]
     #[allow(clippy::needless_pass_by_value)]
     pub fn sweep_along_edges(&mut self, face: u32, edge_handles: Vec<u32>) -> Result<u32, JsError> {

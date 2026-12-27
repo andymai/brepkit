@@ -27,6 +27,7 @@ mod builder;
 pub mod classifier;
 
 pub use builder::FaceClass;
+pub use builder::face_splitter::curves_one_curve;
 pub use builder::pcurve_compute::compute_pcurve_on_surface;
 pub use builder::plane_frame::PlaneFrame;
 pub(crate) mod ds;
