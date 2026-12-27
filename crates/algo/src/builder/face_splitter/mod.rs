@@ -6758,11 +6758,7 @@ fn clip_sections_to_outer_region(
         // (first sample nearest start_3d): a whole-edge NURBS returns the
         // full forward domain for either traversal orientation, so its trace
         // direction is the curve's own and the flag alone is not reliable.
-        let (s3, e3) = if e.forward {
-            (e.start_3d, e.end_3d)
-        } else {
-            (e.end_3d, e.start_3d)
-        };
+        let (s3, e3) = e.curve_ends();
         // A curved edge is sampled until its chords sag well inside the fit
         // band: a section ending on a strongly curved edge (a cone slice's
         // hyperbola, cut across) otherwise reads clearly outside the polygon
@@ -6823,8 +6819,9 @@ fn clip_sections_to_outer_region(
     let snap_to_boundary = |p: Point3| -> Option<Point3> {
         let mut best: Option<(f64, Point3)> = None;
         for e in boundary_edges {
-            let (t0, t1) = e.curve_3d.domain_with_endpoints(e.start_3d, e.end_3d);
-            let eval = |t: f64| e.curve_3d.evaluate_with_endpoints(t, e.start_3d, e.end_3d);
+            let (s3, e3) = e.curve_ends();
+            let (t0, t1) = e.curve_3d.domain_with_endpoints(s3, e3);
+            let eval = |t: f64| e.curve_3d.evaluate_with_endpoints(t, s3, e3);
             let n = 32usize;
             let (mut bi, mut bd) = (0usize, f64::MAX);
             let mut spacing = 0.0_f64;
@@ -17067,6 +17064,71 @@ mod tests {
             forward: true,
             source_edge_idx: None,
             pave_block_id: None,
+        }
+    }
+
+    /// A cylinder wall under a slanted cut, with a spline edge on one side. A
+    /// line up the wall and past the slanted rim is cut on the rim itself,
+    /// whichever way the wall's outline runs along it.
+    #[test]
+    fn a_section_past_a_slanted_rim_ends_on_the_rim() {
+        use brepkit_math::curves::{Circle3D, Ellipse3D};
+        use brepkit_math::nurbs::fitting::interpolate;
+        use brepkit_math::surfaces::CylindricalSurface;
+
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        let origin = Point3::new(0.0, 0.0, 0.0);
+        let cyl = CylindricalSurface::new(origin, up, 5.0).unwrap();
+        let surface = FaceSurface::Cylinder(cyl.clone());
+        let rim_height = |u: f64| 10.0 + 2.5 * cyl.evaluate(u, 0.0).x() / 5.0;
+        let rim = Ellipse3D::with_axes(
+            Point3::new(0.0, 0.0, 10.0),
+            Vec3::new(-0.5, 0.0, 1.0).normalize().unwrap(),
+            5.0 * 1.25_f64.sqrt(),
+            5.0,
+            Vec3::new(1.0, 0.0, 0.5).normalize().unwrap(),
+            Vec3::new(0.0, 1.0, 0.0),
+        )
+        .unwrap();
+        let foot = Circle3D::new(origin, up, 5.0).unwrap();
+        let (left, right) = (0.3, 2.0);
+        let corner = |u: f64, top: bool| cyl.evaluate(u, if top { rim_height(u) } else { 0.0 });
+        let side: Vec<Point3> = (0..=20)
+            .map(|k| {
+                let f = f64::from(k) / 20.0;
+                let u = left + 0.1 * (std::f64::consts::PI * f).sin();
+                cyl.evaluate(u, (1.0 - f) * rim_height(left))
+            })
+            .collect();
+        let outline = vec![
+            cyl_edge(
+                EdgeCurve::Circle(foot),
+                corner(left, false),
+                corner(right, false),
+            ),
+            cyl_edge(EdgeCurve::Line, corner(right, false), corner(right, true)),
+            OrientedPCurveEdge {
+                forward: false,
+                ..cyl_edge(
+                    EdgeCurve::Ellipse(rim),
+                    corner(right, true),
+                    corner(left, true),
+                )
+            },
+            cyl_edge(
+                EdgeCurve::NurbsCurve(interpolate(&side, 3).unwrap()),
+                corner(left, true),
+                corner(left, false),
+            ),
+        ];
+        let wire_pts: Vec<Point3> = outline.iter().map(|e| e.start_3d).collect();
+        for u in [0.7, 1.0, 1.3, 1.6] {
+            let line = line_section(cyl.evaluate(u, 5.0), cyl.evaluate(u, 14.0));
+            let (kept, _) =
+                clip_sections_to_outer_region(vec![line], &outline, &surface, &wire_pts);
+            assert_eq!(kept.len(), 1, "at {u}");
+            let off = (kept[0].end - corner(u, true)).length();
+            assert!(off < 1e-9, "at {u}: the line ends {off:.3e} off the rim");
         }
     }
 

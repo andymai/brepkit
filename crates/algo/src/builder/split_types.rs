@@ -46,6 +46,21 @@ pub struct OrientedPCurveEdge {
     pub pave_block_id: Option<usize>,
 }
 
+impl OrientedPCurveEdge {
+    /// The 3D ends in the order in which the curve runs. A circle or ellipse
+    /// arc is the span its parameter covers from the first to the second, so
+    /// the ends of a reversed arc in the edge's own order give the rest of the
+    /// circle.
+    #[must_use]
+    pub const fn curve_ends(&self) -> (Point3, Point3) {
+        if self.forward {
+            (self.start_3d, self.end_3d)
+        } else {
+            (self.end_3d, self.start_3d)
+        }
+    }
+}
+
 /// An intersection curve between two faces, with pcurves on each.
 ///
 /// Produced by face-face intersection. Consumed by the face splitter.
