@@ -97,6 +97,35 @@ fn a_smooth_edge_picked_with_a_sharp_one_is_named_as_failed() {
     }
 }
 
+/// Two rounds over the flat seams at an L's inside corner, which are made on
+/// a copy without the seams, with the line where another round runs out.
+#[test]
+fn a_smooth_edge_picked_with_rounds_over_flat_seams_is_named_as_failed() {
+    for (name, fillet) in FILLETS {
+        let mut topo = Topology::new();
+        let (l, corner, _) = fused_l(&mut topo);
+        let l = all_blended(fillet_v2(&mut topo, l, &[corner], 1.0).unwrap()).unwrap();
+        let smooth = edge_between(&topo, l, [[9.0, 0.0, 0.0], [9.0, 0.0, 3.0]]);
+        let inside = [
+            edge_between(&topo, l, [[4.0, 4.0, 3.0], [10.0, 4.0, 3.0]]),
+            edge_between(&topo, l, [[4.0, 4.0, 3.0], [4.0, 10.0, 3.0]]),
+        ];
+        let alone = fillet(&mut topo, l, &inside).unwrap();
+        assert_eq!(alone.succeeded.len(), 2, "{name}");
+        assert!(alone.failed.is_empty() && !alone.is_partial, "{name}");
+        let with = fillet(&mut topo, l, &[inside[0], smooth, inside[1]]).unwrap();
+        assert_eq!(with.succeeded, inside, "{name}");
+        assert_eq!(failed(&with), [smooth], "{name}");
+        assert!(with.is_partial, "{name}");
+        let volumes =
+            [alone.solid, with.solid].map(|solid| solid_volume(&topo, solid, 0.001).unwrap());
+        assert!(
+            (volumes[0] - volumes[1]).abs() < 1e-9,
+            "{name}: {volumes:?}"
+        );
+    }
+}
+
 #[test]
 fn an_edge_with_no_angle_picked_alone_fails_and_leaves_the_solid() {
     for (name, fillet) in FILLETS {

@@ -519,15 +519,23 @@ pub(crate) struct WithoutFlatSeams {
 }
 
 impl WithoutFlatSeams {
-    /// A blend of the copy as a blend of every pick, or `None` where it
-    /// left the copy as it was or any pick out.
+    /// A blend of the copy as a blend of the picks whose edges on the copy
+    /// it blended, or `None` where it left the copy as it was or failed at
+    /// an edge.
     fn whole(self, result: BlendResult) -> Option<BlendResult> {
         if result.solid == self.copy || !result.failed.is_empty() {
             return None;
         }
+        let blended: HashSet<EdgeId> = result.succeeded.into_iter().collect();
         Some(BlendResult {
             solid: result.solid,
-            succeeded: self.picks,
+            succeeded: self
+                .picks
+                .into_iter()
+                .zip(self.targets)
+                .filter(|(_, target)| blended.contains(target))
+                .map(|(pick, _)| pick)
+                .collect(),
             failed: Vec::new(),
             is_partial: false,
         })
