@@ -9,10 +9,11 @@
 
 use brepkit_math::madd::Madd;
 use std::collections::{BTreeMap, BTreeSet};
-use std::f64::consts::TAU;
+use std::f64::consts::{PI, TAU};
 
 use brepkit_math::curves::Circle3D;
 use brepkit_math::frame::Frame3;
+use brepkit_math::nurbs::fitting::interpolate;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{Edge, EdgeCurve, EdgeId};
@@ -208,8 +209,9 @@ struct FaceData {
 /// outward normal: every vertex and edge of `faces`, and a face for each of
 /// `keep` (facing the other way when `flip`, as a cavity's wall does).
 /// `None` when a face is not analytic, a vertex sits on a cone's apex or
-/// finds no point on all its faces' offsets, or an edge is not a line or a
-/// circle, turns round, collapses, or leaves its faces' offsets.
+/// finds no point on all its faces' offsets, or an edge is not a line, a
+/// circle or a torus's spline seam, turns round, collapses, or leaves its
+/// faces' offsets.
 #[allow(clippy::too_many_lines)]
 fn build_image(
     topo: &mut Topology,
@@ -308,8 +310,15 @@ fn build_image(
                 EdgeCurve::Circle(c)
             }
             EdgeCurve::Ellipse(_) | EdgeCurve::NurbsCurve(_) => {
-                log::debug!("offset image: edge {ei} is not a line or a circle");
-                return Ok(None);
+                let ks = &edge_faces[ei];
+                let Some(seam) = torus_seam_image(&data, ks, curve, (p0, p1), (q0, q1), tol) else {
+                    log::debug!(
+                        "offset image: edge {ei} is not a line, a circle or a torus's seam"
+                    );
+                    return Ok(None);
+                };
+                curves.insert(*ei, seam);
+                continue;
             }
         };
         // Where the edge lies on its faces, its image does too, and an arc's
@@ -621,6 +630,65 @@ fn inside(x: (f64, f64), poly: &[(f64, f64)]) -> bool {
         }
     }
     odd
+}
+
+/// The image from `q0` to `q1` of a `seam` from `p0` to `p1` that only a
+/// torus face runs along: it turns about the axis and along the tube as far
+/// as the seam does, both evenly, within `tol` of the torus's offset. `None`
+/// if the seam is not a torus's own, or no spline comes that near.
+fn torus_seam_image(
+    data: &[FaceData],
+    faces: &BTreeSet<usize>,
+    seam: &EdgeCurve,
+    (p0, p1): (Point3, Point3),
+    (q0, q1): (Point3, Point3),
+    tol: f64,
+) -> Option<EdgeCurve> {
+    const SAMPLES: u32 = 128;
+    const MOST_SPANS: u32 = 256;
+    let face = faces.first().filter(|_| faces.len() == 1)?;
+    let (FaceSurface::Torus(was), FaceSurface::Torus(now)) =
+        (&data[*face].surface, &data[*face].offset)
+    else {
+        return None;
+    };
+    let turn = |from: f64, to: f64| (to - from + PI).rem_euclid(TAU) - PI;
+    let start = was.project_point(p0);
+    let (t0, t1) = seam.domain_with_endpoints(p0, p1);
+    let (mut at, mut by) = (start, (0.0, 0.0));
+    for k in 1..=SAMPLES {
+        let t = (t1 - t0).madd(f64::from(k) / f64::from(SAMPLES), t0);
+        let next = was.project_point(seam.evaluate_with_endpoints(t, p0, p1));
+        by.0 += turn(at.0, next.0);
+        by.1 += turn(at.1, next.1);
+        at = next;
+    }
+    let (from, to) = (now.project_point(q0), now.project_point(q1));
+    by.0 += turn(at.0, to.0) - turn(start.0, from.0);
+    by.1 += turn(at.1, to.1) - turn(start.1, from.1);
+
+    let mut spans = 16;
+    while spans <= MOST_SPANS {
+        let points: Vec<Point3> = (0..=spans)
+            .map(|k| {
+                let share = f64::from(k) / f64::from(spans);
+                now.evaluate(by.0.madd(share, from.0), by.1.madd(share, from.1))
+            })
+            .collect();
+        let curve = interpolate(&points, 3).ok()?;
+        let (t0, t1) = curve.domain();
+        let lies_on_it = (0..4 * spans).all(|k| {
+            let share = (f64::from(k) + 0.5) / f64::from(4 * spans);
+            let p = curve.evaluate((t1 - t0).madd(share, t0));
+            let (u, v) = now.project_point(p);
+            (now.evaluate(u, v) - p).length() <= tol
+        });
+        if lies_on_it {
+            return Some(EdgeCurve::NurbsCurve(curve));
+        }
+        spans *= 2;
+    }
+    None
 }
 
 #[cfg(test)]

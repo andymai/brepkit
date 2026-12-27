@@ -8,7 +8,9 @@ use std::f64::consts::PI;
 
 use brepkit_check::classify::{ClassifyOptions, PointClassification, classify_point};
 use brepkit_math::mat::Mat4;
+use brepkit_math::nurbs::fitting::interpolate;
 use brepkit_math::vec::{Point3, Vec3};
+use brepkit_operations::blend_ops::fillet_v2;
 use brepkit_operations::boolean::{BooleanOp, boolean};
 use brepkit_operations::measure::solid_volume;
 use brepkit_operations::offset_v2::offset_solid_v2;
@@ -18,9 +20,12 @@ use brepkit_operations::tessellate::{is_watertight, tessellate_solid};
 use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
-use brepkit_topology::explorer::solid_faces;
+use brepkit_topology::edge::{EdgeCurve, EdgeId};
+use brepkit_topology::explorer::{solid_edges, solid_faces};
 use brepkit_topology::face::{FaceId, FaceSurface};
 use brepkit_topology::solid::SolidId;
+use brepkit_topology::vertex::Vertex;
+use brepkit_topology::wire::OrientedEdge;
 
 type Make = fn(&mut Topology) -> SolidId;
 
@@ -284,6 +289,145 @@ fn curved_solids_shell_exactly() {
             let label = format!("{name} {pose}");
             assert_exact(&topo, hollow, truth, &label);
             assert_material(&topo, hollow, &place, probes, &label);
+        }
+    }
+}
+
+/// A post of radius 5 with its rim rounded by 1 at the top, or with a disc
+/// at its foot and the corner between them rounded.
+fn rounded_post(topo: &mut Topology, foot: bool) -> SolidId {
+    let mut solid = make_cylinder(topo, 5.0, 10.0).unwrap();
+    if foot {
+        let disc = make_cylinder(topo, 12.0, 3.0).unwrap();
+        solid = boolean(topo, BooleanOp::Fuse, solid, disc).unwrap();
+    }
+    let height = if foot { 3.0 } else { 10.0 };
+    let rim: Vec<EdgeId> = solid_edges(topo, solid)
+        .unwrap()
+        .into_iter()
+        .filter(|&e| {
+            matches!(topo.edge(e).unwrap().curve(), EdgeCurve::Circle(c)
+                if (c.radius() - 5.0).abs() < 1e-9 && (c.center().z() - height).abs() < 1e-9)
+        })
+        .collect();
+    assert_eq!(rim.len(), 1);
+    let rounded = fillet_v2(topo, solid, &rim, 1.0).unwrap();
+    assert!(rounded.failed.is_empty(), "{:?}", rounded.failed);
+    rounded.solid
+}
+
+/// Turn the vertex of the rounding's flat rim by `by` about the axis. The
+/// rounding's seam then runs aslant between its rims.
+fn turn_flat_rim(topo: &mut Topology, solid: SolidId, by: f64) {
+    let (face, torus) = solid_faces(topo, solid)
+        .unwrap()
+        .into_iter()
+        .find_map(|f| match topo.face(f).unwrap().surface() {
+            FaceSurface::Torus(torus) => Some((f, torus.clone())),
+            FaceSurface::Plane { .. }
+            | FaceSurface::Nurbs(_)
+            | FaceSurface::Cylinder(_)
+            | FaceSurface::Cone(_)
+            | FaceSurface::Sphere(_) => None,
+        })
+        .unwrap();
+    let wire = topo.wire(topo.face(face).unwrap().outer_wire()).unwrap();
+    let edges: Vec<EdgeId> = wire.edges().iter().map(OrientedEdge::edge).collect();
+    let find = |wanted: &dyn Fn(EdgeId) -> bool| edges.iter().copied().find(|&e| wanted(e));
+    let flat = find(&|e| {
+        matches!(topo.edge(e).unwrap().curve(), EdgeCurve::Circle(c)
+            if (c.radius() - torus.major_radius()).abs() < 1e-9)
+    })
+    .unwrap();
+    let seam = find(&|e| topo.edge(e).unwrap().start() != topo.edge(e).unwrap().end()).unwrap();
+
+    let old = topo.edge(flat).unwrap().start();
+    let (from, to) = (
+        topo.edge(seam).unwrap().start(),
+        topo.edge(seam).unwrap().end(),
+    );
+    let at = |v| torus.project_point(topo.vertex(v).unwrap().point());
+    let ((u, v), (_, end)) = (at(from), at(to));
+    let sweep = (end - v + PI).rem_euclid(2.0 * PI) - PI;
+    let points: Vec<Point3> = (0..=64)
+        .map(|k| {
+            let share = f64::from(k) / 64.0;
+            let turned = if from == old { 1.0 - share } else { share };
+            torus.evaluate(by.mul_add(turned, u), sweep.mul_add(share, v))
+        })
+        .collect();
+    let moved = if from == old { points[0] } else { points[64] };
+    let vertex = topo.add_vertex(Vertex::new(moved, 1e-7));
+    let edge = topo.edge_mut(flat).unwrap();
+    edge.set_start(vertex);
+    edge.set_end(vertex);
+    let edge = topo.edge_mut(seam).unwrap();
+    if from == old {
+        edge.set_start(vertex);
+    } else {
+        edge.set_end(vertex);
+    }
+    edge.set_curve(EdgeCurve::NurbsCurve(interpolate(&points, 3).unwrap()));
+}
+
+/// What a corner of 90 degrees loses or gains when it is rounded by `r`: the
+/// `r` by `r` square less its quarter disc, turned about an axis `big` from
+/// the disc's centre. The square lies past the centre where `side` is 1, and
+/// short of it where `side` is -1.
+fn rounding(big: f64, r: f64, side: f64) -> f64 {
+    let square = r * r * (side * r / 2.0 + big);
+    let quarter = PI * r * r / 4.0 * (side * 4.0 * r / (3.0 * PI) + big);
+    2.0 * PI * (square - quarter)
+}
+
+/// A rounded rim whose two edges have their vertices at different angles,
+/// offset out and in and shelled: the seam between them is a spline aslant
+/// on the torus, and each result is as exact as with the vertices in line.
+#[test]
+fn a_rounding_with_an_aslant_seam_offsets_and_shells_exactly() {
+    let post = |d: f64| PI * (5.0 + d).powi(2) * (10.0 + 2.0 * d) - rounding(4.0, 1.0 + d, 1.0);
+    let footed = |d: f64| {
+        PI * (12.0 + d).powi(2) * (3.0 + 2.0 * d)
+            + PI * (5.0 + d).powi(2) * 7.0
+            + rounding(6.0, 1.0 - d, -1.0)
+    };
+    for by in [0.0, 0.01, 0.5, -2.0, 3.6] {
+        for (pose, place) in poses() {
+            for foot in [false, true] {
+                let make = |topo: &mut Topology| {
+                    let solid = rounded_post(topo, foot);
+                    if by != 0.0 {
+                        turn_flat_rim(topo, solid, by);
+                    }
+                    transform_solid(topo, solid, &place).unwrap();
+                    solid
+                };
+                let label = format!("foot {foot}, turned by {by}, {pose}");
+                let truth = |d: f64| if foot { footed(d) } else { post(d) };
+                let mut topo = Topology::new();
+                let solid = make(&mut topo);
+                let volume = solid_volume(&topo, solid, 0.01).unwrap();
+                assert!((volume - truth(0.0)).abs() < 1e-8 * volume, "{label}");
+                for distance in [0.5, -0.3] {
+                    let label = format!("{label}, offset by {distance}");
+                    let offset = offset_solid_v2(&mut topo, solid, distance);
+                    assert!(offset.is_ok(), "{label}: {offset:?}");
+                    assert_exact(&topo, offset.unwrap(), truth(distance), &label);
+                }
+                if !foot {
+                    let down = place.mul_point(Point3::new(0.0, 0.0, -1.0))
+                        - place.mul_point(Point3::new(0.0, 0.0, 0.0));
+                    let open = top_face(&topo, solid, down);
+                    let hollow = shell(&mut topo, solid, 0.5, &[open]).unwrap();
+                    let cavity = PI * 4.5 * 4.5 * 9.5 - rounding(4.0, 0.5, 1.0);
+                    assert_exact(
+                        &topo,
+                        hollow,
+                        truth(0.0) - cavity,
+                        &format!("{label}, shelled"),
+                    );
+                }
+            }
         }
     }
 }
