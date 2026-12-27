@@ -1,0 +1,21 @@
+crates/check/src/classify/boundary.rs
+  s_2a5bc8ffe28ab3::t_2cc75457b4eba2 609-615,1447-1451,1507-1513,1516,1518-1519,1521-1530,1533-1563,1566-1571,1604-1606,1609
+crates/operations/tests/classify_beside_a_spline_rim.rs
+  s_2a5bc8ffe28ab3::t_40f739f17d94b2 1-119
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b1ec8cfffa872ad52228cd7aa3f6fba25c000469",
+  "prompts": {},
+  "sessions": {
+    "s_2a5bc8ffe28ab3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2fd2cb7f-4daf-4b12-a29a-581c6914bf32",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
