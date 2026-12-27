@@ -1,5 +1,16 @@
 # Changelog
 
+## [4.12.13](https://github.com/andymai/brepkit/compare/v4.12.12...v4.12.13) (2026-12-27)
+
+
+### Bug Fixes
+
+* **algo,math:** keep a boolean exact where edges touch or nearly meet ([#3077](https://github.com/andymai/brepkit/issues/3077)) ([a41a4c0](https://github.com/andymai/brepkit/commit/a41a4c07f6badb44c9bd3b89bed6bbf1bada812e))
+* **geometry,heal,io:** keep a curve when it is recognized, converted or joined ([#3076](https://github.com/andymai/brepkit/issues/3076)) ([6c03ef5](https://github.com/andymai/brepkit/commit/6c03ef58c3987e3e41b535853cdba01890785666))
+* **operations:** keep the exact cut of a closed B-spline wall ([#3075](https://github.com/andymai/brepkit/issues/3075)) ([f318bb1](https://github.com/andymai/brepkit/commit/f318bb15179093f2a3fc59bbe3080afda0b4af9c))
+* **operations:** sweep a chain of edges along its own curves, mitred at its corners ([#3080](https://github.com/andymai/brepkit/issues/3080)) ([14ffdb5](https://github.com/andymai/brepkit/commit/14ffdb566c88a7ab4938aa91eaf3502cdeb6ba84))
+* **operations:** sweep each profile edge on its own curve along any path ([#3073](https://github.com/andymai/brepkit/issues/3073)) ([1a6ff73](https://github.com/andymai/brepkit/commit/1a6ff738c86a3f414d0779a62641fbfae53dafe7))
+
 ## [4.12.12](https://github.com/andymai/brepkit/compare/v4.12.11...v4.12.12) (2026-12-21)
 
 
