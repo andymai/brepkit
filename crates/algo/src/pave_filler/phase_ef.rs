@@ -149,6 +149,11 @@ impl FaceContainment {
             return true;
         };
         let p2 = planar.frame.project(pt);
+        if planar.holes.iter().any(|hole| {
+            point_in_polygon_2d(p2, hole) && distance_to_polygon_boundary(p2, hole) > planar.margin
+        }) {
+            return false;
+        }
         if let Some(inside) = planar
             .outer
             .as_ref()
