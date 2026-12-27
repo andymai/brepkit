@@ -550,10 +550,79 @@ pub fn curve_split(curve: &NurbsCurve, u: f64) -> Result<(NurbsCurve, NurbsCurve
     Ok((left, right))
 }
 
+/// The part of a closed curve from `from` across its start and on to `to`.
+///
+/// The curve's two ends are one point, and `to` does not come after `from`.
+/// Where the two are equal, the part is the whole curve, started there. The
+/// part's domain starts at `from` and is as long as the two pieces' together.
+///
+/// # Errors
+///
+/// Returns an error if either parameter is not inside the curve's domain.
+pub fn closed_curve_span(curve: &NurbsCurve, from: f64, to: f64) -> Result<NurbsCurve, MathError> {
+    let (_, first) = curve_split(curve, from)?;
+    let (second, _) = curve_split(curve, to)?;
+    let p = curve.degree();
+    let (k1, k2) = (first.knots(), second.knots());
+    let shift = k1[k1.len() - 1] - k2[0];
+    let mut knots = k1[..k1.len() - 1].to_vec();
+    knots.extend(k2[p + 1..].iter().map(|k| k + shift));
+    let mut points = first.control_points().to_vec();
+    points.extend_from_slice(&second.control_points()[1..]);
+    // Scaling a piece's weights keeps its curve, and the two must agree on
+    // the weight of the point they share.
+    let (w1, w2) = (first.weights(), second.weights());
+    let scale = w1[w1.len() - 1] / w2[0];
+    let mut weights = w1.to_vec();
+    weights.extend(w2[1..].iter().map(|w| w * scale));
+    NurbsCurve::new(p, knots, points, weights)
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::cast_lossless, clippy::suboptimal_flops)]
 mod tests {
     use super::*;
+
+    /// A rational curve closed at (4, 0), its ends' weights unlike.
+    #[test]
+    fn a_span_across_a_closed_curve_s_start_follows_the_curve() {
+        let points = [
+            (4.0, 0.0),
+            (4.0, 3.0),
+            (0.0, 5.0),
+            (-4.0, 1.0),
+            (-1.0, -4.0),
+            (4.0, 0.0),
+        ]
+        .map(|(x, y)| Point3::new(x, y, 0.5 * x * y));
+        let curve = NurbsCurve::new(
+            3,
+            vec![2.0, 2.0, 2.0, 2.0, 3.0, 4.5, 6.0, 6.0, 6.0, 6.0],
+            points.to_vec(),
+            vec![1.0, 0.7, 1.3, 2.0, 0.9, 1.6],
+        )
+        .expect("curve");
+        let (from, to) = (4.9, 2.7);
+        let span = closed_curve_span(&curve, from, to).expect("span");
+        let (s0, s1) = span.domain();
+        assert!((s0 - from).abs() < 1e-12 && (s1 - s0 - 1.8).abs() < 1e-12);
+        for k in 0..=36 {
+            let t = 0.05 * f64::from(k);
+            let on_curve = if from + t <= 6.0 {
+                from + t
+            } else {
+                from + t - 4.0
+            };
+            let gap = (span.evaluate(s0 + t) - curve.evaluate(on_curve)).length();
+            assert!(gap < 1e-12, "{gap} apart {t} along the span");
+        }
+        let whole = closed_curve_span(&curve, from, from).expect("whole");
+        assert!((whole.evaluate(from) - curve.evaluate(from)).length() < 1e-12);
+        assert!((whole.evaluate(from + 1.1) - curve.evaluate(2.0)).length() < 1e-12);
+        assert!((whole.evaluate(from + 4.0) - curve.evaluate(from)).length() < 1e-12);
+        assert!(closed_curve_span(&curve, 6.0, to).is_err());
+        assert!(closed_curve_span(&curve, from, 2.0).is_err());
+    }
 
     /// Knots closer than the split can tell apart read as one, past the degree
     /// + 1, and the split refuses them rather than underflows.

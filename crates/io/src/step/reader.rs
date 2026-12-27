@@ -1669,27 +1669,28 @@ impl<'a> StepBuilder<'a> {
     }
 
     /// A B-spline edge running from one of its closed curve's points round
-    /// to the curve's closure (or from the closure on): the curve cut to
-    /// that run. The edge runs its curve from start to end (`same_sense`
-    /// read already), so an edge ending at the closure runs on to the
-    /// curve's end, one starting there from the curve's start. Left whole,
-    /// its span would be read from its vertices, which a closed curve's
-    /// closure leaves two ways to take, and the shorter one is not always
-    /// the edge's (a wall's top edge running round the far side of a slot
-    /// cut into the wall read as running across the slot). A curve that is
-    /// not closed, or neither vertex at its closure, is left as it is.
+    /// to the curve's closure, from the closure on, or across it: the curve
+    /// cut to that run. The edge runs its curve from start to end
+    /// (`same_sense` read already), so an edge ending at the closure runs on
+    /// to the curve's end, one starting there from the curve's start, and one
+    /// whose end comes before its start on the curve runs across the closure.
+    /// Left whole, its span would be read from its vertices, which a closed
+    /// curve's closure leaves two ways to take, and the shorter one is not
+    /// always the edge's (a wall's top edge running round the far side of a
+    /// slot cut into the wall read as running across the slot); an edge across
+    /// the closure read as running back over the rest of the curve. A closed
+    /// edge runs once round from its vertex, so its curve is started there. A
+    /// curve that is not closed, or that the edge runs along between its ends,
+    /// is left as it is.
     fn cut_from_closure(
         &self,
         curve: brepkit_math::nurbs::NurbsCurve,
         start: brepkit_topology::vertex::VertexId,
         end: brepkit_topology::vertex::VertexId,
     ) -> Result<brepkit_math::nurbs::NurbsCurve, IoError> {
-        use brepkit_math::nurbs::knot_ops::curve_split;
+        use brepkit_math::nurbs::knot_ops::{closed_curve_span, curve_split};
         use brepkit_math::nurbs::projection::project_point_to_curve;
         use brepkit_math::traits::ParametricCurve;
-        if start == end {
-            return Ok(curve);
-        }
         let points = curve.control_points();
         let (Some(&first), Some(&last)) = (points.first(), points.last()) else {
             return Ok(curve);
@@ -1698,7 +1699,16 @@ impl<'a> StepBuilder<'a> {
             self.topo.vertex(start)?.point(),
             self.topo.vertex(end)?.point(),
         );
-        let span = (p1 - p0).length();
+        // A closed edge's vertices are no distance apart: the curve's size
+        // stands for it.
+        let span = if start == end {
+            points
+                .iter()
+                .map(|&p| (p - first).length())
+                .fold(0.0, f64::max)
+        } else {
+            (p1 - p0).length()
+        };
         // Where the curve closes: its two ends one point, a vertex on it.
         let close = 1e-9 * span.max(1.0);
         let weld = (1e-6 * span).max(1e-7);
@@ -1706,24 +1716,45 @@ impl<'a> StepBuilder<'a> {
             return Ok(curve);
         }
         let (at_start, at_end) = ((p0 - first).length() <= weld, (p1 - first).length() <= weld);
-        if at_start == at_end {
+        if at_start && at_end {
             return Ok(curve);
         }
         let (d0, d1) = ParametricCurve::domain(&curve);
-        let other = if at_start { p1 } else { p0 };
-        let Ok(hit) = project_point_to_curve(&curve, other, 1e-12) else {
+        let slack = 1e-9 * (d1 - d0);
+        // Where a vertex within `reach` of the curve lies on it, clear of the
+        // closure.
+        let foot = |p: Point3, reach: f64| {
+            let hit = project_point_to_curve(&curve, p, 1e-12).ok()?;
+            (hit.distance <= reach && hit.parameter > d0 + slack && hit.parameter < d1 - slack)
+                .then_some(hit.parameter)
+        };
+        if !at_start && !at_end {
+            // Vertices this near the curve for the distance between them lie
+            // on it in the order of their feet.
+            let reach = 1e-3 * span;
+            let (Some(from), Some(to)) = (foot(p0, reach), foot(p1, reach)) else {
+                return Ok(curve);
+            };
+            let left_whole = if start == end {
+                // Its vertex off the curve can stand for the closure as well
+                // as for the foot beside it.
+                (p0 - first).length() <= 2.0 * (p0 - curve.evaluate(from)).length()
+            } else {
+                from <= to
+            };
+            if left_whole {
+                return Ok(curve);
+            }
+            return closed_curve_span(&curve, from, to).map_err(|e| IoError::ParseError {
+                reason: format!("an edge across the start of its closed curve: {e}"),
+            });
+        }
+        let Some(at) = foot(if at_start { p1 } else { p0 }, weld.max(1e-3 * span)) else {
             return Ok(curve);
         };
-        let slack = 1e-9 * (d1 - d0);
-        if hit.distance > weld.max(1e-3 * span)
-            || hit.parameter <= d0 + slack
-            || hit.parameter >= d1 - slack
-        {
-            return Ok(curve);
-        }
         // Ending at the closure: the run from the other vertex on to the
         // curve's end. Starting there: from the curve's start to it.
-        Ok(match curve_split(&curve, hit.parameter) {
+        Ok(match curve_split(&curve, at) {
             Ok((before, after)) => {
                 if at_end {
                     after
