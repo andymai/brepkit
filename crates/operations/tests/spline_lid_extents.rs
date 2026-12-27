@@ -86,6 +86,31 @@ fn humped_block(topo: &mut Topology) -> SolidId {
     lidded_block(topo, &knots, &[0.0, 0.0, 4.0, 4.0, 0.0, 0.0, 0.0])
 }
 
+/// Gives each spline face of the solid other parameters, scaled and shifted
+/// in `u` and in `v`: no point of the solid moves.
+fn reparametrize(topo: &mut Topology, solid: SolidId, u: (f64, f64), v: (f64, f64)) {
+    for face in solid_faces(topo, solid).unwrap() {
+        let FaceSurface::Nurbs(s) = topo.face(face).unwrap().surface().clone() else {
+            continue;
+        };
+        let moved = |knots: &[f64], (scale, shift): (f64, f64)| {
+            knots.iter().map(|k| k * scale + shift).collect::<Vec<_>>()
+        };
+        let surface = NurbsSurface::new(
+            s.degree_u(),
+            s.degree_v(),
+            moved(s.knots_u(), u),
+            moved(s.knots_v(), v),
+            s.control_points().to_vec(),
+            s.weights().to_vec(),
+        )
+        .unwrap();
+        topo.face_mut(face)
+            .unwrap()
+            .set_surface(FaceSurface::Nurbs(surface));
+    }
+}
+
 /// A bar 4 by 4 by 6 whose floor is at z = 3, over the hump's top.
 fn bar_over_the_hump(topo: &mut Topology) -> SolidId {
     let bar = make_box(topo, 4.0, 4.0, 6.0).unwrap();
@@ -136,6 +161,30 @@ fn the_box_of_a_block_holds_its_lids_hump() {
     }
     let past = placed.max.z() - far;
     assert!((-1e-12..1e-4).contains(&past), "{placed:?}, not {far}");
+}
+
+/// A box is of the solid's points, however its faces' surfaces are
+/// parametrized: neither the scale of the knots nor where they start counts.
+#[test]
+fn the_box_does_not_depend_on_the_scale_of_a_lids_knots() {
+    let same = (1.0, 0.0);
+    let scales = [
+        ((10.0, 0.0), same),
+        (same, (10.0, 0.0)),
+        ((1.0, 50.0), same),
+        ((1000.0, -37.0), (0.01, 5.0)),
+        ((0.01, 5.0), (1000.0, -37.0)),
+    ];
+    for (u, v) in scales {
+        let mut topo = Topology::new();
+        let block = humped_block(&mut topo);
+        reparametrize(&mut topo, block, u, v);
+        let read = solid_bounding_box(&topo, block).unwrap();
+        assert!(
+            (read.max.z() - 4.0).abs() < 1e-9,
+            "u by {u:?}, v by {v:?}: {read:?}"
+        );
+    }
 }
 
 /// Two humps, the lower with its top on a knot and the higher with its top
@@ -255,15 +304,18 @@ fn no_point_of_a_rough_lid_lies_outside_the_box() {
 /// A vase: a spline profile turned round z, widest between its rims, and
 /// the same stretched one way, whose wall reaches past what a few points
 /// sampled round it do. Its wall as a file can write it too: no seam, one
-/// rim its outline and the other a hole in it.
+/// rim its outline and the other a hole in it, and its knots on any scale.
 #[test]
 fn the_box_of_a_vase_holds_its_belly() {
+    let same = (1.0, 0.0);
     for seam in [true, false] {
-        a_vases_box_holds_its_belly(seam);
+        a_vases_box_holds_its_belly(seam, same, same);
+        a_vases_box_holds_its_belly(seam, (10.0, 0.0), same);
+        a_vases_box_holds_its_belly(seam, (0.01, 5.0), (1000.0, -37.0));
     }
 }
 
-fn a_vases_box_holds_its_belly(seam: bool) {
+fn a_vases_box_holds_its_belly(seam: bool, u: (f64, f64), v: (f64, f64)) {
     let profile = [(2.0, 0.0), (6.0, 1.0), (1.0, 6.0), (1.5, 8.0)];
     let radius = |t: f64| {
         let s = 1.0 - t;
@@ -323,6 +375,7 @@ fn a_vases_box_holds_its_belly(seam: bool) {
         wall.set_outer_wire(outer);
         *wall.inner_wires_mut() = vec![hole];
     }
+    reparametrize(&mut topo, vase, u, v);
     for (name, stretch) in [("round", 1.0), ("stretched", 1.3)] {
         if stretch > 1.0 {
             transform_solid(&mut topo, vase, &Mat4::scale(stretch, 1.0, 1.0)).unwrap();
@@ -338,7 +391,7 @@ fn a_vases_box_holds_its_belly(seam: bool) {
         ];
         assert!(
             past.iter().all(|p| (-1e-9..0.04).contains(p)),
-            "{name}, seam {seam}: {read:?} reaches past the belly by {past:?}"
+            "{name}, seam {seam}, u by {u:?}, v by {v:?}: {read:?} reaches past the belly by {past:?}"
         );
     }
 }

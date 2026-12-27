@@ -8,7 +8,6 @@ use brepkit_math::aabb::Aabb3;
 use brepkit_math::mat::Mat4;
 use brepkit_math::nurbs::reach::reach_past;
 use brepkit_math::nurbs::surface::NurbsSurface;
-use brepkit_math::traits::ParametricSurface;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
 use brepkit_topology::face::{FaceId, FaceSurface};
@@ -383,7 +382,7 @@ fn expand_aabb_for_nurbs_face(
             aabb_include(aabb, placement.point(nurbs.evaluate(u, v)));
         }
     }
-    let mut trim: Option<NurbsTrim> = None;
+    let mut region: Option<Option<NurbsFaceRegion>> = None;
     let origin = placement.point(Point3::new(0.0, 0.0, 0.0));
     for k in 0..3 {
         for side in [1.0, -1.0] {
@@ -394,8 +393,10 @@ fn expand_aabb_for_nurbs_face(
                 placement.row(k) * side,
                 edge + SLACK - of(origin),
                 |u, v| {
-                    trim.get_or_insert_with(|| NurbsTrim::of(topo, face_id, nurbs))
-                        .holds(nurbs, (u, v))
+                    region
+                        .get_or_insert_with(|| NurbsFaceRegion::of(topo, face_id, nurbs).ok())
+                        .as_ref()
+                        .is_none_or(|region| region.may_contain_at(nurbs, (u, v)))
                 },
             );
             if let Some(reach) = reach {
@@ -407,80 +408,6 @@ fn expand_aabb_for_nurbs_face(
             }
         }
     }
-}
-
-/// Which points of its surface a NURBS face holds.
-struct NurbsTrim {
-    /// `None` where the classifier cannot read the face: it then holds every
-    /// point.
-    region: Option<NurbsFaceRegion>,
-    rim: Rim,
-    /// For a wall that closes round its surface, the parameters its rims run
-    /// between: whether they are `v`, the least and the greatest. The
-    /// classifier can read such a wall as the whole surface, past its rims
-    /// too.
-    between: Option<(bool, f64, f64)>,
-}
-
-impl NurbsTrim {
-    fn of(topo: &Topology, face_id: FaceId, nurbs: &NurbsSurface) -> Self {
-        let closes = (nurbs.is_periodic_u(), nurbs.is_periodic_v());
-        let between = (closes.0 != closes.1).then(|| {
-            let along = |(u, v): (f64, f64)| if closes.0 { v } else { u };
-            let (low, high) = boundary_span(topo, face_id, nurbs, along);
-            (closes.0, low, high)
-        });
-        Self {
-            region: NurbsFaceRegion::of(topo, face_id, nurbs).ok(),
-            rim: Rim::of(topo, face_id),
-            between,
-        }
-    }
-
-    /// Whether the face holds the surface's point at `(u, v)`, or its
-    /// boundary comes within reach of it (see [`include_held`]).
-    fn holds(&self, nurbs: &NurbsSurface, (u, v): (f64, f64)) -> bool {
-        let p = nurbs.evaluate(u, v);
-        let between = self
-            .between
-            .is_none_or(|(in_v, low, high)| (low..=high).contains(if in_v { &v } else { &u }));
-        let region = self.region.as_ref();
-        (between && region.is_none_or(|r| r.contains(nurbs, p))) || self.rim.reaches(p)
-    }
-}
-
-/// The least and greatest of what `along` reads from the parameters of points
-/// on a face's boundary, its outer wire and its holes: of a wall that closes
-/// round its surface, one rim can be a hole.
-fn boundary_span(
-    topo: &Topology,
-    face_id: FaceId,
-    nurbs: &NurbsSurface,
-    along: impl Fn((f64, f64)) -> f64,
-) -> (f64, f64) {
-    const STEPS: u32 = 32;
-    let mut span = (f64::INFINITY, f64::NEG_INFINITY);
-    let Ok(face) = topo.face(face_id) else {
-        return span;
-    };
-    let edges = std::iter::once(face.outer_wire())
-        .chain(face.inner_wires().iter().copied())
-        .filter_map(|wire| topo.wire(wire).ok())
-        .flat_map(brepkit_topology::wire::Wire::edges)
-        .filter_map(|oe| topo.edge(oe.edge()).ok());
-    for edge in edges {
-        let (Ok(start), Ok(end)) = (topo.vertex(edge.start()), topo.vertex(edge.end())) else {
-            continue;
-        };
-        let (a, b) = (start.point(), end.point());
-        let (t0, t1) = edge.curve().domain_with_endpoints(a, b);
-        for step in 0..=STEPS {
-            let t = (t1 - t0).madd(f64::from(step) / f64::from(STEPS), t0);
-            let x = along(nurbs.project_point(edge.curve().evaluate_with_endpoints(t, a, b)));
-            span = (span.0.min(x), span.1.max(x));
-        }
-    }
-    span
 }
 
 /// A torus's farthest points along `d` and against it. Along `d` it is the
