@@ -1,0 +1,28 @@
+crates/algo/src/pave_filler/phase_ff_coplanar.rs
+  s_16e4c3aefa66e5::t_fed54251590ace 3859-3860,3881-3884,3894-3895
+  s_16e4c3aefa66e5::t_809097bf4881ad 167,180,182-183
+  s_16e4c3aefa66e5::t_e51f112b01b65f 168,178-179,181,3861-3880,3885-3893
+  s_16e4c3aefa66e5::t_fb9735607ce344 3896-3897
+crates/operations/tests/box_grazing_a_spline_wall.rs
+  s_16e4c3aefa66e5::t_809097bf4881ad 76-77,79,85,91,128-135
+  s_16e4c3aefa66e5::t_772e15d1c7fcc7 136-137
+crates/algo/src/pave_filler/phase_ff.rs
+  s_16e4c3aefa66e5::t_e51f112b01b65f 7232,7236
+  s_16e4c3aefa66e5::t_2ebbaee024daee 7229,7231
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e9ae1f98eb9b8ae0744469be06a3b1b844036d19",
+  "prompts": {},
+  "sessions": {
+    "s_16e4c3aefa66e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d1e0bb5d-a6d5-415e-99cf-262d4d8a7573",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
