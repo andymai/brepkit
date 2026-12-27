@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798370051830,
+  "lastUpdate": 1798372433393,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -84563,6 +84563,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 22851816,
             "range": "± 56048",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hi@andymai.com",
+            "name": "Andy Aragon",
+            "username": "andymai"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a41a4c07f6badb44c9bd3b89bed6bbf1bada812e",
+          "message": "fix(algo,math): keep a boolean exact where edges touch or nearly meet (#3077)\n\n## What\n\nOn `main`, four cases in the boolean code lose an exact result:\n\n- **A bore that touches a wider bore from inside.** Both rims start at\nthe point where they touch. The code merged them into one edge, because\nit compared closed edges by their ends only. The solid then falls back\nto a mesh and gets flat facets in place of its curved walls. The code\nnow merges whole circles and ellipses only when they are the same curve.\n- **A pocket whose corner is near a hole.** The code tested the hole\nagainst a polygon that cut off the corners of the pocket. A hole near a\ncorner was then outside, and the solid fell back to a mesh. The test now\nuses the real lines and arcs of the pocket.\n- **A tube whose bore touches its outside.** The cut and the fuse with a\ncylinder or cone wall are refused. The intersection gives a volume of\n52.78, where 76.59 is correct. All three are now exact.\n- **Two polygons that nearly coincide.** `polygon_boolean` rounded\npoints to a grid, so two points closer than the tolerance could land in\ndifferent cells. In one test, the overlap came out as 40 and not 80. The\ncode now joins points by their distance.\n\n`polygon_boolean` now returns the input points and the crossings. They\nare no longer rounded to a grid.\n\n## How verified\n\n- Each fix has new tests that fail with the old code. The two boolean\ncases run in three poses. For a tube whose bore touches its outside, the\ntests also shoot rays at points in each region. They count the faces of\neach surface type.\n- For near-coincident polygons, a random run gave no wrong area in\n300,000 concave pairs. The old code failed on most of these pairs. The\nrun itself is not in this PR, but smaller tests of the same kind are.\n- **Speed of `polygon_boolean`:** the union of two squares that partly\noverlap takes 3.7 µs, where `main` takes 1.7 µs. With 64 corners each it\ntakes 60 µs, where `main` takes 112 µs. With 256 corners it takes 0.37\nms, where `main` takes 1.65 ms. A polygon with 10,000 corners against a\ntriangle takes 4.2 ms, where `main` takes 2.6 ms. Two crossed combs of\n128 teeth take 0.10 s, where `main` takes 0.48 s.\n- All tests of `algo`, `math`, `io`, `operations` and `wasm` pass on\nthis branch: 5,869 pass, and 29 are skipped.\n- `pose_sweep` and `truth_audit` give the same output as `main`.",
+          "timestamp": "2026-12-27T03:22:21-08:00",
+          "tree_id": "33c626edcac49d7efd52d518c3ffa0ad49220aef",
+          "url": "https://github.com/andymai/brepkit/commit/a41a4c07f6badb44c9bd3b89bed6bbf1bada812e"
+        },
+        "date": 1798372419032,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1272953,
+            "range": "± 31382",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1341883,
+            "range": "± 8120",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 19500,
+            "range": "± 54",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 783068,
+            "range": "± 7894",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 28737251,
+            "range": "± 280738",
             "unit": "ns/iter"
           }
         ]
