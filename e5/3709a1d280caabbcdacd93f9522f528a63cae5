@@ -1,0 +1,29 @@
+crates/operations/src/blend_ops.rs
+  s_16e4c3aefa66e5::t_08d9eabe6e9807 522-524,529,532-538
+crates/operations/tests/fillet_picks_with_no_angle.rs
+  s_2a5bc8ffe28ab3::t_b0c852df044781 100-128
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e53709a1d280caabbcdacd93f9522f528a63cae5",
+  "prompts": {},
+  "sessions": {
+    "s_16e4c3aefa66e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d1e0bb5d-a6d5-415e-99cf-262d4d8a7573",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_2a5bc8ffe28ab3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2fd2cb7f-4daf-4b12-a29a-581c6914bf32",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
