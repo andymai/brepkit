@@ -1,0 +1,21 @@
+crates/algo/src/builder/builder_solid.rs
+  s_16e4c3aefa66e5::t_8a50a49b833211 4913,4921,4929-4931,4934,4936,4938,5215-5218,5226,5258-5260,7867-7870,7894-7896,7905-7910,7918-7940
+crates/operations/tests/eccentric_tangent_bores.rs
+  s_16e4c3aefa66e5::t_972c4e99763e71 133-163
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5ffde3e1009ac2b2a3c2ef0276fbf26e23fd91f6",
+  "prompts": {},
+  "sessions": {
+    "s_16e4c3aefa66e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d1e0bb5d-a6d5-415e-99cf-262d4d8a7573",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
