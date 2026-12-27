@@ -203,22 +203,24 @@ fn area_vector(topo: &Topology, wire: WireId) -> Result<Vec3, OffsetError> {
         };
         // Between a conic and its chord.
         let bulge = (to - from) - (to - from).sin();
-        let samples = match curve {
-            EdgeCurve::Line => 1,
+        match curve {
+            EdgeCurve::Line => {}
             EdgeCurve::Circle(c) => {
                 area += c.u_axis().cross(c.v_axis()) * (c.radius() * c.radius() * bulge);
-                1
             }
             EdgeCurve::Ellipse(e) => {
                 area += e.u_axis().cross(e.v_axis()) * (e.semi_major() * e.semi_minor() * bulge);
-                1
             }
-            EdgeCurve::NurbsCurve(_) => SPLINE_SAMPLES,
-        };
-        points.extend((0..samples).map(|k| {
-            let t = from + (to - from) * f64::from(k) / f64::from(samples);
-            curve.evaluate_with_endpoints(t, start, end)
-        }));
+            EdgeCurve::NurbsCurve(_) => {
+                points.extend((0..SPLINE_SAMPLES).map(|k| {
+                    let t = from + (to - from) * f64::from(k) / f64::from(SPLINE_SAMPLES);
+                    curve.evaluate_with_endpoints(t, start, end)
+                }));
+                continue;
+            }
+        }
+        // The vertex: a whole circle's own range need not begin there.
+        points.push(if oriented.is_forward() { start } else { end });
     }
     let Some(&about) = points.first() else {
         return Ok(area);
@@ -454,6 +456,31 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A tall wall's outline runs round one rim, up the seam, back round the
+    /// other rim and down the seam. The rims' own angles begin off the seam, and
+    /// not above each other.
+    #[test]
+    fn a_whole_walls_outline_encloses_no_area() {
+        use brepkit_math::curves::Circle3D;
+        use brepkit_math::vec::Point3;
+        let mut topo = Topology::new();
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        let [low, high] = [(0.0, 1.0), (40.0, -1.0)].map(|(z, side)| {
+            let begin = Vec3::new(side, 0.0, 0.0);
+            let circle = Circle3D::new_with_ref(Point3::new(0.0, 0.0, z), up, 1.0, begin).unwrap();
+            let seam = topo.add_vertex(Vertex::new(Point3::new(0.0, 1.0, z), 1e-7));
+            (
+                seam,
+                topo.add_edge(Edge::new(seam, seam, EdgeCurve::Circle(circle))),
+            )
+        });
+        let seam = topo.add_edge(Edge::new(low.0, high.0, EdgeCurve::Line));
+        let edges = [(low.1, true), (seam, true), (high.1, false), (seam, false)]
+            .map(|(edge, forward)| OrientedEdge::new(edge, forward));
+        let wall = topo.add_wire(Wire::new(edges.to_vec(), true).unwrap());
+        assert!(area_vector(&topo, wall).unwrap().length() < 1e-12);
     }
 
     /// A round outline of two arcs and a hole of 32 straight sides close
