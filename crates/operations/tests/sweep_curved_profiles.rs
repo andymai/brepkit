@@ -991,6 +991,100 @@ mod tests {
         }
     }
 
+    /// Lines and arcs of radius `r` in the xz plane from the origin along z,
+    /// each `(length, turn before it, r)`, a line where `r` is 0. Gives the
+    /// edges and each one's length.
+    fn chain(pose: Pose, topo: &mut Topology, parts: &[(f64, f64, f64)]) -> (Vec<EdgeId>, f64) {
+        let (mut x, mut z, mut way) = (0.0, 0.0, 0.0f64);
+        let mut from = topo.add_vertex(Vertex::new(pose.at(x, 0.0, z), 1e-7));
+        let mut edges = Vec::new();
+        for &(length, turn, r) in parts {
+            way += turn.to_radians();
+            let curve = if r > 0.0 {
+                let (cx, cz) = (x + r * way.cos(), z - r * way.sin());
+                way += length / r;
+                (x, z) = (cx - r * way.cos(), cz + r * way.sin());
+                let about = pose.about(0.0, 1.0, 0.0);
+                EdgeCurve::Circle(Circle3D::new(pose.at(cx, 0.0, cz), about, r).unwrap())
+            } else {
+                (x, z) = (x + length * way.sin(), z + length * way.cos());
+                EdgeCurve::Line
+            };
+            let to = topo.add_vertex(Vertex::new(pose.at(x, 0.0, z), 1e-7));
+            edges.push(topo.add_edge(Edge::new(from, to, curve)));
+            from = to;
+        }
+        (edges, parts.iter().map(|part| part.0).sum())
+    }
+
+    /// An edge shorter than the mitres at its two ends need. One such edge
+    /// sent the whole path to a sweep that cuts every corner and crosses
+    /// itself.
+    #[test]
+    fn a_short_edge_between_slight_corners_keeps_the_sweep_whole() {
+        let arc = |degrees: f64, r: f64| r * degrees.to_radians();
+        let rounded = vec![
+            (arc(60.0, 20.0), 0.0, 20.0),
+            (0.02, 2.0, 0.0),
+            (arc(60.0, 20.0), 2.0, 20.0),
+        ];
+        let turned = vec![
+            (arc(60.0, 20.0), 0.0, 20.0),
+            (0.1, 20.0, 0.0),
+            (arc(60.0, 20.0), 20.0, 20.0),
+        ];
+        let mut starts_short = vec![(0.05, 0.0, 0.0)];
+        starts_short.extend(vec![(3.5, 5.0, 0.0); 19]);
+        let mut ends_short = vec![(3.5, 0.0, 0.0)];
+        ends_short.extend(vec![(3.5, 5.0, 0.0); 12]);
+        ends_short.extend([(0.03, 5.0, 0.0), (0.02, 4.0, 0.0)]);
+        for pose in Pose::all() {
+            for parts in [&rounded, &turned, &starts_short, &ends_short] {
+                let mut topo = Topology::new();
+                let (edges, length) = chain(pose, &mut topo, parts);
+                for profile in [
+                    pose.stadium(&mut topo),
+                    Profile {
+                        face: pose.rectangle(&mut topo, 0.0, true),
+                        area: 12.0,
+                        moment: 0.0,
+                    },
+                ] {
+                    let solid = sweep_along_edges(&mut topo, profile.face, &edges).unwrap();
+                    check_solid(&topo, solid, profile.area * length, 2e-4, "short edge");
+                }
+            }
+        }
+    }
+
+    /// The mitre reaches 17.99 back along each edge of 20, and the control
+    /// points of the profile's arcs would need 20.09.
+    #[test]
+    fn a_mitre_that_fits_its_edges_is_not_cut() {
+        for pose in Pose::all() {
+            let mut topo = Topology::new();
+            let rolled = Pose(pose.0 * Mat4::rotation_z(20.0f64.to_radians()));
+            let parts = [(20.0, 0.0, 0.0), (20.0, 150.0, 0.0)];
+            let (edges, length) = chain(rolled, &mut topo, &parts);
+            let profile = pose.stadium(&mut topo);
+            let solid = sweep_along_edges(&mut topo, profile.face, &edges).unwrap();
+            check_solid(&topo, solid, profile.area * length, 1e-7, "rolled corner");
+        }
+    }
+
+    #[test]
+    fn a_short_edge_between_wide_corners_is_an_error() {
+        for pose in Pose::all() {
+            let mut topo = Topology::new();
+            let parts = [(20.0, 0.0, 0.0), (1.0, 45.0, 0.0), (20.0, 45.0, 0.0)];
+            let (edges, _) = chain(pose, &mut topo, &parts);
+            let profile = pose.rectangle(&mut topo, 0.0, true);
+            let swept = sweep_along_edges(&mut topo, profile, &edges);
+            let error = swept.unwrap_err().to_string();
+            assert!(error.contains("too short between two corners"), "{error}");
+        }
+    }
+
     /// An edge on a closed spline that runs on past the spline's own ends: the
     /// kernel reads it as the whole spline, which its vertices do not bound.
     #[test]

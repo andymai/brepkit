@@ -722,8 +722,9 @@ pub enum SweepCornerMode {
     #[default]
     Smooth,
     /// Miter joints at sharp corners: the walls on each side of a corner meet
-    /// in the plane halving it. Where one corner turns back on itself, or has a
-    /// leg too short to hold the joint, every corner is cut as with
+    /// in the plane halving it, or in parallel planes at the two ends of a leg
+    /// too short to hold both joints. Where one corner turns back on itself, or
+    /// is wide and beside such a leg, every corner is cut as with
     /// [`Smooth`](Self::Smooth).
     Miter,
     /// The same as [`Smooth`](Self::Smooth).
@@ -1139,7 +1140,8 @@ pub(crate) fn curve_between(
 /// # Errors
 ///
 /// Returns an error if the chain has no edges, none of them has a length, one
-/// does not meet the one before it, or the sweep fails as [`sweep`] does.
+/// does not meet the one before it, one between two wide corners is too short
+/// for the walls to meet at both, or the sweep fails as [`sweep`] does.
 pub fn sweep_along_edges(
     topo: &mut Topology,
     profile: FaceId,
@@ -1167,6 +1169,7 @@ pub fn sweep_along_edges(
     let options = SweepOptions::default();
     let manner = Manner {
         corners: Corners::Mitred,
+        must_mitre: true,
         ..Manner::new(&options, ProfilePlacement::AsPositioned)
     };
     exact::sweep_sections(topo, profile, &path, &manner)

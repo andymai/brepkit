@@ -52,12 +52,16 @@ const ROUND_WALLS: usize = 4;
 const NEAR_START_REL: f64 = 1e-2;
 
 /// The least cosine between a mitre's plane normal and the path: past it the
-/// path all but doubles back and its walls meet ten widths away.
-const MITRE_MIN_COS: f64 = 0.1;
+/// path all but doubles back and its walls meet a hundred widths away.
+const MITRE_MIN_COS: f64 = 0.01;
 
 /// The least length a mitre fades over, against the farthest it moves a point
 /// of the profile: a third of the path's pace is the most it takes back.
 const MITRE_RUN: f64 = 3.0;
+
+/// The most a bridged leg, or a leg beside it, leans off the normal of the
+/// bridge's planes: that stretches the bridge's section by 7%.
+const BRIDGE_LEAN: f64 = 0.36;
 
 /// Two directions this close are one straight run.
 const STRAIGHT_RAD: f64 = 1e-9;
@@ -85,6 +89,9 @@ pub struct Manner<'a> {
     pub law_breaks: Vec<f64>,
     /// Whether a wall that lies in a plane is built as one.
     pub plane_walls: bool,
+    /// Whether a corner that cannot be mitred is an error, where a mitred
+    /// sweep otherwise cuts every corner.
+    pub must_mitre: bool,
 }
 
 impl<'a> Manner<'a> {
@@ -96,6 +103,7 @@ impl<'a> Manner<'a> {
             scales_along: true,
             law_breaks: Vec::new(),
             plane_walls: true,
+            must_mitre: false,
         }
     }
 }
@@ -107,8 +115,8 @@ impl<'a> Manner<'a> {
 ///
 /// Returns an error if the path has no length, a curve or surface cannot be
 /// built, the scale law leaves a section without size, the profile is
-/// degenerate, or a scale law or guide does not come back to its start along
-/// a closed path.
+/// degenerate, a scale law or guide does not come back to its start along a
+/// closed path, or a corner that must be mitred cannot be.
 pub fn sweep_sections(
     topo: &mut Topology,
     face: FaceId,
@@ -148,15 +156,20 @@ pub fn sweep_sections(
         Some(whole.fitted(&profile, breaks.clone())?)
     } else if manner.corners == Corners::Mitred || !sharp {
         let spread = whole.mitred(&corners)?;
-        match spread.kept_near(&breaks, &profile)? {
-            Some((near, breaks)) if near.mitres_fit(&breaks, &profile)? => {
-                Some(near.fitted(&profile, breaks)?)
-            }
-            _ if spread.mitres_fit(&breaks, &profile)? => {
-                Some(spread.fitted(&profile, breaks.clone())?)
-            }
-            _ => None,
+        let mut chain = spread.mitre_walls(&breaks, &profile)?;
+        if chain.is_none()
+            && let Some(bridged) = spread.bridged(&breaks, &profile)?
+        {
+            chain = bridged.mitre_walls(&breaks, &profile)?;
         }
+        if chain.is_none() && sharp && manner.must_mitre {
+            return Err(OperationsError::InvalidInput {
+                reason: "the sweep path turns back at a corner, or is too short between two \
+                         corners for the profile's walls to meet at both"
+                    .into(),
+            });
+        }
+        chain
     } else {
         None
     };
@@ -253,6 +266,16 @@ struct Stand {
     along: f64,
 }
 
+/// A run of short legs between two others, or an end of the path in place of
+/// one. Its corners' planes are parallel, so that they never cross, and the
+/// section where the leg before it ends moves along it to where the next
+/// starts.
+struct Bridge {
+    legs: Vec<usize>,
+    before: Option<usize>,
+    after: Option<usize>,
+}
+
 /// Where the sections of a sweep stand along its path.
 #[derive(Clone)]
 struct Track<'a> {
@@ -260,6 +283,8 @@ struct Track<'a> {
     manner: &'a Manner<'a>,
     /// The first frame's up-vector, before it is squared to the path.
     up: Vec3,
+    /// The profile's own normal.
+    normal: Vec3,
     /// The path's direction at its start.
     tangent: Vec3,
     /// A closed path's start to its end.
@@ -270,6 +295,8 @@ struct Track<'a> {
     /// The lengths each leg's first and last mitres fade over: the whole leg
     /// where empty.
     fades: Vec<(f64, f64)>,
+    /// The legs too short for the mitres at their two ends.
+    short: Vec<bool>,
     /// The widest corner that parts the walls beside it by no more than the
     /// fit takes.
     slight: f64,
@@ -300,10 +327,12 @@ impl<'a> Track<'a> {
             }],
             manner,
             up: orthogonalize(profile.normal, tangent),
+            normal: profile.normal,
             tangent,
             gap,
             mitred: false,
             fades: Vec::new(),
+            short: Vec::new(),
             slight: 0.0,
             turns_home: false,
             comes_round: gap.is_some()
@@ -653,6 +682,116 @@ impl<'a> Track<'a> {
         Ok(maps)
     }
 
+    fn bridges(&self) -> Vec<Bridge> {
+        let n = self.short.len();
+        let Some(first_long) = self.short.iter().position(|&short| !short) else {
+            return Vec::new();
+        };
+        let from = if self.turns_home { first_long } else { 0 };
+        let mut bridges: Vec<Bridge> = Vec::new();
+        let mut before = None;
+        let mut run = Vec::new();
+        for i in (from..from + n).map(|i| i % n) {
+            if self.short[i] {
+                run.push(i);
+                continue;
+            }
+            if !run.is_empty() {
+                bridges.push(Bridge {
+                    legs: std::mem::take(&mut run),
+                    before,
+                    after: Some(i),
+                });
+            }
+            before = Some(i);
+        }
+        if !run.is_empty() {
+            bridges.push(Bridge {
+                legs: run,
+                before,
+                after: self.turns_home.then_some(first_long),
+            });
+        }
+        bridges
+    }
+
+    /// The normal of a bridge's planes, halfway between the directions of the
+    /// legs beside it, or that of the end section where the bridge ends the
+    /// path. `None` where a leg leans off it by more than [`BRIDGE_LEAN`].
+    fn bridge_normal(
+        &self,
+        bridge: &Bridge,
+        legs: &[Vec<Stand>],
+        square: &[Vec<Mat4>],
+    ) -> Option<Vec3> {
+        let (first, last) = (*bridge.legs.first()?, *bridge.legs.last()?);
+        let facing = |map: &Mat4, stand: &Stand| {
+            let normal = section_area(map, self.normal).normalize().ok()?;
+            Some(normal * normal.dot(stand.frame.tangent).signum())
+        };
+        let start = facing(square[first].first()?, legs[first].first()?)?;
+        let end = facing(square[last].last()?, legs[last].last()?)?;
+        let normal = match (bridge.before, bridge.after) {
+            (Some(k), Some(m)) => {
+                let around = legs[k].last()?.frame.tangent + legs[m].first()?.frame.tangent;
+                around.normalize().ok()?
+            }
+            (None, Some(_)) => start,
+            (Some(_), None) => end,
+            (None, None) => return None,
+        };
+        let beside = [
+            bridge.before.and_then(|k| legs[k].last()),
+            bridge.after.and_then(|m| legs[m].first()),
+        ];
+        let on = bridge.legs.iter().flat_map(|&i| &legs[i]);
+        on.chain(beside.into_iter().flatten())
+            .all(|stand| angle_between(stand.frame.tangent, normal) <= BRIDGE_LEAN)
+            .then_some(normal)
+    }
+
+    /// Moves the section where the leg before each bridge ends along the
+    /// bridge, to the one where the leg after it starts.
+    fn cross_bridges(&self, legs: &[Vec<Stand>], maps: &mut [Vec<Mat4>]) {
+        for bridge in self.bridges() {
+            let (Some(&first), Some(&last)) = (bridge.legs.first(), bridge.legs.last()) else {
+                continue;
+            };
+            let from = bridge.before.map_or_else(
+                || maps[first].first().zip(legs[first].first()),
+                |k| maps[k].last().zip(legs[k].last()),
+            );
+            let to = bridge.after.map_or_else(
+                || maps[last].last().zip(legs[last].last()),
+                |m| maps[m].first().zip(legs[m].first()),
+            );
+            let (Some((&from, from_at)), Some((&to, to_at))) = (from, to) else {
+                continue;
+            };
+            let [from_at, to_at] = [from_at, to_at].map(|s| components(position(s.frame.origin)));
+            let length = |i: usize| {
+                let ends = legs[i].first().zip(legs[i].last());
+                ends.map_or(0.0, |(first, last)| last.along - first.along)
+            };
+            let whole: f64 = bridge.legs.iter().map(|&i| length(i)).sum();
+            let mut run = 0.0;
+            for &i in &bridge.legs {
+                let start = legs[i].first().map_or(0.0, |s| s.along);
+                for (stand, map) in legs[i].iter().zip(&mut maps[i]) {
+                    let f = ((run + stand.along - start) / whole).clamp(0.0, 1.0);
+                    let at = components(position(stand.frame.origin));
+                    for r in 0..3 {
+                        for c in 0..4 {
+                            map.0[r][c] = (1.0 - f).madd(from.0[r][c], f * to.0[r][c]);
+                        }
+                        map.0[r][3] += at[r] - (1.0 - f).madd(from_at[r], f * to_at[r]);
+                    }
+                }
+                run += length(i);
+            }
+        }
+    }
+
     /// How far along the path each leg's first and last sections slide to land
     /// in the corners' planes. `None` where the path turns too sharply to
     /// mitre.
@@ -664,7 +803,24 @@ impl<'a> Track<'a> {
         if !self.mitred || self.keeps_orientation() {
             return Some(slides);
         }
+        let short = |i: usize| self.short.get(i).copied().unwrap_or(false);
+        for bridge in self.bridges() {
+            let normal = self.bridge_normal(&bridge, legs, square)?;
+            let slide = |map: &Mat4, stand: &Stand| {
+                let cos = normal.dot(stand.frame.tangent);
+                slide_onto(map, stand.frame.origin, normal, cos)
+            };
+            if let Some(k) = bridge.before {
+                slides[k].1 = slide(square[k].last()?, legs[k].last()?);
+            }
+            if let Some(m) = bridge.after {
+                slides[m].0 = slide(square[m].first()?, legs[m].first()?);
+            }
+        }
         for (i, next) in self.corners(n) {
+            if short(i) || short(next) {
+                continue;
+            }
             let (Some(before), Some(after)) = (legs[i].last(), legs[next].first()) else {
                 continue;
             };
@@ -706,6 +862,7 @@ impl<'a> Track<'a> {
                 }
             }
         }
+        self.cross_bridges(legs, &mut maps);
         Ok(Some(maps))
     }
 
@@ -827,6 +984,50 @@ impl<'a> Track<'a> {
         Ok(maps)
     }
 
+    /// The sweep with its corners mitred, each mitre kept near its corner
+    /// where it can be. `None` where some corner cannot be mitred.
+    fn mitre_walls(
+        &self,
+        breaks: &[f64],
+        profile: &Profile,
+    ) -> Result<Option<Chain>, OperationsError> {
+        if let Some((near, breaks)) = self.kept_near(breaks, profile)?
+            && near.mitres_fit(&breaks, profile)?
+        {
+            return near.fitted(profile, breaks).map(Some);
+        }
+        if self.mitres_fit(breaks, profile)? {
+            return self.fitted(profile, breaks.to_vec()).map(Some);
+        }
+        Ok(None)
+    }
+
+    /// The same track with each leg too short for its mitres bridged. `None`
+    /// where a bridge would lean too far.
+    fn bridged(&self, breaks: &[f64], profile: &Profile) -> Result<Option<Self>, OperationsError> {
+        let mut track = self.clone();
+        track.short = vec![false; track.legs.len()];
+        let stands = self.stands(&between(breaks))?;
+        let square = self.square_maps(&stands)?;
+        loop {
+            let crossed = track.crossed_legs(breaks, profile)?;
+            if !crossed.contains(&true) {
+                return Ok(track.short.contains(&true).then_some(track));
+            }
+            // A bridge's planes lean more than the mitres they replace, so a
+            // leg beside it can turn out short too.
+            let mut grew = false;
+            for (short, crossed) in track.short.iter_mut().zip(crossed) {
+                grew |= crossed && !*short;
+                *short |= crossed;
+            }
+            let level = |b: &Bridge| track.bridge_normal(b, &stands, &square).is_some();
+            if !grew || track.short.iter().all(|&s| s) || !track.bridges().iter().all(level) {
+                return Ok(None);
+            }
+        }
+    }
+
     /// Whether every corner can be mitred: both legs at it give one section,
     /// and no leg is so short that its two mitres cross.
     fn mitres_fit(&self, breaks: &[f64], profile: &Profile) -> Result<bool, OperationsError> {
@@ -834,7 +1035,6 @@ impl<'a> Track<'a> {
         let Some(maps) = self.leg_maps(&stands)? else {
             return Ok(false);
         };
-        let square = self.square_maps(&stands)?;
         let points = profile.control_points();
         let reach = one_section(profile.extent);
         for i in usize::from(!self.turns_home)..maps.len() {
@@ -846,22 +1046,44 @@ impl<'a> Track<'a> {
                 return Ok(false);
             }
         }
+        Ok(!self.crossed_legs(breaks, profile)?.contains(&true))
+    }
+
+    /// Whether the two mitres of each leg cross. Empty where the path turns too
+    /// sharply to mitre.
+    fn crossed_legs(
+        &self,
+        breaks: &[f64],
+        profile: &Profile,
+    ) -> Result<Vec<bool>, OperationsError> {
+        let stands = self.stands(&between(breaks))?;
+        let Some(maps) = self.leg_maps(&stands)? else {
+            return Ok(Vec::new());
+        };
+        let square = self.square_maps(&stands)?;
         let least = 10.0 * Tolerance::new().linear;
         // One leg round a closed path ends on the section it starts from.
         let round = maps.len() == 1 && self.turns_home;
-        Ok(stands
-            .iter()
-            .zip(maps.iter().zip(&square))
-            .all(|(stands, (maps, square))| {
-                let ahead = |maps: &[Mat4], k: usize, p: Point3| {
-                    (maps[k + 1].mul_point(p) - maps[k].mul_point(p)).dot(stands[k].frame.tangent)
-                };
-                let last = maps.len() - 1;
-                points.iter().all(|&p| {
-                    (round || (maps[last].mul_point(p) - maps[0].mul_point(p)).length() > least)
-                        && (0..last).all(|k| ahead(maps, k, p) > 0.0 || ahead(square, k, p) <= 0.0)
-                })
-            }))
+        let crossed = |i: usize, points: &[Point3]| {
+            let (stands, maps, square) = (&stands[i], &maps[i], &square[i]);
+            let ahead = |maps: &[Mat4], k: usize, p: Point3| {
+                (maps[k + 1].mul_point(p) - maps[k].mul_point(p)).dot(stands[k].frame.tangent)
+            };
+            let last = maps.len() - 1;
+            !points.iter().all(|&p| {
+                (round || (maps[last].mul_point(p) - maps[0].mul_point(p)).length() > least)
+                    && (0..last).all(|k| ahead(maps, k, p) > 0.0 || ahead(square, k, p) <= 0.0)
+            })
+        };
+        let points = profile.control_points();
+        let mut legs: Vec<bool> = (0..maps.len()).map(|i| crossed(i, &points)).collect();
+        if legs.contains(&true) {
+            let points = profile.points_about()?;
+            for (i, leg) in legs.iter_mut().enumerate() {
+                *leg = *leg && crossed(i, &points);
+            }
+        }
+        Ok(legs)
     }
 
     /// The sweep with its walls fitted along each leg.
@@ -1124,6 +1346,10 @@ fn apart(a: &Mat4, b: &Mat4, points: &[Point3]) -> f64 {
         .iter()
         .map(|&p| (a.mul_point(p) - b.mul_point(p)).length())
         .fold(0.0, f64::max)
+}
+
+fn position(p: Point3) -> Vec3 {
+    p - Point3::new(0.0, 0.0, 0.0)
 }
 
 const fn components(v: Vec3) -> [f64; 3] {

@@ -191,6 +191,28 @@ impl Profile {
             .flat_map(|le| le.span.control_points().iter().copied())
             .collect()
     }
+
+    /// Points whose hull holds the boundary as that of its control points
+    /// does, but hugs it: the control points of short pieces of each edge.
+    pub fn points_about(&self) -> Result<Vec<Point3>, OperationsError> {
+        const HALVINGS: usize = 4;
+        let mut points = Vec::new();
+        for edge in self.loops.iter().flat_map(|lp| &lp.edges) {
+            let mut pieces = vec![edge.span.clone()];
+            for _ in 0..if edge.span.degree() > 1 { HALVINGS } else { 0 } {
+                let mut halves = Vec::with_capacity(2 * pieces.len());
+                for piece in &pieces {
+                    let (from, to) = piece.domain();
+                    let middle = f64::midpoint(from, to);
+                    let (a, b) = brepkit_math::nurbs::knot_ops::curve_split(piece, middle)?;
+                    halves.extend([a, b]);
+                }
+                pieces = halves;
+            }
+            points.extend(pieces.iter().flat_map(NurbsCurve::control_points));
+        }
+        Ok(points)
+    }
 }
 
 /// Sections of a profile and the walls between them.

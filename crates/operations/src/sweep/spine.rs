@@ -8,7 +8,7 @@
 //! face per profile edge per spine segment — no fitted-NURBS faceting.
 //!
 //! Falls back (returns `Ok(None)`) whenever the configuration is outside the
-//! gated class; the caller then uses the fitted-path sweep.
+//! gated class; the caller then sweeps along the chain's own curves.
 
 use brepkit_math::tolerance::Tolerance;
 use brepkit_math::vec::{Point3, Vec3};
@@ -202,7 +202,7 @@ fn extract_closed_planar_spine(
 }
 
 /// Try the analytic spine sweep. Returns `Ok(None)` when the configuration is
-/// outside the gated class (the caller falls back to the fitted-path sweep).
+/// outside the gated class (the caller then sweeps along the chain's curves).
 #[allow(clippy::too_many_lines)]
 pub fn try_analytic_spine_sweep(
     topo: &mut Topology,
