@@ -845,6 +845,62 @@ mod tests {
         }
     }
 
+    /// The rims of a rounded post have their vertices at different angles, as
+    /// where an imported wall's seam runs aslant. The offset walls take a
+    /// seam that lies on them all the same.
+    #[test]
+    fn rims_with_their_vertices_apart_are_joined_along_the_wall() {
+        for foot in [false, true] {
+            for (nth, by) in [(0, 0.5), (1, 2.0), (2, -3.0)] {
+                let what = format!("foot {foot}, rim {nth} turned by {by}");
+                let mut topo = Topology::new();
+                let solid = rounded_post(&mut topo, foot, 0.0);
+                let rims: Vec<EdgeId> = brepkit_topology::explorer::solid_edges(&topo, solid)
+                    .unwrap()
+                    .into_iter()
+                    .filter(|&eid| {
+                        let edge = topo.edge(eid).unwrap();
+                        edge.start() == edge.end()
+                    })
+                    .collect();
+                let rim = topo.edge(rims[nth]).unwrap();
+                let EdgeCurve::Circle(circle) = rim.curve() else {
+                    unreachable!("{what}: a rim is a circle")
+                };
+                let at = circle.project(topo.vertex(rim.start()).unwrap().point());
+                let turned = Vertex::new(circle.evaluate(at + by), 1e-7);
+                let turned = topo.add_vertex(turned);
+                let rim = topo.edge_mut(rims[nth]).unwrap();
+                rim.set_start(turned);
+                rim.set_end(turned);
+
+                let data = run_phases_1_to_7(&mut topo, solid, 0.5);
+                let mut walls = 0;
+                for (face, wires) in &data.face_wires {
+                    let surface = &data.offset_faces[face].surface;
+                    if matches!(surface, FaceSurface::Plane { .. }) {
+                        continue;
+                    }
+                    walls += 1;
+                    for oriented in topo.wire(wires[0]).unwrap().edges() {
+                        let edge = topo.edge(oriented.edge()).unwrap();
+                        let [from, to] =
+                            [edge.start(), edge.end()].map(|v| topo.vertex(v).unwrap().point());
+                        let (t0, t1) = edge.curve().domain_with_endpoints(from, to);
+                        for k in 0..=8 {
+                            let t = t0 + (t1 - t0) * f64::from(k) / 8.0;
+                            let at = edge.curve().evaluate_with_endpoints(t, from, to);
+                            let (u, v) = surface.project_point(at).unwrap();
+                            let off = (surface.evaluate(u, v).unwrap() - at).length();
+                            assert!(off < 1e-9, "{what}: an edge {off} off its wall");
+                        }
+                    }
+                }
+                assert_eq!(walls, if foot { 3 } else { 2 }, "{what}");
+            }
+        }
+    }
+
     #[test]
     fn a_torus_face_whose_rim_stays_behind_is_refused() {
         let mut topo = Topology::new();

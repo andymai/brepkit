@@ -4,6 +4,8 @@
 //! this phase creates the corresponding topology: vertices at the intersection
 //! line endpoints and edges connecting them.
 
+use std::collections::{HashMap, HashSet};
+
 use brepkit_math::madd::Madd;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
@@ -28,10 +30,11 @@ use crate::error::OffsetError;
 #[allow(clippy::unnecessary_wraps)]
 pub fn intersect_pcurves_2d(
     topo: &mut Topology,
-    _solid: SolidId,
+    solid: SolidId,
     data: &mut OffsetData,
 ) -> Result<(), OffsetError> {
     let tol = data.options.tolerance.linear;
+    let rims = rim_vertices(topo, solid, data)?;
     let mut vertex_cache: Vec<(Point3, VertexId)> = Vec::new();
 
     for intersection in &mut data.intersections {
@@ -39,12 +42,7 @@ pub fn intersect_pcurves_2d(
             continue;
         }
 
-        let source = topo.edge(intersection.original_edge)?;
-        let rim_vertex = if source.start() == source.end() {
-            Some(topo.vertex(source.start())?.point())
-        } else {
-            None
-        };
+        let rim_vertex = rims.get(&intersection.original_edge).copied();
         if let Some(edge_id) = create_edge_from_curve_points(
             topo,
             &mut vertex_cache,
@@ -59,15 +57,63 @@ pub fn intersect_pcurves_2d(
     Ok(())
 }
 
+/// For each closed edge of a wall, the point its offset has its vertex nearest
+/// to: the vertex of one closed edge for all that bound walls joined by them,
+/// so that their offsets have their vertices in line. The vertex of an edge
+/// that stays, at an open face, is taken before that of one that moves.
+fn rim_vertices(
+    topo: &Topology,
+    solid: SolidId,
+    data: &OffsetData,
+) -> Result<HashMap<EdgeId, Point3>, OffsetError> {
+    let mut groups: Vec<Vec<EdgeId>> = Vec::new();
+    for face in brepkit_topology::explorer::solid_faces(topo, solid)? {
+        if data.excluded_faces.contains(&face) {
+            continue;
+        }
+        let mut group: Vec<EdgeId> = Vec::new();
+        for oriented in topo.wire(topo.face(face)?.outer_wire())?.edges() {
+            let edge = topo.edge(oriented.edge())?;
+            if edge.start() == edge.end() && !group.contains(&oriented.edge()) {
+                group.push(oriented.edge());
+            }
+        }
+        let (joined, apart): (Vec<_>, Vec<_>) = groups
+            .into_iter()
+            .partition(|other| other.iter().any(|edge| group.contains(edge)));
+        groups = apart;
+        for edge in joined.into_iter().flatten() {
+            if !group.contains(&edge) {
+                group.push(edge);
+            }
+        }
+        groups.push(group);
+    }
+
+    let stays: HashSet<EdgeId> = data.boundary_edges.values().flatten().copied().collect();
+    let mut vertices = HashMap::new();
+    for group in groups {
+        let Some(first) = group
+            .iter()
+            .find(|edge| stays.contains(edge))
+            .or_else(|| group.first())
+        else {
+            continue;
+        };
+        let at = topo.vertex(topo.edge(*first)?.start())?.point();
+        vertices.extend(group.into_iter().map(|edge| (edge, at)));
+    }
+    Ok(vertices)
+}
+
 /// Create a topological edge from sampled intersection curve points.
 ///
 /// If the points form a closed circle (all equidistant from centroid),
 /// creates a `Circle` edge. Otherwise creates a `Line` edge between
 /// the first and last points.
 ///
-/// A `Circle` edge has its vertex nearest `rim_vertex`, the vertex of the
-/// closed edge it is the offset of. The rims of one face then keep their
-/// vertices in line, for a seam to join.
+/// A `Circle` edge has its vertex nearest `rim_vertex` (see
+/// [`rim_vertices`]), for a seam to join the rims of one face.
 ///
 /// Returns `None` if the edge would be degenerate.
 fn create_edge_from_curve_points(
