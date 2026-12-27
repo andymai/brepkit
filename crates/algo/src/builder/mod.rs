@@ -1361,7 +1361,7 @@ fn face_interior_candidates(
 ) -> Result<Vec<Point3>, AlgoError> {
     use brepkit_math::vec::Point2;
 
-    let loops = classifier::FaceLoops2d::new(topo, face_id)?;
+    let loops = classifier::FaceLoops2d::fine(topo, face_id)?;
     if loops.outer.len() < 3 {
         return Ok(Vec::new());
     }

@@ -72,3 +72,10 @@ fn a_half_with_its_seam_across_from_the_rods_is_cut_too() {
         cut_by_its_half(false, 0.3, turn);
     }
 }
+
+#[test]
+fn a_tapered_half_is_sampled_inside_its_own_mitre() {
+    for turn in [3.9, 4.0] {
+        cut_by_its_half(true, 0.7, turn);
+    }
+}
