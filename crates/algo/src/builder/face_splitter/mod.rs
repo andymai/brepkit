@@ -14654,7 +14654,7 @@ pub fn section_meetings(
 
 /// Whether two curves, each read from `start` to `end` the way it is
 /// stored, with ends within `tol` of each other either way round, are proved
-/// one curve within `tol` by [`same_section_curve`].
+/// one curve within `tol` by a bound over their whole length.
 #[must_use]
 pub fn curves_one_curve(
     (a, a_start, a_end): (&EdgeCurve, Point3, Point3),
