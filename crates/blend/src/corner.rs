@@ -12,10 +12,12 @@
 //!   cross-section and support boundaries.
 //! - **None** — 0-1 stripes; no corner needed.
 
+use brepkit_math::curves::Circle3D;
 use brepkit_math::madd::Madd;
 use brepkit_math::nurbs::curve::NurbsCurve;
 use brepkit_math::nurbs::knot_ops::curve_split;
 use brepkit_math::nurbs::surface::NurbsSurface;
+use brepkit_math::surfaces::{CylindricalSurface, ToroidalSurface};
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{Edge, EdgeCurve, EdgeId};
@@ -2032,12 +2034,18 @@ pub fn set_back_convex_trihedral_stripes(
                 interpolate_section(&first, &last, end),
             ];
         }
-        let [at_start, at_end] = balls[index];
-        if let Some(centre) = at_start.filter(|_| start > TOL) {
-            put_end_on_ball(topo, &mut result.stripe, centre, true)?;
+        let mut moved = 0.0_f64;
+        for (centre, trimmed, at_start) in [
+            (balls[index][0], start > TOL, true),
+            (balls[index][1], end < 1.0 - TOL, false),
+        ] {
+            if let Some(centre) = centre.filter(|_| trimmed) {
+                let by = put_end_on_ball(topo, &mut result.stripe, centre, at_start)?;
+                moved = moved.max(by);
+            }
         }
-        if let Some(centre) = at_end.filter(|_| end < 1.0 - TOL) {
-            put_end_on_ball(topo, &mut result.stripe, centre, false)?;
+        if moved > TOL {
+            run_between_ends(&mut result.stripe)?;
         }
         setback_edges.extend(original_stripes[index].spine_edges().iter().copied());
     }
@@ -2060,24 +2068,28 @@ pub fn set_back_convex_trihedral_stripes(
 /// these lie a little off the faces, as a file's rounding leaves them, the
 /// three stripes of a corner pass beside the ball and beside each other: they
 /// share its contacts only where each contact is the ball's own on its face.
+/// Returns how far the section moved.
 fn put_end_on_ball(
     topo: &Topology,
     stripe: &mut Stripe,
     centre: Point3,
     at_start: bool,
-) -> Result<(), BlendError> {
+) -> Result<f64, BlendError> {
     let section = if at_start {
         stripe.sections.first_mut()
     } else {
         stripe.sections.last_mut()
     };
     let Some(section) = section.filter(|s| (s.center - centre).length() <= ON_BALL) else {
-        return Ok(());
+        return Ok(0.0);
     };
     let (p1, _) = crate::walked_setback::foot(topo, stripe.face1, centre)?;
     let (p2, _) = crate::walked_setback::foot(topo, stripe.face2, centre)?;
+    let moved = [(section.p1, p1), (section.p2, p2), (section.center, centre)]
+        .into_iter()
+        .fold(0.0, |far: f64, (from, to)| far.max((to - from).length()));
     (section.p1, section.p2, section.center) = (p1, p2, centre);
-    for contact in [&mut stripe.contact1, &mut stripe.contact2] {
+    for (contact, foot) in [(&mut stripe.contact1, p1), (&mut stripe.contact2, p2)] {
         let mut points = contact.control_points().to_vec();
         let end = if at_start {
             points.first_mut()
@@ -2085,11 +2097,7 @@ fn put_end_on_ball(
             points.last_mut()
         };
         if let Some(end) = end {
-            *end = if (*end - p1).length() <= (*end - p2).length() {
-                p1
-            } else {
-                p2
-            };
+            *end = foot;
         }
         *contact = NurbsCurve::new(
             contact.degree(),
@@ -2098,7 +2106,86 @@ fn put_end_on_ball(
             contact.weights().to_vec(),
         )?;
     }
+    Ok(moved)
+}
+
+/// Runs a set-back stripe's band and contacts from its first section to its
+/// last again, where one was put on a ball beside the stripe: the tube about
+/// the line or the arc through both centres. A straight contact runs between
+/// its ends already, and a round one becomes an arc about the tube's axis.
+fn run_between_ends(stripe: &mut Stripe) -> Result<(), BlendError> {
+    let [first, last] = stripe.sections.as_slice() else {
+        return Ok(());
+    };
+    let (from, to) = (first.center, last.center);
+    match &stripe.surface {
+        FaceSurface::Cylinder(band) => {
+            let along = to - from;
+            let axis = if along.dot(band.axis()) < 0.0 {
+                -along
+            } else {
+                along
+            };
+            let origin = from + along * ((band.origin() - from).dot(along) / along.dot(along));
+            stripe.surface = FaceSurface::Cylinder(CylindricalSurface::with_ref_dir(
+                origin,
+                axis,
+                band.radius(),
+                band.x_axis(),
+            )?);
+        }
+        FaceSurface::Torus(band) => {
+            let Some(path) = circle_through(band.center(), band.z_axis(), from, to)? else {
+                return Ok(());
+            };
+            let (centre, axis) = (path.center(), path.normal());
+            let run = |contact: &NurbsCurve| -> Result<NurbsCurve, BlendError> {
+                let (t0, t1) = contact.domain();
+                let [start, middle, end] =
+                    [t0, f64::midpoint(t0, t1), t1].map(|t| contact.evaluate(t));
+                let about = centre + axis * (start - centre).dot(axis);
+                let Some(circle) = circle_through(about, axis, start, end)? else {
+                    return Ok(contact.clone());
+                };
+                let [u0, middle, u1] = [start, middle, end].map(|p| circle.project(p));
+                let u1 = crate::analytic::arc_span_end(u0, middle, u1);
+                crate::analytic::circle_arc_to_nurbs(&circle, u0, u1)
+            };
+            let contacts = (run(&stripe.contact1)?, run(&stripe.contact2)?);
+            stripe.surface = FaceSurface::Torus(ToroidalSurface::with_axis_and_ref_dir(
+                centre,
+                path.radius(),
+                band.minor_radius(),
+                axis,
+                band.x_axis(),
+            )?);
+            (stripe.contact1, stripe.contact2) = contacts;
+        }
+        _ => {}
+    }
     Ok(())
+}
+
+/// The circle through `from` and `to` nearest to the one about `centre` and
+/// `axis` that passes beside them. `None` where its plane would have to turn
+/// so far that it leaves that one elsewhere: where the two lie close
+/// together, across the gap of an arc that all but closes.
+fn circle_through(
+    centre: Point3,
+    axis: Vec3,
+    from: Point3,
+    to: Point3,
+) -> Result<Option<Circle3D>, BlendError> {
+    let chord = (to - from).normalize()?;
+    let normal = (axis - chord * axis.dot(chord)).normalize()?;
+    let middle = from + (to - from) * 0.5;
+    let centre =
+        centre - normal * (centre - from).dot(normal) - chord * (centre - middle).dot(chord);
+    let radius = (from - centre).length();
+    if (normal - axis).length() * radius > ON_BALL {
+        return Ok(None);
+    }
+    Ok(Some(Circle3D::new(centre, normal, radius)?))
 }
 
 /// The ball of a convex corner where three walked rounds of one radius meet
@@ -2456,8 +2543,8 @@ fn centreline_ball_centre(indices: &[usize], stripes: &[Stripe]) -> Option<Point
 }
 
 /// The ball centre of a convex trihedral corner: the three support planes'
-/// common offset, or, when a support is curved, the point the incident
-/// stripes' centrelines share.
+/// common offset, or, when a support is curved, the centre of the ball that
+/// touches all three where the incident stripes' centrelines meet.
 fn junction_ball_centre(
     topo: &Topology,
     radius: f64,
@@ -2465,8 +2552,16 @@ fn junction_ball_centre(
     indices: &[usize],
     stripes: &[Stripe],
 ) -> Option<Point3> {
-    trihedral_ball_centre(topo, radius, support_faces)
-        .or_else(|| centreline_ball_centre(indices, stripes))
+    trihedral_ball_centre(topo, radius, support_faces).or_else(|| {
+        let near = centreline_ball_centre(indices, stripes)?;
+        <&[FaceId; 3]>::try_from(support_faces)
+            .ok()
+            .and_then(|faces| {
+                crate::walked_setback::solve_ball(topo, faces, radius.abs(), near).ok()?
+            })
+            .filter(|ball| (*ball - near).length() <= ON_BALL)
+            .or(Some(near))
+    })
 }
 
 /// Where `centre` lies along `stripe`'s centreline, as a fraction from its

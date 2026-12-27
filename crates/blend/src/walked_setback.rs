@@ -92,7 +92,7 @@ fn along_centres(centres: &[Point3], point: Point3) -> Option<(usize, f64, f64)>
 }
 
 /// The ball of `radius` touching all three `faces`, from a first guess.
-fn solve_ball(
+pub fn solve_ball(
     topo: &Topology,
     faces: &[FaceId; 3],
     radius: f64,

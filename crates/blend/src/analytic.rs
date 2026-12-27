@@ -5537,7 +5537,7 @@ fn wall_reach(
 /// The end angle of an arc that starts at `u_start` and passes `u_mid` on its
 /// way to `u_end`, unwrapped so the span from `u_start` runs the arc's way
 /// round: counter-clockwise past `u_start` or clockwise below it.
-fn arc_span_end(u_start: f64, u_mid: f64, u_end: f64) -> f64 {
+pub fn arc_span_end(u_start: f64, u_mid: f64, u_end: f64) -> f64 {
     use std::f64::consts::TAU;
     let ccw = |u: f64| u_start + (u - u_start).rem_euclid(TAU);
     let end_ccw = ccw(u_end);
