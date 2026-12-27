@@ -7,18 +7,17 @@
 //! (the classic Greiner–Hormann hazard), this implementation builds a planar
 //! arrangement and classifies *directed sub-edges* by their **midpoints**:
 //!
-//! 1. Every edge of `A` is split at all points where it meets `B` (proper
-//!    crossings, vertex-on-edge T-junctions, and the endpoints of any
-//!    collinear-overlap), and vice versa.
-//! 2. All split points are *snapped* to a tolerance grid so that points
-//!    arising independently from `A` and `B` collapse to bit-identical
-//!    coordinates. This is what eliminates sliver artifacts from
-//!    near-coincident edges.
-//! 3. Each resulting sub-edge is classified by sampling its midpoint against
-//!    the *other* polygon: `Outside`, `Inside`, or `OnBoundary` (with the
-//!    relative direction of the shared boundary recorded).
+//! 1. Every edge of `A` is split where it meets `B`, and every edge of `B`
+//!    where it meets `A`, both at the same points: the vertices of either
+//!    that lie on the other, and the crossings.
+//! 2. Points within the tolerance of each other are welded into one vertex,
+//!    and a sub-edge whose ends became one is dropped. This is what
+//!    eliminates sliver artifacts from near-coincident edges.
+//! 3. A sub-edge both polygons have, between the same two vertices, is a
+//!    shared boundary, with its relative direction. Any other is `Outside`
+//!    or `Inside` the *other* polygon by its midpoint.
 //! 4. Sub-edges are selected per the operation, then traced into closed loops
-//!    by following snapped coordinates.
+//!    from vertex to vertex.
 //! 5. Loops are classified as outer (CCW) or hole (CW) by signed area and
 //!    assembled into a [`PolygonBooleanResult`].
 //!
@@ -31,12 +30,13 @@
 //! # Tolerance model
 //!
 //! `tol` is an absolute linear tolerance in the polygons' coordinate units.
-//! Two points within `tol` of each other are treated as identical (snapped to
-//! a shared grid cell of size `tol`); a point within `tol` of an edge is
-//! treated as lying on it; an edge pair whose overlap exceeds `tol` in length
-//! is treated as collinear-shared. Pass the same `tol` you use elsewhere for
+//! Two points within `tol` of each other are treated as identical, and so are
+//! points joined by a run of such points; a point within `tol` of an edge is
+//! treated as lying on it. Pass the same `tol` you use elsewhere for
 //! the geometry in question (e.g. `Tolerance::default().linear`, or a looser
 //! value for coarse data).
+
+use std::collections::{HashMap, HashSet};
 
 use crate::madd::Madd;
 use crate::predicates::winding_number;
@@ -141,39 +141,31 @@ pub fn polygon_boolean(
         None => return degenerate_fallback(a, b, op, tol),
     };
 
-    // Split each polygon's edges at every interaction with the other, snapping
-    // all split coordinates to a shared grid so coincident points merge.
-    let snapper = Snapper::new(tol);
-    let edges_a = split_polygon(&poly_a, &poly_b, &snapper, tol);
-    let edges_b = split_polygon(&poly_b, &poly_a, &snapper, tol);
-
-    // Classify and select directed sub-edges per the operation.
-    let mut selected: Vec<DirectedEdge> = Vec::new();
-    select_edges(
-        &edges_a,
-        &poly_b,
-        op,
-        EdgeSource::A,
-        &snapper,
-        tol,
-        &mut selected,
-    );
-    select_edges(
-        &edges_b,
-        &poly_a,
-        op,
-        EdgeSource::B,
-        &snapper,
-        tol,
-        &mut selected,
-    );
-
-    if selected.is_empty() {
-        return PolygonBooleanResult::default();
+    let mut weld = Weld::new(tol);
+    let mut ring_a = weld.ring(&poly_a);
+    let mut ring_b = weld.ring(&poly_b);
+    for _ in 0..CUTTING_PASSES {
+        let (cuts_a, cuts_b) = mutual_cuts(&ring_a, &ring_b, &mut weld);
+        let cut_a = cut_ring(&ring_a, cuts_a, &weld);
+        let cut_b = cut_ring(&ring_b, cuts_b, &weld);
+        let settled = cut_a == ring_a && cut_b == ring_b;
+        (ring_a, ring_b) = (cut_a, cut_b);
+        if settled {
+            break;
+        }
     }
+    let (pieces_a, pieces_b) = (pieces(&ring_a), pieces(&ring_b));
 
-    let loops = trace_loops(selected, &snapper, tol);
-    classify_loops(loops, tol)
+    let mut selected: Vec<Piece> = Vec::new();
+    let points = |ring: &[usize]| ring.iter().map(|&k| weld.points[k]).collect::<Vec<_>>();
+    let (outline_a, outline_b) = (points(&ring_a), points(&ring_b));
+    let pick = |own, others, outline: &[Point2], source, out: &mut Vec<Piece>| {
+        select_pieces(own, others, outline, &weld, op, source, out);
+    };
+    pick(&pieces_a, &pieces_b, &outline_b, Source::A, &mut selected);
+    pick(&pieces_b, &pieces_a, &outline_a, Source::B, &mut selected);
+
+    classify_loops(trace_loops(&selected, &weld, tol), tol)
 }
 
 // ===========================================================================
@@ -220,6 +212,26 @@ fn point_segment_dist_sq(p: Point2, a: Point2, b: Point2) -> f64 {
     dist_sq(p, proj)
 }
 
+/// Squared distance from `p` to the *infinite line* through `[a, b]`.
+fn point_line_dist_sq(p: Point2, a: Point2, b: Point2) -> f64 {
+    let dx = b.x() - a.x();
+    let dy = b.y() - a.y();
+    let len_sq = dx.madd(dx, dy * dy);
+    if len_sq < f64::MIN_POSITIVE {
+        return dist_sq(p, a);
+    }
+    let cross = (p.x() - a.x()).madd(dy, -((p.y() - a.y()) * dx));
+    (cross * cross) / len_sq
+}
+
+/// Whether the boxes round two segments lie more than `tol` apart.
+fn boxes_apart(a: [Point2; 2], b: [Point2; 2], tol: f64) -> bool {
+    let apart = |[a1, a2]: [f64; 2], [b1, b2]: [f64; 2]| {
+        a1.min(a2) > b1.max(b2) + tol || b1.min(b2) > a1.max(a2) + tol
+    };
+    apart(a.map(Point2::x), b.map(Point2::x)) || apart(a.map(Point2::y), b.map(Point2::y))
+}
+
 /// Parameter of the projection of `p` onto the infinite line through `[a, b]`,
 /// expressed in `[0, 1]` over the segment (may fall outside `[0, 1]`).
 fn project_param(p: Point2, a: Point2, b: Point2) -> f64 {
@@ -237,42 +249,51 @@ fn lerp(a: Point2, b: Point2, t: f64) -> Point2 {
 }
 
 // ===========================================================================
-// Coordinate snapping
+// Welding
 // ===========================================================================
 
-/// Snaps coordinates to a grid of cell size `tol` so that points arising
-/// independently from the two polygons collapse to identical values. This is
-/// the mechanism that removes spurious micro-edges (slivers): two vertices
-/// closer than `tol` round to the same grid cell and therefore the same key.
-#[derive(Clone, Copy)]
-struct Snapper {
-    inv: f64,
-    cell: f64,
+/// The vertices and crossings of both polygons, each run of points within
+/// `tol` of the next made one vertex. Nearness is measured, not read from a
+/// grid: two points next to each other can lie in two cells, whatever the
+/// cells' size.
+struct Weld {
+    tol: f64,
+    points: Vec<Point2>,
+    /// The point each point is welded to, itself where it is a vertex.
+    joined: Vec<usize>,
 }
 
-impl Snapper {
+impl Weld {
     fn new(tol: f64) -> Self {
-        // Use a cell a touch larger than tol so that two points up to `tol`
-        // apart reliably land in the same cell after rounding.
-        let cell = tol.max(f64::MIN_POSITIVE);
         Self {
-            inv: 1.0 / cell,
-            cell,
+            tol,
+            points: Vec::new(),
+            joined: Vec::new(),
         }
     }
 
-    /// Integer grid key for a coordinate (used for equality / adjacency).
-    fn key(&self, p: Point2) -> (i64, i64) {
-        // round half away from zero, deterministic for finite inputs
-        let kx = (p.x() * self.inv).round();
-        let ky = (p.y() * self.inv).round();
-        (kx as i64, ky as i64)
+    fn add(&mut self, p: Point2) -> usize {
+        let index = self.points.len();
+        self.points.push(p);
+        self.joined.push(index);
+        for other in 0..index {
+            if dist_sq(self.points[other], p) <= self.tol * self.tol {
+                let (one, two) = (self.vertex(other), self.vertex(index));
+                self.joined[one.max(two)] = one.min(two);
+            }
+        }
+        index
     }
 
-    /// Canonical snapped position for a coordinate.
-    fn snap(&self, p: Point2) -> Point2 {
-        let (kx, ky) = self.key(p);
-        Point2::new(kx as f64 * self.cell, ky as f64 * self.cell)
+    fn ring(&mut self, polygon: &Polygon) -> Vec<usize> {
+        polygon.verts.iter().map(|&p| self.add(p)).collect()
+    }
+
+    fn vertex(&self, mut index: usize) -> usize {
+        while self.joined[index] != index {
+            index = self.joined[index];
+        }
+        index
     }
 }
 
@@ -325,135 +346,122 @@ impl Polygon {
         }
         Some(Self { verts })
     }
-
-    fn len(&self) -> usize {
-        self.verts.len()
-    }
-
-    fn vert(&self, i: usize) -> Point2 {
-        self.verts[i % self.verts.len()]
-    }
-
-    fn as_slice(&self) -> &[Point2] {
-        &self.verts
-    }
 }
 
 // ===========================================================================
 // Edge splitting
 // ===========================================================================
 
-/// A directed sub-edge produced by splitting, before classification.
-struct SubEdge {
-    start: Point2,
-    end: Point2,
+/// Cutting an edge at a vertex beside it bends it through that vertex, which
+/// can bring it within `tol` of another. Few rings need more than the second
+/// pass, which finds nothing left to cut.
+const CUTTING_PASSES: usize = 4;
+
+/// Where an edge is cut: the parameter along it, and the point.
+type Cut = (f64, usize);
+
+/// The cuts of each edge of two rings: each at the other's vertices within
+/// `tol` of it, and both at one point where they cross. Both rings then have
+/// the same vertices along a stretch they share. Two edges on one line within
+/// `tol` have no crossing: rounding alone would place it.
+fn mutual_cuts(
+    ring_a: &[usize],
+    ring_b: &[usize],
+    weld: &mut Weld,
+) -> (Vec<Vec<Cut>>, Vec<Vec<Cut>>) {
+    let mut cuts_a = vec![Vec::new(); ring_a.len()];
+    let mut cuts_b = vec![Vec::new(); ring_b.len()];
+    let tol_sq = weld.tol * weld.tol;
+    for (i, edge_a) in cuts_a.iter_mut().enumerate() {
+        let ends_a = [ring_a[i], ring_a[(i + 1) % ring_a.len()]];
+        let [a1, a2] = ends_a.map(|k| weld.points[k]);
+        for (j, edge_b) in cuts_b.iter_mut().enumerate() {
+            let ends_b = [ring_b[j], ring_b[(j + 1) % ring_b.len()]];
+            let [b1, b2] = ends_b.map(|k| weld.points[k]);
+            if boxes_apart([a1, a2], [b1, b2], weld.tol) {
+                continue;
+            }
+            for (index, p) in [(ends_b[0], b1), (ends_b[1], b2)] {
+                if point_segment_dist_sq(p, a1, a2) <= tol_sq {
+                    edge_a.push((project_param(p, a1, a2), index));
+                }
+            }
+            for (index, p) in [(ends_a[0], a1), (ends_a[1], a2)] {
+                if point_segment_dist_sq(p, b1, b2) <= tol_sq {
+                    edge_b.push((project_param(p, b1, b2), index));
+                }
+            }
+            let along = |ends: [Point2; 2], from: Point2, to: Point2| {
+                ends.iter()
+                    .all(|&p| point_line_dist_sq(p, from, to) <= tol_sq)
+            };
+            if along([a1, a2], b1, b2) || along([b1, b2], a1, a2) {
+                continue;
+            }
+            if let Some((ta, tb)) = segment_intersection_params(a1, a2, b1, b2)
+                && (0.0..=1.0).contains(&ta)
+            {
+                let index = weld.add(lerp(a1, a2, ta));
+                edge_a.push((ta, index));
+                edge_b.push((tb, index));
+            }
+        }
+    }
+    (cuts_a, cuts_b)
 }
 
-/// Split every edge of `subject` at all parameters where it interacts with any
-/// edge of `other` (crossings, T-junctions, collinear-overlap endpoints).
-/// Endpoints are snapped; zero-length results are dropped.
-fn split_polygon(subject: &Polygon, other: &Polygon, snapper: &Snapper, tol: f64) -> Vec<SubEdge> {
-    let mut out = Vec::new();
-    let n = subject.len();
-    for i in 0..n {
-        let a1 = subject.vert(i);
-        let a2 = subject.vert(i + 1);
+/// A directed sub-edge between two welded vertices.
+#[derive(Clone, Copy)]
+struct Piece {
+    start: usize,
+    end: usize,
+}
 
-        // Collect split parameters in (0, 1) along this edge.
-        let mut params: Vec<f64> = Vec::new();
-        let m = other.len();
-        for j in 0..m {
-            let b1 = other.vert(j);
-            let b2 = other.vert(j + 1);
-            collect_edge_split_params(a1, a2, b1, b2, tol, &mut params);
-        }
-
-        // Snap-deduplicate parameters and clamp to the open interval.
-        params.retain(|&t| t > 0.0 && t < 1.0);
-        params.sort_by(|x, y| x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal));
-        dedup_params(&mut params, a1, a2, tol);
-
-        // Emit sub-edges between consecutive break points.
-        let mut prev = snapper.snap(a1);
-        let mut cuts: Vec<Point2> = Vec::with_capacity(params.len());
-        for &t in &params {
-            cuts.push(snapper.snap(lerp(a1, a2, t)));
-        }
-        cuts.push(snapper.snap(a2));
-        for pt in cuts {
-            if dist_sq(prev, pt) > tol * tol {
-                out.push(SubEdge {
-                    start: prev,
-                    end: pt,
-                });
+/// `ring` with its cuts as vertices, none twice in a row.
+fn cut_ring(ring: &[usize], cuts: Vec<Vec<Cut>>, weld: &Weld) -> Vec<usize> {
+    let mut out: Vec<usize> = Vec::new();
+    for (&start, mut cuts) in ring.iter().zip(cuts) {
+        cuts.retain(|&(t, _)| t > 0.0 && t < 1.0);
+        cuts.sort_by(|x, y| x.0.total_cmp(&y.0));
+        let along = std::iter::once(start).chain(cuts.into_iter().map(|(_, index)| index));
+        for vertex in along.map(|index| weld.vertex(index)) {
+            if out.last() != Some(&vertex) {
+                out.push(vertex);
             }
-            prev = pt;
         }
+    }
+    while out.len() > 1 && out.first() == out.last() {
+        out.pop();
     }
     out
 }
 
-/// Append the parameters along edge `[a1, a2]` (in `[0, 1]`) at which it should
-/// be split because of edge `[b1, b2]`: proper crossings, the projection of
-/// each `b` endpoint that lies on the segment (T-junction), and the endpoints
-/// of a collinear overlap.
-fn collect_edge_split_params(
-    a1: Point2,
-    a2: Point2,
-    b1: Point2,
-    b2: Point2,
-    tol: f64,
-    params: &mut Vec<f64>,
-) {
-    let tol_sq = tol * tol;
-
-    // Endpoints of B that lie on segment A → T-junctions / shared vertices.
-    for &bp in &[b1, b2] {
-        if point_segment_dist_sq(bp, a1, a2) <= tol_sq {
-            let t = project_param(bp, a1, a2);
-            if t > 0.0 && t < 1.0 {
-                params.push(t);
-            }
+/// The sub-edges of `ring`. Two that run to and fro between the same vertices
+/// are left out, where the ring turns back at a corner cut by the other's.
+fn pieces(ring: &[usize]) -> Vec<Piece> {
+    let mut out: Vec<Piece> = (0..ring.len())
+        .map(|i| Piece {
+            start: ring[i],
+            end: ring[(i + 1) % ring.len()],
+        })
+        .filter(|piece| piece.start != piece.end)
+        .collect();
+    let mut unmatched: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    let mut kept = vec![true; out.len()];
+    for (index, piece) in out.iter().enumerate() {
+        let back = unmatched.get_mut(&(piece.end, piece.start));
+        if let Some(other) = back.and_then(Vec::pop) {
+            (kept[index], kept[other]) = (false, false);
+        } else {
+            unmatched
+                .entry((piece.start, piece.end))
+                .or_default()
+                .push(index);
         }
     }
-
-    // Collinear overlap: if both B endpoints are on the *line* of A, the
-    // overlap interval's interior endpoints become split points. (Endpoint
-    // T-junctions above already cover the shared-vertex case; this adds the
-    // case where A extends past the overlap on one or both sides.)
-    let d_b1 = point_line_dist_sq(b1, a1, a2);
-    let d_b2 = point_line_dist_sq(b2, a1, a2);
-    if d_b1 <= tol_sq && d_b2 <= tol_sq {
-        // Both endpoints collinear with A; their projections clip the overlap.
-        let tb1 = project_param(b1, a1, a2);
-        let tb2 = project_param(b2, a1, a2);
-        for t in [tb1, tb2] {
-            if t > 0.0 && t < 1.0 {
-                params.push(t);
-            }
-        }
-        return;
-    }
-
-    // Proper (transversal) intersection in the interior of both segments.
-    if let Some((ta, _tb)) = segment_intersection_params(a1, a2, b1, b2)
-        && ta > 0.0
-        && ta < 1.0
-    {
-        params.push(ta);
-    }
-}
-
-/// Squared distance from `p` to the *infinite line* through `[a, b]`.
-fn point_line_dist_sq(p: Point2, a: Point2, b: Point2) -> f64 {
-    let dx = b.x() - a.x();
-    let dy = b.y() - a.y();
-    let len_sq = dx.madd(dx, dy * dy);
-    if len_sq < f64::MIN_POSITIVE {
-        return dist_sq(p, a);
-    }
-    let cross = (p.x() - a.x()).madd(dy, -((p.y() - a.y()) * dx));
-    (cross * cross) / len_sq
+    let mut kept = kept.into_iter();
+    out.retain(|_| kept.next().unwrap_or(false));
+    out
 }
 
 /// Parameters `(ta, tb)` of a proper line-line intersection, or `None` when
@@ -483,77 +491,59 @@ fn segment_intersection_params(
     }
 }
 
-/// Remove parameters whose snapped 3D positions coincide within `tol`.
-fn dedup_params(params: &mut Vec<f64>, a1: Point2, a2: Point2, tol: f64) {
-    if params.is_empty() {
-        return;
-    }
-    let tol_sq = tol * tol;
-    let mut kept: Vec<f64> = Vec::with_capacity(params.len());
-    for &t in params.iter() {
-        let pt = lerp(a1, a2, t);
-        let is_dup = kept
-            .last()
-            .is_some_and(|&pt_t| dist_sq(lerp(a1, a2, pt_t), pt) <= tol_sq);
-        if !is_dup {
-            kept.push(t);
-        }
-    }
-    *params = kept;
-}
-
 // ===========================================================================
-// Edge classification + selection
+// Classification + selection
 // ===========================================================================
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum EdgeSource {
+enum Source {
     A,
     B,
 }
 
-/// A selected directed edge feeding the loop tracer.
-struct DirectedEdge {
-    start: Point2,
-    end: Point2,
-}
-
-/// Position of a sub-edge midpoint relative to the other polygon.
-enum MidClass {
+/// Position of a sub-edge relative to the other polygon.
+enum Place {
     Inside,
     Outside,
-    /// The sub-edge lies on the other polygon's boundary; `same_dir` is true
-    /// when both boundaries run in the same direction along this sub-edge.
+    /// The other polygon has the same sub-edge; `same_dir` is true when both
+    /// boundaries run in the same direction along it.
     OnBoundary {
         same_dir: bool,
     },
 }
 
-#[allow(clippy::too_many_arguments)]
-fn select_edges(
-    edges: &[SubEdge],
-    other: &Polygon,
+fn select_pieces(
+    own: &[Piece],
+    others: &[Piece],
+    outline: &[Point2],
+    weld: &Weld,
     op: BooleanOp,
-    source: EdgeSource,
-    snapper: &Snapper,
-    tol: f64,
-    out: &mut Vec<DirectedEdge>,
+    source: Source,
+    out: &mut Vec<Piece>,
 ) {
-    for e in edges {
-        let class = classify_midpoint(e, other, snapper, tol);
-        let keep = match (op, source, &class) {
+    let shared: HashSet<(usize, usize)> = others.iter().map(|p| (p.start, p.end)).collect();
+    for &piece in own {
+        let middle = lerp(weld.points[piece.start], weld.points[piece.end], 0.5);
+        let place = if shared.contains(&(piece.start, piece.end)) {
+            Place::OnBoundary { same_dir: true }
+        } else if shared.contains(&(piece.end, piece.start)) {
+            Place::OnBoundary { same_dir: false }
+        } else if winding_number(middle, outline) != 0 {
+            Place::Inside
+        } else {
+            Place::Outside
+        };
+        let keep = match (op, source, &place) {
             // --- Union: boundary of A∪B = parts of each outside the other,
             // plus each shared edge once (counted on A, same direction). ---
-            (BooleanOp::Union, _, MidClass::Outside) => Keep::Forward,
-            (BooleanOp::Union, EdgeSource::A, MidClass::OnBoundary { same_dir: true }) => {
-                Keep::Forward
-            }
+            (BooleanOp::Union, _, Place::Outside) => Keep::Forward,
+            (BooleanOp::Union, Source::A, Place::OnBoundary { same_dir: true }) => Keep::Forward,
             (BooleanOp::Union, _, _) => Keep::Drop,
 
             // --- Intersection: boundary = parts of each inside the other,
             // plus each shared (same-direction) edge once (on A). ---
-            (BooleanOp::Intersection, _, MidClass::Inside) => Keep::Forward,
-            (BooleanOp::Intersection, EdgeSource::A, MidClass::OnBoundary { same_dir: true }) => {
+            (BooleanOp::Intersection, _, Place::Inside) => Keep::Forward,
+            (BooleanOp::Intersection, Source::A, Place::OnBoundary { same_dir: true }) => {
                 Keep::Forward
             }
             (BooleanOp::Intersection, _, _) => Keep::Drop,
@@ -561,22 +551,19 @@ fn select_edges(
             // --- Difference A\B: A's parts outside B (forward), B's parts
             // inside A (reversed, so the hole winds CW), plus opposite-
             // direction shared edges (on A, forward). ---
-            (BooleanOp::Difference, EdgeSource::A, MidClass::Outside) => Keep::Forward,
-            (BooleanOp::Difference, EdgeSource::B, MidClass::Inside) => Keep::Reverse,
-            (BooleanOp::Difference, EdgeSource::A, MidClass::OnBoundary { same_dir: false }) => {
+            (BooleanOp::Difference, Source::A, Place::Outside) => Keep::Forward,
+            (BooleanOp::Difference, Source::B, Place::Inside) => Keep::Reverse,
+            (BooleanOp::Difference, Source::A, Place::OnBoundary { same_dir: false }) => {
                 Keep::Forward
             }
             (BooleanOp::Difference, _, _) => Keep::Drop,
         };
 
         match keep {
-            Keep::Forward => out.push(DirectedEdge {
-                start: e.start,
-                end: e.end,
-            }),
-            Keep::Reverse => out.push(DirectedEdge {
-                start: e.end,
-                end: e.start,
+            Keep::Forward => out.push(piece),
+            Keep::Reverse => out.push(Piece {
+                start: piece.end,
+                end: piece.start,
             }),
             Keep::Drop => {}
         }
@@ -589,126 +576,54 @@ enum Keep {
     Drop,
 }
 
-/// Classify a sub-edge by its midpoint against `other`.
-fn classify_midpoint(e: &SubEdge, other: &Polygon, snapper: &Snapper, tol: f64) -> MidClass {
-    let mid = Point2::new(
-        f64::midpoint(e.start.x(), e.end.x()),
-        f64::midpoint(e.start.y(), e.end.y()),
-    );
-
-    // On-boundary test: is the midpoint within tol of some edge of `other`,
-    // collinear with it? If so the whole sub-edge is a shared boundary segment
-    // (it was split precisely so that it does not straddle a boundary vertex).
-    let tol_sq = tol * tol;
-    let edir = e.end - e.start;
-    let mut on_boundary: Option<bool> = None;
-    let m = other.len();
-    for j in 0..m {
-        let b1 = other.vert(j);
-        let b2 = other.vert(j + 1);
-        if point_segment_dist_sq(mid, b1, b2) <= tol_sq {
-            // Same direction iff the dot of edge directions is positive.
-            let bdir = b2 - b1;
-            let dot = edir.x().madd(bdir.x(), edir.y() * bdir.y());
-            on_boundary = Some(dot >= 0.0);
-            break;
-        }
-    }
-    if let Some(same_dir) = on_boundary {
-        return MidClass::OnBoundary { same_dir };
-    }
-
-    // Interior test by winding number on the snapped ring (consistent keys).
-    let snapped: Vec<Point2> = other.as_slice().iter().map(|&p| snapper.snap(p)).collect();
-    if winding_number(snapper.snap(mid), &snapped) != 0 {
-        MidClass::Inside
-    } else {
-        MidClass::Outside
-    }
-}
-
 // ===========================================================================
 // Loop tracing
 // ===========================================================================
 
-/// Trace selected directed edges into closed loops by following snapped
-/// coordinates. At a junction shared by several outgoing edges (a pinch
-/// vertex, e.g. two polygons touching at a corner) the next edge is chosen by
-/// the most counter-clockwise turn from the incoming direction; this hugs one
-/// face at a time and separates the faces meeting at the pinch instead of
-/// weaving them into a figure-eight.
-fn trace_loops(edges: Vec<DirectedEdge>, snapper: &Snapper, tol: f64) -> Vec<Vec<Point2>> {
-    use std::collections::HashMap;
-
-    // Adjacency: snapped start key → list of edge indices leaving it.
-    let mut adjacency: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
-    for (idx, e) in edges.iter().enumerate() {
-        adjacency.entry(snapper.key(e.start)).or_default().push(idx);
+/// Trace selected sub-edges into closed loops from vertex to vertex. At a
+/// junction shared by several outgoing edges (a pinch vertex, e.g. two
+/// polygons touching at a corner) the next edge is chosen by the most
+/// counter-clockwise turn from the incoming direction; this hugs one face at a
+/// time and separates the faces meeting at the pinch instead of weaving them
+/// into a figure-eight. A walk that does not come back to its first edge is
+/// dropped.
+fn trace_loops(edges: &[Piece], weld: &Weld, tol: f64) -> Vec<Vec<Point2>> {
+    let mut leaving: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (index, edge) in edges.iter().enumerate() {
+        leaving.entry(edge.start).or_default().push(index);
     }
+    let direction = |edge: &Piece| weld.points[edge.end] - weld.points[edge.start];
 
     let mut used = vec![false; edges.len()];
     let mut loops: Vec<Vec<Point2>> = Vec::new();
-
-    for start_idx in 0..edges.len() {
-        if used[start_idx] {
+    for first in 0..edges.len() {
+        if used[first] {
             continue;
         }
         let mut loop_pts: Vec<Point2> = Vec::new();
-        let mut current = start_idx;
-        let mut guard = 0usize;
-        let max_steps = edges.len() + 1;
-
-        loop {
-            if used[current] {
-                break;
-            }
+        let mut current = first;
+        let closed = loop {
             used[current] = true;
-            let e = &edges[current];
-            loop_pts.push(e.start);
-            let end_key = snapper.key(e.end);
-
-            // Find the best unused outgoing edge from `end`.
-            let Some(candidates) = adjacency.get(&end_key) else {
-                break;
-            };
-            let incoming_dir = e.end - e.start;
-            let mut best: Option<usize> = None;
-            let mut best_score = f64::NEG_INFINITY;
-            for &cand in candidates {
-                if used[cand] {
-                    continue;
-                }
-                let ce = &edges[cand];
-                let out_dir = ce.end - ce.start;
-                let score = turn_score(incoming_dir, out_dir);
-                if score > best_score {
-                    best_score = score;
-                    best = Some(cand);
-                }
-            }
-
-            match best {
+            loop_pts.push(weld.points[edges[current].start]);
+            let incoming = direction(&edges[current]);
+            let next = leaving
+                .get(&edges[current].end)
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(|&next| next == first || !used[next])
+                .max_by(|&x, &y| {
+                    let turn = |edge: usize| turn_score(incoming, direction(&edges[edge]));
+                    turn(x).total_cmp(&turn(y))
+                });
+            match next {
+                Some(next) if next == first => break true,
                 Some(next) => current = next,
-                None => break,
+                None => break false,
             }
-
-            guard += 1;
-            if guard > max_steps {
-                break;
-            }
-
-            // Closed the loop: arrived back at the first edge of this walk.
-            if current == start_idx {
-                break;
-            }
-        }
-
-        // Accept only genuinely closed, non-degenerate loops.
-        if loop_pts.len() >= 3 {
-            let area = signed_area(&loop_pts);
-            if area.abs() > tol * tol {
-                loops.push(loop_pts);
-            }
+        };
+        if closed && loop_pts.len() >= 3 && signed_area(&loop_pts).abs() > tol * tol {
+            loops.push(loop_pts);
         }
     }
 
@@ -1183,5 +1098,153 @@ mod tests {
         let mut clockwise = triangle;
         clockwise.reverse();
         assert_area_close(signed_area(&clockwise), -0.5, 1e-12);
+    }
+
+    /// Every operation on `a` and `b`, against the areas worked out from the
+    /// overlap they are known to have.
+    fn assert_areas(a: &[Point2], b: &[Point2], overlap: f64, tol: f64, slack: f64, what: &str) {
+        let (whole_a, whole_b) = (signed_area(a), signed_area(b));
+        for (op, area) in [
+            (BooleanOp::Intersection, overlap),
+            (BooleanOp::Union, whole_a + whole_b - overlap),
+            (BooleanOp::Difference, whole_a - overlap),
+        ] {
+            let got = polygon_boolean(a, b, op, tol).area();
+            assert!(
+                (got - area).abs() <= slack,
+                "{what}, {op:?}: {got}, not {area}"
+            );
+        }
+    }
+
+    #[test]
+    fn edges_within_tol_are_one_edge_wherever_they_lie() {
+        let tol = 1e-7;
+        for base in [0.0, 3.0, -7.25, 1234.5] {
+            for step in 0..40 {
+                let y = base + f64::from(step) * 1e-8;
+                for apart in [2e-8, -5e-8, 9e-8] {
+                    let a = rect(0.0, y, 10.0, 10.0);
+                    let b = rect(2.0, y + apart, 10.0, 10.0);
+                    let what = format!("{y} and {apart} on");
+                    assert_areas(&a, &b, 80.0, tol, 1e-5, &what);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_chain_of_near_points_is_one_corner() {
+        let tol = 1e-7;
+        let a = rect(0.0, 0.0, 10.0, 10.0);
+        for k in 0..16 {
+            let turn = f64::from(k) * std::f64::consts::TAU / 16.0;
+            for off in [0.6 * tol, 0.95 * tol, 1.3 * tol, 2.5 * tol] {
+                let (x, y) = (off * turn.cos(), off * turn.sin());
+                let b = rect(x, y, 4.0, 4.0);
+                let what = format!("a corner {off} off towards {turn}");
+                assert_areas(&a, &b, 16.0, tol, 1e-5, &what);
+                let c = rect(x + 6.0, y + 6.0, 4.0, 4.0);
+                assert_areas(&a, &c, 16.0, tol, 1e-5, &what);
+            }
+        }
+    }
+
+    /// The part of `subject` inside the convex `clip`, cut by one side after
+    /// another.
+    fn clipped_area(subject: &[Point2], clip: &[Point2]) -> f64 {
+        let mut kept = subject.to_vec();
+        for k in 0..clip.len() {
+            let (p, q) = (clip[k], clip[(k + 1) % clip.len()]);
+            let side =
+                |r: Point2| (q.x() - p.x()) * (r.y() - p.y()) - (q.y() - p.y()) * (r.x() - p.x());
+            let ring = std::mem::take(&mut kept);
+            for i in 0..ring.len() {
+                let (r, s) = (ring[i], ring[(i + 1) % ring.len()]);
+                let (at, to) = (side(r), side(s));
+                if at >= 0.0 {
+                    kept.push(r);
+                }
+                if (at > 0.0 && to < 0.0) || (at < 0.0 && to > 0.0) {
+                    kept.push(lerp(r, s, at / (at - to)));
+                }
+            }
+        }
+        signed_area(&kept)
+    }
+
+    fn random_numbers() -> impl FnMut() -> f64 {
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 12) as f64 / (1_u64 << 52) as f64
+        }
+    }
+
+    #[test]
+    fn a_concave_polygon_overlaps_its_near_copy_whole() {
+        let mut random = random_numbers();
+        let tol = 1e-7;
+        for round in 0..2000 {
+            let corners = 5 + (random() * 8.0) as usize;
+            let ring: Vec<Point2> = (0..corners)
+                .map(|k| {
+                    let angle = std::f64::consts::TAU * k as f64 / corners as f64;
+                    let reach = 2.0 + 3.0 * random();
+                    Point2::new(40.0 + reach * angle.cos(), reach * angle.sin())
+                })
+                .collect();
+            let reach = [0.0, 0.5, 1.0, 1.5, 3.0][round % 5] * tol;
+            let near: Vec<Point2> = ring
+                .iter()
+                .map(|&p| {
+                    p + crate::vec::Vec2::new(
+                        reach * (2.0 * random() - 1.0),
+                        reach * (2.0 * random() - 1.0),
+                    )
+                })
+                .collect();
+            let what = format!("round {round}: {corners} corners, {reach} off");
+            assert_areas(&ring, &near, signed_area(&ring), tol, 1e-4, &what);
+        }
+    }
+
+    #[test]
+    fn near_coincident_convex_polygons_agree_with_a_clip() {
+        let mut random = random_numbers();
+        let tol = 1e-7;
+        for round in 0..4000 {
+            let sides = 3 + (random() * 5.0) as usize;
+            let turn = random() * std::f64::consts::TAU;
+            let centre = Point2::new(200.0 * random() - 100.0, 200.0 * random() - 100.0);
+            let ring: Vec<Point2> = (0..sides)
+                .map(|k| {
+                    let angle = turn + std::f64::consts::TAU * k as f64 / sides as f64;
+                    Point2::new(
+                        centre.x() + 5.0 * angle.cos(),
+                        centre.y() + 5.0 * angle.sin(),
+                    )
+                })
+                .collect();
+            let reach = [0.0, 0.5, 1.0, 1.5, 3.0, 50.0][round % 6] * tol;
+            let along = if round % 2 == 0 { random() * 3.0 } else { 0.0 };
+            let side = ring[1] - ring[0];
+            let step = side * (along / side.length());
+            let near: Vec<Point2> = ring
+                .iter()
+                .map(|&p| {
+                    let jitter = crate::vec::Vec2::new(
+                        reach * (2.0 * random() - 1.0),
+                        reach * (2.0 * random() - 1.0),
+                    );
+                    p + step + jitter
+                })
+                .collect();
+            let overlap = clipped_area(&ring, &near);
+            let what = format!("round {round}: {sides} sides, {reach} off, {along} along");
+            assert_areas(&ring, &near, overlap, tol, 1e-4, &what);
+        }
     }
 }
