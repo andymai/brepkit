@@ -2223,12 +2223,14 @@ fn line_circle_intersection(
     circle_is_a: bool,
 ) -> Vec<(f64, f64, Point3)> {
     let mut out = Vec::new();
+    // The angle that runs the linear tolerance along the arc.
+    let slack = (tol.linear / circle.radius()).max(tol.angular);
     for (pt, angle) in circle.intersect_segment(line.start_pos, line.end_pos, tol.linear) {
         // Validate the hit lies within the arc's angular domain. The arc
         // parameter runs t0..t1 (radians); the solver returns [0, TAU). Test
         // the angle and its ±TAU shifts so a hit near the seam still matches.
-        let lo = arc.t0.min(arc.t1) - tol.linear;
-        let hi = arc.t0.max(arc.t1) + tol.linear;
+        let lo = arc.t0.min(arc.t1) - slack;
+        let hi = arc.t0.max(arc.t1) + slack;
         let in_arc = [
             angle,
             angle + std::f64::consts::TAU,
@@ -4125,6 +4127,33 @@ mod tests {
         let hits = line_circle_intersection(&line, &arc, &circle, tol, false);
         assert_eq!(hits.len(), 1, "only the in-domain crossing should survive");
         assert!((hits[0].2.x() - 1.0).abs() < 1e-6, "surviving hit at x=1");
+    }
+
+    /// A line that crosses the circle 5e-8 past the arc's end meets the arc
+    /// within the linear tolerance, and one that crosses 5e-7 past it does
+    /// not, however large the arc's radius is.
+    #[test]
+    fn an_arcs_end_reaches_as_far_on_any_radius() {
+        let tol = Tolerance::default();
+        for radius in [0.01, 1.0, 1000.0] {
+            let circle = Circle3D::new_with_ref(
+                Point3::new(0.0, 0.0, 0.0),
+                Vec3::new(0.0, 0.0, 1.0),
+                radius,
+                Vec3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap();
+            for (past, meets) in [(5e-8, 1), (5e-7, 0)] {
+                let height = -past;
+                let line = line_data(
+                    Point3::new(0.5 * radius, height, 0.0),
+                    Point3::new(1.5 * radius, height, 0.0),
+                );
+                let arc = arc_data(0.0, 1.0);
+                let hits = line_circle_intersection(&line, &arc, &circle, tol, false);
+                assert_eq!(hits.len(), meets, "radius {radius}, {past} past the end");
+            }
+        }
     }
 
     #[test]
