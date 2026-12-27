@@ -78,6 +78,9 @@ fn rim_vertices(
                 group.push(oriented.edge());
             }
         }
+        if group.is_empty() {
+            continue;
+        }
         let (joined, apart): (Vec<_>, Vec<_>) = groups
             .into_iter()
             .partition(|other| other.iter().any(|edge| group.contains(edge)));
