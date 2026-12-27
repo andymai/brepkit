@@ -38,11 +38,17 @@ pub fn curves_along_one_path(
     let span =
         |(curve, start, end): (&EdgeCurve, Point3, Point3)| Span::new(curve.clone(), start, end);
     let (a, b) = (span(a), span(b));
-    let stays = |s: &Span| s.samples().all(|f| meet(s.at(f), s.start));
-    if stays(&a) && stays(&b) {
+    // A curve that stays within `tol` of the other's start is a point there,
+    // and a point has no way round.
+    let stays = |s: &Span, p: Point3| s.samples().all(|f| meet(s.at(f), p));
+    if stays(&a, b.start) && stays(&b, a.start) {
         return Some(true);
     }
-    let (middle, off) = b.nearest(a.at(0.5));
+    // Cut where the curve is farthest from its ends: a curve can stand still
+    // there for a part of its range.
+    let far = |f: &f64| (a.at(*f) - a.start).length();
+    let split = a.samples().max_by(|x, y| far(x).total_cmp(&far(y)))?;
+    let (middle, off) = b.nearest(a.at(split));
     if off > tol {
         return None;
     }
@@ -53,7 +59,7 @@ pub fn curves_along_one_path(
             (s.cut(f, 1.0)?, middle, s.end),
         ])
     };
-    let [first, last] = halves(&a, 0.5)?;
+    let [first, last] = halves(&a, split)?;
     let [start, end] = halves(&b, middle)?;
     let one = |p: &(EdgeCurve, Point3, Point3), q: &(EdgeCurve, Point3, Point3)| {
         brepkit_algo::curves_one_curve((&p.0, p.1, p.2), (&q.0, q.1, q.2), tol)
@@ -1323,6 +1329,65 @@ mod tests {
                 Some(same_way)
             );
         }
+    }
+
+    /// A closed square that stands still at its own ends past the middle of
+    /// its range runs with itself, and against itself read backward.
+    #[test]
+    fn a_closed_curve_that_stands_still_at_its_ends_runs_with_itself() {
+        use brepkit_math::nurbs::curve::NurbsCurve;
+        let corners = [
+            (0.0, 0.0),
+            (0.0, 0.0),
+            (0.0, 0.0),
+            (0.0, 0.0),
+            (0.0, 0.0),
+            (1.0, 0.0),
+            (1.0, 1.0),
+            (0.0, 1.0),
+            (0.0, 0.0),
+        ];
+        let mut knots = vec![0.0];
+        knots.extend((0..corners.len()).map(|k| k as f64));
+        knots.push(8.0);
+        let points = corners.map(|(x, y)| Point3::new(x, y, 0.0));
+        let corner = points[0];
+        let square = |points: Vec<Point3>| {
+            EdgeCurve::NurbsCurve(
+                NurbsCurve::new(1, knots.clone(), points, vec![1.0; corners.len()]).unwrap(),
+            )
+        };
+        let forward = square(points.to_vec());
+        let backward = square(points.iter().rev().copied().collect());
+        for (other, same_way) in [(&forward, true), (&backward, false)] {
+            assert_eq!(
+                curves_along_one_path((&forward, corner, corner), (other, corner, corner), 1e-5),
+                Some(same_way)
+            );
+        }
+    }
+
+    /// Two circles smaller than the tolerance, whose starts lie within it and
+    /// whose far sides do not.
+    #[test]
+    fn tiny_circles_with_far_sides_apart_run_along_no_path() {
+        let circle = |centre: f64, start: Vec3| {
+            let centre = Point3::new(centre, 0.0, 0.0);
+            let curve = brepkit_math::curves::Circle3D::new_with_ref(
+                centre,
+                Vec3::new(0.0, 0.0, 1.0),
+                4.95e-6,
+                start,
+            )
+            .unwrap();
+            (EdgeCurve::Circle(curve), centre + start * 4.95e-6)
+        };
+        let (a, from) = circle(4.95e-6, Vec3::new(-1.0, 0.0, 0.0));
+        let (b, to) = circle(-5.45e-6, Vec3::new(1.0, 0.0, 0.0));
+        assert_eq!(
+            curves_along_one_path((&a, from, from), (&b, to, to), 1e-5),
+            None
+        );
     }
 
     /// A span of a degree-1 curve through `points` in the plane z = 0 over
