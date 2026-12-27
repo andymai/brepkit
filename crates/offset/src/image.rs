@@ -17,6 +17,7 @@ use brepkit_math::nurbs::fitting::interpolate;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{Edge, EdgeCurve, EdgeId};
+use brepkit_topology::explorer;
 use brepkit_topology::face::{Face, FaceId, FaceSurface};
 use brepkit_topology::shell::Shell;
 use brepkit_topology::solid::{Solid, SolidId};
@@ -27,9 +28,13 @@ use crate::error::OffsetError;
 use crate::offset::offset_surface;
 
 /// The offset of every face of `solid` by `distance`, built as the image of
-/// the solid's own topology, or `None` when that image is not the offset. A
-/// solid with cavities is declined: a cavity's image can pass its outer
-/// wall's without either turning round.
+/// the solid's own topology, or `None` when that image is not the offset.
+///
+/// A solid with cavities is taken outward, where its outer wall grows and
+/// each cavity shrinks into itself, and declined inward, where a cavity's
+/// image can pass the outer wall's without either turning round. A lump
+/// inside a cavity grows toward the cavity's wall, so a shell of more than
+/// one piece is declined beside a cavity.
 ///
 /// # Errors
 ///
@@ -41,26 +46,68 @@ pub fn offset_solid(
     tol: f64,
 ) -> Result<Option<SolidId>, OffsetError> {
     let solid_data = topo.solid(solid)?;
-    if !solid_data.inner_shells().is_empty() {
-        log::debug!("offset image: the solid has cavities");
-        return Ok(None);
+    let cavities = solid_data.inner_shells().len();
+    let shells: Vec<Vec<FaceId>> = std::iter::once(solid_data.outer_shell())
+        .chain(solid_data.inner_shells().iter().copied())
+        .map(|s| topo.shell(s).map(|s| s.faces().to_vec()))
+        .collect::<Result<_, _>>()?;
+    if cavities > 0 {
+        if distance < 0.0 {
+            log::debug!("offset image: the solid has cavities");
+            return Ok(None);
+        }
+        for faces in &shells {
+            if !one_piece(topo, faces)? {
+                log::debug!("offset image: a shell beside a cavity has several pieces");
+                return Ok(None);
+            }
+        }
     }
-    let faces = topo.shell(solid_data.outer_shell())?.faces().to_vec();
-    let keep: BTreeSet<usize> = faces.iter().map(|f| f.index()).collect();
-    let Some(image) = build_image(topo, &faces, &|_| distance, &keep, false, tol)? else {
-        return Ok(None);
-    };
-    if !image
-        .faces
-        .values()
-        .all(|&f| loops_stay_apart(topo, f, tol))
-    {
-        log::debug!("offset image: a face's loops meet");
-        return Ok(None);
+    let mut images = Vec::with_capacity(shells.len());
+    for faces in &shells {
+        let keep: BTreeSet<usize> = faces.iter().map(|f| f.index()).collect();
+        let Some(image) = build_image(topo, faces, &|_| distance, &keep, false, tol)? else {
+            return Ok(None);
+        };
+        if !image
+            .faces
+            .values()
+            .all(|&f| loops_stay_apart(topo, f, tol))
+        {
+            log::debug!("offset image: a face's loops meet");
+            return Ok(None);
+        }
+        let mapped = faces.iter().map(|f| image.faces[&f.index()]).collect();
+        images.push(topo.add_shell(Shell::new(mapped)?));
     }
-    let mapped = faces.iter().map(|f| image.faces[&f.index()]).collect();
-    let shell = topo.add_shell(Shell::new(mapped)?);
-    Ok(Some(topo.add_solid(Solid::new(shell, vec![]))))
+    let outer = images.remove(0);
+    Ok(Some(topo.add_solid(Solid::new(outer, images))))
+}
+
+/// Whether every one of `faces` is joined to the others across shared edges.
+fn one_piece(topo: &Topology, faces: &[FaceId]) -> Result<bool, OffsetError> {
+    let mut on_edge: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    let mut edges_of: Vec<Vec<usize>> = Vec::with_capacity(faces.len());
+    for (k, &face) in faces.iter().enumerate() {
+        let edges: Vec<usize> = explorer::face_edges(topo, face)?
+            .iter()
+            .map(|e| e.index())
+            .collect();
+        for &e in &edges {
+            on_edge.entry(e).or_default().push(k);
+        }
+        edges_of.push(edges);
+    }
+    let mut reached = BTreeSet::from([0]);
+    let mut open = vec![0];
+    while let Some(k) = open.pop() {
+        for &next in edges_of[k].iter().flat_map(|e| &on_edge[e]) {
+            if reached.insert(next) {
+                open.push(next);
+            }
+        }
+    }
+    Ok(reached.len() == faces.len())
 }
 
 /// `solid` hollowed to a wall of thickness `|distance|`, inside its faces
@@ -843,9 +890,9 @@ mod tests {
 
     /// A ball hollowed to a wall 1 thick offset in by 0.6 would put its
     /// cavity's image outside its outer wall's: a solid with a cavity is
-    /// declined.
+    /// declined inward. Outward by 0.6 it is taken, cavity and all.
     #[test]
-    fn a_solid_with_a_cavity_is_declined() {
+    fn a_solid_with_a_cavity_is_offset_outward_alone() {
         let mut topo = Topology::new();
         let ball = make_sphere(&mut topo, 5.0, 32).unwrap();
         let hollow = thick_solid(&mut topo, ball, -1.0, &[], 1e-7)
@@ -854,6 +901,39 @@ mod tests {
         assert_eq!(topo.solid(hollow).unwrap().inner_shells().len(), 1);
         assert!(
             offset_solid(&mut topo, hollow, -0.6, 1e-7)
+                .unwrap()
+                .is_none()
+        );
+        let grown = offset_solid(&mut topo, hollow, 0.6, 1e-7).unwrap().unwrap();
+        assert_eq!(topo.solid(grown).unwrap().inner_shells().len(), 1);
+    }
+
+    /// A ball of 3 inside a hollow of 4 in a block, the hollow's wall a
+    /// cavity and the ball a second piece of the outer shell: offset out by
+    /// 0.6 the ball would pass the hollow's wall, and is declined.
+    #[test]
+    fn a_lump_inside_a_cavity_is_declined() {
+        let mut topo = Topology::new();
+        let block = make_box(&mut topo, 12.0, 12.0, 12.0).unwrap();
+        let place = Mat4::translation(6.0, 6.0, 6.0);
+        let [void, lump] = [4.0, 3.0].map(|r| {
+            let ball = make_sphere(&mut topo, r, 32).unwrap();
+            transform_solid(&mut topo, ball, &place).unwrap();
+            ball
+        });
+        let hollow = boolean(&mut topo, BooleanOp::Cut, block, void).unwrap();
+        let cavity = topo.solid(hollow).unwrap().inner_shells().to_vec();
+        assert_eq!(cavity.len(), 1);
+        let shell = |topo: &Topology, solid: SolidId| {
+            let shell = topo.solid(solid).unwrap().outer_shell();
+            topo.shell(shell).unwrap().faces().to_vec()
+        };
+        let mut faces = shell(&topo, hollow);
+        faces.extend(shell(&topo, lump));
+        let outer = topo.add_shell(Shell::new(faces).unwrap());
+        let nested = topo.add_solid(Solid::new(outer, cavity));
+        assert!(
+            offset_solid(&mut topo, nested, 0.6, 1e-7)
                 .unwrap()
                 .is_none()
         );

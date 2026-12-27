@@ -51,11 +51,14 @@ use crate::data::OffsetData;
 /// Offset all faces of a solid by the given signed distance.
 ///
 /// Positive distance offsets outward (enlarges), negative inward (shrinks).
+/// A solid with cavities is offset outward only, and only while each cavity
+/// keeps its faces.
 ///
 /// # Errors
 ///
 /// Returns [`OffsetError`] if the offset collapses the solid, any
-/// intersection fails, or the result cannot be assembled into a valid solid.
+/// intersection fails, the solid has cavities that it cannot offset, or the
+/// result cannot be assembled into a valid solid.
 pub fn offset_solid(
     topo: &mut Topology,
     solid: SolidId,
@@ -145,7 +148,7 @@ pub fn thick_solid_by_image(
 }
 
 /// The phased pipeline: offset faces intersected pairwise and rebuilt into
-/// loops.
+/// loops. It builds one shell, so it takes no solid with cavities.
 fn offset_by_intersection(
     topo: &mut Topology,
     solid: SolidId,
@@ -153,6 +156,11 @@ fn offset_by_intersection(
     exclude: &[FaceId],
     options: OffsetOptions,
 ) -> Result<SolidId, OffsetError> {
+    if !topo.solid(solid)?.inner_shells().is_empty() {
+        return Err(OffsetError::InvalidInput {
+            reason: "this offset of a solid with cavities is not supported".into(),
+        });
+    }
     let mut data = OffsetData::new(distance, options, exclude.to_vec());
 
     analyse::analyse_edges(topo, solid, &mut data)?;

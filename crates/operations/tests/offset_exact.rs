@@ -29,6 +29,7 @@ use brepkit_topology::vertex::Vertex;
 use brepkit_topology::wire::OrientedEdge;
 
 type Make = fn(&mut Topology) -> SolidId;
+type Build<'a> = &'a dyn Fn(&mut Topology) -> SolidId;
 
 /// Points of the input's frame that must lie in the result's material, and
 /// points that must not.
@@ -528,6 +529,108 @@ fn a_seam_wound_round_a_wall_between_two_rounds_offsets_exactly() {
             let seam = topo.edge(oriented.edge()).unwrap().curve();
             matches!(seam, EdgeCurve::NurbsCurve(_))
         }));
+    }
+}
+
+/// A block with a smaller box, or two, or a ball cut from inside it, an L
+/// with a cube inside its corner, and a hollow ball, each offset outward:
+/// the outer wall grows and each cavity shrinks by the same distance.
+#[test]
+fn cavities_shrink_as_their_solid_grows() {
+    let hollow = |t: &mut Topology, outer: SolidId, side: f64, corners: &[(f64, f64, f64)]| {
+        corners.iter().fold(outer, |solid, &(x, y, z)| {
+            let void = make_box(t, side, side, side).unwrap();
+            transform_solid(t, void, &Mat4::translation(x, y, z)).unwrap();
+            boolean(t, BooleanOp::Cut, solid, void).unwrap()
+        })
+    };
+    let ball = |r: f64| 4.0 / 3.0 * PI * r.powi(3);
+    let block: Build = &|t| {
+        let b = make_box(t, 10.0, 10.0, 10.0).unwrap();
+        hollow(t, b, 2.0, &[(4.0, 4.0, 4.0)])
+    };
+    let two: Build = &|t| {
+        let b = make_box(t, 10.0, 10.0, 10.0).unwrap();
+        hollow(t, b, 2.0, &[(1.0, 4.0, 4.0), (4.0, 4.0, 4.0)])
+    };
+    let round: Build = &|t| {
+        let b = make_box(t, 10.0, 10.0, 10.0).unwrap();
+        let s = make_sphere(t, 2.0, 32).unwrap();
+        transform_solid(t, s, &Mat4::translation(5.0, 5.0, 5.0)).unwrap();
+        boolean(t, BooleanOp::Cut, b, s).unwrap()
+    };
+    let ell: Build = &|t| {
+        let a = make_box(t, 10.0, 4.0, 4.0).unwrap();
+        let b = make_box(t, 4.0, 10.0, 4.0).unwrap();
+        let ell = boolean(t, BooleanOp::Fuse, a, b).unwrap();
+        hollow(t, ell, 1.0, &[(1.5, 1.5, 1.5)])
+    };
+    let shell: Build = &|t| {
+        let a = make_sphere(t, 5.0, 32).unwrap();
+        let b = make_sphere(t, 2.0, 32).unwrap();
+        boolean(t, BooleanOp::Cut, a, b).unwrap()
+    };
+    let cases: [(&str, Build, f64, usize, f64, Probes); 5] = [
+        (
+            "block",
+            block,
+            0.5,
+            1,
+            1331.0 - 1.0,
+            (&[(-0.3, 5.0, 5.0), (4.3, 5.0, 5.0)], &[(5.0, 5.0, 5.0)]),
+        ),
+        (
+            "two cavities",
+            two,
+            0.25,
+            2,
+            10.5_f64.powi(3) - 2.0 * 1.5_f64.powi(3),
+            (
+                &[(3.5, 5.0, 5.0), (4.1, 5.0, 5.0)],
+                &[(2.0, 5.0, 5.0), (5.0, 5.0, 5.0)],
+            ),
+        ),
+        (
+            "round cavity",
+            round,
+            0.5,
+            1,
+            1331.0 - ball(1.5),
+            (&[(5.2, 5.0, 6.7)], &[(5.2, 5.0, 6.3)]),
+        ),
+        (
+            "ell",
+            ell,
+            0.25,
+            1,
+            2.0 * 10.5 * 4.5 * 4.5 - 4.5_f64.powi(3) - 0.125,
+            (&[(4.1, 4.1, 2.0), (1.6, 2.0, 2.0)], &[(2.0, 2.0, 2.0)]),
+        ),
+        (
+            "hollow ball",
+            shell,
+            0.5,
+            1,
+            ball(5.5) - ball(1.5),
+            (&[(1.7, 0.1, 0.2)], &[(0.1, 0.2, 0.3)]),
+        ),
+    ];
+    for (name, make, distance, cavities, truth, probes) in cases {
+        for (pose, place) in poses() {
+            let mut topo = Topology::new();
+            let solid = make(&mut topo);
+            assert_eq!(topo.solid(solid).unwrap().inner_shells().len(), cavities);
+            transform_solid(&mut topo, solid, &place).unwrap();
+            let label = format!("{name} {pose}");
+            let offset = offset_solid_v2(&mut topo, solid, distance).expect(&label);
+            assert_exact(&topo, offset, truth, &label);
+            assert_eq!(
+                topo.solid(offset).unwrap().inner_shells().len(),
+                cavities,
+                "{label}"
+            );
+            assert_material(&topo, offset, &place, probes, &label);
+        }
     }
 }
 
