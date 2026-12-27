@@ -123,7 +123,10 @@ fn edge_is_tangent(
     let edge = topo.edge(eid)?;
     let a = topo.vertex(edge.start())?.point();
     let b = topo.vertex(edge.end())?.point();
-    let mid = a + (b - a) * 0.5;
+    let (t0, t1) = edge.curve().domain_with_endpoints(a, b);
+    let mid = edge
+        .curve()
+        .evaluate_with_endpoints(f64::midpoint(t0, t1), a, b);
 
     let normal = |fid: FaceId| outward_normal_near(topo, fid, mid);
 
@@ -987,6 +990,118 @@ mod tests {
             vec![1.0]
         );
         assert_eq!(crease_knots(&[0.0, 0.0, 1.0, 2.0, 2.0], 1), vec![1.0]);
+    }
+
+    /// A ball of radius 5 cut flat at z = 3, its rim in two half circles as
+    /// files write it. Each half has its ends across the ball's axis from
+    /// each other, and the two faces meet along it at 53 degrees.
+    #[test]
+    fn the_half_circles_round_a_cut_ball_are_filletable() {
+        use crate::boolean::{BooleanOp, boolean};
+        use brepkit_math::mat::Mat4;
+        use brepkit_topology::edge::{Edge, EdgeCurve};
+        use brepkit_topology::vertex::Vertex;
+        use brepkit_topology::wire::{OrientedEdge, Wire};
+
+        let mut topo = Topology::new();
+        let ball = crate::primitives::make_sphere(&mut topo, 5.0, 32).unwrap();
+        let block = crate::primitives::make_box(&mut topo, 12.0, 12.0, 12.0).unwrap();
+        crate::transform::transform_solid(&mut topo, block, &Mat4::translation(-6.0, -6.0, 3.0))
+            .unwrap();
+        let cut = boolean(&mut topo, BooleanOp::Cut, ball, block).unwrap();
+        let rim = solid_edges(&topo, cut)
+            .unwrap()
+            .into_iter()
+            .find(|&e| topo.edge(e).unwrap().is_closed())
+            .unwrap();
+        let edge = topo.edge(rim).unwrap().clone();
+        let EdgeCurve::Circle(circle) = edge.curve() else {
+            unreachable!("a flat cuts a ball in a circle")
+        };
+        let from = topo.vertex(edge.start()).unwrap().point();
+        let across = circle.evaluate(circle.project(from) + std::f64::consts::PI);
+        let far = topo.add_vertex(Vertex::new(across, 1e-7));
+        let halves = [(edge.start(), far), (far, edge.start())]
+            .map(|(a, b)| topo.add_edge(Edge::new(a, b, edge.curve().clone())));
+        for f in brepkit_topology::explorer::solid_faces(&topo, cut).unwrap() {
+            let face = topo.face(f).unwrap();
+            let (outer, holes) = (face.outer_wire(), face.inner_wires().to_vec());
+            let mut in_halves = |wire| {
+                let mut run = Vec::new();
+                for oe in topo.wire(wire).unwrap().edges() {
+                    let forward = oe.is_forward();
+                    if oe.edge() != rim {
+                        run.push(*oe);
+                    } else if forward {
+                        run.extend(halves.map(|half| OrientedEdge::new(half, forward)));
+                    } else {
+                        run.extend([halves[1], halves[0]].map(|h| OrientedEdge::new(h, forward)));
+                    }
+                }
+                topo.add_wire(Wire::new(run, true).unwrap())
+            };
+            let outer = in_halves(outer);
+            let holes = holes.into_iter().map(in_halves).collect();
+            let face = topo.face_mut(f).unwrap();
+            face.set_outer_wire(outer);
+            *face.inner_wires_mut() = holes;
+        }
+        let report = crate::validate::validate_solid(&topo, cut).unwrap();
+        assert!(report.is_valid(), "{:?}", report.issues);
+        assert_eq!(
+            filter_filletable_edges(&topo, cut, &halves).unwrap(),
+            halves
+        );
+    }
+
+    /// A box with one upright edge and the rim over it rounded: the ball
+    /// rolls round the corner on a torus, and none of the arcs the torus
+    /// touches its neighbours along has an angle to round.
+    #[test]
+    fn the_arcs_round_a_rounded_corner_are_tangent() {
+        let mut topo = Topology::new();
+        let cube = crate::primitives::make_box(&mut topo, 20.0, 20.0, 10.0).unwrap();
+        let corner = |topo: &Topology, solid: SolidId, lie: fn(f64, f64, f64) -> bool| {
+            solid_edges(topo, solid)
+                .unwrap()
+                .into_iter()
+                .filter(|&e| {
+                    let edge = topo.edge(e).unwrap();
+                    [edge.start(), edge.end()].iter().all(|&v| {
+                        let p = topo.vertex(v).unwrap().point();
+                        lie(p.x(), p.y(), p.z())
+                    })
+                })
+                .collect::<Vec<EdgeId>>()
+        };
+        let upright = corner(&topo, cube, |x, y, _| x.abs() < 1e-9 && y.abs() < 1e-9);
+        let post = crate::blend_ops::fillet_v2(&mut topo, cube, &upright, 5.0)
+            .unwrap()
+            .solid;
+        let rim = corner(&topo, post, |x, y, z| {
+            z > 10.0 - 1e-9 && x < 5.0 + 1e-9 && y < 5.0 + 1e-9
+        });
+        assert_eq!(rim.len(), 1, "the arc over the round");
+        let chain = tangent_chain(&topo, post, &rim, 1e-3).unwrap();
+        let rounded = crate::blend_ops::fillet_v2(&mut topo, post, &chain, 1.0)
+            .unwrap()
+            .solid;
+
+        let mut arcs: Vec<EdgeId> = Vec::new();
+        for f in brepkit_topology::explorer::solid_faces(&topo, rounded).unwrap() {
+            let face = topo.face(f).unwrap();
+            if matches!(face.surface(), FaceSurface::Torus(_)) {
+                let wire = topo.wire(face.outer_wire()).unwrap();
+                arcs.extend(
+                    wire.edges()
+                        .iter()
+                        .map(brepkit_topology::OrientedEdge::edge),
+                );
+            }
+        }
+        assert_eq!(arcs.len(), 4, "one torus corner");
+        let sharp = filter_filletable_edges(&topo, rounded, &arcs).unwrap();
+        assert!(sharp.is_empty(), "read as sharp: {sharp:?}");
     }
 
     #[test]
