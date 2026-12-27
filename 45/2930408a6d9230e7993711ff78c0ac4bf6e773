@@ -1,0 +1,33 @@
+crates/check/src/properties/mod.rs
+  s_53389b109e49fd::t_6b2f9a9ee50afe 109-111,118-137,142,154
+  s_53389b109e49fd::t_ddb5b6260f777b 503
+  s_53389b109e49fd::t_03fc200028793b 466-467,505-511
+  s_53389b109e49fd::t_3bfdcf1dd328c6 112-117
+crates/operations/src/measure/area.rs
+  s_53389b109e49fd::t_6b2f9a9ee50afe 855-862
+crates/check/src/properties/boundary.rs
+  s_53389b109e49fd::t_6b2f9a9ee50afe 689,880,897-900
+  s_53389b109e49fd::t_ef2f5ef21de4bd 901
+crates/operations/src/measure/helpers.rs
+  s_53389b109e49fd::t_6b2f9a9ee50afe 739-741,765,767-768
+crates/operations/tests/torus_bands.rs
+  s_53389b109e49fd::t_32fb043d609ab3 184
+  s_53389b109e49fd::t_ddb5b6260f777b 9,58-69,71-73,77-86,140,143-149,159,174-178,180-181,197-201,203-204
+  s_53389b109e49fd::t_7bc7ff6b96f695 1-8,10-57,70,74-76,87-139,141-142,150-158,160-173,179,182-183,185-196,202,205-278
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "452930408a6d9230e7993711ff78c0ac4bf6e773",
+  "prompts": {},
+  "sessions": {
+    "s_53389b109e49fd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "1d82b00a-508f-49e2-8f84-14a79bc54779",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
