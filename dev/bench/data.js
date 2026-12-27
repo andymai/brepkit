@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798363392580,
+  "lastUpdate": 1798368629442,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -84455,6 +84455,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 17002644,
             "range": "± 408624",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hi@andymai.com",
+            "name": "Andy Aragon",
+            "username": "andymai"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "14ffdb566c88a7ab4938aa91eaf3502cdeb6ba84",
+          "message": "fix(operations): sweep a chain of edges along its own curves, mitred at its corners (#3080)\n\n## What\n\nOn `main`, `sweep_along_edges` rounds each corner of a chain of edges\noutward. The solid is too large, and `validate_solid` accepts it.\n\nWith this change, the sweep follows each edge on its own curve. The\nwalls on each side of a corner meet in the plane that halves it, as with\n`SweepCornerMode::Miter`.\n\nI swept a rectangle of 3 by 2, and a stadium with two arcs of radius 1\nand two sides 2 long. \"Correct\" is the area of the profile times the\nlength of the path.\n\n| Corners of the path | Profile | Volume on `main` | With this change |\nCorrect |\n|---|---|---|---|---|\n| (0, 0), (10, 0), (10, 10) | rectangle | 125.4925 | 120.0000 | 120.0000\n|\n| (0, 0), (10, 0), (10, 10) | stadium | 149.3693 | 142.8319 | 142.8319 |\n| (0, 0), (10, 0), (20, 10) | rectangle | 148.1111 | 144.8528 | 144.8528\n|\n| (0, 0), (10, 0), (20, 10) | stadium | 176.2916 | 172.4133 | 172.4133 |\n| (0, 0), (10, 0), (10, 10), (20, 10), (20, 20) | rectangle | 276.9901 |\n240.0000 | 240.0000 |\n| (0, 0), (10, 0), (10, 10), (20, 10), (20, 20) | stadium | 329.6917 |\n285.6637 | 285.6637 |\n\nCloses #3069\n\n## Why it failed\n\nFor a chain with a corner, `sweep_along_edges` fitted one cubic through\nsamples of the edges. A cubic cannot turn a corner, so it swings past\nthe vertex on both sides. #3073 already joins the edges of a smooth\nchain into one exact path, and this change does that for each chain.\n\n## The fix\n\n`chain_path` joins the edges' own curves, and the sweep mitres the\ncorners. The sampled fit is gone, and so are the two special cases\nbeside it (a smooth chain and a single spline edge).\n\nAn edge can be too short for the mitres at its two ends. An example is\nthe last edge of an arc that a drawing holds as many lines. Before, one\nsuch edge sent the whole path to a sweep that cuts each corner. Now the\ntwo corners take parallel planes, so that they cannot cross. The section\non that short edge is then up to 7% wider, and the rest of the path\nstays exact.\n\nAlong a scale law, each section on the short edge has the size that the\nlaw gives there. I swept a rectangle along edges of 20, 0.02 and 20,\nwith a law that peaks on the short one. On `main`, that solid is 8.4%\ntoo large. With a constant normal, the two long edges share the roll\nbetween them, and the short edge has none. Along a guide, the sweep\nstill cuts each corner, as on `main`. This also helps `sweep`,\n`sweep_smooth` and `sweep_with_options`.\n\nA path that winds rolls the profile on its way. A run of short edges now\ncarries that roll, and each section keeps its size. I swept a rectangle\nof 4 by 3 along a path with 72 edges of 0.1 that wind nine times round.\nHalfway, the section across the path has an area of 11.99, and 12 is\nright.\n\nThe check for room at a corner now reads points that hug the profile's\ncurves. It read the control points, which lie outside an arc, and\nrefused a stadium that fits.\n\nA mitre is now possible for turns up to 178.8° (168.5° before), where\nthe edges have room for it.\n\n## What else changes for callers\n\n`sweep_along_edges` gives an error in two cases where `main` returned a\nsolid that is too large:\n\n- The edge between two corners is too short for the walls to meet at\nboth, and a corner turns by more than about 20°. An example is a\nrectangle of 4 by 3 along lines of 20, 1 and 20 with two corners of 45°.\nIts true volume is 491.68, and `main` gives 538.75.\n- A corner turns back by more than 178.8°, or its mitre is longer than\nthe edges beside it. This includes a path in which each edge is much\nshorter than the profile is wide.\n\n## How verified\n\n- Ten new tests in `sweep_curved_profiles.rs` run in three poses each.\nThey cover the corners, a short edge between slight corners, and how far\nits walls stand off the path. They also cover a scale law, a constant\nnormal and a winding path on short edges. The last ones cover a mitre\nthat just fits, a turn of 175°, and the errors. All ten fail on `main`.\n- `brepkit-operations`: 3047 passed. `brepkit-io`: 717 passed.\n`brepkit-wasm --lib`: 339 passed.\n- The pose sweep and the truth audit give the same lines as `main`.\n- The brepjs suite, on the wasm of commit f7d550fca: each test has the\nsame result as on 4.12.12 (6471 pass, 63 fail). The commits after it\nchange only sweeps along a scale law or a guide, and sweeps with a\nconstant normal. They also change paths that wind through short edges.\n- I swept 2522 more paths and profiles on both sides, also at f7d550fca.\nI made most of them to break a sweep: corners of up to 178°, edges down\nto 2e-6, arcs, ellipses, splines, and random chains. The expected volume\nis the area of the profile times the length of the path.\n\n| Result | `main` | With this change |\n|---|---|---|\n| Valid, closed, and within 0.1% of the expected volume | 720 | 2059 |\n| Valid and closed, but further off | 1282 | 73 |\n| Invalid or open | 514 | 33 |\n| Error or timeout | 6 | 357 |\n\nOf the 73, 57 have a spline path with a knot span of 1e-10. They are\n0.1% to 0.7% off, and in 28 of them `main` is within 0.1%. On the other\n16, the path bends more tightly than the profile is wide, so the walls\ncross and the expected volume does not apply.\n\nOf the 33, 20 have an edge of 5e-6 in a path 10,000 long. `main` gives a\nvalid solid there, but not a right one. On the three such paths that I\nmeasured, it is 11%, 39%, and 111% too large. With an edge of 1e-4 or\nmore, the same three paths give no invalid solid with this change. I\nknow of no realistic path with an edge of 5e-6, so I leave it. The other\n13 are also open or invalid on `main`.\n\nOf the 357 errors, 11 have a right result on `main`: a path of three\nedges of 0.05, for a much wider profile. For the others, `main` gives a\nwrong solid, or does not finish.\n\nWith a constant normal, I measured the section halfway along the short\nedge in 18 cases with turns of up to 20°. It is at most 6.5% larger than\nthe profile.\n\nFive cases that a review asked about are right as they are. A straight\npath that goes 10 up, 5 back and 10 up again sweeps the whole length of\n15 once, as on `main`. Slight turns of up to 0.9° on edges down to 0.01\ngive valid, closed solids within 0.02% of the expected volume. The walls\nbeside a short edge stand off the path by no more than one mitre of the\nwhole turn does. A profile curve on a parameter range of 1e-14 sweeps\nright.\n\nThe fifth case is a closed path whose run of short edges crosses the\nstart of the path. I swept 7 such paths in 3 poses, each from 5 start\npoints inside and outside the run, with 2 functions. All 210 solids are\nvalid and closed, and within 0.01% of the expected volume. The section\ninside the run changes by less than 1% with the start point.\n\nA path that goes 10 up and 5 back gives an error. On `main`, that call\ngave no result in 20 minutes, and I stopped it.",
+          "timestamp": "2026-12-27T02:18:05-08:00",
+          "tree_id": "c9a21c825bae490c117484aa69c188d04bd67469",
+          "url": "https://github.com/andymai/brepkit/commit/14ffdb566c88a7ab4938aa91eaf3502cdeb6ba84"
+        },
+        "date": 1798368614697,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1262217,
+            "range": "± 24743",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1356308,
+            "range": "± 20168",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 18118,
+            "range": "± 236",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 802906,
+            "range": "± 8713",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 26647012,
+            "range": "± 80669",
             "unit": "ns/iter"
           }
         ]
