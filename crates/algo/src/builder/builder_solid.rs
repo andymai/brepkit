@@ -1860,6 +1860,24 @@ fn shell_is_closed(topo: &Topology, faces: &[FaceId]) -> bool {
     !edge_counts.is_empty() && edge_counts.values().all(|&c| c % 2 == 0)
 }
 
+/// Whether every vertex of an open piece is a vertex of `shell`: the piece is
+/// a web across a shell that is whole without it (the disc in a socket's
+/// mouth, where a pin in the socket is all that the mouth meets), not a part
+/// of some other lump's boundary.
+fn hangs_on(topo: &Topology, piece: &[FaceId], shell: brepkit_topology::shell::ShellId) -> bool {
+    let vertices = |faces: &[FaceId]| {
+        faces
+            .iter()
+            .map(|&f| brepkit_topology::explorer::face_vertices(topo, f))
+            .collect::<Result<Vec<_>, _>>()
+            .map(|v| v.into_iter().flatten().collect::<HashSet<_>>())
+    };
+    let Ok(held) = topo.shell(shell).and_then(|s| vertices(s.faces())) else {
+        return false;
+    };
+    vertices(piece).is_ok_and(|own| own.is_subset(&held))
+}
+
 /// Newell's method normal for a polygon (unnormalized; magnitude = 2·area).
 /// Robust to non-planar / non-convex loops.
 fn newell_normal(verts: &[Point3]) -> Vec3 {
@@ -2912,7 +2930,7 @@ fn assemble(
                     hole.len()
                 )));
             }
-            if spans_the_result(topo, hole) {
+            if spans_the_result(topo, hole) && !hangs_on(topo, hole, outer_id) {
                 log_open_growth_shell(topo, hole, &all_faces, face_source);
                 return Err(AlgoError::AssemblyFailed(format!(
                     "open {}-face hole shell spans the result; aborting analytic assembly",
