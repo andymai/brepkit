@@ -5177,7 +5177,7 @@ pub(super) fn split_face_with_internal_loops(
             wall_outline(edges, surface, radius, chords)
         };
         for (lj, parent) in
-            wall_loops_nesting(loops.len(), std::f64::consts::TAU * radius, clear, outline)
+            wall_loops_nesting(loops.len(), std::f64::consts::TAU * radius, tol_3d, outline)
                 .into_iter()
                 .enumerate()
         {
@@ -6450,7 +6450,10 @@ fn wall_radius<'a, L: AsRef<[OrientedPCurveEdge]> + ?Sized + 'a>(
             .flat_map(|l| sample_edges_3d(l.as_ref()))
             .map(|p| c.radius_at(c.project_point(p).1).abs())
             .fold(0.0, f64::max),
-        _ => 1.0,
+        FaceSurface::Plane { .. }
+        | FaceSurface::Sphere(_)
+        | FaceSurface::Torus(_)
+        | FaceSurface::Nurbs(_) => 1.0,
     }
 }
 
@@ -10013,10 +10016,11 @@ mod tests {
         assert_eq!(strip(1.0, 3.0).map(|p| p.len()), Some(1), "under the notch");
     }
 
-    /// On a cylinder's wall, a small window in the corner of a tall one, both
-    /// bounded by arcs and rulings: a hole of the tall one's disc.
+    /// On a cylinder's wall, a small window in the corner of a tall one, or
+    /// one 4e-6 inside another all round, bounded by arcs and rulings: a hole
+    /// of the wider one's disc.
     #[test]
-    fn a_window_in_a_windows_corner_is_a_hole_of_its_disc_on_a_wall() {
+    fn a_window_inside_another_is_a_hole_of_its_disc_on_a_wall() {
         use crate::ds::Rank;
         let surface = FaceSurface::Cylinder(
             CylindricalSurface::new(Point3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0), 10.0)
@@ -10038,7 +10042,6 @@ mod tests {
             sides.push(line_chord(ring(v1).evaluate(u0), ring(v0).evaluate(u0)));
             sides
         };
-        let tall = window((0.5, 1.5), (10.0, 30.0));
         let seam = line_chord(ring(0.0).evaluate(0.0), ring(40.0).evaluate(0.0));
         let mut back = seam.clone();
         std::mem::swap(&mut back.start_3d, &mut back.end_3d);
@@ -10049,22 +10052,37 @@ mod tests {
             arc_edge(&ring(40.0), 0.0, TAU, false),
             back,
         ];
-        let small = window((0.503, 0.51), (10.5, 11.0));
-        let sections: Vec<SectionEdge> = tall.iter().chain(&small).map(section_along).collect();
-        let pieces = super::split_face_with_internal_loops(
-            &surface,
-            &edge,
-            &[],
-            &sections,
-            Rank::A,
-            false,
-            dummy_face_id(),
-            &[],
-            1e-7,
-        )
-        .unwrap();
-        let holes: Vec<usize> = pieces.iter().map(|p| p.inner_wires.len()).collect();
-        assert_eq!(holes, [1, 0, 1]);
+        let thin = 4e-6;
+        for (outer, inner) in [
+            (((0.5, 1.5), (10.0, 30.0)), ((0.503, 0.51), (10.5, 11.0))),
+            (
+                ((0.5, 0.6), (10.0, 11.0)),
+                (
+                    (0.5 + thin / 10.0, 0.6 - thin / 10.0),
+                    (10.0 + thin, 11.0 - thin),
+                ),
+            ),
+        ] {
+            let sections: Vec<SectionEdge> = [outer, inner]
+                .into_iter()
+                .flat_map(|(u, v)| window(u, v))
+                .map(|side| section_along(&side))
+                .collect();
+            let pieces = super::split_face_with_internal_loops(
+                &surface,
+                &edge,
+                &[],
+                &sections,
+                Rank::A,
+                false,
+                dummy_face_id(),
+                &[],
+                1e-7,
+            )
+            .unwrap();
+            let holes: Vec<usize> = pieces.iter().map(|p| p.inner_wires.len()).collect();
+            assert_eq!(holes, [1, 0, 1], "{inner:?} in {outer:?}");
+        }
     }
 
     /// A strip 0.01 tall about the top of a hole of radius 5, its lower
