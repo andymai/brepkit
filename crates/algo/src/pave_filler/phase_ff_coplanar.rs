@@ -164,7 +164,8 @@ fn compute_face_bboxes(
 }
 
 /// Compute AABB for a face by sampling its boundary edges. A circle's or an
-/// ellipse's samples are grown by how far the curve can stray from them.
+/// ellipse's samples are grown by how far the curve can stray from them, and
+/// a B-spline edge takes the box of its Bezier poles.
 fn compute_face_bbox(topo: &Topology, face_id: FaceId) -> Result<Aabb3, AlgoError> {
     let edges = brepkit_topology::explorer::face_edges(topo, face_id)?;
     let mut points = Vec::new();
@@ -174,6 +175,12 @@ fn compute_face_bbox(topo: &Topology, face_id: FaceId) -> Result<Aabb3, AlgoErro
         let start_pos = topo.vertex(edge.start())?.point();
         let end_pos = topo.vertex(edge.end())?.point();
         let (t0, t1) = edge.curve().domain_with_endpoints(start_pos, end_pos);
+        if matches!(edge.curve(), EdgeCurve::NurbsCurve(_))
+            && let Some(b) = super::phase_ee::proven_span_box(edge.curve(), start_pos, end_pos)
+        {
+            points.extend([b.min, b.max]);
+            continue;
+        }
 
         let n: usize = 8;
         let grow = conic_sag(edge.curve(), (t1 - t0) / n as f64);
@@ -3847,6 +3854,45 @@ mod tests {
                 assert!(bbox.contains_point(p), "{pose:?}: {p:?} outside {bbox:?}");
             }
         }
+    }
+
+    /// The box the coplanar phase gives a flat face under a spline crest, the
+    /// crest between two of its samples, holds the crest.
+    #[test]
+    fn a_flat_faces_box_holds_its_spline_crest() {
+        use brepkit_math::nurbs::curve::NurbsCurve;
+        let arch = NurbsCurve::new(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(5.0, 4.0, 0.0),
+                Point3::new(10.0, 0.25, 0.0),
+            ],
+            vec![1.0; 3],
+        )
+        .unwrap();
+        let crest = arch.evaluate(8.0 / 15.5);
+        let mut topo = Topology::new();
+        let foot = topo.add_vertex(Vertex::new(arch.evaluate(0.0), 1e-7));
+        let tip = topo.add_vertex(Vertex::new(arch.evaluate(1.0), 1e-7));
+        let chord = topo.add_edge(Edge::new(foot, tip, EdgeCurve::Line));
+        let arch = topo.add_edge(Edge::new(foot, tip, EdgeCurve::NurbsCurve(arch)));
+        let sides = vec![
+            OrientedEdge::new(chord, true),
+            OrientedEdge::new(arch, false),
+        ];
+        let wire = topo.add_wire(Wire::new(sides, true).unwrap());
+        let face = topo.add_face(Face::new(
+            wire,
+            vec![],
+            FaceSurface::Plane {
+                normal: Vec3::new(0.0, 0.0, 1.0),
+                d: 0.0,
+            },
+        ));
+        let bbox = compute_face_bbox(&topo, face).unwrap();
+        assert!(bbox.contains_point(crest), "{crest:?} outside {bbox:?}");
     }
 
     /// The box of each section an ellipse face gives a disc it lies in holds

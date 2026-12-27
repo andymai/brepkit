@@ -7225,20 +7225,15 @@ fn compute_face_bbox(topo: &Topology, face_id: FaceId, tol: Tolerance) -> Result
         let edge = topo.edge(eid)?;
         let start_pos = topo.vertex(edge.start())?.point();
         let end_pos = topo.vertex(edge.end())?.point();
-        let (t0, t1) = edge.curve().domain_with_endpoints(start_pos, end_pos);
 
-        // A sampled arc can miss its own extreme by the sagitta between two
+        // A sampled curve can miss its own extreme by the sagitta between two
         // samples, enough to drop a section along the face's silhouette (a
-        // wall's ruling at its widest).
-        let arc = match edge.curve() {
-            EdgeCurve::Circle(c) => Some(c.arc_aabb(t0, t1)),
-            EdgeCurve::Ellipse(e) => Some(e.arc_aabb(t0, t1)),
-            EdgeCurve::Line | EdgeCurve::NurbsCurve(_) => None,
-        };
-        if let Some(b) = arc {
+        // wall's ruling at its widest, a cap's run under its spline crest).
+        if let Some(b) = super::phase_ee::proven_span_box(edge.curve(), start_pos, end_pos) {
             points.extend([b.min, b.max]);
             continue;
         }
+        let (t0, t1) = edge.curve().domain_with_endpoints(start_pos, end_pos);
         let n: usize = 8;
         for i in 0..=n {
             let t = t0 + (t1 - t0) * (i as f64 / n as f64);

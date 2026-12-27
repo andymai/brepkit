@@ -73,21 +73,22 @@ fn part(topo: &mut Topology, outline: NurbsCurve) -> SolidId {
 }
 
 /// Cuts and intersects the part with the half space above `y`, a box larger
-/// than it, and compares the volume above `y` with `above`, within `slack`.
+/// than it whose base lies below the part's or in its plane, and compares the
+/// volume above `y` with `above`, within `slack`.
 fn cut_above(outline: &NurbsCurve, y: f64, above: f64, faces: usize, slack: f64) {
-    for tilt in [0.0, 0.7] {
+    for (tilt, base) in [(0.0, -3.0), (0.7, -3.0), (0.0, 0.0), (0.7, 0.0)] {
         let pose = Mat4::translation(3.0, -1.0, 2.0) * Mat4::rotation_x(tilt);
         for op in [BooleanOp::Cut, BooleanOp::Intersect] {
             let mut topo = Topology::new();
             let body = part(&mut topo, outline.clone());
             let tool = make_box(&mut topo, 20.0, 9.0, 10.0).unwrap();
-            transform_solid(&mut topo, tool, &Mat4::translation(-5.0, y, -3.0)).unwrap();
+            transform_solid(&mut topo, tool, &Mat4::translation(-5.0, y, base)).unwrap();
             transform_solid(&mut topo, body, &pose).unwrap();
             transform_solid(&mut topo, tool, &pose).unwrap();
             let whole = solid_volume(&topo, body, 0.01).unwrap();
             let meshed = mesh_fallback_count();
             let result = boolean(&mut topo, op, body, tool).unwrap();
-            let what = format!("{op:?} at y = {y}, tilted {tilt}");
+            let what = format!("{op:?} at y = {y}, base at {base}, tilted {tilt}");
             assert_eq!(mesh_fallback_count(), meshed, "{what}: meshed");
             assert!(validate_solid(&topo, result).unwrap().is_valid(), "{what}");
             let volume = solid_volume(&topo, result, 0.01).unwrap();
@@ -122,5 +123,15 @@ fn a_box_down_to_just_above_a_trough_leaves_the_trough() {
         // The mean height over the whole outline is `4 - 4/3 - 1/12`.
         let above = 10.0 * HEIGHT * (31.0 / 12.0 - y) + sliver(depth);
         cut_above(&outline, y, above, 8, 1e-3 * sliver(depth));
+    }
+}
+
+#[test]
+fn a_box_biting_the_crest_takes_the_crest_off() {
+    let outline = outline(0.0, 1.0);
+    let crest = outline.evaluate(8.0 / 15.5).y();
+    for depth in [1e-3, 1e-4, 2e-5] {
+        let above = sliver(depth);
+        cut_above(&outline, crest - depth, above, 8, 1e-3 * above);
     }
 }
