@@ -3945,6 +3945,20 @@ fn without_twin_loops(loops: &[Vec<OrientedPCurveEdge>], tol: f64) -> Vec<Vec<Or
 ///
 /// Also detects the WITHIN-loop form: the same geometric circle arc traversed
 /// twice inside one loop (the 2-tangency grand tour, where the greedy hands
+/// Whether loop `b` is loop `a` run the other way round.
+fn runs_back(a: &[OrientedPCurveEdge], b: &[OrientedPCurveEdge], tol: f64) -> bool {
+    let near = |p: Point3, q: Point3| (p - q).length() <= tol;
+    a.len() == b.len()
+        && a.iter().all(|x| {
+            b.iter().any(|y| {
+                x.source_edge_idx == y.source_edge_idx
+                    && x.forward != y.forward
+                    && near(x.start_3d, y.end_3d)
+                    && near(x.end_3d, y.start_3d)
+            })
+        })
+}
+
 /// back a single loop that rides the section ring out and back instead of
 /// splitting). Within-loop identity additionally includes the arc's 3D
 /// midpoint: the two half-rims of one full circle share both endpoints inside
@@ -12868,7 +12882,22 @@ fn split_face_2d_chart(
                     && (b.end_3d - e.start_3d).length() <= weld)
         })
     };
-    for wire_loop in loops {
+    // On a periodic wall, a loop of curved sections alone, clear of the
+    // face's boundary, comes back twice: as a patch of the wall, and as the
+    // hole the patch leaves in the region round it.
+    let paired: Vec<bool> = if use_structural_classification && u_periodic {
+        let sections_alone = |wl: &[OrientedPCurveEdge]| {
+            wl.iter()
+                .all(|e| e.source_edge_idx.is_some() && !matches!(e.curve_3d, EdgeCurve::Line))
+        };
+        loops
+            .iter()
+            .map(|a| sections_alone(a) && loops.iter().any(|b| runs_back(a, b, 100.0 * tol.linear)))
+            .collect()
+    } else {
+        vec![false; loops.len()]
+    };
+    for (wire_loop, paired) in loops.into_iter().zip(paired) {
         // On a wall traced with a woven hole, a loop of the hole's pieces and
         // sections only (a window's sides and a rod's U from its bottom edge)
         // is read by its winding: the piece the U cuts off the window's edge
@@ -12937,6 +12966,13 @@ fn split_face_2d_chart(
             // through the other's axis: the patch between their arcs runs
             // rim to rim and touches the seam) has no region round it to be
             // a hole of, and no hole twin: it is told by its winding too.
+            let winds_round = || {
+                let net_u: f64 = wire_loop
+                    .iter()
+                    .map(|e| e.end_uv.x() - e.start_uv.x())
+                    .sum();
+                net_u.abs() >= std::f64::consts::PI
+            };
             let touches_boundary = || {
                 let boundary_vertex = |p: Point3| {
                     all_edges[..n_boundary_edges].iter().any(|b| {
@@ -12944,19 +12980,15 @@ fn split_face_2d_chart(
                             || (b.end_3d - p).length() <= tol.linear
                     })
                 };
-                let net_u: f64 = wire_loop
-                    .iter()
-                    .map(|e| e.end_uv.x() - e.start_uv.x())
-                    .sum();
-                net_u.abs() < std::f64::consts::PI
-                    && wire_loop.iter().any(|e| boundary_vertex(e.start_3d))
+                wire_loop.iter().any(|e| boundary_vertex(e.start_3d))
             };
             let island = wire_loop.iter().all(|e| e.source_edge_idx.is_some())
                 && (!u_periodic
                     || (has_line && has_nonline)
                     || (!has_line
                         && matches!(surface, FaceSurface::Cylinder(_) | FaceSurface::Cone(_))
-                        && touches_boundary()));
+                        && (paired || touches_boundary())
+                        && !winds_round()));
             if island {
                 if loop_eff_area(&wire_loop) > 0.0 {
                     outers.push((wire_loop, 1.0));
