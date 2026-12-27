@@ -1,0 +1,36 @@
+crates/algo/src/pave_filler/phase_ef.rs
+  s_16e4c3aefa66e5::t_a4ae3a21151fe8 4345,4365-4368,4370-4371
+  s_16e4c3aefa66e5::t_63d3499729e50b 5699-5735
+crates/algo/src/builder/fill_images_faces.rs
+  s_16e4c3aefa66e5::t_886b7ba72a3d9b 8863-8907
+  s_16e4c3aefa66e5::t_a4ae3a21151fe8 4989-4991,5000,5007-5014,5016-5017
+crates/operations/tests/box_grazing_a_spline_wall.rs
+  s_16e4c3aefa66e5::t_63d3499729e50b 54-59
+  s_16e4c3aefa66e5::t_886b7ba72a3d9b 4-8,10-16,18-24,28-31,35-40,43,45-46,48-53,60,63-74,105-106,125-126
+  s_16e4c3aefa66e5::t_0661e09a092841 1-3,9,17,25-27,32-34,41-42,44,47,61-62,75-104,107-124
+crates/algo/src/spline_side.rs
+  s_16e4c3aefa66e5::t_a4ae3a21151fe8 1-18,20-49,53-98,224-225
+  s_16e4c3aefa66e5::t_000120f5c05945 138-140,154-155
+  s_16e4c3aefa66e5::t_7becba2f735b21 19
+  s_16e4c3aefa66e5::t_63d3499729e50b 50-52,99-137,141-153,156-223
+crates/algo/src/lib.rs
+  s_16e4c3aefa66e5::t_a4ae3a21151fe8 35
+CLAUDE.md
+  s_16e4c3aefa66e5::t_91a80382e497fd 159
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "489e4974a252232fcc5d725627fc97578a4604f4",
+  "prompts": {},
+  "sessions": {
+    "s_16e4c3aefa66e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d1e0bb5d-a6d5-415e-99cf-262d4d8a7573",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
