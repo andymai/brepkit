@@ -5625,8 +5625,24 @@ pub struct CapPlane {
     pub normal: Vec3,
     /// Plane offset: `normal · p = d` for points on the plane.
     pub d: f64,
-    /// Effective outward normal of the larger discarded face.
+    /// Effective outward normal of the larger discarded face (unit).
     pub out_normal: Vec3,
+}
+
+impl CapPlane {
+    /// The plane of a planar face. The normal that the face stores need not
+    /// have unit length.
+    pub fn of(face: &Face) -> Option<Self> {
+        let FaceSurface::Plane { normal, d } = face.surface() else {
+            return None;
+        };
+        let scale = normal.length().recip();
+        Some(Self {
+            normal: *normal * scale,
+            d: *d * scale,
+            out_normal: face.effective_plane_normal()? * scale,
+        })
+    }
 }
 
 /// A free loop on a cap plane: the plane's index, the loop wound about its
@@ -7624,6 +7640,27 @@ mod tests {
             let uses = &senses[&oe.edge()];
             assert_eq!(uses.len(), 2);
             assert_ne!(uses[0], uses[1], "edge {:?} runs one way twice", oe.edge());
+        }
+    }
+
+    /// A cap plane measures lengths, so its normal has unit length whatever
+    /// length the face stores.
+    #[test]
+    fn a_cap_plane_has_a_unit_normal() {
+        let mut topo = Topology::new();
+        let corners = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)].map(|(x, y)| Point3::new(x, y, 3.0));
+        let wire = brepkit_topology::builder::make_polygon_wire(&mut topo, &corners, 1e-7).unwrap();
+        for length in [0.5, 1.0, 2.0] {
+            let plane = FaceSurface::Plane {
+                normal: Vec3::new(0.0, 0.0, length),
+                d: 3.0 * length,
+            };
+            let mut face = Face::new(wire, vec![], plane);
+            face.set_reversed(true);
+            let cap = CapPlane::of(&face).unwrap();
+            assert!((cap.normal - Vec3::new(0.0, 0.0, 1.0)).length() < 1e-15);
+            assert!((cap.d - 3.0).abs() < 1e-15, "length {length}: {}", cap.d);
+            assert!((cap.out_normal + cap.normal).length() < 1e-15);
         }
     }
 

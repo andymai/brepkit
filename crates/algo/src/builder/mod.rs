@@ -464,7 +464,6 @@ impl Builder {
         &self,
         selected: &[bop::SelectedFace],
     ) -> Vec<assemble::CapPlane> {
-        use brepkit_topology::face::FaceSurface;
         let kept: std::collections::HashSet<FaceId> = selected.iter().map(|s| s.face_id).collect();
         let mut planes = Vec::new();
         for pair in &self.sd_pairs {
@@ -482,17 +481,7 @@ impl Builder {
             let Ok(face) = self.topo.face(larger) else {
                 continue;
             };
-            let FaceSurface::Plane { normal, d } = *face.surface() else {
-                continue;
-            };
-            let Some(out_normal) = face.effective_plane_normal() else {
-                continue;
-            };
-            planes.push(assemble::CapPlane {
-                normal,
-                d,
-                out_normal,
-            });
+            planes.extend(assemble::CapPlane::of(face));
         }
         planes
     }
