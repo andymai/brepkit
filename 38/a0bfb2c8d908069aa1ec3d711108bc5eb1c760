@@ -1,0 +1,14 @@
+crates/offset/src/loops.rs
+  h_b755e1950659f4 245-246,857-868
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "38a0bfb2c8d908069aa1ec3d711108bc5eb1c760",
+  "prompts": {},
+  "humans": {
+    "h_b755e1950659f4": {
+      "author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
