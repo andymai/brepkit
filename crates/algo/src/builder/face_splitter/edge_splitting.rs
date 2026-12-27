@@ -549,7 +549,7 @@ pub(super) fn find_splits_on_line(
     // the SAME junction carrying different fit error (~1e-6); a parameter-only
     // exact-tol dedup keeps both and mints an untrackable micro boundary piece
     // between them.
-    splits.dedup_by(|a, b| (a.0 - b.0).abs() < tol || (a.1 - b.1).length() < tol * 100.0);
+    splits.dedup_by(|a, b| (a.1 - b.1).length() < tol * 100.0);
     splits
 }
 
@@ -1476,6 +1476,29 @@ mod tests {
             forward: true,
             source_edge_idx: None,
             pave_block_id: None,
+        }
+    }
+
+    /// Two points 4e-4 apart split an edge 5000 long in three, though they
+    /// are less than 1e-7 of the edge apart. Two copies of one point split it once.
+    #[test]
+    fn two_points_close_together_on_a_long_edge_both_split_it() {
+        let p = |x: f64| Point3::new(x, 0.0, 0.0);
+        let line = |start_3d: Point3, end_3d: Point3| OrientedPCurveEdge {
+            curve_3d: EdgeCurve::Line,
+            pcurve: Curve2D::Line(Line2D::new(Point2::new(0.0, 0.0), Vec2::new(1.0, 0.0)).unwrap()),
+            start_uv: Point2::new(start_3d.x(), 0.0),
+            end_uv: Point2::new(end_3d.x(), 0.0),
+            start_3d,
+            end_3d,
+            forward: true,
+            source_edge_idx: None,
+            pave_block_id: None,
+        };
+        let long = line(p(0.0), p(5000.0));
+        for (gap, pieces) in [(4e-4, 2), (2e-6, 1)] {
+            let splits = find_splits_on_line(&long, &[p(2000.0), p(2000.0 + gap)], 1e-7);
+            assert_eq!(splits.len(), pieces, "points {gap} apart");
         }
     }
 
