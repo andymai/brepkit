@@ -703,8 +703,19 @@ pub fn detect_same_domain_with_shells<S: BuildHasher>(
         match (repr_a, repr_b) {
             // Cross-rank: classic SD pair — emit for operation-specific selection.
             (Some(idx_a), Some(idx_b)) => {
+                // A chain of overlaps can group two faces that were never
+                // compared with each other.
                 let key = (idx_a.min(idx_b), idx_a.max(idx_b));
-                let same_orientation = pair_data.get(&key).copied().unwrap_or(true);
+                let same_orientation = pair_data
+                    .get(&key)
+                    .copied()
+                    .or_else(|| {
+                        let a = topo.face(sub_faces[idx_a].face_id).ok()?;
+                        let b = topo.face(sub_faces[idx_b].face_id).ok()?;
+                        let same_dir = surfaces_same_domain(a.surface(), b.surface(), tol)?;
+                        Some(same_dir ^ (a.is_reversed() != b.is_reversed()))
+                    })
+                    .unwrap_or(true);
 
                 let mut tiles: Vec<usize> = Vec::new();
                 // The group may also contain additional same-rank members

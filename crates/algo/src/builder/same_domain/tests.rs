@@ -1918,3 +1918,38 @@ fn the_halves_of_a_closed_wall_are_no_same_domain_pair() {
         assert_eq!(surfaces_same_domain(&lower, &upper, tol), None);
     }
 }
+
+/// Four coplanar plates in a row, each overlapping only the next, alternate
+/// between the operands. The pair stands for the first and the last, which no
+/// overlap compared: their orientation is read on the faces themselves.
+#[test]
+fn a_pair_joined_through_a_chain_reads_its_own_orientation() {
+    for (flipped, expected) in [(false, true), (true, false)] {
+        let mut topo = Topology::new();
+        let mut plate = |k: u32, rank: Rank| {
+            let x = f64::from(k) * 2.0;
+            let centre = Point3::new(x + 2.5, 2.0, 0.0);
+            let sf = rect_sub_face(&mut topo, x, x + 5.0, 0.0, 4.0, rank, centre);
+            let turned = flipped && rank == Rank::B;
+            topo.face_mut(sf.face_id).unwrap().set_reversed(turned);
+            sf
+        };
+        let sub_faces = vec![
+            plate(0, Rank::A),
+            plate(2, Rank::A),
+            plate(3, Rank::B),
+            plate(1, Rank::B),
+        ];
+        let result = detect_same_domain(
+            &topo,
+            &GfaArena::new(),
+            &sub_faces,
+            &HashMap::new(),
+            Tolerance::new(),
+        );
+        assert_eq!(result.pairs.len(), 1, "flipped {flipped}");
+        let pair = &result.pairs[0];
+        assert_eq!((pair.idx_a, pair.idx_b), (0, 2), "flipped {flipped}");
+        assert_eq!(pair.same_orientation, expected, "flipped {flipped}");
+    }
+}
