@@ -1,0 +1,33 @@
+crates/operations/src/measure/area.rs
+  s_2a5bc8ffe28ab3::t_dc537d000399c2 12-14,823-824,862-865
+crates/operations/src/measure/helpers.rs
+  s_16e4c3aefa66e5::t_7c7cd08603a459 736-765
+crates/operations/src/measure/volume.rs
+  s_16e4c3aefa66e5::t_4baaa14e58d3ca 14-15,2890,2909-2911,2948,5282-5347
+crates/operations/tests/revolved_circular_segments.rs
+  s_16e4c3aefa66e5::t_8becd646430494 1-119
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ff18cf018035f87d8b84ac21d8e78f0ba1429e3a",
+  "prompts": {},
+  "sessions": {
+    "s_16e4c3aefa66e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d1e0bb5d-a6d5-415e-99cf-262d4d8a7573",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_2a5bc8ffe28ab3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2fd2cb7f-4daf-4b12-a29a-581c6914bf32",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
