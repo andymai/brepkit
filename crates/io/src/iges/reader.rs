@@ -12,11 +12,10 @@
 use std::collections::{BTreeMap, HashMap};
 
 use brepkit_math::nurbs::basis::weight_is_sound;
-use brepkit_math::nurbs::knot_ops::curve_split;
 use brepkit_math::nurbs::{NurbsCurve, NurbsSurface};
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_operations::classify::{PointClassification, classify_point};
-use brepkit_operations::sew::curves_along_one_path;
+use brepkit_operations::sew::{curves_along_one_path, nurbs_between};
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{Edge, EdgeCurve, EdgeId};
 use brepkit_topology::explorer::solid_vertices;
@@ -248,47 +247,36 @@ impl Stretch {
     /// one has one vertex to read, and a closed curve reads as its whole
     /// domain run forward: it holds just its span.
     fn edge_curve(&self, closed: bool) -> Result<EdgeCurve, IoError> {
-        match self {
-            Self::Curve { curve, .. } if !closed => Ok(EdgeCurve::NurbsCurve(curve.clone())),
-            Self::Line(..) | Self::Curve { .. } => self.span(),
+        let Self::Curve { curve, from, to } = self else {
+            return Ok(EdgeCurve::Line);
+        };
+        if !closed {
+            return Ok(EdgeCurve::NurbsCurve(curve.clone()));
         }
-    }
-
-    /// The curve cut to just this stretch's span, run the way the file runs it.
-    fn span(&self) -> Result<EdgeCurve, IoError> {
-        let malformed = |e: brepkit_math::MathError| IoError::ParseError {
-            reason: format!("an IGES curve's span cannot be cut out: {e}"),
-        };
-        let (curve, from, to) = match self {
-            Self::Line(..) => return Ok(EdgeCurve::Line),
-            Self::Curve { curve, from, to } => (curve, *from, *to),
-        };
-        // A span may reach `SPAN_SLACK` past the domain, which splitting
-        // cannot take, and may be empty, which bounds nothing.
         let (start, end) = curve.domain();
-        let (low, high) = (
-            from.min(to).clamp(start, end),
-            from.max(to).clamp(start, end),
-        );
-        let margin = 1e-9 * (end - start).abs();
-        if high - low <= margin {
+        if (to - from).abs() <= 1e-9 * (end - start) {
             return Err(IoError::ParseError {
                 reason: "an IGES closed curve runs over no span".to_string(),
             });
         }
-        let mut span = curve.clone();
-        if low > start + margin {
-            span = curve_split(&span, low).map_err(malformed)?.1;
-        }
-        if high < end - margin {
-            span = curve_split(&span, high).map_err(malformed)?.0;
-        }
-        let span = EdgeCurve::NurbsCurve(span);
-        if from > to {
-            span.reversed().map_err(malformed)
-        } else {
-            Ok(span)
-        }
+        self.span()
+    }
+
+    /// The curve cut to just this stretch's span, run the way the file runs it.
+    fn span(&self) -> Result<EdgeCurve, IoError> {
+        let (curve, from, to) = match self {
+            Self::Line(..) => return Ok(EdgeCurve::Line),
+            Self::Curve { curve, from, to } => (curve, *from, *to),
+        };
+        // A span may reach `SPAN_SLACK` past the domain, which has nothing to
+        // cut there.
+        let (start, end) = curve.domain();
+        let (from, to) = (from.clamp(start, end), to.clamp(start, end));
+        nurbs_between(curve, from, to)
+            .map(EdgeCurve::NurbsCurve)
+            .ok_or_else(|| IoError::ParseError {
+                reason: "an IGES curve's span cannot be cut out".to_string(),
+            })
     }
 }
 
@@ -1009,6 +997,34 @@ mod tests {
         let point = || bezier(&[(2.0, 0.0); 4], vec![1.0; 4]);
         let made = sewing.edge(&mut topo, point()).unwrap();
         assert_eq!(sewing.edge(&mut topo, point()).unwrap().edge(), made.edge());
+    }
+
+    /// A spline over a sliver of its domain, or over knots a hair apart, is one
+    /// edge with the line it covers.
+    #[test]
+    fn a_line_is_one_edge_with_a_spline_over_the_least_of_spans() {
+        let straight = |knots: [f64; 2], length: f64| {
+            let knots = vec![knots[0], knots[0], knots[1], knots[1]];
+            let points = vec![Point3::new(0.0, 0.0, 0.0), Point3::new(length, 0.0, 0.0)];
+            NurbsCurve::new(1, knots, points, vec![1.0; 2]).unwrap()
+        };
+        let line = || Stretch::Line(Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0));
+        for (knots, length, to) in [([0.0, 1e10], 1e10, 1.0), ([0.0, 1e-16], 2.0, 5e-17)] {
+            for (from, to, forward) in [(0.0, to, true), (to, 0.0, false)] {
+                let mut topo = Topology::new();
+                let mut sewing = Sewing::new(&[]);
+                let made = sewing.edge(&mut topo, line()).unwrap();
+                let curve = straight(knots, length);
+                let again = sewing
+                    .edge(&mut topo, Stretch::Curve { curve, from, to })
+                    .unwrap();
+                assert_eq!(
+                    (again.edge(), again.is_forward()),
+                    (made.edge(), forward),
+                    "{knots:?} {from} {to}"
+                );
+            }
+        }
     }
 
     /// A spline that leaves a line anywhere by more than the tolerance is

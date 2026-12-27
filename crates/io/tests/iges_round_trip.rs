@@ -999,6 +999,7 @@ fn a_closed_curves_span_is_read_safely() {
         .len()
     };
     assert_eq!(read(2.0, 2.0), 0);
+    assert_eq!(read(2.0, 2.000_000_000_1), 0);
     // A parameter range this small is still a whole unit square.
     let entities = vec![
         (108, "108,0.,0.,1.,0.,0,0.,0.,0.;".to_string()),
