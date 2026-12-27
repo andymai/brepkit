@@ -1,0 +1,19 @@
+crates/math/src/polygon_boolean.rs
+  s_16e4c3aefa66e5::t_eaf74af6669bce 144,262-264,271-280,284-285,292,294,301,779-794,796-810
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8e1b83237bec187ca6fff8598dca2d7de1d9c96c",
+  "prompts": {},
+  "sessions": {
+    "s_16e4c3aefa66e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d1e0bb5d-a6d5-415e-99cf-262d4d8a7573",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
