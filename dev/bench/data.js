@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798372433393,
+  "lastUpdate": 1798380973583,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -84617,6 +84617,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 28737251,
             "range": "± 280738",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "265643962+brepkit[bot]@users.noreply.github.com",
+            "name": "brepkit[bot]",
+            "username": "brepkit[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1ec03bfec6abea92d8aaa9191079beadd615535c",
+          "message": "chore(main): release 4.12.13 (#3074)\n\n:robot: I have created a release *beep* *boop*\n---\n\n\n##\n[4.12.13](https://github.com/andymai/brepkit/compare/v4.12.12...v4.12.13)\n(2026-12-27)\n\n\n### Bug Fixes\n\n* **algo,math:** keep a boolean exact where edges touch or nearly meet\n([#3077](https://github.com/andymai/brepkit/issues/3077))\n([a41a4c0](https://github.com/andymai/brepkit/commit/a41a4c07f6badb44c9bd3b89bed6bbf1bada812e))\n* **geometry,heal,io:** keep a curve when it is recognized, converted or\njoined ([#3076](https://github.com/andymai/brepkit/issues/3076))\n([6c03ef5](https://github.com/andymai/brepkit/commit/6c03ef58c3987e3e41b535853cdba01890785666))\n* **operations:** keep the exact cut of a closed B-spline wall\n([#3075](https://github.com/andymai/brepkit/issues/3075))\n([f318bb1](https://github.com/andymai/brepkit/commit/f318bb15179093f2a3fc59bbe3080afda0b4af9c))\n* **operations:** sweep a chain of edges along its own curves, mitred at\nits corners ([#3080](https://github.com/andymai/brepkit/issues/3080))\n([14ffdb5](https://github.com/andymai/brepkit/commit/14ffdb566c88a7ab4938aa91eaf3502cdeb6ba84))\n* **operations:** sweep each profile edge on its own curve along any\npath ([#3073](https://github.com/andymai/brepkit/issues/3073))\n([1a6ff73](https://github.com/andymai/brepkit/commit/1a6ff738c86a3f414d0779a62641fbfae53dafe7))\n\n---\nThis PR was generated with [Release\nPlease](https://github.com/googleapis/release-please). See\n[documentation](https://github.com/googleapis/release-please#release-please).\n\nCo-authored-by: brepkit[bot] <265643962+brepkit[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-27T14:10:22Z",
+          "tree_id": "73664f2fa510848f4a9c5f1855d75924aace5593",
+          "url": "https://github.com/andymai/brepkit/commit/1ec03bfec6abea92d8aaa9191079beadd615535c"
+        },
+        "date": 1798380959223,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1013405,
+            "range": "± 2688",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1077619,
+            "range": "± 18291",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 16443,
+            "range": "± 21",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 636393,
+            "range": "± 6452",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 22896287,
+            "range": "± 118987",
             "unit": "ns/iter"
           }
         ]
