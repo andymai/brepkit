@@ -736,8 +736,9 @@ pub(super) fn torus_band_v_range(
 /// The ring-angle and tube-angle ranges `((u0, u1), (v0, v1))` of a torus
 /// face bounded by open arcs of parallels and meridians, as far round as the
 /// arcs themselves run. `None` for any other torus face, one with a whole
-/// circle or another curve on its boundary, and for a torus whose tube
-/// reaches its axis, where the ring angle is undefined.
+/// circle or another curve on its boundary, one whose outline is a single
+/// rim, and for a torus whose tube reaches its axis, where the ring angle is
+/// undefined.
 pub(super) fn torus_patch_ranges(
     topo: &Topology,
     wire: &brepkit_topology::wire::Wire,
@@ -761,9 +762,10 @@ pub(super) fn torus_patch_ranges(
             return None;
         }
     }
+    let wide = |&(from, to): &(f64, f64)| to - from > 1e-9;
     Some((
-        angular_range_from_wire_arcs(topo, wire, |p| torus.project_point(p).0)?,
-        angular_range_from_wire_arcs(topo, wire, |p| torus.project_point(p).1)?,
+        angular_range_from_wire_arcs(topo, wire, |p| torus.project_point(p).0).filter(wide)?,
+        angular_range_from_wire_arcs(topo, wire, |p| torus.project_point(p).1).filter(wide)?,
     ))
 }
 

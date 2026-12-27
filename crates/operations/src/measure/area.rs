@@ -852,6 +852,14 @@ fn analytic_torus_face_area(
             });
         }
     };
+    // The forms below read the outline alone. A hole takes its own area away,
+    // or is the other rim of a band, and then only the way both rims run says
+    // which side of them the band lies on.
+    if !face.inner_wires().is_empty()
+        && let Some(area) = brepkit_check::properties::exact_face_area(topo, face_id)?
+    {
+        return Ok(area);
+    }
     // A sector seamed along a latitude says by its seam which way round the
     // ring it runs, and covers the whole tube.
     if let Some((u0, u1)) = torus_sector_u_range(topo, face, tor)? {

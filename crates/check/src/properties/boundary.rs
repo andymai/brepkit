@@ -686,6 +686,7 @@ pub(super) fn integrate_by_boundary<S: ParametricSurface>(
     };
     let mut total = [0.0; 8];
     let (mut turns_sum, mut winds, mut patch, mut holes) = (0_i64, false, false, true);
+    let mut tube_turns_sum = 0.0;
     for wire in wires {
         let first = wire.first()?;
         let first_walk = Walk::new(first.curve, first.start, first.end);
@@ -876,6 +877,7 @@ pub(super) fn integrate_by_boundary<S: ParametricSurface>(
                 return None;
             }
             add(&mut total, &acc, 1.0);
+            tube_turns_sum += tube_turns;
             winds = true;
             continue;
         }
@@ -891,6 +893,11 @@ pub(super) fn integrate_by_boundary<S: ParametricSurface>(
         winds |= turns != 0;
         patch |= turns == 0 && twice_area > AREA_SLACK;
         holes &= turns == 0 && twice_area < -AREA_SLACK;
+    }
+    // Wires that together wind round the tube bound no region, as nothing
+    // there takes up their turns.
+    if tube_turns_sum != 0.0 {
+        return None;
     }
     // A total of one turn holds the high pole (the face on the wire's left,
     // toward growing `v`), minus one the low; with none, a band or a patch
