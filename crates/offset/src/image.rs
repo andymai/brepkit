@@ -703,11 +703,10 @@ fn seam_image(
     const MOST_SPANS: u32 = 256;
     let face = faces.first().filter(|_| faces.len() == 1)?;
     let (was, now) = (&data[*face].surface, &data[*face].offset);
-    let round = match (was, now) {
-        (FaceSurface::Torus(_), FaceSurface::Torus(_)) => true,
-        (FaceSurface::Cylinder(_), FaceSurface::Cylinder(_))
-        | (FaceSurface::Cone(_), FaceSurface::Cone(_)) => false,
-        _ => return None,
+    let round = match was {
+        FaceSurface::Torus(_) => true,
+        FaceSurface::Cylinder(_) | FaceSurface::Cone(_) => false,
+        FaceSurface::Plane { .. } | FaceSurface::Sphere(_) | FaceSurface::Nurbs(_) => return None,
     };
     let turn = |from: f64, to: f64| (to - from + PI).rem_euclid(TAU) - PI;
     let run = |from: f64, to: f64| if round { turn(from, to) } else { to - from };
