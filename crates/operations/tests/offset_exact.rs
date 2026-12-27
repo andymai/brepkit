@@ -7,6 +7,7 @@
 use std::f64::consts::PI;
 
 use brepkit_check::classify::{ClassifyOptions, PointClassification, classify_point};
+use brepkit_math::curves::Circle3D;
 use brepkit_math::mat::Mat4;
 use brepkit_math::nurbs::fitting::interpolate;
 use brepkit_math::vec::{Point3, Vec3};
@@ -316,49 +317,65 @@ fn rounded_post(topo: &mut Topology, foot: bool) -> SolidId {
     rounded.solid
 }
 
-/// Turn the vertex of the rounding's flat rim by `by` about the axis. The
-/// rounding's seam then runs aslant between its rims.
-fn turn_flat_rim(topo: &mut Topology, solid: SolidId, by: f64) {
-    let (face, torus) = solid_faces(topo, solid)
+/// The face of `solid` that is not flat and that `keep` takes.
+fn wall(topo: &Topology, solid: SolidId, keep: impl Fn(&FaceSurface) -> bool) -> FaceId {
+    solid_faces(topo, solid)
         .unwrap()
         .into_iter()
-        .find_map(|f| match topo.face(f).unwrap().surface() {
-            FaceSurface::Torus(torus) => Some((f, torus.clone())),
-            FaceSurface::Plane { .. }
-            | FaceSurface::Nurbs(_)
-            | FaceSurface::Cylinder(_)
-            | FaceSurface::Cone(_)
-            | FaceSurface::Sphere(_) => None,
+        .find(|&f| {
+            let surface = topo.face(f).unwrap().surface();
+            !matches!(surface, FaceSurface::Plane { .. }) && keep(surface)
         })
-        .unwrap();
-    let wire = topo.wire(topo.face(face).unwrap().outer_wire()).unwrap();
+        .unwrap()
+}
+
+/// Turn the vertex of the rim of `wall` that `keep` takes by `by` about the
+/// axis. The wall's seam then runs aslant between its rims, or winds round
+/// between them where `by` is a whole turn.
+fn turn_rim(topo: &mut Topology, wall: FaceId, by: f64, keep: impl Fn(&Circle3D) -> bool) {
+    let surface = topo.face(wall).unwrap().surface().clone();
+    let wire = topo.wire(topo.face(wall).unwrap().outer_wire()).unwrap();
     let edges: Vec<EdgeId> = wire.edges().iter().map(OrientedEdge::edge).collect();
     let find = |wanted: &dyn Fn(EdgeId) -> bool| edges.iter().copied().find(|&e| wanted(e));
-    let flat = find(&|e| {
+    let rim = find(&|e| {
         matches!(topo.edge(e).unwrap().curve(), EdgeCurve::Circle(c)
-            if (c.radius() - torus.major_radius()).abs() < 1e-9)
+            if topo.edge(e).unwrap().start() == topo.edge(e).unwrap().end() && keep(c))
     })
     .unwrap();
     let seam = find(&|e| topo.edge(e).unwrap().start() != topo.edge(e).unwrap().end()).unwrap();
 
-    let old = topo.edge(flat).unwrap().start();
+    let old = topo.edge(rim).unwrap().start();
     let (from, to) = (
         topo.edge(seam).unwrap().start(),
         topo.edge(seam).unwrap().end(),
     );
-    let at = |v| torus.project_point(topo.vertex(v).unwrap().point());
+    let at = |v| {
+        let point = topo.vertex(v).unwrap().point();
+        surface.project_point(point).unwrap()
+    };
     let ((u, v), (_, end)) = (at(from), at(to));
-    let sweep = (end - v + PI).rem_euclid(2.0 * PI) - PI;
+    let sweep = if matches!(surface, FaceSurface::Torus(_)) {
+        (end - v + PI).rem_euclid(2.0 * PI) - PI
+    } else {
+        end - v
+    };
     let points: Vec<Point3> = (0..=64)
         .map(|k| {
             let share = f64::from(k) / 64.0;
             let turned = if from == old { 1.0 - share } else { share };
-            torus.evaluate(by.mul_add(turned, u), sweep.mul_add(share, v))
+            surface
+                .evaluate(by.mul_add(turned, u), sweep.mul_add(share, v))
+                .unwrap()
         })
         .collect();
+    let edge = topo.edge_mut(seam).unwrap();
+    edge.set_curve(EdgeCurve::NurbsCurve(interpolate(&points, 3).unwrap()));
+    if by.rem_euclid(2.0 * PI) < 1e-9 {
+        return;
+    }
     let moved = if from == old { points[0] } else { points[64] };
     let vertex = topo.add_vertex(Vertex::new(moved, 1e-7));
-    let edge = topo.edge_mut(flat).unwrap();
+    let edge = topo.edge_mut(rim).unwrap();
     edge.set_start(vertex);
     edge.set_end(vertex);
     let edge = topo.edge_mut(seam).unwrap();
@@ -367,7 +384,6 @@ fn turn_flat_rim(topo: &mut Topology, solid: SolidId, by: f64) {
     } else {
         edge.set_end(vertex);
     }
-    edge.set_curve(EdgeCurve::NurbsCurve(interpolate(&points, 3).unwrap()));
 }
 
 /// What a corner of 90 degrees loses or gains when it is rounded by `r`: the
@@ -397,7 +413,9 @@ fn a_rounding_with_an_aslant_seam_offsets_and_shells_exactly() {
                 let make = |topo: &mut Topology| {
                     let solid = rounded_post(topo, foot);
                     if by != 0.0 {
-                        turn_flat_rim(topo, solid, by);
+                        let tube = wall(topo, solid, |s| matches!(s, FaceSurface::Torus(_)));
+                        let across = if foot { 6.0 } else { 4.0 };
+                        turn_rim(topo, tube, by, |rim| (rim.radius() - across).abs() < 1e-9);
                     }
                     transform_solid(topo, solid, &place).unwrap();
                     solid
@@ -429,5 +447,86 @@ fn a_rounding_with_an_aslant_seam_offsets_and_shells_exactly() {
                 }
             }
         }
+    }
+}
+
+/// A cylinder and a frustum whose two rims have their vertices at different
+/// angles, as an imported part can hold, offset in and out and shelled: the
+/// seam between them is a spline round the wall, and each result is as exact
+/// as with the vertices in line.
+#[test]
+fn a_wall_with_an_aslant_seam_offsets_and_shells_exactly() {
+    let k = cone_shift();
+    let cases: [(&str, Make, [f64; 3]); 2] = [
+        (
+            "cylinder",
+            |t| make_cylinder(t, 5.0, 10.0).unwrap(),
+            [
+                PI * 16.0 * 8.0,
+                PI * 36.0 * 12.0,
+                PI * 25.0 * 10.0 - PI * 16.0 * 9.0,
+            ],
+        ),
+        (
+            "frustum",
+            |t| make_cone(t, 5.0, 2.0, 10.0).unwrap(),
+            [
+                frustum(8.0, 4.7 - k, 2.3 - k),
+                frustum(12.0, 5.3 + k, 1.7 + k),
+                frustum(10.0, 5.0, 2.0) - frustum(9.0, 4.7 - k, 2.0 - k),
+            ],
+        ),
+    ];
+    for (name, make, [inward, outward, hollow]) in cases {
+        for by in [1e-3, 0.5, -2.0, 3.6] {
+            for (pose, place) in poses() {
+                let mut topo = Topology::new();
+                let solid = make(&mut topo);
+                let side = wall(&topo, solid, |_| true);
+                turn_rim(&mut topo, side, by, |rim| rim.center().z() > 5.0);
+                transform_solid(&mut topo, solid, &place).unwrap();
+                let label = format!("{name}, turned by {by}, {pose}");
+                for (distance, truth) in [(-1.0, inward), (1.0, outward)] {
+                    let offset = offset_solid_v2(&mut topo, solid, distance).unwrap();
+                    assert_exact(&topo, offset, truth, &format!("{label}, by {distance}"));
+                }
+                let up = place.mul_point(Point3::new(0.0, 0.0, 1.0))
+                    - place.mul_point(Point3::new(0.0, 0.0, 0.0));
+                let open = top_face(&topo, solid, up);
+                let shelled = shell(&mut topo, solid, 1.0, &[open]).unwrap();
+                assert_exact(&topo, shelled, hollow, &format!("{label}, shelled"));
+            }
+        }
+    }
+}
+
+/// A post rounded by 1 at both rims, the seam of its wall wound once round
+/// it. The rounds' seams hold both ends of that seam, so its offset winds
+/// round the wall too.
+#[test]
+fn a_seam_wound_round_a_wall_between_two_rounds_offsets_exactly() {
+    let mut topo = Topology::new();
+    let post = make_cylinder(&mut topo, 5.0, 10.0).unwrap();
+    let rims: Vec<EdgeId> = solid_edges(&topo, post)
+        .unwrap()
+        .into_iter()
+        .filter(|&e| topo.edge(e).unwrap().start() == topo.edge(e).unwrap().end())
+        .collect();
+    let post = fillet_v2(&mut topo, post, &rims, 1.0).unwrap().solid;
+    let side = wall(&topo, post, |s| matches!(s, FaceSurface::Cylinder(_)));
+    turn_rim(&mut topo, side, 2.0 * PI, |rim| rim.center().z() > 5.0);
+    for d in [0.5_f64, -0.3] {
+        let truth = PI * (5.0 + d).powi(2) * (10.0 + 2.0 * d) - 2.0 * rounding(4.0, 1.0 + d, 1.0);
+        let offset = offset_solid_v2(&mut topo, post, d).unwrap();
+        let report = validate_solid(&topo, offset).unwrap();
+        assert!(report.is_valid(), "by {d}: {:?}", report.issues);
+        let volume = solid_volume(&topo, offset, 0.01).unwrap();
+        assert!((volume - truth).abs() < 1e-9 * truth, "by {d}: {volume}");
+        let side = wall(&topo, offset, |s| matches!(s, FaceSurface::Cylinder(_)));
+        let wire = topo.wire(topo.face(side).unwrap().outer_wire()).unwrap();
+        assert!(wire.edges().iter().any(|oriented| {
+            let seam = topo.edge(oriented.edge()).unwrap().curve();
+            matches!(seam, EdgeCurve::NurbsCurve(_))
+        }));
     }
 }

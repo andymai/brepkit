@@ -121,8 +121,9 @@ pub fn thick_solid(
 ///
 /// It does not apply when the wall would not keep the input's topology (a
 /// face collapses, an edge turns round, loops meet), or to NURBS faces,
-/// edges other than lines, circles and a torus's spline seam, open faces
-/// that are curved, holed, or touch each other, and solids with cavities.
+/// edges other than lines, circles and the spline seam of a cylinder, a cone
+/// or a torus, open faces that are curved, holed, or touch each other, and
+/// solids with cavities.
 ///
 /// # Errors
 ///

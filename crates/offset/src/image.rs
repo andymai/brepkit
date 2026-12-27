@@ -210,8 +210,8 @@ struct FaceData {
 /// `keep` (facing the other way when `flip`, as a cavity's wall does).
 /// `None` when a face is not analytic, a vertex sits on a cone's apex or
 /// finds no point on all its faces' offsets, or an edge is not a line, a
-/// circle or a torus's spline seam, turns round, collapses, or leaves its
-/// faces' offsets.
+/// circle or the spline seam of a cylinder, a cone or a torus, turns round,
+/// collapses, or leaves its faces' offsets.
 #[allow(clippy::too_many_lines)]
 fn build_image(
     topo: &mut Topology,
@@ -267,9 +267,15 @@ fn build_image(
         }
     }
 
+    let mut points: BTreeMap<usize, Point3> = BTreeMap::new();
+    for (&vi, &v) in &vertex_ids {
+        points.insert(vi, topo.vertex(v)?.point());
+    }
+    straighten_seams(&data, &edge_faces, &mut edges, &mut points);
+
     let mut moved: BTreeMap<usize, Point3> = BTreeMap::new();
     for (vi, ks) in &vertex_faces {
-        let p = topo.vertex(vertex_ids[vi])?.point();
+        let p = points[vi];
         let on_apex = ks.iter().any(
             |&k| matches!(&data[k].surface, FaceSurface::Cone(c) if (p - c.apex()).length() <= tol),
         );
@@ -287,7 +293,7 @@ fn build_image(
 
     let mut curves: BTreeMap<usize, EdgeCurve> = BTreeMap::new();
     for (ei, (s, e, curve)) in &edges {
-        let (p0, p1) = (topo.vertex(*s)?.point(), topo.vertex(*e)?.point());
+        let (p0, p1) = (points[&s.index()], points[&e.index()]);
         let (q0, q1) = (moved[&s.index()], moved[&e.index()]);
         let image = match curve {
             EdgeCurve::Line if s == e => {
@@ -311,10 +317,8 @@ fn build_image(
             }
             EdgeCurve::Ellipse(_) | EdgeCurve::NurbsCurve(_) => {
                 let ks = &edge_faces[ei];
-                let Some(seam) = torus_seam_image(&data, ks, curve, (p0, p1), (q0, q1), tol) else {
-                    log::debug!(
-                        "offset image: edge {ei} is not a line, a circle or a torus's seam"
-                    );
+                let Some(seam) = seam_image(&data, ks, curve, (p0, p1), (q0, q1), tol) else {
+                    log::debug!("offset image: edge {ei} is not a line, a circle or a seam");
                     return Ok(None);
                 };
                 curves.insert(*ei, seam);
@@ -381,6 +385,56 @@ fn build_image(
         edges: new_edges,
         faces: new_faces,
     }))
+}
+
+/// Runs the spline seam of a cylinder or a cone straight along the wall, where
+/// one of its ends can turn round its rim to come in line with the other: no
+/// edge but the seam and closed circles meets that end.
+fn straighten_seams(
+    data: &[FaceData],
+    edge_faces: &BTreeMap<usize, BTreeSet<usize>>,
+    edges: &mut BTreeMap<usize, (VertexId, VertexId, EdgeCurve)>,
+    points: &mut BTreeMap<usize, Point3>,
+) {
+    let seams: Vec<(usize, usize)> = edges
+        .iter()
+        .filter(|(_, (s, e, curve))| s != e && matches!(curve, EdgeCurve::NurbsCurve(_)))
+        .filter_map(|(ei, _)| {
+            let wall = edge_faces[ei]
+                .first()
+                .filter(|_| edge_faces[ei].len() == 1)?;
+            Some((*ei, *wall))
+        })
+        .collect();
+    for (seam, wall) in seams {
+        let wall = &data[wall].surface;
+        if !matches!(wall, FaceSurface::Cylinder(_) | FaceSurface::Cone(_)) {
+            continue;
+        }
+        let (start, end) = (edges[&seam].0, edges[&seam].1);
+        let turns = |v: VertexId| {
+            edges.iter().all(|(&ei, (s, e, curve))| {
+                ei == seam
+                    || (*s != v && *e != v)
+                    || (s == e && matches!(curve, EdgeCurve::Circle(_)))
+            })
+        };
+        let (still, turned) = if turns(end) {
+            (start, end)
+        } else if turns(start) {
+            (end, start)
+        } else {
+            continue;
+        };
+        let in_line = wall
+            .project_point(points[&still.index()])
+            .zip(wall.project_point(points[&turned.index()]))
+            .and_then(|((u, _), (_, v))| wall.evaluate(u, v));
+        if let Some(point) = in_line {
+            points.insert(turned.index(), point);
+            edges.insert(seam, (start, end, EdgeCurve::Line));
+        }
+    }
 }
 
 /// A point's size, for tolerances relative to its coordinates.
@@ -632,11 +686,12 @@ fn inside(x: (f64, f64), poly: &[(f64, f64)]) -> bool {
     odd
 }
 
-/// The image from `q0` to `q1` of a `seam` from `p0` to `p1` that only a
-/// torus face runs along: it turns about the axis and along the tube as far
-/// as the seam does, both evenly, within `tol` of the torus's offset. `None`
-/// if the seam is not a torus's own, or no spline comes that near.
-fn torus_seam_image(
+/// The image from `q0` to `q1` of a `seam` from `p0` to `p1` that only one
+/// face runs along, a cylinder, a cone or a torus: it turns about the axis
+/// and runs along the wall as far as the seam does, both evenly, within `tol`
+/// of the face's offset. `None` if the seam is not such a face's own, or no
+/// spline comes that near.
+fn seam_image(
     data: &[FaceData],
     faces: &BTreeSet<usize>,
     seam: &EdgeCurve,
@@ -647,25 +702,28 @@ fn torus_seam_image(
     const SAMPLES: u32 = 128;
     const MOST_SPANS: u32 = 256;
     let face = faces.first().filter(|_| faces.len() == 1)?;
-    let (FaceSurface::Torus(was), FaceSurface::Torus(now)) =
-        (&data[*face].surface, &data[*face].offset)
-    else {
-        return None;
+    let (was, now) = (&data[*face].surface, &data[*face].offset);
+    let round = match (was, now) {
+        (FaceSurface::Torus(_), FaceSurface::Torus(_)) => true,
+        (FaceSurface::Cylinder(_), FaceSurface::Cylinder(_))
+        | (FaceSurface::Cone(_), FaceSurface::Cone(_)) => false,
+        _ => return None,
     };
     let turn = |from: f64, to: f64| (to - from + PI).rem_euclid(TAU) - PI;
-    let start = was.project_point(p0);
+    let run = |from: f64, to: f64| if round { turn(from, to) } else { to - from };
+    let start = was.project_point(p0)?;
     let (t0, t1) = seam.domain_with_endpoints(p0, p1);
     let (mut at, mut by) = (start, (0.0, 0.0));
     for k in 1..=SAMPLES {
         let t = (t1 - t0).madd(f64::from(k) / f64::from(SAMPLES), t0);
-        let next = was.project_point(seam.evaluate_with_endpoints(t, p0, p1));
+        let next = was.project_point(seam.evaluate_with_endpoints(t, p0, p1))?;
         by.0 += turn(at.0, next.0);
-        by.1 += turn(at.1, next.1);
+        by.1 += run(at.1, next.1);
         at = next;
     }
-    let (from, to) = (now.project_point(q0), now.project_point(q1));
+    let (from, to) = (now.project_point(q0)?, now.project_point(q1)?);
     by.0 += turn(at.0, to.0) - turn(start.0, from.0);
-    by.1 += turn(at.1, to.1) - turn(start.1, from.1);
+    by.1 += run(at.1, to.1) - run(start.1, from.1);
 
     let mut spans = 16;
     while spans <= MOST_SPANS {
@@ -674,14 +732,15 @@ fn torus_seam_image(
                 let share = f64::from(k) / f64::from(spans);
                 now.evaluate(by.0.madd(share, from.0), by.1.madd(share, from.1))
             })
-            .collect();
+            .collect::<Option<_>>()?;
         let curve = interpolate(&points, 3).ok()?;
         let (t0, t1) = curve.domain();
         let lies_on_it = (0..4 * spans).all(|k| {
             let share = (f64::from(k) + 0.5) / f64::from(4 * spans);
             let p = curve.evaluate((t1 - t0).madd(share, t0));
-            let (u, v) = now.project_point(p);
-            (now.evaluate(u, v) - p).length() <= tol
+            now.project_point(p)
+                .and_then(|(u, v)| now.evaluate(u, v))
+                .is_some_and(|on| (on - p).length() <= tol)
         });
         if lies_on_it {
             return Some(EdgeCurve::NurbsCurve(curve));
