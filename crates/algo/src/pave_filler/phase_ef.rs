@@ -4342,7 +4342,7 @@ fn side_flips(
     Ok((out, false))
 }
 
-/// Find crossings by sampling a signed distance function and detecting sign changes.
+/// Find crossings by sampling the signed distance to a plane and detecting sign changes.
 fn find_crossings_by_sampling(
     curve: &EdgeCurve,
     start_pos: Point3,
@@ -4362,10 +4362,13 @@ fn find_crossings_by_sampling(
         let sd = signed_dist(pt);
         samples.push((t, sd));
     }
+    if let EdgeCurve::NurbsCurve(nurbs) = curve {
+        let at = |t| curve.evaluate_with_endpoints(t, start_pos, end_pos);
+        crate::spline_side::add_dips(nurbs, &mut samples, at, signed_dist, tol_linear);
+    }
 
-    for i in 0..n {
-        let (t_a, sd_a) = samples[i];
-        let (t_b, sd_b) = samples[i + 1];
+    for pair in samples.windows(2) {
+        let [(t_a, sd_a), (t_b, sd_b)] = [pair[0], pair[1]];
 
         if sd_a * sd_b < 0.0 {
             let mut lo = t_a;
@@ -5691,6 +5694,43 @@ mod tests {
             (t - 0.5).abs() < 0.02,
             "tangent point should be near t=0.5, got {t}"
         );
+    }
+
+    /// A plane just past the crest of a spline edge, whose crest lies between
+    /// two of the samples, crosses the edge twice, and one it stops short of
+    /// or only touches does not.
+    #[test]
+    fn a_plane_through_the_crest_of_a_spline_edge_crosses_it_twice() {
+        let curve = brepkit_math::nurbs::curve::NurbsCurve::new(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(5.0, 4.0, 0.0),
+                Point3::new(10.0, 0.25, 0.0),
+            ],
+            vec![1.0; 3],
+        )
+        .unwrap();
+        let (start, end) = (curve.evaluate(0.0), curve.evaluate(1.0));
+        let crest = curve.evaluate(8.0 / 15.5).y();
+        let curve = EdgeCurve::NurbsCurve(curve);
+        for (below, expected) in [(1e-4, 2), (2e-6, 2), (-1e-6, 0), (-1e-4, 0)] {
+            let crossings = find_edge_plane_crossings(
+                &curve,
+                start,
+                end,
+                0.0,
+                1.0,
+                Vec3::new(0.0, 1.0, 0.0),
+                crest - below,
+                Tolerance::new(),
+            );
+            assert_eq!(crossings.len(), expected, "{below} below: {crossings:?}");
+            for (_, p) in &crossings {
+                assert!((p.y() - crest + below).abs() < 1e-9, "{below} below: {p:?}");
+            }
+        }
     }
 
     /// Every point a curve takes over an edge's parameters lies in one of

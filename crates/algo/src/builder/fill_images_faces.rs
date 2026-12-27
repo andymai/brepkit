@@ -4986,7 +4986,9 @@ fn arc_segment_crossings(
         // NurbsCurve rather than Circle) is intersected with the section line
         // by sampled sign-change bisection in the face plane: the signed side
         // function s(t) = ((C(t) - S) x D) . n has a root at each crossing.
-        // Bounded cost (33 evaluations plus ~48 bisection steps per root);
+        // Bounded cost (33 evaluations plus ~48 bisection steps per root,
+        // and a search for the dips between samples only where the control
+        // polygon leaves room for one);
         // the bezier-clipping variant decomposed the same boundary edge once
         // per section and regressed the honeycomb fixture 150x. On a cylinder
         // or cone the caller passes the surface normal along the ruling; any
@@ -4995,19 +4997,24 @@ fn arc_segment_crossings(
         // put a coaxial revolve cut's section endpoints 0.75 mm inside the
         // face, where the splitter could not anchor them and declined every
         // split.
-        EdgeCurve::NurbsCurve(_) => {
+        EdgeCurve::NurbsCurve(nurbs) => {
             let Some(n) = plane_normal else {
                 return Vec::new();
             };
             let dir = line_end - line_start;
             let side = |p: Point3| (p - line_start).cross(dir).dot(n);
             let eval = super::pcurve_compute::edge_point_at(curve, stored_start, stored_end);
+            let mut samples: Vec<(f64, f64)> = (0..=32)
+                .map(|i| {
+                    let f = f64::from(i) / 32.0;
+                    (f, side(eval(f)))
+                })
+                .collect();
+            let depth = tol * dir.cross(n).length();
+            crate::spline_side::add_dips(nurbs, &mut samples, &eval, side, depth);
             let mut hits = Vec::new();
-            let mut prev_f = 0.0_f64;
-            let mut prev_s = side(eval(0.0));
-            for i in 1..=32 {
-                let f = f64::from(i) / 32.0;
-                let sv = side(eval(f));
+            for pair in samples.windows(2) {
+                let [(prev_f, prev_s), (f, sv)] = [pair[0], pair[1]];
                 if prev_s == 0.0 || (prev_s < 0.0) != (sv < 0.0) {
                     let (mut lo, mut hi, mut slo) = (prev_f, f, prev_s);
                     for _ in 0..48 {
@@ -5022,8 +5029,6 @@ fn arc_segment_crossings(
                     }
                     hits.push((eval(0.5 * (lo + hi)), 0.0));
                 }
-                prev_f = f;
-                prev_s = sv;
             }
             if std::env::var("BK_ARC").is_ok() {
                 log::debug!(
@@ -8852,6 +8857,51 @@ mod tests {
                 (hits[0].0 - on_arc).length() < 1e-9,
                 "forward={forward}: {hits:?}"
             );
+        }
+    }
+
+    /// A line just inside the top of a spline edge, whose top lies between
+    /// two of the samples the side is read at, crosses the edge twice, and one
+    /// just outside the top misses it, whichever way the wire runs the edge.
+    #[test]
+    fn a_shallow_run_across_a_spline_edge_finds_both_crossings() {
+        let curve = brepkit_math::nurbs::curve::NurbsCurve::new(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(5.0, 4.0, 0.0),
+                Point3::new(10.0, 0.25, 0.0),
+            ],
+            vec![1.0; 3],
+        )
+        .unwrap();
+        let (start, end) = (curve.evaluate(0.0), curve.evaluate(1.0));
+        let top = curve.evaluate(8.0 / 15.5).y();
+        let curve = EdgeCurve::NurbsCurve(curve);
+        for (below, expected) in [(1e-4, 2), (2e-6, 2), (-1e-6, 0), (-1e-4, 0)] {
+            let y = top - below;
+            for (a, b, forward) in [(start, end, true), (end, start, false)] {
+                let hits = arc_segment_crossings(
+                    &curve,
+                    a,
+                    b,
+                    false,
+                    forward,
+                    Point3::new(-50.0, y, 0.0),
+                    Point3::new(60.0, y, 0.0),
+                    1e-7,
+                    Some(Vec3::new(0.0, 0.0, 1.0)),
+                );
+                assert_eq!(
+                    hits.len(),
+                    expected,
+                    "{below} below the top, forward {forward}: {hits:?}"
+                );
+                for (p, _) in &hits {
+                    assert!((p.y() - y).abs() < 1e-9, "{below} below the top: {p:?}");
+                }
+            }
         }
     }
 
