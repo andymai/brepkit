@@ -1860,22 +1860,29 @@ fn shell_is_closed(topo: &Topology, faces: &[FaceId]) -> bool {
     !edge_counts.is_empty() && edge_counts.values().all(|&c| c % 2 == 0)
 }
 
-/// Whether every vertex of an open piece is a vertex of `shell`: the piece is
-/// a web across a shell that is whole without it (the disc in a socket's
-/// mouth, where a pin in the socket is all that the mouth meets), not a part
-/// of some other lump's boundary.
+/// Whether an open piece runs along an edge that two faces of `shell` share:
+/// the piece is a web across a shell that is whole without it (the disc in a
+/// socket's mouth, where a pin in the socket is all that the mouth meets), not
+/// a part of some other lump's boundary.
 fn hangs_on(topo: &Topology, piece: &[FaceId], shell: brepkit_topology::shell::ShellId) -> bool {
-    let vertices = |faces: &[FaceId]| {
-        faces
-            .iter()
-            .map(|&f| brepkit_topology::explorer::face_vertices(topo, f))
-            .collect::<Result<Vec<_>, _>>()
-            .map(|v| v.into_iter().flatten().collect::<HashSet<_>>())
+    let edges = |faces: &[FaceId]| {
+        let mut uses: HashMap<EdgeId, u32> = HashMap::new();
+        for &f in faces {
+            let Ok(face) = topo.face(f) else { continue };
+            for w in std::iter::once(face.outer_wire()).chain(face.inner_wires().iter().copied()) {
+                for oe in topo.wire(w).map_or(&[][..], |w| w.edges()) {
+                    *uses.entry(oe.edge()).or_default() += 1;
+                }
+            }
+        }
+        uses
     };
-    let Ok(held) = topo.shell(shell).and_then(|s| vertices(s.faces())) else {
+    let Ok(shared) = topo.shell(shell).map(|s| edges(s.faces())) else {
         return false;
     };
-    vertices(piece).is_ok_and(|own| own.is_subset(&held))
+    edges(piece)
+        .keys()
+        .any(|e| shared.get(e).is_some_and(|&uses| uses >= 2))
 }
 
 /// Newell's method normal for a polygon (unnormalized; magnitude = 2·area).
