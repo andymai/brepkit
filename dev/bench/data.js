@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798493355838,
+  "lastUpdate": 1798494950074,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -85157,6 +85157,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 21010723,
             "range": "± 103888",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hi@andymai.com",
+            "name": "Andy Aragon",
+            "username": "andymai"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a5c979f3ee23b0e24a3f44919ae56064dfda396a",
+          "message": "fix(offset): keep cavities and oblique rims, and refuse invalid results (#3093)\n\n## What\n\nFour kinds of offset gave a wrong solid without an error:\n\n- **Cavities.** An outward offset lost each cavity of a solid, also a\ncavity that stays open. It now keeps a cavity that stays open: the outer\nwall grows and the cavity shrinks. It fills a convex cavity that closes\nup. Examples are a box, a ball, a cone, a prism, a tetrahedron, and half\na ball.\n- **Walls that pass each other.** An offset that moves two walls of a\nsolid through each other is now an error. Examples are two bosses that\nface each other in a room, and two tilted holes that grow into each\nother. `shell` and `shell_v2` use the same check, closed and with open\nfaces. It also refuses an inner wall past the plane of an opening. A\nwall on the other side of an opening does not count. So a ridge on the\njaw of a C-shaped block, open at its top, keeps its shell.\n- **Oblique cuts.** A cylinder or a cone cut by an oblique plane has an\nellipse as its rim. The offset lost the wall beside that rim, and the\nresult was a flat piece or an open shell. The offset of an ellipse on a\nplane and a cylinder or a cone is again an ellipse, and the exact offset\nnow builds it. Shells of these solids are exact too.\n- **Invalid results.** An offset or a `shell_v2` that fails the\nvalidation is now an error. Before, the caller got the invalid solid. An\noffset that fails also leaves the topology as it was. Before, the faces\nthat it built stayed there. `shell` does not validate its result.\n\n| Solid | Operation | main | this PR |\n| --- | --- | --- | --- |\n| 10 x 10 x 10 block with a cavity 3 x 3 x 3 | offset 0.4 | 1259.7120, 6\nfaces | 1249.0640, 12 faces |\n| 10 x 10 x 10 block with a cavity of half a ball r = 2 | offset 0.9 |\n1643.0320, cavity lost | 1642.9022, cavity kept |\n| 12 x 12 x 12 block with a room 10 x 10 x 8, in it two bosses r = 1\nwith a gap of 1 | offset 0.6 | 2299.9680, cavity lost | an error |\n| 30 x 30 x 10 plate with two holes r = 1, tilted 0.6 rad to each side,\n2.4 apart | offset -1 | 6272.0000, holes lost, not valid | an error |\n| The same plate | `shell`, no open face, wall 1 | not valid | an error\n|\n| Frustum of radii 3 and 0.3, height 8 | offset -2 | 6.6151, valid | an\nerror |\n| Cylinder r = 3, cut 0.4 rad oblique at height 10 | offset -1 | 4.1888,\n2 faces | 99.4540, 3 faces |\n| 20 x 20 x 6 plate with an oblique hole r = 2 | offset 0.1 | 2529.8480,\n6 faces | 2455.7725, 7 faces |\n| The same cylinder | `shell`, one open face, wall 0.4 | 47.5812, not\nvalid | 79.5946, valid |\n\n**What is an error now, and main is right**\n\nmain fills each cavity, so it is right for each cavity that closes up.\nIt is wrong for the same cavity when the cavity stays open. These\ncavities give an error when they close up:\n\n- A cavity that is not convex, such as an L-shaped or a ring-shaped\nroom. A follow-up PR adds the proof for these cavities.\n- A cavity with a spline wall.\n- A cavity of a solid that has two or more separate pieces.\n- A convex cavity cut by two or more planes can be late. In a probe of\n315 such cavities, 25 are an error at 1.1 times the closing distance,\nand none at 1.5 times.\n- Each cavity that closes up, in a direct call of\n`brepkit_offset::offset_solid`. `offset_solid_v2` fills it.\n\n**What is an error now, and main is wrong**\n\n- An outward offset where a cavity stays open but loses a face or\nsplits. The same is true for a pointed cone and for most cut cavities.\nIn the probe below, 512 of 670 cut cavities are an error at 0.6 times\nthe closing distance.\n- An inward offset of a solid with cavities, because a cavity can grow\nthrough the outer wall. main lost the cavity.\n- An offset or a shell that moves walls past each other, or a cone wall\npast the tip of its cone.\n- A result that fails the validation. A caller that used the mesh of\nsuch a result gets an error now. An example is a 10 x 10 x 10 block with\nall edges chamfered by 0.5, offset by 0.1.\n\n**What stays wrong, as on main**\n\n- `shell` of a solid that has only plane faces drops the holes in its\nfaces. This is true for a square pit, a square boss and a square through\nhole. A 24 x 24 x 12 block with a through hole 4 x 4 has a closed shell\nof 1176 at a wall of 0.5. `shell` gives 893, and `shell_v2` gives 1176.\nThe new check makes some of these shells an error.\n- So `shell` can still return a solid that `validate_solid` refuses. The\nshell of 893 is one.\n\nThe phased pipeline can now project a point onto a cone, a torus or a\nspline surface. Before, the point came back as it was. No offset reaches\nthat code yet, because the pipeline does not treat two such surfaces as\none.\n\n## How it decides\n\n- A cavity closes up when no point in it is farther from its walls than\nthe distance. Each such point lies in one half-space for each direction.\nThe offset fills the cavity when four of these half-spaces have no point\nin common.\n- No point of an offset is nearer to a wall of the input than the\ndistance. The new check first looks for a direction that shows two walls\nto be apart. It samples a moved wall only against the walls that remain,\nand a point that is nearer gives the error. It leaves out the neighbours\nof the wall, spline walls, and curved walls with a spline edge.\n\n**What the new check can miss**\n\n- An overlap of less than 1/50 of the distance: an offset by 0.6 can\nhide an overlap of 0.012.\n- A slightly larger overlap beside an ellipse rim. There the limit grows\nby up to 1/50 of the longer half axis of the ellipse.\n- An overlap between the points that the check reads. These points are\nhalf the distance apart, or 1/64 of the size of the wall where that is\nmore.\n- A `shell` that has polygon walls in place of curved ones. The check\ndoes not read these shells.\n- Walls that are all neighbours, as in a triangular prism. `shell` of a\nprism with side 4 and height 10, open at the top, gives 71.037 at a wall\nof 1.5. The full prism has 69.282. `shell_v2` gives an error.\n- A wall that is near a point two times: past an opening, and inside the\nsolid. The check reads only the nearest place of the wall.\n\n## Time\n\n| Solid | main | this PR | the new check alone |\n| --- | --- | --- | --- |\n| Rod r = 1 with 40 round fins, tilted, 163 faces, offset 0.2 | 0.09 s |\n0.12 to 0.15 s | 0.016 s |\n| Gear with 1,000 teeth, tilted, 4,002 faces, offset 0.05 | 0.67 s |\n0.75 to 0.80 s | 0.07 s |\n| Plate with 8 x 8 holes, tilted, 70 faces, offset 0.2 | 2.39 s | 2.45 s\n| less than the noise |\n| Two balls r = 3, 1 apart, offset 0.1 | 0.006 ms | 0.55 ms | about 0.1\nms |\n| 25 pins in 25 holes with a gap, tilted, 87 faces, offset 0.38 | 0.63\nto 0.73 s | 1.94 s | 1.33 s |\n\nThe validation is new too, and it takes most of the time for the two\nballs. The last row is the worst case that I found: each pin wall is\nnear its hole all the way round.\n\n## How verified\n\n- 15 of the 23 tests in `offset_exact.rs` fail on main and pass here.\nThey have volumes from formulas, for solids upright and tilted.\n- `a_cavity_cut_by_a_plane_closes_up_at_its_depth` has seven cut balls,\nrings, rods and cones, at 0.999, 1.001 and 1.2 times the closing\ndistance.\n- `walls_of_a_shell_that_pass_each_other_are_an_error` has both shells,\nclosed and with an open face, and exact volumes for walls that fit.\n- `an_opening_across_a_gap_from_another_wall_shells_exactly` has shells\nwhose open face is opposite another wall, with exact volumes.\n`walls_that_meet_under_an_opening_across_a_gap_are_an_error` has a bore\nbelow such a face.\n- `walls_that_stay_apart_are_told_by_their_directions` limits the number\nof wall pairs that the check samples, without a clock.\n- `a_cut_wall_reaches_as_far_as_its_mesh` holds the reach of 20 cut\nshapes against their meshes in 200 directions.\n- `a_solid_with_a_cavity_is_offset_outward_alone` takes the place of\n`a_solid_with_a_cavity_is_declined`. It keeps the check that the inward\noffset is declined.\n- A probe of 2,772 offsets and shells of 63 solids, upright and tilted,\non main and here. No valid row became an invalid one. 528 rows that were\nan error or not valid are valid now. 48 rows that main calls valid are\nan error now, and main has each of them wrong.\n- A probe of 5,376 shells of 249 random solids on main and here. The\n1,445 rows that are right on main are right here. 1,332 rows that were\nan error or not valid are right now. 934 rows that were valid and wrong\nare an error now. 45 rows are valid and wrong on main and here: `shell`\nof a flat-walled block with a square pit.\n- A probe of 630 shells whose open face is opposite another wall, with\ngaps of 0.1 to 2.4 times the wall. The 512 rows that are right on main\nare right here.\n- A probe of 3,000 shells of 1,500 random C-shaped blocks with a hole\nbelow the open face. The 941 rows that are right on main are right here.\n1,480 rows that are valid and wrong on main are an error now. 16 rows\nstay valid and wrong. Their walls pass by less than 1/50 of the wall.\n- A probe of 1,200 random cavities in a block, offset outward by 0.7 to\n1.4 times the closing distance. A second probe has 670 cut cavities,\neach at eight distances of 0.6 to 1.5 times. No result here is wrong\nwithout an error. The table has the counts by shape.\n\n| Cavity | Right on main | of these an error here | Wrong on main | of\nthese right here |\n| --- | --- | --- | --- | --- |\n| Box, ball, cylinder, torus, prism, tetrahedron, rod with a flat | 344\n| 0 | 258 | 258 |\n| Cone, frustum | 108 | 0 | 64 | 14 |\n| Ball, rod, cone or torus cut by one plane | 1,420 | 5 | 1,420 | 175 |\n| Ball, rod or cone cut by two planes | 1,260 | 265 | 1,260 | 109 |\n| L-shaped room | 45 | 35 | 42 | 25 |\n| U-shaped room | 41 | 32 | 39 | 4 |\n| Ring-shaped room | 44 | 37 | 44 | 44 |\n| Rod with a step | 53 | 44 | 35 | 3 |\n| Box with a rod through it | 50 | 11 | 33 | 0 |\n\n- The volumes of the plate, the block and the cylinder in the table\nagree with their formulas to 1e-8.\n- The suites of `brepkit-offset`, `brepkit-operations`, `brepkit-io` and\n`brepkit-wasm` pass: 4,256 tests.",
+          "timestamp": "2026-12-28T13:44:40-08:00",
+          "tree_id": "f791afc2abc5967fd129c4aad843f12698006dc3",
+          "url": "https://github.com/andymai/brepkit/commit/a5c979f3ee23b0e24a3f44919ae56064dfda396a"
+        },
+        "date": 1798494936808,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 927250,
+            "range": "± 17411",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1000191,
+            "range": "± 29602",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 14454,
+            "range": "± 16",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 576365,
+            "range": "± 10303",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 20960007,
+            "range": "± 55350",
             "unit": "ns/iter"
           }
         ]
