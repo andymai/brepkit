@@ -1,7 +1,14 @@
 crates/offset/src/image.rs
   s_16e4c3aefa66e5::t_e3190361f1fe7f 6-8,12,14,259,323-333,335-339,350-354,387-396,425-427,622-706,709,711-715,720-722,724-727,729-730,732-735,738-739,742-744,775-825,839,852-862,864-869,871-872,1085-1104
+  s_53389b109e49fd::t_9b39124d2d7657 260-261,334,386,400
+  s_53389b109e49fd::t_696fa2e59cce4c 834-837,840-842,873-874
 crates/operations/tests/offset_exact.rs
   s_16e4c3aefa66e5::t_90d6cb32203ee5 10,16,27,29-30,643-747
+  s_53389b109e49fd::t_cda2848ec1acff 748-794,814-815,834-835
+  s_53389b109e49fd::t_66876603574bee 25,798-799,801-813,816-825,831-833
+  s_53389b109e49fd::t_ef3242abf82740 82-88,795-797,800,826-830
+crates/offset/src/lib.rs
+  s_53389b109e49fd::t_9b39124d2d7657 127-129
 ---
 {
   "schema_version": "authorship/3.0.0",
@@ -13,6 +20,14 @@ crates/operations/tests/offset_exact.rs
       "agent_id": {
         "tool": "claude",
         "id": "d1e0bb5d-a6d5-415e-99cf-262d4d8a7573",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_53389b109e49fd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "1d82b00a-508f-49e2-8f84-14a79bc54779",
         "model": "claude-opus-5-6"
       },
       "human_author": "Andy Aragon <hi@andymai.com>"
