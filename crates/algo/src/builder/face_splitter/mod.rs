@@ -12896,15 +12896,30 @@ fn split_face_2d_chart(
     };
     // On a periodic wall, a loop of curved sections alone, clear of the
     // face's boundary, comes back twice: as a patch of the wall, and as the
-    // hole the patch leaves in the region round it.
+    // hole the patch leaves in the region round it. One in a notch of the
+    // face's outline lies off the face and is neither.
     let paired: Vec<bool> = if use_structural_classification && u_periodic {
         let sections_alone = |wl: &[OrientedPCurveEdge]| {
             wl.iter()
                 .all(|e| e.source_edge_idx.is_some() && !matches!(e.curve_3d, EdgeCurve::Line))
         };
+        let on_face = |wl: &[OrientedPCurveEdge]| {
+            loops
+                .iter()
+                .filter(|region| region.iter().any(|e| e.source_edge_idx.is_none()))
+                .any(|region| {
+                    let outline = sample_wire_loop_uv_periodic(region, u_per_opt, v_per_opt);
+                    wl.iter()
+                        .any(|e| uv_in_loop_any_turn(e.start_uv, &outline, &surface))
+                })
+        };
         loops
             .iter()
-            .map(|a| sections_alone(a) && loops.iter().any(|b| runs_back(a, b, 100.0 * tol.linear)))
+            .map(|a| {
+                sections_alone(a)
+                    && loops.iter().any(|b| runs_back(a, b, 100.0 * tol.linear))
+                    && on_face(a)
+            })
             .collect()
     } else {
         vec![false; loops.len()]
