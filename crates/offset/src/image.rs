@@ -31,10 +31,10 @@ use crate::offset::offset_surface;
 /// the solid's own topology, or `None` when that image is not the offset.
 ///
 /// A solid with cavities is taken outward, where its outer wall grows and
-/// each cavity shrinks into itself, and declined inward, where a cavity's
-/// image can pass the outer wall's without either turning round. A lump
-/// inside a cavity grows toward the cavity's wall, so a shell of more than
-/// one piece is declined beside a cavity.
+/// each cavity shrinks into itself or closes up, and declined inward, where a
+/// cavity's image can pass the outer wall's without either turning round. A
+/// lump inside a cavity grows toward the cavity's wall, so a shell of more
+/// than one piece is declined beside a cavity.
 ///
 /// # Errors
 ///
@@ -47,7 +47,7 @@ pub fn offset_solid(
 ) -> Result<Option<SolidId>, OffsetError> {
     let solid_data = topo.solid(solid)?;
     let cavities = solid_data.inner_shells().len();
-    let shells: Vec<Vec<FaceId>> = std::iter::once(solid_data.outer_shell())
+    let mut shells: Vec<Vec<FaceId>> = std::iter::once(solid_data.outer_shell())
         .chain(solid_data.inner_shells().iter().copied())
         .map(|s| topo.shell(s).map(|s| s.faces().to_vec()))
         .collect::<Result<_, _>>()?;
@@ -55,6 +55,11 @@ pub fn offset_solid(
         if distance < 0.0 {
             log::debug!("offset image: the solid has cavities");
             return Ok(None);
+        }
+        for faces in shells.split_off(1) {
+            if !closes_up(topo, &faces, distance, tol)? {
+                shells.push(faces);
+            }
         }
         for faces in &shells {
             if !one_piece(topo, faces)? {
@@ -82,6 +87,73 @@ pub fn offset_solid(
     }
     let outer = images.remove(0);
     Ok(Some(topo.add_solid(Solid::new(outer, images))))
+}
+
+/// Whether the cavity bounded by `faces` is gone once its walls move
+/// `distance` into it: it is no wider than twice that across one of its own
+/// faces, so no ball of that radius fits in it.
+fn closes_up(
+    topo: &Topology,
+    faces: &[FaceId],
+    distance: f64,
+    tol: f64,
+) -> Result<bool, OffsetError> {
+    let mut across: Vec<Vec3> = Vec::new();
+    // Balls of one radius about the points of an ellipse: its centre, its two
+    // half axes and the radius, each nought where the part has none.
+    let mut parts: Vec<(Point3, [Vec3; 2], f64)> = Vec::new();
+    let none = [Vec3::new(0.0, 0.0, 0.0); 2];
+    for &id in faces {
+        // A plane, a cylinder or a cone reaches furthest on its boundary.
+        match topo.face(id)?.surface() {
+            FaceSurface::Plane { normal, .. } => across.push(*normal),
+            FaceSurface::Cylinder(c) => across.extend([c.axis(), c.x_axis()]),
+            FaceSurface::Cone(c) => across.extend([c.axis(), c.x_axis()]),
+            FaceSurface::Sphere(s) => {
+                across.push(s.x_axis());
+                parts.push((s.center(), none, s.radius()));
+            }
+            FaceSurface::Torus(t) => {
+                across.push(t.z_axis());
+                let ring = [t.x_axis(), t.y_axis()].map(|a| a * t.major_radius());
+                parts.push((t.center(), ring, t.minor_radius()));
+            }
+            FaceSurface::Nurbs(_) => return Ok(false),
+        }
+        for edge in explorer::face_edges(topo, id)? {
+            let edge = topo.edge(edge)?;
+            match edge.curve() {
+                EdgeCurve::Line => {
+                    for v in [edge.start(), edge.end()] {
+                        parts.push((topo.vertex(v)?.point(), none, 0.0));
+                    }
+                }
+                EdgeCurve::Circle(c) => {
+                    let ring = [c.u_axis(), c.v_axis()].map(|a| a * c.radius());
+                    parts.push((c.center(), ring, 0.0));
+                }
+                EdgeCurve::Ellipse(e) => {
+                    let ring = [e.u_axis() * e.semi_major(), e.v_axis() * e.semi_minor()];
+                    parts.push((e.center(), ring, 0.0));
+                }
+                EdgeCurve::NurbsCurve(c) => {
+                    parts.extend(c.control_points().iter().map(|&p| (p, none, 0.0)));
+                }
+            }
+        }
+    }
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    Ok(across.iter().any(|n| {
+        let (low, high) = parts.iter().fold(
+            (f64::INFINITY, f64::NEG_INFINITY),
+            |(low, high), (center, [a, b], radius)| {
+                let at = n.dot(*center - origin);
+                let half = radius + n.dot(*a).hypot(n.dot(*b));
+                (low.min(at - half), high.max(at + half))
+            },
+        );
+        high - low <= 2.0 * distance + tol
+    }))
 }
 
 /// Whether every one of `faces` is joined to the others across shared edges.

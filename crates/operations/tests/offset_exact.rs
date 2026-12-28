@@ -640,6 +640,80 @@ fn cavities_shrink_as_their_solid_grows() {
     }
 }
 
+/// A block of 10 with cavities, offset outward by at least half the width of
+/// one: that one closes up, the others shrink, and just short of half the
+/// width each is still there.
+#[test]
+fn a_cavity_that_closes_up_is_filled() {
+    type Voids = fn(&mut Topology) -> Vec<SolidId>;
+    fn at(t: &mut Topology, solid: SolidId, x: f64, y: f64, z: f64) -> SolidId {
+        transform_solid(t, solid, &Mat4::translation(x, y, z)).unwrap();
+        solid
+    }
+    fn cube(t: &mut Topology, side: f64, x: f64) -> SolidId {
+        let cube = make_box(t, side, side, side).unwrap();
+        at(t, cube, x, 3.0, 3.0)
+    }
+    fn ball(t: &mut Topology) -> SolidId {
+        let ball = make_sphere(t, 2.0, 32).unwrap();
+        at(t, ball, 5.0, 5.0, 5.0)
+    }
+    fn rod(t: &mut Topology, r: f64, h: f64) -> SolidId {
+        let rod = make_cylinder(t, r, h).unwrap();
+        at(t, rod, 5.0, 5.0, 2.0)
+    }
+    fn taper(t: &mut Topology) -> SolidId {
+        let taper = make_cone(t, 1.5, 0.5, 6.0).unwrap();
+        at(t, taper, 5.0, 5.0, 2.0)
+    }
+    fn ring(t: &mut Topology) -> SolidId {
+        let ring = make_torus(t, 2.5, 0.8, 32).unwrap();
+        at(t, ring, 5.0, 5.0, 5.0)
+    }
+    let cases: [(&str, Voids, f64, &[f64]); 11] = [
+        ("cube", |t| vec![cube(t, 2.0, 4.0)], 1.0, &[]),
+        ("cube", |t| vec![cube(t, 2.0, 4.0)], 1.5, &[]),
+        ("cube", |t| vec![cube(t, 2.0, 4.0)], 0.99, &[0.02]),
+        ("ball", |t| vec![ball(t)], 2.0, &[]),
+        ("ball", |t| vec![ball(t)], 2.5, &[]),
+        ("rod", |t| vec![rod(t, 1.0, 6.0)], 1.0, &[]),
+        ("disc", |t| vec![rod(t, 3.0, 1.0)], 0.5, &[]),
+        ("frustum", |t| vec![taper(t)], 1.5, &[]),
+        ("ring", |t| vec![ring(t)], 0.8, &[]),
+        (
+            "two cubes",
+            |t| vec![cube(t, 1.0, 1.0), cube(t, 3.0, 5.0)],
+            0.75,
+            &[1.5],
+        ),
+        (
+            "two cubes",
+            |t| vec![cube(t, 1.0, 1.0), cube(t, 3.0, 5.0)],
+            0.25,
+            &[0.5, 2.5],
+        ),
+    ];
+    for (name, voids, distance, sides) in cases {
+        for (pose, place) in poses() {
+            let label = format!("{name} {pose}, by {distance}");
+            let mut topo = Topology::new();
+            let mut solid = make_box(&mut topo, 10.0, 10.0, 10.0).unwrap();
+            let voids = voids(&mut topo);
+            for &void in &voids {
+                solid = boolean(&mut topo, BooleanOp::Cut, solid, void).unwrap();
+            }
+            let cavities = |t: &Topology, s| t.solid(s).unwrap().inner_shells().len();
+            assert_eq!(cavities(&topo, solid), voids.len(), "{label}");
+            transform_solid(&mut topo, solid, &place).unwrap();
+            let offset = offset_solid_v2(&mut topo, solid, distance).expect(&label);
+            let left: f64 = sides.iter().map(|side: &f64| side.powi(3)).sum();
+            let truth = 2.0_f64.mul_add(distance, 10.0).powi(3) - left;
+            assert_exact(&topo, offset, truth, &label);
+            assert_eq!(cavities(&topo, offset), sides.len(), "{label}");
+        }
+    }
+}
+
 /// A prism's base set out by a distance: its area, and its centroid along x.
 type Base = fn(f64) -> (f64, f64);
 
