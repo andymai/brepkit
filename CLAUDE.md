@@ -78,6 +78,7 @@ Quick reference — find the right file for any task:
 | Curve/surface fitting (LSPIA) | `nurbs/fitting.rs`, `nurbs/surface_fitting.rs` |
 | Point projection onto curves | `nurbs/projection.rs` |
 | Proof that a surface projection is the nearest point | `nurbs/projection/nearest.rs` |
+| Proof of how far a trimmed B-spline surface reaches along a direction | `nurbs/reach.rs` |
 | Self-intersection detection | `nurbs/self_intersection.rs` |
 | 3D curves (Line, Circle, Ellipse, Parabola, Hyperbola) | `curves.rs` |
 | 2D curves (Line2D, Circle2D, Ellipse2D) | `curves2d.rs` |
@@ -247,6 +248,7 @@ Quick reference — find the right file for any task:
 | Shared utilities (face polygon, AABB, edge sampling) | `util.rs` |
 | Ray-surface intersection (all types + solvers) | `classify/ray_surface.rs` |
 | UV boundary polygon, containment tests | `classify/boundary.rs` |
+| Which points of its surface a B-spline face holds, read from its loops in the surface's own parameters | `classify/nurbs_region.rs` |
 | A curved face's wires drawn in a plane from its surface's parameters (a point's side of a wire, a wire's way round) | `face_loops.rs` |
 | A bound over each chord on how far a wire drawn on a B-spline surface strays from it | `face_loops/bound.rs` |
 | Point-in-solid classification (ray casting) | `classify/mod.rs` |

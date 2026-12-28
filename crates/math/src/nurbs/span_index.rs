@@ -187,6 +187,12 @@ impl SpanIndex {
         self.spans.get(i).map(|s| (s.u, s.v))
     }
 
+    /// The box of span `i`'s control points, which holds the span.
+    #[must_use]
+    pub fn control_box(&self, i: usize) -> Option<Aabb3> {
+        self.boxes.get(i).copied()
+    }
+
     /// The spans whose control boxes come nearer `point` than `bound`, as
     /// `(span, distance to its box)`, nearest first and, among equally
     /// near, in span order: what reading every span's box and sorting them
