@@ -1039,6 +1039,7 @@ fn try_build_composite_classifier(topo: &Topology, solid: SolidId) -> Option<Ana
     let mut outer_cones: Vec<(Point3, Vec3, f64, f64, f64, f64)> = Vec::new();
     let mut inner_cones: Vec<(Point3, Vec3, f64, f64, f64, f64)> = Vec::new();
     let mut cavity_corners: Vec<Point3> = Vec::new();
+    let mut outer_rims: Vec<Vec<Point3>> = Vec::new();
 
     for &fid in shell.faces() {
         let face = topo.face(fid).ok()?;
@@ -1051,16 +1052,25 @@ fn try_build_composite_classifier(topo: &Topology, solid: SolidId) -> Option<Ana
                 };
                 let cv = Vec3::new(centroid.x(), centroid.y(), centroid.z());
                 let signed_dist = n.dot(cv) - dv;
+                let mut rim = Vec::new();
+                for oe in topo.wire(face.outer_wire()).ok()?.edges() {
+                    let edge = topo.edge(oe.edge()).ok()?;
+                    let (a, b) = (
+                        topo.vertex(edge.start()).ok()?.point(),
+                        topo.vertex(edge.end()).ok()?.point(),
+                    );
+                    let (t0, t1) = edge.curve().domain_with_endpoints(a, b);
+                    let middle = edge
+                        .curve()
+                        .evaluate_with_endpoints(f64::midpoint(t0, t1), a, b);
+                    rim.extend([a, middle, b]);
+                }
                 if signed_dist < 0.0 {
                     outer_planes.push((n, dv));
+                    outer_rims.push(rim);
                 } else {
                     inner_planes.push((n, dv));
-                    for oe in topo.wire(face.outer_wire()).ok()?.edges() {
-                        let edge = topo.edge(oe.edge()).ok()?;
-                        for end in [edge.start(), edge.end()] {
-                            cavity_corners.push(topo.vertex(end).ok()?.point());
-                        }
-                    }
+                    cavity_corners.append(&mut rim);
                 }
             }
             FaceSurface::Cylinder(cyl) => {
@@ -1207,7 +1217,9 @@ fn try_build_composite_classifier(topo: &Topology, solid: SolidId) -> Option<Ana
 
     let outer = build_classifier(&outer_planes, &outer_cylinders, &outer_cones, false)?;
     let inner = build_classifier(&inner_planes, &inner_cylinders, &inner_cones, true)?;
-    // Two slots that meet leave faces past the box their planes bound.
+    // Two slots that meet leave faces past the box their planes bound. A wall
+    // of the cavity that faces away from the centroid counts as an outer plane:
+    // the box then runs on through the material behind that wall.
     if let AnalyticClassifier::Box { min, max } = &inner {
         let band = tol.linear * 10.0;
         let holds = |p: &Point3| {
@@ -1219,7 +1231,7 @@ fn try_build_composite_classifier(topo: &Topology, solid: SolidId) -> Option<Ana
             .iter()
             .all(|&(c, lo, hi)| c >= lo - band && c <= hi + band)
         };
-        if !cavity_corners.iter().all(holds) {
+        if !cavity_corners.iter().all(holds) || outer_rims.iter().any(|r| r.iter().all(holds)) {
             return None;
         }
     }

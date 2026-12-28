@@ -1,4 +1,5 @@
-//! A pin floating in a block's pocket, clear of the block's walls.
+//! A pin floating in a solid's pocket, clear of the solid's walls, and a pin
+//! in the material beside a pocket.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -92,4 +93,30 @@ fn a_ball_dent_beside_a_pocket_is_empty() {
     transform_solid(&mut topo, ball, &Mat4::translation(0.0, 5.0, 5.0)).unwrap();
     let part = cut(&mut topo, part, ball);
     assert_empty_at(&mut topo, part, Point3::new(0.7, 5.0, 5.0), "dent");
+}
+
+/// A narrow pocket in the side of a round bar, well off the bar's middle: the
+/// pocket's wall toward the middle faces away from it. The material on both
+/// sides of the pocket is solid.
+#[test]
+fn the_material_on_both_sides_of_a_side_pocket_is_solid() {
+    for side in [-1.0_f64, 1.0] {
+        let mut topo = Topology::new();
+        let bar = make_cylinder(&mut topo, 4.0, 10.0).unwrap();
+        let (a, b) = (1.5 * side, 2.0 * side);
+        let pocket = block(&mut topo, [1.0, a.min(b), 4.0], [5.0, a.max(b), 6.0]);
+        let part = cut(&mut topo, bar, pocket);
+        let volume = solid_volume(&topo, part, 0.01).unwrap();
+        for y in [0.0, 2.6] {
+            let pin = make_cylinder(&mut topo, 0.2, 0.2).unwrap();
+            transform_solid(&mut topo, pin, &Mat4::translation(2.0, y * side, 4.9)).unwrap();
+            let fused = boolean(&mut topo, BooleanOp::Fuse, part, pin).unwrap();
+            let got = solid_volume(&topo, fused, 0.01).unwrap();
+            assert!(
+                (got - volume).abs() < 1e-9,
+                "pocket at {a}, pin at {}: {got}, not {volume}",
+                y * side
+            );
+        }
+    }
 }
