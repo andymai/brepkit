@@ -104,11 +104,17 @@ fn closes_up(
     let mut parts: Vec<(Point3, [Vec3; 2], f64)> = Vec::new();
     let none = [Vec3::new(0.0, 0.0, 0.0); 2];
     for &id in faces {
-        // A plane, a cylinder or a cone reaches furthest on its boundary.
+        // A plane, a cylinder or a cone reaches furthest on its boundary, or
+        // at the tip of a cone.
         match topo.face(id)?.surface() {
             FaceSurface::Plane { normal, .. } => across.push(*normal),
             FaceSurface::Cylinder(c) => across.extend([c.axis(), c.x_axis()]),
-            FaceSurface::Cone(c) => across.extend([c.axis(), c.x_axis()]),
+            FaceSurface::Cone(c) => {
+                across.extend([c.axis(), c.x_axis()]);
+                if holds_its_tip(topo, topo.face(id)?) {
+                    parts.push((c.apex(), none, 0.0));
+                }
+            }
             FaceSurface::Sphere(s) => {
                 across.push(s.x_axis());
                 parts.push((s.center(), none, s.radius()));
@@ -154,6 +160,27 @@ fn closes_up(
         );
         high - low <= 2.0 * distance + tol
     }))
+}
+
+/// Whether a cone's wall holds the cone's tip off its boundary: its one loop
+/// runs round the axis, with no seam to the tip and back.
+fn holds_its_tip(topo: &Topology, face: &Face) -> bool {
+    if !face.inner_wires().is_empty() {
+        return false;
+    }
+    let Some(points) = wire_points(topo, face.outer_wire()) else {
+        return true;
+    };
+    let around = points
+        .iter()
+        .map(|(p, _)| face.surface().project_point(*p).map_or(0.0, |(u, _)| u));
+    let turned: f64 = around
+        .clone()
+        .zip(around.cycle().skip(1))
+        .take(points.len())
+        .map(|(u, next)| (next - u + PI).rem_euclid(TAU) - PI)
+        .sum();
+    turned.abs() > PI
 }
 
 /// Whether every one of `faces` is joined to the others across shared edges.
@@ -876,8 +903,25 @@ fn has_ellipse(topo: &Topology, wire: WireId) -> bool {
 /// The outer loop of a cylinder's or a cone's wall rolled out flat: the way
 /// round, at the loop's narrowest, against the way along the wall. A chord of
 /// an ellipse bows up to a fifth more on a rolled cone than in its plane.
+///
+/// `None` where a chord of an ellipse bows by as much as the ellipse's nearest
+/// distance to the axis: it can turn half round the axis or more, and its ends
+/// do not tell which way.
 fn rolled_out(topo: &Topology, face: &Face) -> Option<FlatLoop> {
     let (on_axis, axis) = wall_axis(face.surface())?;
+    for oe in topo.wire(face.outer_wire()).ok()?.edges() {
+        if let EdgeCurve::Ellipse(e) = topo.edge(oe.edge()).ok()?.curve() {
+            // The plane through the axis and square to the ellipse's holds its
+            // long axis, and so its nearest point.
+            let nearest = [0.0, PI]
+                .map(|t| axis.cross(e.evaluate(t) - on_axis).length())
+                .into_iter()
+                .fold(f64::INFINITY, f64::min);
+            if e.semi_major() * (1.0 - (PI / ARC_STEPS).cos()) >= nearest {
+                return None;
+            }
+        }
+    }
     let points = wire_points(topo, face.outer_wire())?;
     let narrowest = points
         .iter()
@@ -907,9 +951,12 @@ struct Segment {
 /// axis on a seam that winds round it seven times.
 const SEAM_STEPS: usize = 16;
 
+/// Steps a turn along a circle or an ellipse.
+const ARC_STEPS: f64 = 128.0;
+
 /// A wire's points in traversal order, each with the sagitta of the chord
-/// to the next: each edge's start, and 128 steps a turn along a circle or an
-/// ellipse. A spline is the image of a wall's seam, which runs straight when
+/// to the next: each edge's start, and [`ARC_STEPS`] a turn along a circle or
+/// an ellipse. A spline is the image of a wall's seam, which runs straight when
 /// the wall is rolled out flat ([`seam_image`]), so its chords have no
 /// sagitta.
 fn wire_points(topo: &Topology, wire: WireId) -> Option<Vec<(Point3, f64)>> {
@@ -934,7 +981,7 @@ fn wire_points(topo: &Topology, wire: WireId) -> Option<Vec<(Point3, f64)>> {
         };
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let arc = |radius: f64| {
-            let steps = ((t1 - t0).abs() / TAU * 128.0).ceil().max(1.0) as usize;
+            let steps = ((t1 - t0).abs() / TAU * ARC_STEPS).ceil().max(1.0) as usize;
             #[allow(clippy::cast_precision_loss)]
             let half = (t1 - t0).abs() / (2.0 * steps as f64);
             (steps, radius * (1.0 - half.cos()))
@@ -1067,6 +1114,7 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use brepkit_math::mat::Mat4;
+    use brepkit_math::surfaces::ConicalSurface;
     use brepkit_operations::boolean::{BooleanOp, boolean};
     use brepkit_operations::extrude::extrude;
     use brepkit_operations::primitives::{make_box, make_cylinder, make_sphere};
@@ -1192,6 +1240,74 @@ mod tests {
         );
         let grown = offset_solid(&mut topo, hollow, 0.6, 1e-7).unwrap().unwrap();
         assert_eq!(topo.solid(grown).unwrap().inner_shells().len(), 1);
+    }
+
+    /// A cone of `slope` about +z from the origin, bounded by `rim` alone.
+    fn cone_by_its_rim(topo: &mut Topology, slope: f64, rim: EdgeCurve, at: Point3) -> FaceId {
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        let cone = ConicalSurface::new(Point3::new(0.0, 0.0, 0.0), up, slope).unwrap();
+        let v = topo.add_vertex(Vertex::new(at, 1e-7));
+        let e = topo.add_edge(Edge::new(v, v, rim));
+        let wire = topo.add_wire(Wire::new(vec![OrientedEdge::new(e, true)], true).unwrap());
+        topo.add_face(Face::new(wire, vec![], FaceSurface::Cone(cone)))
+    }
+
+    /// A pointed cone of radius 2 and height 4 held by its base rim alone, its
+    /// tip on no edge. A ball of radius 1.236 fits in it, so a cavity of that
+    /// shape stays when its walls move in by 0.1.
+    #[test]
+    fn a_pointed_cavity_with_no_seam_does_not_close_up() {
+        let mut topo = Topology::new();
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        let rim = Circle3D::new(Point3::new(0.0, 0.0, 4.0), up, 2.0).unwrap();
+        let wall = cone_by_its_rim(
+            &mut topo,
+            2.0_f64.atan(),
+            EdgeCurve::Circle(rim.clone()),
+            rim.evaluate(0.0),
+        );
+        let base = topo.add_face(Face::new(
+            topo.face(wall).unwrap().outer_wire(),
+            vec![],
+            FaceSurface::Plane { normal: up, d: 4.0 },
+        ));
+        assert!(!closes_up(&topo, &[wall, base], 0.1, 1e-7).unwrap());
+    }
+
+    /// A cone cut by a plane that all but runs along its side: the cut is
+    /// 87 km long and passes 4.9 from the axis, so one step in 128 along it
+    /// turns more than half round the axis. A steeper cut of the same cone is
+    /// read.
+    #[test]
+    fn a_rim_that_turns_half_round_its_wall_in_a_step_is_declined() {
+        let slope = 0.8_f64;
+        for (tilt, read) in [(0.79992_f64, false), (0.4, true)] {
+            let ends = [1.0, -1.0].map(|side: f64| {
+                let x = side * 10.0 / (slope.tan() + side * tilt.tan());
+                Point3::new(x, 0.0, 10.0 - x * tilt.tan())
+            });
+            let centre = Point3::new(
+                f64::midpoint(ends[0].x(), ends[1].x()),
+                0.0,
+                f64::midpoint(ends[0].z(), ends[1].z()),
+            );
+            let long = ends[0] - centre;
+            let across = ((centre.z() / slope.tan()).powi(2) - centre.x().powi(2)).sqrt();
+            let rim = Ellipse3D::with_axes(
+                centre,
+                Vec3::new(tilt.sin(), 0.0, tilt.cos()),
+                long.length(),
+                across,
+                long.normalize().unwrap(),
+                Vec3::new(0.0, 1.0, 0.0),
+            )
+            .unwrap();
+            let start = rim.evaluate(PI / 128.0);
+            let mut topo = Topology::new();
+            let wall = cone_by_its_rim(&mut topo, slope, EdgeCurve::Ellipse(rim), start);
+            let rolled = rolled_out(&topo, topo.face(wall).unwrap());
+            assert_eq!(rolled.is_some(), read, "cut at {tilt}");
+        }
     }
 
     /// A ball of 3 inside a hollow of 4 in a block, the hollow's wall a

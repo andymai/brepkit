@@ -819,6 +819,32 @@ fn solids_cut_obliquely_offset_exactly() {
     }
 }
 
+/// A cylinder cut off by an oblique plane, shelled half a unit thick with its
+/// base open, and with the cut open: the cavity keeps the cut's elliptic rim
+/// on the walls' offsets.
+#[test]
+fn a_cylinder_cut_obliquely_shells_exactly() {
+    for tilt in [0.4_f64, -0.3] {
+        for (pose, place) in poses() {
+            for cut_open in [false, true] {
+                let mut topo = Topology::new();
+                let rod = make_cylinder(&mut topo, 3.0, 20.0).unwrap();
+                let solid = cut_top(&mut topo, rod, &Mat4::rotation_x(tilt));
+                transform_solid(&mut topo, solid, &place).unwrap();
+                let origin = place.mul_point(Point3::new(0.0, 0.0, 0.0));
+                let sign = if cut_open { 1.0 } else { -1.0 };
+                let up = place.mul_point(Point3::new(0.0, 0.0, sign)) - origin;
+                let open = top_face(&topo, solid, up);
+                let hollow = shell(&mut topo, solid, 0.5, &[open]).unwrap();
+                let floor = if cut_open { 0.5 } else { 0.5 / tilt.cos() };
+                let truth = PI * (90.0 - 6.25 * (10.0 - floor));
+                let label = format!("cut at {tilt}, cut open {cut_open}, {pose}");
+                assert_exact(&topo, hollow, truth, &label);
+            }
+        }
+    }
+}
+
 /// Moves the lower end of a cylinder's straight seam `by` round its rim, a
 /// circle or an ellipse, and runs the seam aslant between its ends.
 fn turn_foot(topo: &mut Topology, wall: FaceId, by: f64) {
