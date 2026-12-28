@@ -432,6 +432,9 @@ impl BrepKernel {
     /// Supports all legacy constraint types plus arc-referencing constraints:
     /// `tangentLineArc`, `tangentArcArc`, `pointOnArc`, `equalRadiusArcArc`,
     /// `arcLength`, `concentricArcArc`.
+    ///
+    /// `arcLength` measures the shorter way round from the arc's start to its
+    /// end. It cannot hold the length of an arc past half a turn.
     #[wasm_bindgen(js_name = "sketchAddConstraint")]
     pub fn sketch_add_constraint(&mut self, sketch: u32, json: &str) -> Result<(), JsError> {
         let sk = self

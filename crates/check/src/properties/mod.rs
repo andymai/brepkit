@@ -106,11 +106,40 @@ pub fn exact_face_volume(
     face_id: FaceId,
     about: Point3,
 ) -> Result<Option<f64>, CheckError> {
+    Ok(exact_face(topo, face_id, about)?.map(|c| c.volume))
+}
+
+/// The area of one face, integrated exactly.
+///
+/// It is taken along the face's wires as [`exact_face_volume`] takes the
+/// volume: less the holes, and between the rims where the wires wind round
+/// the surface (a torus's band, one rim its outline and the other a hole).
+/// `None` for a face that neither reads.
+///
+/// # Errors
+///
+/// Returns an error if any topology entity is missing.
+pub fn exact_face_area(topo: &Topology, face_id: FaceId) -> Result<Option<f64>, CheckError> {
+    let outline = topo.wire(topo.face(face_id)?.outer_wire())?;
+    let Some(first) = outline.edges().first() else {
+        return Ok(None);
+    };
+    // About a point of its own, a face far from the origin settles to the
+    // digits of its size and not of its coordinates.
+    let about = topo.vertex(topo.edge(first.edge())?.start())?.point();
+    Ok(exact_face(topo, face_id, about)?.map(|c| c.area))
+}
+
+fn exact_face(
+    topo: &Topology,
+    face_id: FaceId,
+    about: Point3,
+) -> Result<Option<face_integrator::FaceContribution>, CheckError> {
     use brepkit_topology::face::FaceSurface;
     let about = about - Point3::new(0.0, 0.0, 0.0);
     let face = topo.face(face_id)?;
     let sign = if face.is_reversed() { -1.0 } else { 1.0 };
-    let contribution = match face.surface() {
+    Ok(match face.surface() {
         FaceSurface::Plane { normal, .. } => {
             face_integrator::planar_face_by_edges(topo, face_id, *normal * sign, about)?
         }
@@ -122,8 +151,7 @@ pub fn exact_face_volume(
             Some(whole) => Some(whole),
             None => boundary::nurbs_face_by_boundary(topo, face, sign, about)?,
         },
-    };
-    Ok(contribution.map(|c| c.volume))
+    })
 }
 
 /// The point [`solid_volume`] sums about: the origin, as it always has, unless
@@ -435,7 +463,8 @@ mod tests {
     /// angle round the tube. Each wire carries `u` on from where it starts,
     /// so a band across the surface's `u = 0` starts its wires a turn
     /// apart; it still holds `(u1 - u0)` of the turn's area `2 pi R r` and of
-    /// its volume term `pi R r^2`, wherever its wires start.
+    /// its volume term `pi R r^2`, wherever its wires start. Two wires that
+    /// run the same way round the tube bound no band.
     #[test]
     fn a_torus_band_between_tube_circles_holds_its_share() {
         use brepkit_math::curves::Circle3D;
@@ -471,12 +500,15 @@ mod tests {
                 let mut topo = Topology::new();
                 let high = tube_circle(&mut topo, u1, a, true);
                 let low = tube_circle(&mut topo, u0, b, false);
+                let low_the_same_way = tube_circle(&mut topo, u0, b, true);
                 let torus = ToroidalSurface::new(Point3::new(0.0, 0.0, 0.0), big, small).unwrap();
-                let face = Face::new(high, vec![low], FaceSurface::Torus(torus));
-                let c =
-                    boundary::curved_face_by_boundary(&topo, &face, 1.0, Vec3::new(0.0, 0.0, 0.0))
-                        .unwrap()
-                        .unwrap();
+                let read = |hole| {
+                    let face = Face::new(high, vec![hole], FaceSurface::Torus(torus.clone()));
+                    let origin = Vec3::new(0.0, 0.0, 0.0);
+                    boundary::curved_face_by_boundary(&topo, &face, 1.0, origin).unwrap()
+                };
+                assert!(read(low_the_same_way).is_none(), "u {u0}..{u1}");
+                let c = read(low).unwrap();
                 let (area, volume) = (
                     (u1 - u0) * 2.0 * PI * big * small,
                     (u1 - u0) * PI * big * small * small,

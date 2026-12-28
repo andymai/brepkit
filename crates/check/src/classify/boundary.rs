@@ -17,6 +17,7 @@ use brepkit_topology::Topology;
 use brepkit_topology::face::{FaceId, FaceSurface};
 
 use crate::CheckError;
+use crate::classify::nurbs_region::NurbsFaceRegion;
 use crate::classify::ray_surface;
 use crate::util::{face_polygon, point_in_polygon_3d};
 
@@ -550,7 +551,7 @@ where
 }
 
 /// A `(u, v)` loop's enclosed area, by the shoelace sum.
-fn uv_area(loop_uv: &[(f64, f64)]) -> f64 {
+pub(super) fn uv_area(loop_uv: &[(f64, f64)]) -> f64 {
     let n = loop_uv.len();
     // Taken from the first point: far from the origin the products of raw
     // parameters round away a small loop's whole area.
@@ -568,7 +569,7 @@ fn uv_area(loop_uv: &[(f64, f64)]) -> f64 {
 }
 
 /// The area of a `(u, v)` loop's bounding box.
-fn uv_extent(loop_uv: &[(f64, f64)]) -> f64 {
+pub(super) fn uv_extent(loop_uv: &[(f64, f64)]) -> f64 {
     let (mut lo, mut hi) = (
         (f64::INFINITY, f64::INFINITY),
         (f64::NEG_INFINITY, f64::NEG_INFINITY),
@@ -687,30 +688,11 @@ pub fn face_contains_each(
             None => Ok(vec![true; points.len()]),
         },
         FaceSurface::Nurbs(surface) => {
-            let project = |q: Point3| -> (f64, f64) { surface.project_point(q) };
-            let verts = face_polygon(topo, face_id)?;
-            // `NurbsFaceRegion` reads the same test, built once.
-            let boundary = build_uv_boundary(&verts, &project, false);
-            // A closed surface's seam copies project to one `u`, folding its
-            // loop flat: such a face is the whole surface.
-            let whole = verts.len() < 3
-                || uv_area(&boundary) <= 1e-9 * uv_extent(&boundary)
-                || bounds_whole_closed_surface(topo, face_id, surface)?;
-            let holes = Holes::new();
-            points
+            let region = NurbsFaceRegion::of(topo, face_id, surface)?;
+            Ok(points
                 .iter()
-                .map(|&p| {
-                    let (u, v) = project(p);
-                    let in_outer = whole || point_in_uv_boundary(u, v, &boundary, false, false);
-                    if !in_outer {
-                        return Ok(false);
-                    }
-                    let holes = holes_of(&holes, || uv_holes(topo, face_id, &project, false))?;
-                    Ok(!holes
-                        .iter()
-                        .any(|hole| point_in_uv_boundary(u, v, hole, false, false)))
-                })
-                .collect()
+                .map(|&p| region.contains(surface, p))
+                .collect())
         }
     }
 }
@@ -898,64 +880,6 @@ fn same_curve(
                 .all(|(i, &p)| (p - b.control_points()[pick(i)]).length() <= near)
     };
     matches(false) || matches(true)
-}
-
-/// A NURBS face's outer loop and holes in its patch's parameters, as
-/// [`face_contains_each`] reads them, built once for a face tested at many
-/// points. Built only when every loop samples: a hole that fails to sample
-/// is reached by `face_contains_each` only for points inside the outer loop.
-pub struct NurbsFaceRegion {
-    boundary: Vec<(f64, f64)>,
-    whole: bool,
-    holes: Vec<Vec<(f64, f64)>>,
-}
-
-impl NurbsFaceRegion {
-    /// The region of a NURBS face on `surface`.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if a loop of the face cannot be sampled.
-    pub fn of(
-        topo: &Topology,
-        face_id: FaceId,
-        surface: &brepkit_math::nurbs::surface::NurbsSurface,
-    ) -> Result<Self, CheckError> {
-        let project = |q: Point3| -> (f64, f64) { surface.project_point(q) };
-        let verts = face_polygon(topo, face_id)?;
-        let boundary = build_uv_boundary(&verts, &project, false);
-        let whole = verts.len() < 3
-            || uv_area(&boundary) <= 1e-9 * uv_extent(&boundary)
-            || bounds_whole_closed_surface(topo, face_id, surface)?;
-        let mut holes = Vec::new();
-        for &iw in topo.face(face_id)?.inner_wires() {
-            let hole = crate::util::wire_polygon(topo, iw)?;
-            if hole.len() >= 3 {
-                holes.push(build_uv_boundary(&hole, &project, false));
-            }
-        }
-        Ok(Self {
-            boundary,
-            whole,
-            holes,
-        })
-    }
-
-    /// Whether `p`, read on `surface`, lies in the face: what
-    /// [`face_contains_each`] answers for a NURBS face.
-    #[must_use]
-    pub fn contains(
-        &self,
-        surface: &brepkit_math::nurbs::surface::NurbsSurface,
-        p: Point3,
-    ) -> bool {
-        let (u, v) = surface.project_point(p);
-        (self.whole || point_in_uv_boundary(u, v, &self.boundary, false, false))
-            && !self
-                .holes
-                .iter()
-                .any(|hole| point_in_uv_boundary(u, v, hole, false, false))
-    }
 }
 
 /// A sphere face's region, read in 3D from its outer loop (a sphere's
