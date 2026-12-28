@@ -6,7 +6,7 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 
 use brepkit_check::distance::point_to_face;
 use brepkit_geometry::extrema::{
-    point_to_cone, point_to_cylinder, point_to_sphere, point_to_torus,
+    point_to_cone, point_to_curve, point_to_cylinder, point_to_sphere, point_to_torus,
 };
 use brepkit_math::bvh::Bvh;
 use brepkit_math::madd::Madd;
@@ -16,7 +16,8 @@ use brepkit_topology::Topology;
 use brepkit_topology::edge::EdgeCurve;
 use brepkit_topology::explorer::{face_edges, solid_faces};
 use brepkit_topology::face::{FaceId, FaceSurface};
-use brepkit_topology::solid::{Solid, SolidId};
+use brepkit_topology::shell::ShellId;
+use brepkit_topology::solid::SolidId;
 
 use crate::OperationsError;
 use crate::boolean::assembly::edge_connected_faces;
@@ -29,32 +30,27 @@ type HalfSpace = (Vec3, f64);
 /// Directions along which a cavity's reach is read.
 const MOST_DIRECTIONS: usize = 64;
 
-/// `solid` without the cavities that are proved to close up when each wall
-/// moves `distance` into them, sharp edges staying sharp: `solid` itself where
-/// there is none, or where its outer shell may put a lump in one.
-pub fn fill_closing_cavities(
-    topo: &mut Topology,
+/// The cavities of `solid` that are not proved to close up when each wall
+/// moves `distance` into them, sharp edges staying sharp: all of them where its
+/// outer shell may put a lump in one.
+pub fn cavities_left(
+    topo: &Topology,
     solid: SolidId,
     distance: f64,
-) -> Result<SolidId, OperationsError> {
+) -> Result<Vec<ShellId>, OperationsError> {
     let data = topo.solid(solid)?;
-    let (outer, cavities) = (data.outer_shell(), data.inner_shells().to_vec());
-    if cavities.is_empty()
-        || distance <= 0.0
-        || edge_connected_faces(topo, topo.shell(outer)?.faces()).len() > 1
-    {
-        return Ok(solid);
+    let outer = topo.shell(data.outer_shell())?.faces();
+    let cavities = data.inner_shells();
+    if cavities.is_empty() || distance <= 0.0 || edge_connected_faces(topo, outer).len() > 1 {
+        return Ok(cavities.to_vec());
     }
     let mut left = Vec::new();
-    for &cavity in &cavities {
+    for &cavity in cavities {
         if !closes_up(topo, topo.shell(cavity)?.faces(), distance)? {
             left.push(cavity);
         }
     }
-    if left.len() == cavities.len() {
-        return Ok(solid);
-    }
-    Ok(topo.add_solid(Solid::new(outer, left)))
+    Ok(left)
 }
 
 /// Whether it is proved that the cavity bounded by `faces` has no point left
@@ -204,31 +200,44 @@ fn no_common_point(held: &[HalfSpace], size: f64) -> bool {
     })
 }
 
-/// How far past its rims a face may be read to run, an ellipse round a curved
-/// one being read as 32 chords, or `None` where its reading has no such bound:
-/// a NURBS face, or a curved one with a spline edge.
-fn trim_slack(topo: &Topology, face: FaceId) -> Result<Option<f64>, OperationsError> {
-    let mut chords = false;
+/// Whether the distance to a face is read off its own rims. A NURBS face is not
+/// measured, and past the spline edge of a curved one its reading has no bound.
+fn is_measured(topo: &Topology, face: FaceId) -> Result<bool, OperationsError> {
     match topo.face(face)?.surface() {
-        FaceSurface::Plane { .. } => return Ok(Some(0.0)),
-        FaceSurface::Nurbs(_) => return Ok(None),
+        FaceSurface::Plane { .. } => return Ok(true),
+        FaceSurface::Nurbs(_) => return Ok(false),
         FaceSurface::Cylinder(_)
         | FaceSurface::Cone(_)
         | FaceSurface::Sphere(_)
         | FaceSurface::Torus(_) => {}
     }
     for edge in face_edges(topo, face)? {
-        match topo.edge(edge)?.curve() {
-            EdgeCurve::NurbsCurve(_) => return Ok(None),
-            EdgeCurve::Ellipse(_) => chords = true,
-            EdgeCurve::Line | EdgeCurve::Circle(_) => {}
+        if let EdgeCurve::NurbsCurve(_) = topo.edge(edge)?.curve() {
+            return Ok(false);
         }
     }
-    if !chords {
-        return Ok(Some(0.0));
+    Ok(true)
+}
+
+/// The most that `p` can be away from a face, without end where the face has no
+/// edge to measure to.
+///
+/// An ellipse round a curved face is read as 32 chords, which leave it by up to
+/// 0.0067 of its longer half axis. A point that close to it may lie past it.
+fn at_most_from(topo: &Topology, p: Point3, face: FaceId) -> Result<f64, OperationsError> {
+    let Some((gap, foot)) = point_to_face(topo, p, face)? else {
+        return Ok(f64::INFINITY);
+    };
+    let mut past = 0.0_f64;
+    for edge in face_edges(topo, face)? {
+        if let EdgeCurve::Ellipse(e) = topo.edge(edge)?.curve() {
+            let chord = 0.01 * e.semi_major();
+            if point_to_curve(foot, e, 0.0, TAU).distance < chord {
+                past = past.max(chord);
+            }
+        }
     }
-    let bounds = face_set_outer_bounds(topo, &[face])?;
-    Ok(Some(0.005 * (bounds.max - bounds.min).length()))
+    Ok(gap + past)
 }
 
 /// Whether a wall of `offset` is found nearer to a wall of `solid` than
@@ -236,7 +245,10 @@ fn trim_slack(topo: &Topology, face: FaceId) -> Result<Option<f64>, OperationsEr
 /// other passed.
 ///
 /// A moved wall is not held against the neighbours of the wall it moved from:
-/// it meets their images at just `distance` from them, all along an edge.
+/// it meets their images at just `distance` from them, all along an edge. Walls
+/// that pass by less than a fiftieth of `distance` are not told from walls that
+/// touch, nor are those that pass between the points read, half of `distance`
+/// apart or a 64th of the wall where that is more.
 pub fn walls_passed(
     topo: &Topology,
     solid: SolidId,
@@ -247,7 +259,7 @@ pub fn walls_passed(
     let (mut walls, mut boxes) = (Vec::new(), Vec::new());
     for (k, id) in solid_faces(topo, solid)?.into_iter().enumerate() {
         let edges: BTreeSet<usize> = face_edges(topo, id)?.iter().map(|e| e.index()).collect();
-        walls.push((id, topo.face(id)?.surface(), trim_slack(topo, id)?, edges));
+        walls.push((id, topo.face(id)?.surface(), is_measured(topo, id)?, edges));
         boxes.push((k, face_set_outer_bounds(topo, &[id])?));
     }
     let tree = Bvh::build(&boxes);
@@ -260,6 +272,18 @@ pub fn walls_passed(
             continue;
         };
         let surface = topo.face(moved)?.surface();
+        // A point of the mesh, put onto the wall where that is beside it, and
+        // how far its distances may be off: a wall that runs past the tip of
+        // its cone is not beside it there.
+        let measured = is_measured(topo, moved)?;
+        let seen = |p| {
+            let on = onto(surface, p);
+            if measured && (on - p).length() < 2.0 * sag {
+                (on, distance / 50.0, true)
+            } else {
+                (p, 4.0 * sag, false)
+            }
+        };
         let middle_of = |[a, b, c]: [Point3; 3]| a + ((b - a) + (c - a)) * (1.0 / 3.0);
         // The mesh of a wall with an aslant seam can leave its surface, and that
         // of a cone with no seam to its tip its face. It tells nothing there.
@@ -275,7 +299,10 @@ pub fn walls_passed(
             .collect();
         let around = tree.query_overlap(&bounds.expanded(4.0_f64.madd(sag, distance)));
         let from = |k: &&usize| {
-            let along = |p| (to_surface(walls[**k].1, p) - distance).abs() < 4.0 * sag;
+            let along = |p| {
+                let (p, slack, _) = seen(p);
+                (to_surface(walls[**k].1, p) - distance).abs() < slack
+            };
             open.iter()
                 .all(|&t| t.into_iter().chain([middle_of(t)]).all(along))
         };
@@ -285,7 +312,8 @@ pub fn walls_passed(
             .filter(|&k| {
                 !own.contains(k) && own.iter().all(|&o| walls[o].3.is_disjoint(&walls[*k].3))
             })
-            .filter_map(|&k| Some((walls[k].0, walls[k].1, distance - 4.0 * sag - walls[k].2?)))
+            .filter(|&&k| walls[k].2)
+            .map(|&k| (walls[k].0, walls[k].1))
             .collect();
         while let Some([a, b, c]) = open.pop() {
             if near.is_empty() {
@@ -294,12 +322,22 @@ pub fn walls_passed(
             let middle = middle_of([a, b, c]);
             let wide = [a, b, c].map(|p| (p - middle).length());
             let wide = wide.into_iter().fold(0.0, f64::max);
-            let mut unsure = false;
-            for &(wall, surface, least) in &near {
-                let mut gap = to_surface(surface, middle);
+            let (point, slack, on) = seen(middle);
+            let (least, mut unsure) = (distance - slack, false);
+            for &(wall, surface) in &near {
+                let mut gap = to_surface(surface, point);
                 if gap < least {
-                    gap = point_to_face(topo, middle, wall)?.map_or(distance, |(gap, _)| gap);
-                    if gap < least {
+                    gap = at_most_from(topo, point, wall)?;
+                }
+                if gap < least {
+                    // Between two of its points on a rim the mesh may leave the
+                    // wall.
+                    let past = if on {
+                        at_most_from(topo, point, moved)?
+                    } else {
+                        0.0
+                    };
+                    if gap + past < least {
                         return Ok(true);
                     }
                 }
@@ -318,16 +356,23 @@ pub fn walls_passed(
     Ok(false)
 }
 
-/// The distance from `p` to a surface that runs on without end.
-fn to_surface(surface: &FaceSurface, p: Point3) -> f64 {
+/// The point nearest to `p` of a surface that runs on without end, `p` itself
+/// for a NURBS one.
+fn onto(surface: &FaceSurface, p: Point3) -> Point3 {
     match surface {
-        FaceSurface::Plane { normal, d } => (normal.dot(p - Point3::new(0.0, 0.0, 0.0)) - d).abs(),
-        FaceSurface::Cylinder(c) => point_to_cylinder(p, c).distance,
-        FaceSurface::Cone(c) => point_to_cone(p, c).distance,
-        FaceSurface::Sphere(s) => point_to_sphere(p, s).distance,
-        FaceSurface::Torus(t) => point_to_torus(p, t).distance,
-        FaceSurface::Nurbs(_) => 0.0,
+        FaceSurface::Plane { normal, d } => {
+            p - *normal * (normal.dot(p - Point3::new(0.0, 0.0, 0.0)) - d)
+        }
+        FaceSurface::Cylinder(c) => point_to_cylinder(p, c).point,
+        FaceSurface::Cone(c) => point_to_cone(p, c).point,
+        FaceSurface::Sphere(s) => point_to_sphere(p, s).point,
+        FaceSurface::Torus(t) => point_to_torus(p, t).point,
+        FaceSurface::Nurbs(_) => p,
     }
+}
+
+fn to_surface(surface: &FaceSurface, p: Point3) -> f64 {
+    (p - onto(surface, p)).length()
 }
 
 #[cfg(test)]

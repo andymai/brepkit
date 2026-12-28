@@ -708,7 +708,10 @@ fn a_cavity_that_closes_up_is_filled() {
             let cavities = |t: &Topology, s| t.solid(s).unwrap().inner_shells().len();
             assert_eq!(cavities(&topo, solid), voids.len(), "{label}");
             transform_solid(&mut topo, solid, &place).unwrap();
+            let solids = topo.num_solids();
             let offset = offset_solid_v2(&mut topo, solid, distance).expect(&label);
+            assert_eq!(topo.num_solids(), solids + 1, "{label}: solids");
+            assert_eq!(cavities(&topo, solid), voids.len(), "{label}: the input");
             let left: f64 = sides.iter().map(|side: &f64| side.powi(3)).sum();
             let truth = 2.0_f64.mul_add(distance, 10.0).powi(3) - left;
             assert_exact(&topo, offset, truth, &label);
@@ -906,29 +909,115 @@ fn walls_of_a_cavity_that_pass_each_other_are_an_error() {
     }
 }
 
-/// Two holes of radius 1 through a plate, tilted 0.6 one way and the other,
-/// their axes 2.4 apart in the middle of the plate. Grown to 2 they cross
-/// inside the plate, far from every rim. Grown to 1.15 they stay apart.
+/// Bosses of radius 600 that stand face to face, 1 apart, and a core of radius
+/// 500 through a bore that is 1 wider. Offset by 0.6 their walls pass each
+/// other by 0.2, and by 0.506 just more than a fiftieth of that. Offset by 0.4
+/// they stay 0.2 apart.
+#[test]
+fn wide_walls_that_pass_by_a_little_are_an_error() {
+    fn at(t: &mut Topology, solid: SolidId, across: f64, z: f64) -> SolidId {
+        transform_solid(t, solid, &Mat4::translation(across, across, z)).unwrap();
+        solid
+    }
+    fn less(t: &mut Topology, solid: SolidId, tools: &[SolidId]) -> SolidId {
+        tools.iter().fold(solid, |solid, &tool| {
+            boolean(t, BooleanOp::Cut, solid, tool).unwrap()
+        })
+    }
+    let bosses: Build = &|t| {
+        let room = make_box(t, 1400.0, 1400.0, 8.0).unwrap();
+        let bosses = [0.0, 4.5].map(|z| {
+            let boss = make_cylinder(t, 600.0, 3.5).unwrap();
+            at(t, boss, 700.0, z)
+        });
+        let void = less(t, room, &bosses);
+        at(t, void, 50.0, 2.0)
+    };
+    let core: Build = &|t| {
+        let room = make_cylinder(t, 700.0, 8.0).unwrap();
+        let ring = make_cylinder(t, 720.0, 2.0).unwrap();
+        let ring = at(t, ring, 0.0, 3.0);
+        let bore = make_cylinder(t, 501.0, 8.0).unwrap();
+        let ring = less(t, ring, &[bore]);
+        let core = make_cylinder(t, 500.0, 8.0).unwrap();
+        let void = less(t, room, &[ring, core]);
+        at(t, void, 750.0, 2.0)
+    };
+    let disc = |r: f64| PI * r * r;
+    let cases: [(&str, Build, f64); 2] = [
+        (
+            "bosses",
+            bosses,
+            2.0_f64.mul_add(-disc(600.4) * 3.5, 1399.2 * 1399.2 * 7.2),
+        ),
+        (
+            "core",
+            core,
+            (disc(699.6) - disc(500.4)).mul_add(4.4, (disc(500.6) - disc(500.4)) * 2.8),
+        ),
+    ];
+    for (name, void, room) in cases {
+        let mut topo = Topology::new();
+        let void = void(&mut topo);
+        let block = make_box(&mut topo, 1500.0, 1500.0, 12.0).unwrap();
+        let solid = boolean(&mut topo, BooleanOp::Cut, block, void).unwrap();
+        assert_eq!(cavity_count(&topo, solid), 1, "{name}");
+        for distance in [0.6, 0.506] {
+            let passed = offset_solid_v2(&mut topo, solid, distance);
+            assert!(passed.is_err(), "{name} by {distance}: {passed:?}");
+        }
+        let apart = offset_solid_v2(&mut topo, solid, 0.4).expect(name);
+        assert_exact(&topo, apart, 1500.8 * 1500.8 * 12.8 - room, name);
+    }
+}
+
+/// Two holes of radius 1 through a plate, tilted one way and the other, that
+/// come closest in the middle of the plate. Grown there they cross, far from
+/// every rim: by 1.6 in a plate of 10, and by 0.2 in one of 300, a small part
+/// of their length. Grown less they stay apart.
 #[test]
 fn holes_that_grow_into_each_other_are_an_error() {
+    let cases = [
+        ([30.0, 10.0], 0.6_f64, 1.2_f64, [1.0, 0.15]),
+        ([60.0, 300.0], 0.1, 1.5, [0.6, 0.4]),
+    ];
+    for ([side, height], tilt, half, [crossed, apart]) in cases {
+        for (pose, place) in poses() {
+            let label = format!("{pose}, {height} thick");
+            let mut topo = Topology::new();
+            let mut plate = make_box(&mut topo, side, side, height).unwrap();
+            for way in [-1.0, 1.0] {
+                let rod = make_cylinder(&mut topo, 1.0, 6.0 * height).unwrap();
+                let across = Mat4::translation(half.mul_add(way, 0.5 * side), 0.5 * side, 0.0)
+                    * Mat4::translation(0.0, 0.0, 0.5 * height)
+                    * Mat4::rotation_x(tilt * way)
+                    * Mat4::translation(0.0, 0.0, -3.0 * height);
+                transform_solid(&mut topo, rod, &across).unwrap();
+                plate = boolean(&mut topo, BooleanOp::Cut, plate, rod).unwrap();
+            }
+            transform_solid(&mut topo, plate, &place).unwrap();
+            let passed = offset_solid_v2(&mut topo, plate, -crossed);
+            assert!(passed.is_err(), "{label}: {passed:?}");
+            let offset = offset_solid_v2(&mut topo, plate, -apart).expect(&label);
+            let hole = PI * (1.0 + apart).powi(2) / tilt.cos();
+            let [side, height] = [side, height].map(|l| 2.0_f64.mul_add(-apart, l));
+            let truth = height * 2.0_f64.mul_add(-hole, side * side);
+            assert_exact(&topo, offset, truth, &label);
+        }
+    }
+}
+
+/// A frustum of radii 4 and 2 and height 9 offset inward by 3. Its wall closes
+/// to a tip before it is as high as its top, so the offset wall and the offset
+/// top do not meet.
+#[test]
+fn a_frustum_offset_past_its_tip_is_an_error() {
     for (pose, place) in poses() {
         let mut topo = Topology::new();
-        let mut plate = make_box(&mut topo, 30.0, 30.0, 10.0).unwrap();
-        for side in [-1.0, 1.0] {
-            let rod = make_cylinder(&mut topo, 1.0, 60.0).unwrap();
-            let across = Mat4::translation(1.2_f64.mul_add(side, 15.0), 15.0, 5.0)
-                * Mat4::rotation_x(0.6 * side)
-                * Mat4::translation(0.0, 0.0, -30.0);
-            transform_solid(&mut topo, rod, &across).unwrap();
-            plate = boolean(&mut topo, BooleanOp::Cut, plate, rod).unwrap();
-        }
-        transform_solid(&mut topo, plate, &place).unwrap();
-        let passed = offset_solid_v2(&mut topo, plate, -1.0);
-        assert!(passed.is_err(), "{pose}: {passed:?}");
-        let apart = offset_solid_v2(&mut topo, plate, -0.15).expect(pose);
-        let hole = PI * 1.15 * 1.15 / 0.6_f64.cos();
-        let truth = 9.7 * 2.0_f64.mul_add(-hole, 29.7 * 29.7);
-        assert_exact(&topo, apart, truth, pose);
+        let solid = make_cone(&mut topo, 4.0, 2.0, 9.0).unwrap();
+        transform_solid(&mut topo, solid, &place).unwrap();
+        let offset = offset_solid_v2(&mut topo, solid, -3.0);
+        assert!(offset.is_err(), "{pose}: {offset:?}");
     }
 }
 
