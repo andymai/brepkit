@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.12.18](https://github.com/andymai/brepkit/compare/v4.12.17...v4.12.18) (2026-12-28)
+
+
+### Bug Fixes
+
+* **offset:** keep cavities and oblique rims, and refuse invalid results ([#3093](https://github.com/andymai/brepkit/issues/3093)) ([a5c979f](https://github.com/andymai/brepkit/commit/a5c979f3ee23b0e24a3f44919ae56064dfda396a))
+
 ## [4.12.17](https://github.com/andymai/brepkit/compare/v4.12.16...v4.12.17) (2026-12-28)
 
 
