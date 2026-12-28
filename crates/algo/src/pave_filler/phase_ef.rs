@@ -5712,13 +5712,13 @@ mod tests {
             vec![
                 Point3::new(0.0, 0.0, 0.0),
                 Point3::new(5.0, 4.0, 0.0),
-                Point3::new(10.0, 0.25, 0.0),
+                Point3::new(10.0, 0.125, 0.0),
             ],
             vec![1.0; 3],
         )
         .unwrap();
         let (start, end) = (curve.evaluate(0.0), curve.evaluate(1.0));
-        let crest = curve.evaluate(8.0 / 15.5).y();
+        let crest = curve.evaluate(8.0 / 15.75).y();
         let curve = EdgeCurve::NurbsCurve(curve);
         for (below, expected) in [(1e-4, 2), (2e-6, 2), (-1e-6, 0), (-1e-4, 0)] {
             let crossings = find_edge_plane_crossings(
