@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798402516717,
+  "lastUpdate": 1798419458710,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -84887,6 +84887,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 17757801,
             "range": "± 207717",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hi@andymai.com",
+            "name": "Andy Aragon",
+            "username": "andymai"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3d14205de7dbef1661f6525f9b4687b72d6037ef",
+          "message": "fix: measure part-turn walls, spline bulges and opposite-bowing lofts (#3088)\n\n## What\n\nSeven results were wrong without an error:\n\n- **Area of a part-turn torus or cone wall.** The angles that a wall\ncovers came from its corners and the middles of its arcs. A wall of more\nthan half a turn read as the rest of the turn. A wall between circular\narcs now takes the angles from the arcs.\n- **Area of a torus face with a hole.** Only the outline gave the area.\nA band with one rim as its outline and the other rim as a hole read as\nthe whole torus. A hole in a patch was not subtracted. On a ring torus,\nthe area now comes from the exact integral along all wires of the face.\nThe direction of the two rims tells on which side of them the band lies.\n- **Torus whose tube reaches its axis.** The ring angle has no meaning\nthere, so this torus does not use the new reading of the arcs. A hole in\na face of such a torus is still not subtracted, as on main.\n- **Angle between two faces.** It was read at the middle of the edge's\nchord, which lies off both faces. The sharp rim of a ball cut flat,\nwritten as two half circles, was not in the list of edges to fillet. The\nangle is now read on the edge, also where the edge runs over the start\nof its closed spline.\n- **Bounding box of a spline face.** Nine points of the surface gave the\nbox, so a hump between them was outside it. `fuse_all` and\n`compound_cut` then took two solids that met in the hump for disjoint.\nThe box now holds the farthest points that the trimmed face reaches.\n`reach_past` searches the Bezier pieces of the surface for them, from\nthe piece whose control points reach highest. If its budget of pieces\nends, it returns a height that no point passes.\n- **Points that a spline face holds.** The reader took 2π as the period\nof `u` on each spline surface. It read a lid whose `u` knots run to 10\nover the wrong range. It also misread walls that close round a\nparameter, on the domain [0, 1] too. The reader now takes each parameter\nas a share of its domain. It unwraps a loop only across a side where the\nsurface closes.\n- **Loft between two arcs that bow opposite ways.** The arcs were joined\nby a cylinder or a cone, and the solid had a hole. They are now joined\nby the ruled surface between them.\n\n| Shape | Read | main | this PR (exact) |\n| --- | --- | --- | --- |\n| 200° turn of a 200° circular segment, circular rims | skin | 315.5144\n| 419.2553 |\n| 300° turn of a 300° circular segment, circular rims | skin | 217.4518\n| 680.2451 |\n| Torus band (R = 5, r = 1) from -0.5 to 0.7 rad round the tube, one rim\nas a hole | area | 197.3921 | 44.7592 |\n| 10 x 10 x 2 block whose lid has a hump to z = 4 | top of the box | 2 |\n4 |\n| The same block, the `u` knots of its lid times 10 | top of the box | 2\n| 4 |\n| Bar fused to the block in its hump | volume | 309.3333 | 307.0163 |\n| Bump of radius 2 lofted to a notch of radius 2 | volume | 291.4159,\nopen | 300, closed |\n\nThe box of a trimmed spline face can still be too large, as on main. The\nnine points of the whole surface still count, also where the trim cuts\nthem away. Some loops bound the surface alike on both sides, for example\ntwo rims round a ring. Only their direction tells where the face lies,\nand the box then holds both sides.\n\nThe reader of a spline face follows each edge in chords. A point nearer\nto an edge than 1e-4 of that edge's length can read on the wrong side of\nit.\n\nThe box of a trimmed spline face takes more time than on main, because\nit follows the edges on the surface. The first box of a solid takes\nlongest. An edge point that lies off the surface needs a search of the\nwhole surface, and the surface keeps the result. These are the times of\n`solid_bounding_box` in an optimized build:\n\n| Solid | main | first box | later boxes |\n| --- | --- | --- | --- |\n| `wing_tip_rim_round.step` | 0.3 ms | 27 ms | 4.9 ms |\n| `frame_with_a_spline_wall.step` | 1.1 ms | 9.5 ms | 3.8 ms |\n| Rough panel of 100 x 100 control points, four rims of 400 spans | 0.4\nms | 82 ms | 12 ms |\n\n`fuse_all` now also takes more time for solids whose control points\noverlap but whose surfaces do not. For 20 such humped blocks it runs a\nboolean, in 60 ms. Main tells from their boxes that they are disjoint,\nin 0.05 ms.\n\nA loft between arcs that bow opposite ways now has a ruled spline face\nwhere it had a cylinder or a cone.\n\n## How verified\n\n- The new test files `revolved_circular_segments`, `torus_bands`,\n`spline_lid_extents` and `loft_bump_to_notch` fail on main and pass\nhere.\n- `torus_bands` measures bands between two parallels and between two\ntube circles, and the rest of the torus outside each band. The rims are\nwhole circles, arcs or splines, and each rim is the outline in turn.\n- `spline_lid_extents` compares the box with points of 60 rough lids,\nupright and turned. It also has a lid with two humps, a lid with a\nhigher hump past its rim, and a vase wall without a seam. The box of a\nlid stays the same when its knots are scaled and shifted.\n- `trimmed_spline_walls` cuts 1,248 faces from rough walls: patches,\nbands and caps, with a seam and without one. It compares the box and\n`face_contains_each` with the lines of the cut. Its 13 tests fail on\n0a4f0214.\n- `loft_bump_to_notch` classifies points in and past the bump and the\nnotch.\n- `an_edge_over_the_start_of_its_closed_spline_is_read_on_itself` is new\nin `query.rs`, three unit tests are new in `reach.rs`, and one is new in\n`nurbs_region.rs`.\n- The tests of math, check, operations, io and wasm: 5,215 pass and 29\nare skipped.",
+          "timestamp": "2026-12-27T16:52:59-08:00",
+          "tree_id": "a69a99f5a497f15228e6567fc852061819a9cfc6",
+          "url": "https://github.com/andymai/brepkit/commit/3d14205de7dbef1661f6525f9b4687b72d6037ef"
+        },
+        "date": 1798419448642,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1157937,
+            "range": "± 16931",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1209565,
+            "range": "± 25801",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 18207,
+            "range": "± 217",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 715782,
+            "range": "± 13133",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 27004796,
+            "range": "± 211146",
             "unit": "ns/iter"
           }
         ]
