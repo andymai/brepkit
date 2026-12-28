@@ -1860,29 +1860,38 @@ fn shell_is_closed(topo: &Topology, faces: &[FaceId]) -> bool {
     !edge_counts.is_empty() && edge_counts.values().all(|&c| c % 2 == 0)
 }
 
-/// Whether an open piece runs along an edge that two faces of `shell` share:
-/// the piece is a web across a shell that is whole without it (the disc in a
-/// socket's mouth, where a pin in the socket is all that the mouth meets), not
-/// a part of some other lump's boundary.
+/// Whether an open piece is a web across a `shell` that is whole without it,
+/// not a part of some other lump's boundary: it runs along an edge that two of
+/// the shell's faces share, or has no vertex of its own (the disc in a socket's
+/// mouth, where a pin in the socket is all that the mouth meets).
 fn hangs_on(topo: &Topology, piece: &[FaceId], shell: brepkit_topology::shell::ShellId) -> bool {
-    let edges = |faces: &[FaceId]| {
+    let bounds = |faces: &[FaceId]| {
         let mut uses: HashMap<EdgeId, u32> = HashMap::new();
+        let mut vertices = HashSet::new();
         for &f in faces {
             let Ok(face) = topo.face(f) else { continue };
             for w in std::iter::once(face.outer_wire()).chain(face.inner_wires().iter().copied()) {
                 for oe in topo.wire(w).map_or(&[][..], |w| w.edges()) {
                     *uses.entry(oe.edge()).or_default() += 1;
+                    vertices.extend(
+                        topo.edge(oe.edge())
+                            .map(|e| [e.start(), e.end()])
+                            .into_iter()
+                            .flatten(),
+                    );
                 }
             }
         }
-        uses
+        (uses, vertices)
     };
-    let Ok(shared) = topo.shell(shell).map(|s| edges(s.faces())) else {
+    let Ok((shared, held)) = topo.shell(shell).map(|s| bounds(s.faces())) else {
         return false;
     };
-    edges(piece)
-        .keys()
-        .any(|e| shared.get(e).is_some_and(|&uses| uses >= 2))
+    let (own, corners) = bounds(piece);
+    corners.is_subset(&held)
+        || own
+            .keys()
+            .any(|e| shared.get(e).is_some_and(|&uses| uses >= 2))
 }
 
 /// Newell's method normal for a polygon (unnormalized; magnitude = 2·area).
