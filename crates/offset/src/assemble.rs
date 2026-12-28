@@ -24,8 +24,8 @@ use crate::error::OffsetError;
 ///
 /// # Errors
 ///
-/// Returns [`OffsetError::AssemblyFailed`] if no faces could be
-/// assembled or the shell construction fails.
+/// Returns [`OffsetError::AssemblyFailed`] if an offset face has no wire
+/// loops, no faces could be assembled or the shell construction fails.
 pub fn assemble_solid(topo: &mut Topology, data: &OffsetData) -> Result<SolidId, OffsetError> {
     let mut new_faces = Vec::new();
     let mut flat_faces = Vec::new();
@@ -36,15 +36,19 @@ pub fn assemble_solid(topo: &mut Topology, data: &OffsetData) -> Result<SolidId,
             continue;
         }
 
-        let Some(wires) = data.face_wires.get(face_id) else {
-            continue;
+        let Some(mut wires) = data
+            .face_wires
+            .get(face_id)
+            .filter(|wires| !wires.is_empty())
+            .cloned()
+        else {
+            return Err(OffsetError::AssemblyFailed {
+                reason: format!(
+                    "the offset of face {} has no closed boundary",
+                    face_id.index()
+                ),
+            });
         };
-
-        if wires.is_empty() {
-            continue;
-        }
-
-        let mut wires = wires.clone();
         let normal = match offset_face.surface {
             FaceSurface::Plane { normal, .. } => Some(normal),
             FaceSurface::Cylinder(_)

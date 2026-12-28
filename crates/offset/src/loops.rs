@@ -643,7 +643,11 @@ fn project_boundary_edge(
             };
             (project(p0), project(p1))
         }
-        _ => {
+        FaceSurface::Cylinder(_)
+        | FaceSurface::Cone(_)
+        | FaceSurface::Sphere(_)
+        | FaceSurface::Torus(_)
+        | FaceSurface::Nurbs(_) => {
             // Non-planar: return original positions as approximation.
             (p0, p1)
         }

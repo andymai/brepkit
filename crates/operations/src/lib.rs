@@ -160,6 +160,7 @@ mod fillet_short_wall;
 pub mod offset_face;
 pub mod offset_trim;
 pub mod offset_v2;
+mod offset_walls;
 pub mod offset_wire;
 
 pub mod blend_surface;
