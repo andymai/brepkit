@@ -373,9 +373,10 @@ pub fn walls_passed(
     openings: Option<&[FaceId]>,
 ) -> Result<bool, OperationsError> {
     let walls = walls_of(topo, solid, distance, openings)?;
+    let open: Vec<_> = walls.iter().filter(|w| w.barred.is_some()).collect();
     for (moved, near) in walls_in_question(topo, &walls, result, distance.abs(), openings)? {
         if turns_inside_out(topo, &moved, distance.abs())?
-            || comes_too_near(topo, &moved, near, distance.abs())?
+            || comes_too_near(topo, &moved, near, &open, distance)?
         {
             return Ok(true);
         }
@@ -466,17 +467,52 @@ fn turns_inside_out(topo: &Topology, wall: &Wall, distance: f64) -> Result<bool,
     Ok(false)
 }
 
+/// Whether the line from `p` on a moved wall to its foot on `wall` goes through
+/// one of `openings`. A moved wall ends at the plane of an opening, so what is on
+/// its other side is not in its way: for a shell to the inside a wall across a
+/// gap, and for one to the outside a wall that ends at the opening.
+fn is_past_an_opening(
+    topo: &Topology,
+    p: Point3,
+    wall: &Wall,
+    openings: &[&Wall],
+    (outward, slack): (bool, f64),
+) -> Result<bool, OperationsError> {
+    let Some((_, foot)) = point_to_face(topo, p, wall.id)? else {
+        return Ok(false);
+    };
+    let least = Tolerance::new().linear;
+    let (before, behind) = if outward {
+        (-least, -least)
+    } else {
+        (slack, least)
+    };
+    for open in openings.iter().filter(|open| open.id != wall.id) {
+        let Some(side) = open.barred else { continue };
+        let [from, to] = [p, foot].map(|q| (q - onto(open.surface, q)).dot(side));
+        if from <= before && to >= behind && to > from + least {
+            let through = p + (foot - p) * (-from / (to - from)).max(0.0);
+            if point_to_face(topo, through, open.id)?.is_some_and(|(off, _)| off < slack) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// Whether a point of `moved` is found nearer to one of `near` than `distance`,
-/// or on the barred side of an opening.
+/// or on the barred side of an opening. A wall past one of `openings` is not near.
 fn comes_too_near(
     topo: &Topology,
     moved: &Wall,
     near: Vec<&Wall>,
+    openings: &[&Wall],
     distance: f64,
 ) -> Result<bool, OperationsError> {
     if near.is_empty() {
         return Ok(false);
     }
+    let (outward, distance) = (distance > 0.0, distance.abs());
     let extent = (moved.bounds.max - moved.bounds.min).length();
     let sag = (distance / 200.0).max(1e-4 * extent);
     let step = (0.5 * distance).max(extent / 64.0);
@@ -527,7 +563,11 @@ fn comes_too_near(
                 beyond > slack && gap < beyond + 0.1 * slack
             });
             // Between two of its points on a rim the mesh may leave the wall.
-            if gap < least && past && (!put || gap + at_most_from(topo, point, moved.id)? < least) {
+            if gap < least
+                && past
+                && (!put || gap + at_most_from(topo, point, moved.id)? < least)
+                && !is_past_an_opening(topo, point, wall, openings, (outward, slack))?
+            {
                 return Ok(true);
             }
             if gap < least + wide {

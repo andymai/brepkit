@@ -1184,6 +1184,102 @@ fn walls_of_a_shell_that_pass_each_other_are_an_error() {
     }
 }
 
+/// Two jaws of 24 by 6 with a spine of 6 between them, and a ridge of 8 on the
+/// lower one that ends `gap` below the upper one, 14 long.
+fn jaws(t: &mut Topology, gap: f64) -> SolidId {
+    let top = 11.0 - gap;
+    let lower = [(0.0, 0.0), (24.0, 0.0), (24.0, 6.0), (20.0, 6.0)];
+    let ridge = [(20.0, top), (12.0, top), (12.0, 6.0), (6.0, 6.0)];
+    let upper = [(6.0, 11.0), (24.0, 11.0), (24.0, 17.0), (0.0, 17.0)];
+    prism(t, &[lower, ridge, upper].concat(), 14.0)
+}
+
+/// At rest and turned, `solid` with an opening in the plane that holds `at`.
+fn opened(
+    solid: &dyn Fn(&mut Topology) -> SolidId,
+    at: Point3,
+) -> [(Topology, SolidId, FaceId); 2] {
+    let turn = Mat4::translation(3.0, -7.0, 2.0) * Mat4::rotation_x(0.7) * Mat4::rotation_z(0.4);
+    [Mat4::identity(), turn].map(|place| {
+        let mut topo = Topology::new();
+        let solid = solid(&mut topo);
+        transform_solid(&mut topo, solid, &place).unwrap();
+        let at = place.mul_point(at) - Point3::new(0.0, 0.0, 0.0);
+        let holds = |f: &FaceId| match topo.face(*f).unwrap().surface() {
+            FaceSurface::Plane { normal, d } => (normal.dot(at) - d).abs() < 1e-7,
+            _ => false,
+        };
+        let mut faces = solid_faces(&topo, solid).unwrap().into_iter();
+        let open = faces.find(holds).unwrap();
+        (topo, solid, open)
+    })
+}
+
+/// A solid, a point in the plane of its opening, the thickness of its walls, and
+/// the volume of its shell.
+type Facing<'a> = (&'a dyn Fn(&mut Topology) -> SolidId, Point3, f64, f64);
+
+/// An opening that faces another wall of the solid, nearer than the walls are
+/// thick: across the gap between two boxes, and over a ridge between two jaws.
+/// The gap is no part of the solid, so both shells measure their closed form,
+/// and so does one with its walls outside, whose ridge ends short of the jaw.
+#[test]
+fn an_opening_across_a_gap_from_another_wall_shells_exactly() {
+    let boxes = |t: &mut Topology, gap: f64| {
+        let pair = [0.0, 10.0 + gap].map(|x| {
+            let cube = make_box(t, 10.0, 10.0, 10.0).unwrap();
+            transform_solid(t, cube, &Mat4::translation(x, 0.0, 0.0)).unwrap();
+            cube
+        });
+        boolean(t, BooleanOp::Fuse, pair[0], pair[1]).unwrap()
+    };
+    let side = Point3::new(10.0, 5.0, 5.0);
+    let top = |gap: f64| Point3::new(18.0, 11.0 - gap, 7.0);
+    let cases: [Facing; 5] = [
+        (&|t| boxes(t, 0.75), side, 1.0, 912.0),
+        (&|t| boxes(t, 0.375), side, 0.5, 501.5),
+        (&|t| jaws(t, 0.25), top(0.25), 1.0, 2122.0),
+        (&|t| jaws(t, 0.45), top(0.45), 0.5, 1122.05),
+        (&|t| jaws(t, 1.3), top(1.3), -1.0, 2605.6),
+    ];
+    for (make, at, thickness, volume) in cases {
+        for (mut topo, solid, open) in opened(make, at) {
+            let mut hollow = vec![shell_v2(&mut topo, solid, -thickness, &[open])];
+            if thickness > 0.0 {
+                hollow.push(shell(&mut topo, solid, thickness, &[open]));
+            }
+            for hollow in hollow {
+                let hollow = hollow.unwrap();
+                let mesh = tessellate_solid(&topo, hollow, 0.01).unwrap();
+                assert!(is_watertight(&mesh), "{volume}");
+                assert!(validate_solid(&topo, hollow).unwrap().is_valid());
+                // `shell` welds the corners of a turned solid on a grid of 1e-7.
+                let got = solid_volume(&topo, hollow, 0.01).unwrap();
+                assert!((got - volume).abs() < 1e-8 * volume, "{volume}: {got}");
+            }
+        }
+    }
+}
+
+/// The same ridge with a hole in it whose wall meets the ridge's own, up to the
+/// opening. They meet inside the solid, so the shells are an error.
+#[test]
+fn walls_that_meet_under_an_opening_across_a_gap_are_an_error() {
+    let bored = |t: &mut Topology| {
+        let block = jaws(t, 0.25);
+        let rod = make_cylinder(t, 1.0, 10.0).unwrap();
+        let place = Mat4::translation(13.8, 9.5, 7.0) * Mat4::rotation_x(PI / 2.0);
+        transform_solid(t, rod, &place).unwrap();
+        boolean(t, BooleanOp::Cut, block, rod).unwrap()
+    };
+    for (mut topo, solid, open) in opened(&bored, Point3::new(18.0, 10.75, 7.0)) {
+        for hollow in shells(&mut topo, solid, 1.0, &[open]) {
+            let volume = hollow.map(|s| solid_volume(&topo, s, 0.01).unwrap());
+            assert!(volume.is_err(), "{volume:?}");
+        }
+    }
+}
+
 /// A prism's base set out by a distance: its area, and its centroid along x.
 type Base = fn(f64) -> (f64, f64);
 
