@@ -351,11 +351,15 @@ fn part(topo: &mut Topology, text: &str, pose: &Mat4) -> SolidId {
 /// The flat face at the top of a part moved by `pose`.
 fn cap(topo: &Topology, solid: SolidId, pose: &Mat4) -> FaceId {
     let on = pose.mul_point(Point3::new(0.0, 0.0, HEIGHT));
-    let holds = |&face: &FaceId| {
-        let FaceSurface::Plane { normal, d } = topo.face(face).unwrap().surface() else {
-            return false;
-        };
-        (normal.dot(on - Point3::new(0.0, 0.0, 0.0)) - d).abs() < 1e-3
+    let holds = |&face: &FaceId| match topo.face(face).unwrap().surface() {
+        FaceSurface::Plane { normal, d } => {
+            (normal.dot(on - Point3::new(0.0, 0.0, 0.0)) - d).abs() < 1e-3
+        }
+        FaceSurface::Nurbs(_)
+        | FaceSurface::Cylinder(_)
+        | FaceSurface::Cone(_)
+        | FaceSurface::Sphere(_)
+        | FaceSurface::Torus(_) => false,
     };
     let faces = solid_faces(topo, solid).unwrap();
     faces.into_iter().find(holds).unwrap()
