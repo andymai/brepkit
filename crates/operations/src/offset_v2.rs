@@ -21,15 +21,22 @@ fn map_offset_error(e: OffsetError) -> OperationsError {
     }
 }
 
-/// `result`, or an error where it is not a valid solid.
-fn valid_offset(topo: &Topology, result: SolidId) -> Result<SolidId, OperationsError> {
-    let report = validate_solid(topo, result)?;
-    match report.issues.iter().find(|i| i.severity == Severity::Error) {
-        Some(issue) => Err(OperationsError::InvalidInput {
-            reason: format!("the offset leaves an invalid solid: {}", issue.description),
-        }),
-        None => Ok(result),
-    }
+/// The solid that `build` makes, or an error where it is not a valid one: the
+/// topology is then as it was before.
+fn valid_offset(
+    topo: &mut Topology,
+    build: impl FnOnce(&mut Topology) -> Result<SolidId, OffsetError>,
+) -> Result<SolidId, OperationsError> {
+    topo.transaction(|topo| {
+        let result = build(topo).map_err(map_offset_error)?;
+        let report = validate_solid(topo, result)?;
+        match report.issues.iter().find(|i| i.severity == Severity::Error) {
+            Some(issue) => Err(OperationsError::InvalidInput {
+                reason: format!("the offset leaves an invalid solid: {}", issue.description),
+            }),
+            None => Ok(result),
+        }
+    })
 }
 
 /// Offset all faces of a solid (V2 pipeline).
@@ -42,9 +49,9 @@ pub fn offset_solid_v2(
     solid: SolidId,
     distance: f64,
 ) -> Result<SolidId, OperationsError> {
-    let result = brepkit_offset::offset_solid(topo, solid, distance, OffsetOptions::default())
-        .map_err(map_offset_error)?;
-    valid_offset(topo, result)
+    valid_offset(topo, |topo| {
+        brepkit_offset::offset_solid(topo, solid, distance, OffsetOptions::default())
+    })
 }
 
 /// Shell (hollow solid) operation (V2 pipeline).
@@ -58,10 +65,9 @@ pub fn shell_v2(
     thickness: f64,
     exclude: &[FaceId],
 ) -> Result<SolidId, OperationsError> {
-    let result =
+    valid_offset(topo, |topo| {
         brepkit_offset::thick_solid(topo, solid, thickness, exclude, OffsetOptions::default())
-            .map_err(map_offset_error)?;
-    valid_offset(topo, result)
+    })
 }
 
 /// The shell of [`shell_v2`] built exact as images of the solid's faces,
@@ -95,9 +101,9 @@ pub fn offset_solid_arc_v2(
         joint: JointType::Arc,
         ..Default::default()
     };
-    let result =
-        brepkit_offset::offset_solid(topo, solid, distance, options).map_err(map_offset_error)?;
-    valid_offset(topo, result)
+    valid_offset(topo, |topo| {
+        brepkit_offset::offset_solid(topo, solid, distance, options)
+    })
 }
 
 #[cfg(test)]

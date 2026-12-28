@@ -950,3 +950,47 @@ fn an_offset_that_cannot_be_built_is_an_error() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// Offsets that fail once some of their solid is built: a cavity with a sharp
+/// tip beside an outer wall that takes the offset, a crossing of two cylinders
+/// and a box that turns inside out. Each leaves the topology as it was.
+#[test]
+fn an_offset_that_fails_leaves_nothing_behind() {
+    let tipped: Make = |t| {
+        let a = make_box(t, 10.0, 10.0, 10.0).unwrap();
+        let b = make_cone(t, 2.0, 0.0, 5.0).unwrap();
+        transform_solid(t, b, &Mat4::translation(5.0, 5.0, 2.0)).unwrap();
+        boolean(t, BooleanOp::Cut, a, b).unwrap()
+    };
+    let cross: Make = |t| {
+        let a = make_cylinder(t, 3.0, 20.0).unwrap();
+        let b = make_cylinder(t, 2.0, 10.0).unwrap();
+        let place = Mat4::translation(0.0, 0.0, 10.0) * Mat4::rotation_y(PI / 2.0);
+        transform_solid(t, b, &place).unwrap();
+        boolean(t, BooleanOp::Fuse, a, b).unwrap()
+    };
+    let flat: Make = |t| make_box(t, 10.0, 8.0, 6.0).unwrap();
+    let cases: [(&str, Make, f64); 3] = [
+        ("tipped cavity", tipped, 0.3),
+        ("crossed cylinders", cross, 0.5),
+        ("box", flat, -3.5),
+    ];
+    for (name, make, distance) in cases {
+        let mut topo = Topology::new();
+        let solid = make(&mut topo);
+        let counts = |t: &Topology| {
+            [
+                t.num_vertices(),
+                t.num_edges(),
+                t.num_wires(),
+                t.num_faces(),
+                t.num_shells(),
+                t.num_solids(),
+            ]
+        };
+        let before = counts(&topo);
+        let offset = offset_solid_v2(&mut topo, solid, distance);
+        assert!(offset.is_err(), "{name}: {offset:?}");
+        assert_eq!(counts(&topo), before, "{name}");
+    }
+}
