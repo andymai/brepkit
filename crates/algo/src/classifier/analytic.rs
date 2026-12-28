@@ -663,7 +663,8 @@ fn outer_reach(
 }
 
 /// Whether every planar face is a cap square to `axis`: over `reach` from the
-/// axis, it keeps one height within `linear`.
+/// axis, it keeps one height within `linear`. A normal stored off unit length
+/// makes no cap, as its tilt reads scaled by that length.
 fn planes_square_to_axis(
     topo: &Topology,
     faces: &[brepkit_topology::face::FaceId],
@@ -673,7 +674,10 @@ fn planes_square_to_axis(
 ) -> bool {
     faces.iter().all(|&fid| {
         topo.face(fid).is_ok_and(|face| match face.surface() {
-            FaceSurface::Plane { normal, .. } => normal.cross(axis).length() * reach <= linear,
+            FaceSurface::Plane { normal, .. } => {
+                normal.dot(axis).abs() >= 1.0 - 1e-9
+                    && normal.cross(axis).length() * reach <= linear
+            }
             FaceSurface::Nurbs(_)
             | FaceSurface::Cylinder(_)
             | FaceSurface::Cone(_)
@@ -1399,6 +1403,46 @@ fn wire_cone_extent(
         (r_min - slope * (z_min - lo)).max(0.0),
         (r_max + slope * (hi - z_max)).max(0.0),
     ))
+}
+
+#[cfg(test)]
+mod square_cap_tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+    use brepkit_topology::edge::{Edge, EdgeCurve};
+    use brepkit_topology::face::Face;
+    use brepkit_topology::vertex::Vertex;
+    use brepkit_topology::wire::{OrientedEdge, Wire};
+
+    /// A cap of radius 100 whose plane leaves its height by 5e-5 at the rim,
+    /// stored on a normal of unit length and on one a thousandth as long.
+    #[test]
+    fn a_tilted_cap_is_not_square_however_long_its_normal() {
+        let axis = Vec3::new(0.0, 0.0, 1.0);
+        for (tilt, length, square) in [
+            (0.0_f64, 1.0, true),
+            (5e-10, 1.0, true),
+            (5e-7, 1.0, false),
+            (5e-7, 1e-3, false),
+        ] {
+            let mut topo = Topology::new();
+            let v = topo.add_vertex(Vertex::new(Point3::new(100.0, 0.0, 0.0), 1e-7));
+            let edge = topo.add_edge(Edge::new(v, v, EdgeCurve::Line));
+            let wire = topo.add_wire(Wire::new(vec![OrientedEdge::new(edge, true)], true).unwrap());
+            let normal = Vec3::new(tilt.sin(), 0.0, tilt.cos()) * length;
+            let cap = topo.add_face(Face::new(
+                wire,
+                vec![],
+                FaceSurface::Plane { normal, d: 0.0 },
+            ));
+            assert_eq!(
+                planes_square_to_axis(&topo, &[cap], axis, 100.0, 1e-7),
+                square,
+                "tilt {tilt}, normal of length {length}"
+            );
+        }
+    }
 }
 
 #[cfg(test)]
