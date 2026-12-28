@@ -1,0 +1,21 @@
+crates/offset/src/image.rs
+  s_16e4c3aefa66e5::t_e3190361f1fe7f 6-8,12,14,259,323-333,335-339,350-354,387-396,425-427,622-706,709,711-715,720-722,724-727,729-730,732-735,738-739,742-744,775-825,839,852-862,864-869,871-872,1085-1104
+crates/operations/tests/offset_exact.rs
+  s_16e4c3aefa66e5::t_90d6cb32203ee5 10,16,27,29-30,643-747
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a49f14bbe4371a48f0419753b4786c747efe6526",
+  "prompts": {},
+  "sessions": {
+    "s_16e4c3aefa66e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d1e0bb5d-a6d5-415e-99cf-262d4d8a7573",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
