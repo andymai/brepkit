@@ -31,10 +31,10 @@ use crate::offset::offset_surface;
 /// the solid's own topology, or `None` when that image is not the offset.
 ///
 /// A solid with cavities is taken outward, where its outer wall grows and
-/// each cavity shrinks into itself or closes up, and declined inward, where a
-/// cavity's image can pass the outer wall's without either turning round. A
-/// lump inside a cavity grows toward the cavity's wall, so a shell of more
-/// than one piece is declined beside a cavity.
+/// each cavity shrinks into itself, and declined inward, where a cavity's
+/// image can pass the outer wall's without either turning round. A lump inside
+/// a cavity grows toward the cavity's wall, so a shell of more than one piece
+/// is declined beside a cavity.
 ///
 /// # Errors
 ///
@@ -47,7 +47,7 @@ pub fn offset_solid(
 ) -> Result<Option<SolidId>, OffsetError> {
     let solid_data = topo.solid(solid)?;
     let cavities = solid_data.inner_shells().len();
-    let mut shells: Vec<Vec<FaceId>> = std::iter::once(solid_data.outer_shell())
+    let shells: Vec<Vec<FaceId>> = std::iter::once(solid_data.outer_shell())
         .chain(solid_data.inner_shells().iter().copied())
         .map(|s| topo.shell(s).map(|s| s.faces().to_vec()))
         .collect::<Result<_, _>>()?;
@@ -55,11 +55,6 @@ pub fn offset_solid(
         if distance < 0.0 {
             log::debug!("offset image: the solid has cavities");
             return Ok(None);
-        }
-        for faces in shells.split_off(1) {
-            if !closes_up(topo, &faces, distance, tol)? {
-                shells.push(faces);
-            }
         }
         for faces in &shells {
             if !one_piece(topo, faces)? {
@@ -87,100 +82,6 @@ pub fn offset_solid(
     }
     let outer = images.remove(0);
     Ok(Some(topo.add_solid(Solid::new(outer, images))))
-}
-
-/// Whether the cavity bounded by `faces` is gone once its walls move
-/// `distance` into it: it is no wider than twice that across one of its own
-/// faces, so no ball of that radius fits in it.
-fn closes_up(
-    topo: &Topology,
-    faces: &[FaceId],
-    distance: f64,
-    tol: f64,
-) -> Result<bool, OffsetError> {
-    let mut across: Vec<Vec3> = Vec::new();
-    // Balls of one radius about the points of an ellipse: its centre, its two
-    // half axes and the radius, each nought where the part has none.
-    let mut parts: Vec<(Point3, [Vec3; 2], f64)> = Vec::new();
-    let none = [Vec3::new(0.0, 0.0, 0.0); 2];
-    for &id in faces {
-        // A plane, a cylinder or a cone reaches furthest on its boundary, or
-        // at the tip of a cone.
-        match topo.face(id)?.surface() {
-            FaceSurface::Plane { normal, .. } => across.push(*normal),
-            FaceSurface::Cylinder(c) => across.extend([c.axis(), c.x_axis()]),
-            FaceSurface::Cone(c) => {
-                across.extend([c.axis(), c.x_axis()]);
-                if holds_its_tip(topo, topo.face(id)?) {
-                    parts.push((c.apex(), none, 0.0));
-                }
-            }
-            FaceSurface::Sphere(s) => {
-                across.push(s.x_axis());
-                parts.push((s.center(), none, s.radius()));
-            }
-            FaceSurface::Torus(t) => {
-                across.push(t.z_axis());
-                let ring = [t.x_axis(), t.y_axis()].map(|a| a * t.major_radius());
-                parts.push((t.center(), ring, t.minor_radius()));
-            }
-            FaceSurface::Nurbs(_) => return Ok(false),
-        }
-        for edge in explorer::face_edges(topo, id)? {
-            let edge = topo.edge(edge)?;
-            match edge.curve() {
-                EdgeCurve::Line => {
-                    for v in [edge.start(), edge.end()] {
-                        parts.push((topo.vertex(v)?.point(), none, 0.0));
-                    }
-                }
-                EdgeCurve::Circle(c) => {
-                    let ring = [c.u_axis(), c.v_axis()].map(|a| a * c.radius());
-                    parts.push((c.center(), ring, 0.0));
-                }
-                EdgeCurve::Ellipse(e) => {
-                    let ring = [e.u_axis() * e.semi_major(), e.v_axis() * e.semi_minor()];
-                    parts.push((e.center(), ring, 0.0));
-                }
-                EdgeCurve::NurbsCurve(c) => {
-                    parts.extend(c.control_points().iter().map(|&p| (p, none, 0.0)));
-                }
-            }
-        }
-    }
-    let origin = Point3::new(0.0, 0.0, 0.0);
-    Ok(across.iter().any(|n| {
-        let (low, high) = parts.iter().fold(
-            (f64::INFINITY, f64::NEG_INFINITY),
-            |(low, high), (center, [a, b], radius)| {
-                let at = n.dot(*center - origin);
-                let half = radius + n.dot(*a).hypot(n.dot(*b));
-                (low.min(at - half), high.max(at + half))
-            },
-        );
-        high - low <= 2.0 * distance + tol
-    }))
-}
-
-/// Whether a cone's wall holds the cone's tip off its boundary: its one loop
-/// runs round the axis, with no seam to the tip and back.
-fn holds_its_tip(topo: &Topology, face: &Face) -> bool {
-    if !face.inner_wires().is_empty() {
-        return false;
-    }
-    let Some(points) = wire_points(topo, face.outer_wire()) else {
-        return true;
-    };
-    let around = points
-        .iter()
-        .map(|(p, _)| face.surface().project_point(*p).map_or(0.0, |(u, _)| u));
-    let turned: f64 = around
-        .clone()
-        .zip(around.cycle().skip(1))
-        .take(points.len())
-        .map(|(u, next)| (next - u + PI).rem_euclid(TAU) - PI)
-        .sum();
-    turned.abs() > PI
 }
 
 /// Whether every one of `faces` is joined to the others across shared edges.
@@ -1250,28 +1151,6 @@ mod tests {
         let e = topo.add_edge(Edge::new(v, v, rim));
         let wire = topo.add_wire(Wire::new(vec![OrientedEdge::new(e, true)], true).unwrap());
         topo.add_face(Face::new(wire, vec![], FaceSurface::Cone(cone)))
-    }
-
-    /// A pointed cone of radius 2 and height 4 held by its base rim alone, its
-    /// tip on no edge. A ball of radius 1.236 fits in it, so a cavity of that
-    /// shape stays when its walls move in by 0.1.
-    #[test]
-    fn a_pointed_cavity_with_no_seam_does_not_close_up() {
-        let mut topo = Topology::new();
-        let up = Vec3::new(0.0, 0.0, 1.0);
-        let rim = Circle3D::new(Point3::new(0.0, 0.0, 4.0), up, 2.0).unwrap();
-        let wall = cone_by_its_rim(
-            &mut topo,
-            2.0_f64.atan(),
-            EdgeCurve::Circle(rim.clone()),
-            rim.evaluate(0.0),
-        );
-        let base = topo.add_face(Face::new(
-            topo.face(wall).unwrap().outer_wire(),
-            vec![],
-            FaceSurface::Plane { normal: up, d: 4.0 },
-        ));
-        assert!(!closes_up(&topo, &[wall, base], 0.1, 1e-7).unwrap());
     }
 
     /// A cone cut by a plane that all but runs along its side: the cut is

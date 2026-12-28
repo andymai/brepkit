@@ -6,6 +6,7 @@ use brepkit_topology::face::FaceId;
 use brepkit_topology::solid::SolidId;
 
 use crate::OperationsError;
+use crate::offset_walls::{fill_closing_cavities, walls_passed};
 use crate::validate::{Severity, validate_solid};
 
 /// Map an `OffsetError` to the most appropriate `OperationsError` variant,
@@ -39,19 +40,43 @@ fn valid_offset(
     })
 }
 
+/// The offset of `solid`, valid and with no wall moved past another, where the
+/// cavities that sharp joints close up are filled.
+fn checked_offset(
+    topo: &mut Topology,
+    solid: SolidId,
+    distance: f64,
+    options: OffsetOptions,
+) -> Result<SolidId, OperationsError> {
+    topo.transaction(|topo| {
+        let left = match options.joint {
+            JointType::Intersection => fill_closing_cavities(topo, solid, distance)?,
+            JointType::Arc => solid,
+        };
+        let result = valid_offset(topo, |topo| {
+            brepkit_offset::offset_solid(topo, left, distance, options)
+        })?;
+        if walls_passed(topo, left, result, distance)? {
+            return Err(OperationsError::InvalidInput {
+                reason: "the offset moves walls of the solid past each other".into(),
+            });
+        }
+        Ok(result)
+    })
+}
+
 /// Offset all faces of a solid (V2 pipeline).
 ///
 /// # Errors
 ///
-/// Returns an error if the offset fails or its result is not a valid solid.
+/// Returns an error if the offset fails, if its result is not a valid solid, or
+/// if it moves walls of the solid past each other.
 pub fn offset_solid_v2(
     topo: &mut Topology,
     solid: SolidId,
     distance: f64,
 ) -> Result<SolidId, OperationsError> {
-    valid_offset(topo, |topo| {
-        brepkit_offset::offset_solid(topo, solid, distance, OffsetOptions::default())
-    })
+    checked_offset(topo, solid, distance, OffsetOptions::default())
 }
 
 /// Shell (hollow solid) operation (V2 pipeline).
@@ -91,7 +116,8 @@ pub(crate) fn shell_by_image(
 ///
 /// # Errors
 ///
-/// Returns an error if the offset fails or its result is not a valid solid.
+/// Returns an error if the offset fails, if its result is not a valid solid, or
+/// if it moves walls of the solid past each other.
 pub fn offset_solid_arc_v2(
     topo: &mut Topology,
     solid: SolidId,
@@ -101,9 +127,7 @@ pub fn offset_solid_arc_v2(
         joint: JointType::Arc,
         ..Default::default()
     };
-    valid_offset(topo, |topo| {
-        brepkit_offset::offset_solid(topo, solid, distance, options)
-    })
+    checked_offset(topo, solid, distance, options)
 }
 
 #[cfg(test)]

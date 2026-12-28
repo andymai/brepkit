@@ -791,7 +791,7 @@ impl BrepKernel {
     /// # Errors
     ///
     /// Returns an error if the distance is zero, the solid is invalid, or the
-    /// offset would not be a valid solid.
+    /// offset would not be a valid solid or would move walls past each other.
     #[wasm_bindgen(js_name = "offsetSolid")]
     pub fn offset_solid(&mut self, solid: u32, distance: f64) -> Result<u32, JsError> {
         Ok(self.offset_solid_impl(solid, distance)?)
@@ -804,7 +804,8 @@ impl BrepKernel {
     /// # Errors
     ///
     /// Returns an error if the distance is not finite, the solid is invalid, or
-    /// the offset would not be a valid solid.
+    /// the offset would not be a valid solid or would move walls past each
+    /// other.
     #[wasm_bindgen(js_name = "offsetSolidV2")]
     pub fn offset_solid_v2(&mut self, solid: u32, distance: f64) -> Result<u32, JsError> {
         Ok(self.offset_solid_impl(solid, distance)?)

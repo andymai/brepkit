@@ -16,12 +16,15 @@ use brepkit_operations::boolean::{BooleanOp, boolean};
 use brepkit_operations::extrude::extrude;
 use brepkit_operations::measure::solid_volume;
 use brepkit_operations::offset_v2::offset_solid_v2;
-use brepkit_operations::primitives::{make_box, make_cone, make_cylinder, make_sphere, make_torus};
+use brepkit_operations::primitives::{
+    make_box, make_cone, make_convex_hull, make_cylinder, make_sphere, make_torus,
+};
 use brepkit_operations::shell_op::shell;
 use brepkit_operations::tessellate::{is_watertight, tessellate_solid};
 use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
+use brepkit_topology::builder::{make_face_from_wire, make_polygon_wire};
 use brepkit_topology::edge::{Edge, EdgeCurve, EdgeId};
 use brepkit_topology::explorer::{solid_edges, solid_faces};
 use brepkit_topology::face::{Face, FaceId, FaceSurface};
@@ -711,6 +714,221 @@ fn a_cavity_that_closes_up_is_filled() {
             assert_exact(&topo, offset, truth, &label);
             assert_eq!(cavities(&topo, offset), sides.len(), "{label}");
         }
+    }
+}
+
+/// A prism of `height` on a base of `corners`.
+fn prism(t: &mut Topology, corners: &[(f64, f64)], height: f64) -> SolidId {
+    let points: Vec<Point3> = corners
+        .iter()
+        .map(|&(x, y)| Point3::new(x, y, 0.0))
+        .collect();
+    let wire = make_polygon_wire(t, &points, 1e-7).unwrap();
+    let base = make_face_from_wire(t, wire).unwrap();
+    extrude(t, base, Vec3::new(0.0, 0.0, 1.0), height).unwrap()
+}
+
+/// A block of 12 with `void` cut from inside it, `at` its place there.
+fn block_around(t: &mut Topology, void: SolidId, (x, y, z): (f64, f64, f64)) -> SolidId {
+    transform_solid(t, void, &Mat4::translation(x, y, z)).unwrap();
+    let block = make_box(t, 12.0, 12.0, 12.0).unwrap();
+    let solid = boolean(t, BooleanOp::Cut, block, void).unwrap();
+    assert_eq!(cavity_count(t, solid), 1);
+    solid
+}
+
+fn cavity_count(t: &Topology, solid: SolidId) -> usize {
+    t.solid(solid).unwrap().inner_shells().len()
+}
+
+/// A pointed cone of radius 4 and height 9 offset inward. Its walls stay clear
+/// of each other, so it is no error.
+#[test]
+fn a_pointed_cone_offsets_inward() {
+    let slope = 4.0_f64 / 9.0;
+    for distance in [0.1, 0.4, 1.0] {
+        let mut topo = Topology::new();
+        let solid = make_cone(&mut topo, 4.0, 0.0, 9.0).unwrap();
+        let offset = offset_solid_v2(&mut topo, solid, -distance).unwrap();
+        let radius = slope.mul_add(-distance, 4.0) - distance * slope.hypot(1.0);
+        let truth = PI / 3.0 * radius.powi(3) / slope;
+        let volume = solid_volume(&topo, offset, 0.01).unwrap();
+        assert!(
+            (volume - truth).abs() < 1e-9 * truth,
+            "by {distance}: volume {volume}, truth {truth}"
+        );
+    }
+}
+
+/// Cavities wider than twice the offset across each of their walls, yet with
+/// no point farther than the offset from them all: a pointed cone, a frustum, a
+/// tetrahedron, a prism and a rod with a flat along it. Each closes up. By
+/// less, the middle three shrink and stay.
+#[test]
+fn a_convex_cavity_that_closes_up_is_filled() {
+    let cone: Build = &|t| {
+        let void = make_cone(t, 2.0, 0.0, 5.0).unwrap();
+        block_around(t, void, (6.0, 6.0, 3.0))
+    };
+    let frustum: Build = &|t| {
+        let void = make_cone(t, 2.0, 0.5, 5.0).unwrap();
+        block_around(t, void, (6.0, 6.0, 3.0))
+    };
+    let tetrahedron: Build = &|t| {
+        let corners = [
+            (0.0, 0.0, 0.0),
+            (3.0, 0.0, 0.0),
+            (0.0, 3.0, 0.0),
+            (0.0, 0.0, 3.0),
+        ]
+        .map(|(x, y, z)| Point3::new(x, y, z));
+        let void = make_convex_hull(t, &corners).unwrap();
+        block_around(t, void, (4.0, 4.0, 4.0))
+    };
+    let wedge: Build = &|t| {
+        let void = prism(t, &[(0.0, 0.0), (2.0, 0.0), (1.0, 3.0_f64.sqrt())], 6.0);
+        block_around(t, void, (5.0, 5.0, 3.0))
+    };
+    let flatted: Build = &|t| {
+        let rod = make_cylinder(t, 2.0, 4.0).unwrap();
+        let side = make_box(t, 5.0, 5.0, 5.0).unwrap();
+        transform_solid(t, side, &Mat4::translation(0.5, -2.5, -0.5)).unwrap();
+        let void = boolean(t, BooleanOp::Cut, rod, side).unwrap();
+        block_around(t, void, (6.0, 6.0, 4.0))
+    };
+    let cases: [(&str, Build, f64); 5] = [
+        ("cone", cone, 1.4),
+        ("frustum", frustum, 1.5),
+        ("tetrahedron", tetrahedron, 0.7),
+        ("prism", wedge, 0.6),
+        ("flatted rod", flatted, 1.3),
+    ];
+    for (name, make, distance) in cases {
+        for (pose, place) in poses() {
+            let label = format!("{name} {pose}, by {distance}");
+            let mut topo = Topology::new();
+            let solid = make(&mut topo);
+            transform_solid(&mut topo, solid, &place).unwrap();
+            let offset = offset_solid_v2(&mut topo, solid, distance).expect(&label);
+            let truth = 2.0_f64.mul_add(distance, 12.0).powi(3);
+            assert_exact(&topo, offset, truth, &label);
+            assert_eq!(cavity_count(&topo, offset), 0, "{label}");
+        }
+    }
+    let left = |distance: f64, ball: f64| 1.0 - distance / ball;
+    let radius = |z: f64| 0.4_f64.mul_add(-1.09_f64.sqrt(), 0.3_f64.mul_add(-z, 2.0));
+    let (low, high) = (radius(0.4), radius(4.6));
+    let tetrahedron_ball = 3.0 / (3.0 + 3.0_f64.sqrt());
+    let wedge_ball = 1.0 / 3.0_f64.sqrt();
+    let stay: [(&str, Build, f64, f64); 3] = [
+        (
+            "frustum",
+            frustum,
+            0.4,
+            PI * 1.4 * high.mul_add(high, low.mul_add(low, low * high)),
+        ),
+        (
+            "tetrahedron",
+            tetrahedron,
+            0.5,
+            4.5 * left(0.5, tetrahedron_ball).powi(3),
+        ),
+        (
+            "prism",
+            wedge,
+            0.5,
+            3.0_f64.sqrt() * left(0.5, wedge_ball).powi(2) * 5.0,
+        ),
+    ];
+    for (name, make, distance, cavity) in stay {
+        let label = format!("{name} by {distance}");
+        let mut topo = Topology::new();
+        let solid = make(&mut topo);
+        let offset = offset_solid_v2(&mut topo, solid, distance).expect(&label);
+        let truth = 2.0_f64.mul_add(distance, 12.0).powi(3) - cavity;
+        assert_exact(&topo, offset, truth, &label);
+        assert_eq!(cavity_count(&topo, offset), 1, "{label}");
+    }
+}
+
+/// Two round bosses that stand face to face in a room, 1 apart, and a core of
+/// radius 1 through a ring with a bore of 2 in a round room. Offset by 0.6 the
+/// bosses run into each other and the core fills the bore, and no edge turns
+/// round. Offset by 0.4 they stay apart.
+#[test]
+fn walls_of_a_cavity_that_pass_each_other_are_an_error() {
+    let bosses: Build = &|t| {
+        let mut void = make_box(t, 10.0, 10.0, 8.0).unwrap();
+        for z in [0.0, 4.5] {
+            let boss = make_cylinder(t, 1.0, 3.5).unwrap();
+            transform_solid(t, boss, &Mat4::translation(5.0, 5.0, z)).unwrap();
+            void = boolean(t, BooleanOp::Cut, void, boss).unwrap();
+        }
+        block_around(t, void, (1.0, 1.0, 2.0))
+    };
+    let core: Build = &|t| {
+        let mut ring = make_cylinder(t, 6.0, 2.0).unwrap();
+        let bore = make_cylinder(t, 2.0, 4.0).unwrap();
+        transform_solid(t, bore, &Mat4::translation(0.0, 0.0, -1.0)).unwrap();
+        ring = boolean(t, BooleanOp::Cut, ring, bore).unwrap();
+        transform_solid(t, ring, &Mat4::translation(0.0, 0.0, 3.0)).unwrap();
+        let core = make_cylinder(t, 1.0, 8.0).unwrap();
+        let mut void = make_cylinder(t, 5.0, 8.0).unwrap();
+        for lump in [ring, core] {
+            void = boolean(t, BooleanOp::Cut, void, lump).unwrap();
+        }
+        block_around(t, void, (6.0, 6.0, 2.0))
+    };
+    let disc = |r: f64| PI * r * r;
+    let cases: [(&str, Build, f64); 2] = [
+        (
+            "bosses",
+            bosses,
+            2.0_f64.mul_add(-disc(1.4) * 3.5, 9.2 * 9.2 * 7.2),
+        ),
+        (
+            "core",
+            core,
+            (disc(4.6) - disc(1.4)).mul_add(4.4, (disc(1.6) - disc(1.4)) * 2.8),
+        ),
+    ];
+    for (name, make, room) in cases {
+        for (pose, place) in poses() {
+            let label = format!("{name} {pose}");
+            let mut topo = Topology::new();
+            let solid = make(&mut topo);
+            transform_solid(&mut topo, solid, &place).unwrap();
+            let passed = offset_solid_v2(&mut topo, solid, 0.6);
+            assert!(passed.is_err(), "{label}: {passed:?}");
+            let apart = offset_solid_v2(&mut topo, solid, 0.4).expect(&label);
+            assert_exact(&topo, apart, 12.8_f64.powi(3) - room, &label);
+        }
+    }
+}
+
+/// Two holes of radius 1 through a plate, tilted 0.6 one way and the other,
+/// their axes 2.4 apart in the middle of the plate. Grown to 2 they cross
+/// inside the plate, far from every rim. Grown to 1.15 they stay apart.
+#[test]
+fn holes_that_grow_into_each_other_are_an_error() {
+    for (pose, place) in poses() {
+        let mut topo = Topology::new();
+        let mut plate = make_box(&mut topo, 30.0, 30.0, 10.0).unwrap();
+        for side in [-1.0, 1.0] {
+            let rod = make_cylinder(&mut topo, 1.0, 60.0).unwrap();
+            let across = Mat4::translation(1.2_f64.mul_add(side, 15.0), 15.0, 5.0)
+                * Mat4::rotation_x(0.6 * side)
+                * Mat4::translation(0.0, 0.0, -30.0);
+            transform_solid(&mut topo, rod, &across).unwrap();
+            plate = boolean(&mut topo, BooleanOp::Cut, plate, rod).unwrap();
+        }
+        transform_solid(&mut topo, plate, &place).unwrap();
+        let passed = offset_solid_v2(&mut topo, plate, -1.0);
+        assert!(passed.is_err(), "{pose}: {passed:?}");
+        let apart = offset_solid_v2(&mut topo, plate, -0.15).expect(pose);
+        let hole = PI * 1.15 * 1.15 / 0.6_f64.cos();
+        let truth = 9.7 * 2.0_f64.mul_add(-hole, 29.7 * 29.7);
+        assert_exact(&topo, apart, truth, pose);
     }
 }
 

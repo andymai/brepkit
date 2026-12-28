@@ -52,7 +52,7 @@ use crate::data::OffsetData;
 ///
 /// Positive distance offsets outward (enlarges), negative inward (shrinks).
 /// A solid with cavities is offset outward only, and only while each cavity
-/// keeps its faces or closes up.
+/// keeps its faces. The result is not checked for walls that passed each other.
 ///
 /// # Errors
 ///
