@@ -30,8 +30,8 @@ pub use decompose::{
 pub use evaluator::SurfaceEvaluator;
 pub use fitting::{approximate, interpolate};
 pub use knot_ops::{
-    curve_knot_insert, curve_knot_refine, curve_knot_remove, curve_split, surface_knot_insert_u,
-    surface_knot_insert_v,
+    closed_curve_span, curve_knot_insert, curve_knot_refine, curve_knot_remove, curve_split,
+    surface_knot_insert_u, surface_knot_insert_v,
 };
 pub use power_basis::PowerBasis1D;
 pub use projection::{

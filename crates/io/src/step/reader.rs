@@ -38,11 +38,11 @@ use crate::IoError;
 pub fn read_step(input: &str, topo: &mut Topology) -> Result<Vec<SolidId>, IoError> {
     let entities = parse_step_entities(input)?;
     let header = input.find("DATA;").map_or(input, |end| &input[..end]);
-    let legacy_bounds =
-        header.contains(super::EXPORT_DESCRIPTION) && !header.contains(super::ISO_FACE_BOUNDS);
+    let own_export = header.contains(super::EXPORT_DESCRIPTION);
+    let legacy_bounds = own_export && !header.contains(super::ISO_FACE_BOUNDS);
     let mut builder = StepBuilder::new(topo, &entities, legacy_bounds);
-    builder.legacy_cones =
-        header.contains(super::EXPORT_DESCRIPTION) && !header.contains(super::ISO_CONE_ANGLES);
+    builder.own_export = own_export;
+    builder.legacy_cones = own_export && !header.contains(super::ISO_CONE_ANGLES);
     builder.build_all_solids()
 }
 
@@ -127,6 +127,9 @@ struct StepBuilder<'a> {
     edge_cache: HashMap<u64, brepkit_topology::edge::EdgeId>,
     /// The vertex a face's vertex loop names, such as a cone's apex.
     vertex_loops: HashMap<brepkit_topology::face::FaceId, brepkit_topology::vertex::VertexId>,
+    /// A brepkit export. Those before 4.2.3 wrote an edge stored back along
+    /// its curve as running forward along it.
+    own_export: bool,
     /// An earlier brepkit export: its bounds already run about the surface's
     /// normal.
     legacy_bounds: bool,
@@ -165,6 +168,7 @@ impl<'a> StepBuilder<'a> {
             vertex_cache: HashMap::new(),
             edge_cache: HashMap::new(),
             vertex_loops: HashMap::new(),
+            own_export: false,
             legacy_bounds,
             legacy_cones: false,
             unit: 1.0,
@@ -1652,7 +1656,14 @@ impl<'a> StepBuilder<'a> {
         };
         let curve = match curve {
             EdgeCurve::NurbsCurve(n) => {
-                let n = self.cut_from_closure(n, start_vp, end_vp)?;
+                let n = self
+                    .cut_from_closure(n, start_vp, end_vp)
+                    .map_err(|e| match e {
+                        IoError::ParseError { reason } => IoError::ParseError {
+                            reason: format!("EDGE_CURVE #{ec_ref}: {reason}"),
+                        },
+                        other => other,
+                    })?;
                 EdgeCurve::NurbsCurve(self.trimmed_to_vertices_off_it(n, start_vp, end_vp)?)
             }
             other => other,
@@ -1669,63 +1680,112 @@ impl<'a> StepBuilder<'a> {
     }
 
     /// A B-spline edge running from one of its closed curve's points round
-    /// to the curve's closure (or from the closure on): the curve cut to
-    /// that run. The edge runs its curve from start to end (`same_sense`
-    /// read already), so an edge ending at the closure runs on to the
-    /// curve's end, one starting there from the curve's start. Left whole,
-    /// its span would be read from its vertices, which a closed curve's
-    /// closure leaves two ways to take, and the shorter one is not always
-    /// the edge's (a wall's top edge running round the far side of a slot
-    /// cut into the wall read as running across the slot). A curve that is
-    /// not closed, or neither vertex at its closure, is left as it is.
+    /// to the curve's closure, from the closure on, or across it: the curve
+    /// cut to that run. The edge runs its curve from start to end
+    /// (`same_sense` read already), so an edge ending at the closure runs on
+    /// to the curve's end, one starting there from the curve's start, and one
+    /// whose end comes before its start on the curve runs across the closure.
+    /// Left whole, its span would be read from its vertices, which a closed
+    /// curve's closure leaves two ways to take, and the shorter one is not
+    /// always the edge's (a wall's top edge running round the far side of a
+    /// slot cut into the wall read as running across the slot); an edge across
+    /// the closure read as running back over the rest of the curve. A closed
+    /// edge runs once round from its vertex, so its curve is started there. A
+    /// curve that is not closed, or that the edge runs along between its ends,
+    /// is left as it is.
     fn cut_from_closure(
         &self,
         curve: brepkit_math::nurbs::NurbsCurve,
         start: brepkit_topology::vertex::VertexId,
         end: brepkit_topology::vertex::VertexId,
     ) -> Result<brepkit_math::nurbs::NurbsCurve, IoError> {
-        use brepkit_math::nurbs::knot_ops::curve_split;
+        use brepkit_math::nurbs::knot_ops::{closed_curve_span, curve_split};
         use brepkit_math::nurbs::projection::project_point_to_curve;
         use brepkit_math::traits::ParametricCurve;
-        if start == end {
+        let (d0, d1) = ParametricCurve::domain(&curve);
+        let (first, last) = (curve.evaluate(d0), curve.evaluate(d1));
+        let size = curve
+            .control_points()
+            .iter()
+            .map(|&p| (p - first).length())
+            .fold(0.0, f64::max);
+        // Where the curve closes: its two ends one point, to the digits a
+        // file holds (1.1e-6 apart on a rim 17 across, in one file).
+        if (first - last).length() > (1e-6 * size).max(self.weld_band()) {
             return Ok(curve);
         }
-        let points = curve.control_points();
-        let (Some(&first), Some(&last)) = (points.first(), points.last()) else {
-            return Ok(curve);
-        };
         let (p0, p1) = (
             self.topo.vertex(start)?.point(),
             self.topo.vertex(end)?.point(),
         );
-        let span = (p1 - p0).length();
-        // Where the curve closes: its two ends one point, a vertex on it.
-        let close = 1e-9 * span.max(1.0);
+        // A closed edge's vertices are no distance apart: the curve's size
+        // stands for it.
+        let span = if start == end {
+            size
+        } else {
+            (p1 - p0).length()
+        };
         let weld = (1e-6 * span).max(1e-7);
-        if (first - last).length() > close {
-            return Ok(curve);
-        }
-        let (at_start, at_end) = ((p0 - first).length() <= weld, (p1 - first).length() <= weld);
-        if at_start == at_end {
-            return Ok(curve);
-        }
-        let (d0, d1) = ParametricCurve::domain(&curve);
-        let other = if at_start { p1 } else { p0 };
-        let Ok(hit) = project_point_to_curve(&curve, other, 1e-12) else {
+        let off_closure = |p: Point3| (p - first).length().min((p - last).length());
+        let at_closure = |p: Point3| off_closure(p) <= weld;
+        // Vertices this near the curve for the distance between them lie on
+        // it in the order of their feet. In the weld band, that is so for a
+        // gap up to a tenth of the distance.
+        let allowed = self.gap_allowed(span).max(self.weld_band().min(0.1 * span));
+        let reach = if at_closure(p0) || at_closure(p1) {
+            weld.max(allowed)
+        } else {
+            allowed
+        };
+        let slack = (1e-9 * (d1 - d0)).max(super::SAME_KNOT);
+        // Where a vertex lies on the curve, the closure read as its start;
+        // `None` for one farther off than `reach`. One at a knot but for its
+        // rounding reads there: a cut beside the knot leaves a span so short
+        // that the writer takes its two knots for one. A knot this near can
+        // still lie far along the curve, and then the foot stays.
+        let foot = |p: Point3| {
+            if at_closure(p) {
+                return Some(d0);
+            }
+            let hit = project_point_to_curve(&curve, p, 1e-12).ok()?;
+            let off = |k: &f64| (k - hit.parameter).abs();
+            let beside =
+                |k: &f64| off(k) <= slack && (curve.evaluate(*k) - hit.point).length() <= weld;
+            let knots = curve.knots().iter().copied().filter(beside);
+            let at = knots
+                .min_by(|a, b| off(a).total_cmp(&off(b)))
+                .unwrap_or(hit.parameter);
+            (hit.distance <= reach).then_some(if at > d0 && at < d1 { at } else { d0 })
+        };
+        let (Some(from), Some(to)) = (foot(p0), foot(p1)) else {
             return Ok(curve);
         };
-        let slack = 1e-9 * (d1 - d0);
-        if hit.distance > weld.max(1e-3 * span)
-            || hit.parameter <= d0 + slack
-            || hit.parameter >= d1 - slack
-        {
+        let (clear_start, clear_end) = (from > d0, to > d0);
+        if !clear_start && !clear_end {
             return Ok(curve);
+        }
+        if clear_start && clear_end {
+            let left_whole = if start == end {
+                // Its vertex off the curve can stand for the closure as well
+                // as for the foot beside it.
+                off_closure(p0) <= 2.0 * (p0 - curve.evaluate(from)).length()
+            } else {
+                // The kernel stores an edge back along a closed curve only as
+                // the shorter way round.
+                from <= to || (self.own_export && from - to <= 0.5 * (d1 - d0))
+            };
+            if left_whole {
+                return Ok(curve);
+            }
+            return closed_curve_span(&curve, from, to).map_err(|e| IoError::ParseError {
+                reason: format!("an edge across the start of its closed curve: {e}"),
+            });
         }
         // Ending at the closure: the run from the other vertex on to the
         // curve's end. Starting there: from the curve's start to it.
-        Ok(match curve_split(&curve, hit.parameter) {
+        Ok(match curve_split(&curve, from.max(to)) {
             Ok((before, after)) => {
-                if at_end {
+                if clear_start {
                     after
                 } else {
                     before
@@ -1733,6 +1793,26 @@ impl<'a> StepBuilder<'a> {
             }
             Err(_) => curve,
         })
+    }
+
+    /// The band an edge's vertices weld to its curve in, 1e-5 mm, in the
+    /// file's unit.
+    fn weld_band(&self) -> f64 {
+        const WELD_BAND: f64 = 1e-5;
+        if self.unit.is_finite() && self.unit > 0.0 {
+            WELD_BAND / self.unit
+        } else {
+            WELD_BAND
+        }
+    }
+
+    /// How far a vertex may stand off its B-spline edge's curve and still
+    /// bound the edge there, for vertices `span` apart: a thousandth of that.
+    /// A gap the file's own uncertainty covers is the writer's rounding
+    /// however short the edge (a 0.07 edge with its vertex 5.6e-4 off its
+    /// curve, in a file stating 1e-3), up to a hundredth of the edge.
+    fn gap_allowed(&self, span: f64) -> f64 {
+        (1e-3 * span).max(self.uncertainty.min(1e-2 * span))
     }
 
     /// A B-spline edge's curve cut to the part between its vertices, where a
@@ -1757,13 +1837,7 @@ impl<'a> StepBuilder<'a> {
         use brepkit_math::nurbs::knot_ops::curve_split;
         use brepkit_math::nurbs::projection::project_point_to_curve;
         use brepkit_math::traits::ParametricCurve;
-        const WELD_BAND: f64 = 1e-5;
-        let unit = if self.unit.is_finite() && self.unit > 0.0 {
-            self.unit
-        } else {
-            1.0
-        };
-        let band = WELD_BAND / unit;
+        let band = self.weld_band();
         let (p0, p1) = (
             self.topo.vertex(start)?.point(),
             self.topo.vertex(end)?.point(),
@@ -1779,11 +1853,7 @@ impl<'a> StepBuilder<'a> {
             return Ok(curve);
         };
         let (gap0, gap1) = (h0.distance, h1.distance);
-        // A gap the file's own uncertainty covers is the writer's rounding
-        // however short the edge (a 0.07 edge with its vertex 5.6e-4 off its
-        // curve, in a file stating 1e-3), up to a hundredth of the edge.
-        let allowed = (1e-3 * span).max(self.uncertainty.min(1e-2 * span));
-        if gap0.max(gap1) <= band || gap0.max(gap1) > allowed {
+        if gap0.max(gap1) <= band || gap0.max(gap1) > self.gap_allowed(span) {
             return Ok(curve);
         }
         let (d0, d1) = ParametricCurve::domain(&curve);
@@ -1875,16 +1945,10 @@ impl<'a> StepBuilder<'a> {
         end: brepkit_topology::vertex::VertexId,
     ) -> Result<(), IoError> {
         use brepkit_math::traits::ParametricCurve;
-        const WELD_BAND: f64 = 1e-5;
         if self.uncertainty <= 0.0 {
             return Ok(());
         }
-        let unit = if self.unit.is_finite() && self.unit > 0.0 {
-            self.unit
-        } else {
-            1.0
-        };
-        let band = WELD_BAND / unit;
+        let band = self.weld_band();
         let (d0, d1) = ParametricCurve::domain(curve);
         for (v, at) in [(start, d0), (end, d1)] {
             let point = self.topo.vertex(v)?.point();

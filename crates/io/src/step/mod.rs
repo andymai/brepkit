@@ -30,6 +30,9 @@ const ISO_FACE_BOUNDS: &str = "face bounds per ISO 10303-42";
 /// across the axis.
 const ISO_CONE_ANGLES: &str = "cone semi-angles per ISO 10303-42";
 
+/// Two knots of one curve or surface nearer than this are written as one.
+const SAME_KNOT: f64 = 1e-10;
+
 /// Gives each vertex of `solids` the linear tolerance, in the millimetres
 /// the solids are placed in, raised where one of its edges' curves ends off
 /// it. The reader builds each vertex with the linear tolerance in the
