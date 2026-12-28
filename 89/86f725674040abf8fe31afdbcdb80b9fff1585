@@ -1,0 +1,41 @@
+crates/algo/src/builder/face_splitter/mod.rs
+  s_53389b109e49fd::t_50ba9e8d5954ea 3947,3951-3954,3957-3958
+  s_53389b109e49fd::t_9a002578e0b7e4 12930
+  s_53389b109e49fd::t_7f43309990d15c 3948-3950,3955-3956
+  s_53389b109e49fd::t_d6448fa416b6cb 12918-12919
+crates/algo/src/builder/builder_solid.rs
+  s_53389b109e49fd::t_f6ef6270fa89cf 1865-1876,1908
+  s_53389b109e49fd::t_a25e9f61fba41f 1879-1882,1903,1906,1909-1910,1912-1920
+  s_53389b109e49fd::t_9938a2e5759223 16,23,1911
+crates/algo/src/pave_filler/phase_ve.rs
+  s_53389b109e49fd::t_f6ef6270fa89cf 160
+crates/algo/src/pave_filler/phase_ff.rs
+  s_53389b109e49fd::t_0f09e8e2d9a429 731,734-735,739
+crates/operations/tests/blocks_with_different_pockets.rs
+  s_53389b109e49fd::t_d6448fa416b6cb 80,102-103
+  s_53389b109e49fd::t_11674e060d8f00 1-79,81-101,104-133
+crates/algo/src/builder/face_splitter/edge_splitting.rs
+  s_53389b109e49fd::t_afadee0d9373e8 1186-1188
+crates/operations/src/boolean/mod.rs
+  s_53389b109e49fd::t_f3f53435cb5a49 309-310,312,2954-2955,3529-3532,3538-3579
+  s_53389b109e49fd::t_523b1dc2a44014 3580-3581
+crates/operations/src/boolean/assembly.rs
+  s_53389b109e49fd::t_644ae044fce9a5 763-775,834-851
+  s_53389b109e49fd::t_f2ef27d295c482 852-853
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8986f725674040abf8fe31afdbcdb80b9fff1585",
+  "prompts": {},
+  "sessions": {
+    "s_53389b109e49fd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "1d82b00a-508f-49e2-8f84-14a79bc54779",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
