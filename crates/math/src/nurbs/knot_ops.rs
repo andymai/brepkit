@@ -555,16 +555,33 @@ pub fn curve_split(curve: &NurbsCurve, u: f64) -> Result<(NurbsCurve, NurbsCurve
 /// The curve's two ends are one point, and `to` does not come after `from`.
 /// Where the two are equal, the part is the whole curve, started there. The
 /// part's domain starts at `from` and is as long as the two pieces' together.
+/// A parameter a rounding error from a knot is read as that knot.
 ///
 /// # Errors
 ///
 /// Returns an error if either parameter is not inside the curve's domain.
 pub fn closed_curve_span(curve: &NurbsCurve, from: f64, to: f64) -> Result<NurbsCurve, MathError> {
-    let (_, first) = curve_split(curve, from)?;
-    let (second, _) = curve_split(curve, to)?;
+    let (min, max) = curve.domain();
+    let shift = max - min;
+    // A span this short can round to nothing where its knots are shifted.
+    let rounding = 16.0 * f64::EPSILON * (min.abs().max(max.abs()) + shift);
+    let inside = |u: f64| {
+        let near = |k: &&f64| (**k - u).abs() <= rounding;
+        let value = curve.knots().iter().find(near).copied().unwrap_or(u);
+        if value > min && value < max {
+            Ok(value)
+        } else {
+            Err(MathError::ParameterOutOfRange { value, min, max })
+        }
+    };
+    let (_, first) = curve_split(curve, inside(from)?)?;
+    let (second, _) = curve_split(curve, inside(to)?)?;
+    // Knots that are not clamped run on past the curve's ends. The split
+    // refuses an end that is clamped.
+    let first = curve_split(&first, max).map_or(first, |(before, _)| before);
+    let second = curve_split(&second, min).map_or(second, |(_, after)| after);
     let p = curve.degree();
     let (k1, k2) = (first.knots(), second.knots());
-    let shift = k1[k1.len() - 1] - k2[0];
     let mut knots = k1[..k1.len() - 1].to_vec();
     knots.extend(k2[p + 1..].iter().map(|k| k + shift));
     let mut points = first.control_points().to_vec();
@@ -620,8 +637,69 @@ mod tests {
         assert!((whole.evaluate(from) - curve.evaluate(from)).length() < 1e-12);
         assert!((whole.evaluate(from + 1.1) - curve.evaluate(2.0)).length() < 1e-12);
         assert!((whole.evaluate(from + 4.0) - curve.evaluate(from)).length() < 1e-12);
-        assert!(closed_curve_span(&curve, 6.0, to).is_err());
-        assert!(closed_curve_span(&curve, from, 2.0).is_err());
+        for outside in [2.0, 6.0, 1.5, 6.5, 2.0 + 1e-16, f64::NAN] {
+            assert!(closed_curve_span(&curve, outside, to).is_err());
+            assert!(closed_curve_span(&curve, from, outside).is_err());
+        }
+    }
+
+    /// Cut a rounding error beside a knot, on a domain whose shifted knots
+    /// round more coarsely than the cut does.
+    #[test]
+    fn a_closed_curve_is_cut_beside_a_knot() {
+        let points = [
+            (4.0, 0.0),
+            (4.0, 3.0),
+            (0.0, 5.0),
+            (-4.0, 1.0),
+            (-1.0, -4.0),
+            (4.0, 0.0),
+        ]
+        .map(|(x, y)| Point3::new(x, y, 0.0));
+        let knots = vec![-3.0, -3.0, -3.0, -3.0, 13.6, 30.3, 47.0, 47.0, 47.0, 47.0];
+        let curve = NurbsCurve::new(3, knots, points.to_vec(), vec![1.0; 6]).expect("curve");
+        for knot in [13.6_f64, 30.3] {
+            for ulps in -6..=6 {
+                let at = knot + f64::from(ulps) * 1.8e-15;
+                let whole = closed_curve_span(&curve, at, at).expect("whole");
+                assert!(whole.is_well_formed(), "{ulps} from {knot}");
+                let (t0, t1) = whole.domain();
+                for t in [t0, 0.5 * (t0 + t1), t1] {
+                    let on_curve = if t < 47.0 { t } else { t - 50.0 };
+                    let gap = (whole.evaluate(t) - curve.evaluate(on_curve)).length();
+                    assert!(gap < 1e-12, "{gap} apart at {t}, {ulps} from {knot}");
+                }
+            }
+        }
+    }
+
+    /// A closed cubic on uniform knots, which run on past its two ends.
+    #[test]
+    fn a_span_of_a_closed_curve_that_is_not_clamped_follows_the_curve() {
+        let pole = |k: usize| {
+            let angle = 0.785 * (k % 8) as f64;
+            Point3::new(9.0 * angle.cos(), 6.0 * angle.sin(), 0.0)
+        };
+        let curve = NurbsCurve::new(
+            3,
+            (0..15).map(f64::from).collect(),
+            (0..11).map(pole).collect(),
+            vec![1.0; 11],
+        )
+        .expect("curve");
+        assert!((curve.evaluate(3.0) - curve.evaluate(11.0)).length() < 1e-12);
+        for (from, to) in [(9.3, 4.2), (6.0, 6.0), (10.5, 3.5)] {
+            let span = closed_curve_span(&curve, from, to).expect("span");
+            assert!(span.is_well_formed());
+            let (s0, s1) = span.domain();
+            assert!((s0 - from).abs() < 1e-12 && (s1 - to - 8.0).abs() < 1e-12);
+            for k in 0..=40 {
+                let t = s0 + (s1 - s0) * f64::from(k) / 40.0;
+                let on_curve = if t <= 11.0 { t } else { t - 8.0 };
+                let gap = (span.evaluate(t) - curve.evaluate(on_curve)).length();
+                assert!(gap < 1e-12, "{gap} apart at {t} from {from} to {to}");
+            }
+        }
     }
 
     /// Knots closer than the split can tell apart read as one, past the degree

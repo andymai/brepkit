@@ -15,10 +15,11 @@ mod step_text;
 use std::f64::consts::{FRAC_PI_4, PI, TAU};
 
 use brepkit_io::step::reader::read_step;
+use brepkit_io::step::writer::write_step;
 use brepkit_math::mat::Mat4;
 use brepkit_math::nurbs::curve::NurbsCurve;
-use brepkit_math::nurbs::knot_ops::closed_curve_span;
-use brepkit_math::vec::Point3;
+use brepkit_math::nurbs::knot_ops::{closed_curve_span, curve_split};
+use brepkit_math::vec::{Point3, Vec3};
 use brepkit_operations::blend_ops::fillet_v2;
 use brepkit_operations::classify::{PointClassification, classify_point};
 use brepkit_operations::extrude::extrude;
@@ -73,6 +74,19 @@ fn outline(z: f64) -> NurbsCurve {
     .unwrap()
 }
 
+/// `curve` moved up by `z`.
+fn raised(curve: &NurbsCurve, z: f64) -> NurbsCurve {
+    let up = Vec3::new(0.0, 0.0, z);
+    let points = curve.control_points().iter().map(|&p| p + up).collect();
+    NurbsCurve::new(
+        curve.degree(),
+        curve.knots().to_vec(),
+        points,
+        curve.weights().to_vec(),
+    )
+    .unwrap()
+}
+
 /// `curve` as a STEP record.
 fn curve_record(s: &mut StepText, curve: &NurbsCurve) -> u64 {
     let points: Vec<String> = curve
@@ -98,14 +112,14 @@ fn curve_record(s: &mut StepText, curve: &NurbsCurve) -> u64 {
     ))
 }
 
-/// The prism with a vertex at each of the outline's parameters `cuts`, in
+/// The prism of `curve`, its walls swept from `wall`, the same outline, with
+/// a vertex at each of the parameters `cuts` of `curve`, in
 /// their order round it. With `against`, every other edge of the outline is
 /// written from its end back to its start, against the curve. The vertices
 /// stand `gap` off the curve, by turns outside and inside it, and the file
 /// states an uncertainty of twice that.
-fn prism(cuts: &[f64], against: bool, gap: f64) -> String {
+fn prism(curve: &NurbsCurve, wall: &NurbsCurve, cuts: &[f64], against: bool, gap: f64) -> String {
     let mut s = StepText::new();
-    let curve = outline(0.0);
     let n = cuts.len();
     let corners: Vec<[f64; 2]> = cuts
         .iter()
@@ -116,8 +130,8 @@ fn prism(cuts: &[f64], against: bool, gap: f64) -> String {
         })
         .collect();
     let (bottom_c, top_c) = (
-        curve_record(&mut s, &curve),
-        curve_record(&mut s, &outline(HEIGHT)),
+        curve_record(&mut s, curve),
+        curve_record(&mut s, &raised(curve, HEIGHT)),
     );
     let rim = |s: &mut StepText, z: f64| -> Vec<u64> {
         corners.iter().map(|c| s.vertex([c[0], c[1], z])).collect()
@@ -159,8 +173,9 @@ fn prism(cuts: &[f64], against: bool, gap: f64) -> String {
     // crossed with the sweep, outward round a counter-clockwise outline.
     let up = s.direction([0.0, 0.0, 1.0]);
     let sweep = s.add(format!("VECTOR('',#{up},1.)"));
+    let wall_c = curve_record(&mut s, wall);
     let wall_surface = s.add(format!(
-        "SURFACE_OF_LINEAR_EXTRUSION('',#{bottom_c},#{sweep})"
+        "SURFACE_OF_LINEAR_EXTRUSION('',#{wall_c},#{sweep})"
     ));
     let mut faces = vec![bottom, top];
     for k in 0..n {
@@ -192,14 +207,30 @@ fn prism(cuts: &[f64], against: bool, gap: f64) -> String {
 
 /// The prism with one vertex on each rim, where the wall closes, and one wall
 /// round it. The rims' curves start and end at the outline's parameter `at`,
-/// as curves of a plane's cut through a wall can: away from the vertex.
-fn drum(at: f64) -> String {
+/// as curves of a plane's cut through a wall can: away from the vertex. Their
+/// control points are written to `digits` decimals.
+fn drum(at: f64, digits: i32) -> String {
     let mut s = StepText::new();
     let seam = [POLE[0][0], POLE[0][1]];
     let wall_c = curve_record(&mut s, &outline(0.0));
     let rim = |s: &mut StepText, z: f64| {
         let vertex = s.vertex([seam[0], seam[1], z]);
-        let curve = curve_record(s, &closed_curve_span(&outline(z), at, at).unwrap());
+        let curve = closed_curve_span(&outline(z), at, at).unwrap();
+        let grid = 10_f64.powi(digits);
+        let to_grid = |x: f64| (x * grid).round() / grid;
+        let points = curve
+            .control_points()
+            .iter()
+            .map(|p| Point3::new(to_grid(p.x()), to_grid(p.y()), p.z()))
+            .collect();
+        let curve = NurbsCurve::new(
+            curve.degree(),
+            curve.knots().to_vec(),
+            points,
+            curve.weights().to_vec(),
+        )
+        .unwrap();
+        let curve = curve_record(s, &curve);
         (vertex, s.edge(vertex, vertex, curve))
     };
     let ((low, bottom_e), (high, top_e)) = (rim(&mut s, 0.0), rim(&mut s, HEIGHT));
@@ -231,32 +262,33 @@ fn drum(at: f64) -> String {
     s.finish()
 }
 
-/// 4000 chords of the outline.
-fn outline_points() -> Vec<Point3> {
-    let curve = outline(0.0);
-    (0..=4000)
-        .map(|k| curve.evaluate(f64::from(k) / 4000.0))
+/// The ends of `n` chords of `curve`.
+fn chords(curve: &NurbsCurve, n: u32) -> Vec<Point3> {
+    let (t0, t1) = curve.domain();
+    (0..=n)
+        .map(|k| curve.evaluate(t0 + (t1 - t0) * f64::from(k) / f64::from(n)))
         .collect()
 }
 
-/// The outline's area, by the shoelace over a fine sampling of the curve.
+/// The area in `curve`, by the shoelace over a fine sampling of it.
+fn area(curve: &NurbsCurve) -> f64 {
+    let doubled: f64 = chords(curve, 200_000)
+        .windows(2)
+        .map(|w| w[0].x() * w[1].y() - w[1].x() * w[0].y())
+        .sum();
+    0.5 * doubled
+}
+
+/// The outline's area.
 fn outline_area() -> f64 {
-    let curve = outline(0.0);
-    let n = 200_000;
-    let mut area = 0.0;
-    let mut prev = curve.evaluate(0.0);
-    for k in 1..=n {
-        let p = curve.evaluate(f64::from(k) / f64::from(n));
-        area += prev.x() * p.y() - p.x() * prev.y();
-        prev = p;
-    }
-    0.5 * area
+    area(&outline(0.0))
 }
 
 #[test]
 fn an_edge_running_round_a_closed_spline_the_long_way_keeps_its_span() {
+    let curve = outline(0.0);
     let mut topo = Topology::new();
-    let solid = read_step(&prism(&[0.0, 0.3], false, 0.0), &mut topo).unwrap()[0];
+    let solid = read_step(&prism(&curve, &curve, &[0.0, 0.3], false, 0.0), &mut topo).unwrap()[0];
     let report = validate_solid(&topo, solid).unwrap();
     assert!(report.is_valid(), "{:?}", report.issues);
     let volume = solid_volume(&topo, solid, 1e-3).unwrap();
@@ -302,10 +334,11 @@ fn cap(topo: &Topology, solid: SolidId, pose: &Mat4) -> FaceId {
 }
 
 /// What is wrong, in three poses, with the solid that `make` gives: its
-/// volume must be `truth`, `within` a share of it, and at height `level` it
-/// must hold the outline.
+/// volume must be `truth`, `within` a share of it, at height `level` it must
+/// hold the area in `curve`, and it must come back from a STEP file the same.
 fn faults(
     name: &str,
+    curve: &NurbsCurve,
     (truth, within, level): (f64, f64, f64),
     make: impl Fn(&mut Topology, &Mat4) -> SolidId,
 ) -> Vec<String> {
@@ -318,7 +351,7 @@ fn faults(
         ("turned", turned),
         ("mirrored", Mat4::scale(-1.0, 1.0, 1.0)),
     ];
-    let rim = outline_points();
+    let rim = chords(curve, 4000);
     let mut wrong = Vec::new();
     for (pose, m) in poses {
         let mut topo = Topology::new();
@@ -344,10 +377,24 @@ fn faults(
                 misread += usize::from(read != right);
             }
         }
-        if !report.is_valid() || !tight || misread > 0 || (volume - truth).abs() > within * truth {
+        let mut again = Topology::new();
+        let written = write_step(&topo, &[solid]).unwrap();
+        let back = read_step(&written, &mut again)
+            .map_err(|e| e.to_string())
+            .map(|read| {
+                let valid = validate_solid(&again, read[0]).unwrap().is_valid();
+                (valid, solid_volume(&again, read[0], 1e-3).unwrap())
+            });
+        let same = matches!(back, Ok((true, v)) if (v - volume).abs() <= 1e-6 * truth);
+        if !report.is_valid()
+            || !tight
+            || misread > 0
+            || (volume - truth).abs() > within * truth
+            || !same
+        {
             wrong.push(format!(
                 "{pose}, {name}: valid {}, closed mesh {tight}, volume {volume} for {truth}, \
-                 {misread} points misread",
+                 {misread} points misread, read back {back:?}",
                 report.is_valid()
             ));
         }
@@ -357,6 +404,7 @@ fn faults(
 
 #[test]
 fn an_edge_across_a_closed_spline_s_start_keeps_its_span() {
+    let curve = outline(0.0);
     let truth = (outline_area() * HEIGHT, 1e-6, 0.37 * HEIGHT);
     let mut wrong = Vec::new();
     for cuts in [
@@ -368,8 +416,10 @@ fn an_edge_across_a_closed_spline_s_start_keeps_its_span() {
     ] {
         for against in [false, true] {
             let name = format!("cut at {cuts:?}, edges written backward {against}");
-            let text = prism(cuts, against, 0.0);
-            wrong.extend(faults(&name, truth, |topo, pose| part(topo, &text, pose)));
+            let text = prism(&curve, &curve, cuts, against, 0.0);
+            wrong.extend(faults(&name, &curve, truth, |topo, pose| {
+                part(topo, &text, pose)
+            }));
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
@@ -380,6 +430,7 @@ fn an_edge_across_a_closed_spline_s_start_keeps_its_span() {
 /// move the volume by less than their gap times the walls' area.
 #[test]
 fn a_short_edge_at_the_closure_keeps_its_span_with_vertices_off_the_curve() {
+    let curve = outline(0.0);
     let truth = (outline_area() * HEIGHT, 2e-5, 0.37 * HEIGHT);
     let mut wrong = Vec::new();
     for cuts in [
@@ -390,8 +441,10 @@ fn a_short_edge_at_the_closure_keeps_its_span_with_vertices_off_the_curve() {
     ] {
         for against in [false, true] {
             let name = format!("cut at {cuts:?}, edges written backward {against}");
-            let text = prism(&cuts, against, 5e-4);
-            wrong.extend(faults(&name, truth, |topo, pose| part(topo, &text, pose)));
+            let text = prism(&curve, &curve, &cuts, against, 5e-4);
+            wrong.extend(faults(&name, &curve, truth, |topo, pose| {
+                part(topo, &text, pose)
+            }));
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
@@ -405,7 +458,8 @@ fn a_closed_edge_starts_its_curve_at_its_vertex() {
     let up = |pose: &Mat4| {
         pose.mul_point(Point3::new(0.0, 0.0, 1.0)) - pose.mul_point(Point3::new(0.0, 0.0, 0.0))
     };
-    let around: f64 = outline_points()
+    let curve = outline(0.0);
+    let around: f64 = chords(&outline(0.0), 4000)
         .windows(2)
         .map(|w| (w[1] - w[0]).length())
         .sum();
@@ -416,15 +470,17 @@ fn a_closed_edge_starts_its_curve_at_its_vertex() {
     let rounded = whole - section * (around - TAU * within);
     let mut wrong = Vec::new();
     for at in [0.001, 0.2, 0.5, 0.83] {
-        let text = drum(at);
+        let text = drum(at, 15);
         let name = |what: &str| format!("{what}, rims started at {at}");
         wrong.extend(faults(
             &name("imported"),
+            &curve,
             (whole, 1e-6, 0.37 * HEIGHT),
             |topo, pose| part(topo, &text, pose),
         ));
         wrong.extend(faults(
             &name("extruded"),
+            &curve,
             (whole, 1e-6, 1.37 * HEIGHT),
             |topo, pose| {
                 let solid = part(topo, &text, pose);
@@ -434,6 +490,7 @@ fn a_closed_edge_starts_its_curve_at_its_vertex() {
         ));
         wrong.extend(faults(
             &name("rounded"),
+            &curve,
             (rounded, 1e-6, 0.37 * HEIGHT),
             |topo, pose| {
                 let solid = part(topo, &text, pose);
@@ -443,5 +500,88 @@ fn a_closed_edge_starts_its_curve_at_its_vertex() {
             },
         ));
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The rims' vertex lies at a knot of their curve but for the file's
+/// rounding.
+#[test]
+fn a_closed_edge_s_vertex_beside_a_knot_survives_a_round_trip() {
+    let curve = outline(0.0);
+    let truth = (outline_area() * HEIGHT, 1e-6, 0.37 * HEIGHT);
+    let mut wrong = Vec::new();
+    for at in [0.2, 0.5, 0.83] {
+        for digits in [6, 8, 9, 10, 11, 12, 13, 15] {
+            let name = format!("rims started at {at}, {digits} decimals");
+            let text = drum(at, digits);
+            wrong.extend(faults(&name, &curve, truth, |topo, pose| {
+                part(topo, &text, pose)
+            }));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Edges on curves that close but not at one control point: with ends as far
+/// apart as a file's digits leave them, and on uniform knots that run on past
+/// both ends. Their walls' curves close exactly.
+#[test]
+fn an_edge_across_the_start_of_a_curve_closed_another_way_keeps_its_span() {
+    let mut outlines: Vec<(String, NurbsCurve, NurbsCurve)> = [3e-8, 1e-6, 8e-6]
+        .into_iter()
+        .map(|apart| {
+            let mut points = outline(0.0).control_points().to_vec();
+            points[8] = Point3::new(10.0, -apart, 0.0);
+            let curve = NurbsCurve::new(3, KNOTS.to_vec(), points, vec![1.0; 9]).unwrap();
+            (format!("ends {apart:e} apart"), curve, outline(0.0))
+        })
+        .collect();
+    let round = (0..11)
+        .map(|k| Point3::new(POLE[k % 8][0], POLE[k % 8][1], 0.0))
+        .collect();
+    let knots = (0..15).map(|k| (f64::from(k) - 3.0) / 8.0).collect();
+    let uniform = NurbsCurve::new(3, knots, round, vec![1.0; 11]).unwrap();
+    let (_, clamped) = curve_split(&uniform, 0.0).unwrap();
+    let (clamped, _) = curve_split(&clamped, 1.0).unwrap();
+    outlines.push(("uniform knots".to_string(), uniform, clamped));
+    let mut wrong = Vec::new();
+    for (what, curve, wall) in outlines {
+        let truth = (area(&curve) * HEIGHT, 1e-6, 0.37 * HEIGHT);
+        for cuts in [&[0.1, 0.4, 0.7][..], &[0.3, 0.8], &[0.25, 0.5, 0.75]] {
+            let name = format!("{what}, cut at {cuts:?}");
+            let text = prism(&curve, &wall, cuts, false, 0.0);
+            wrong.extend(faults(&name, &curve, truth, |topo, pose| {
+                part(topo, &text, pose)
+            }));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Exports before 4.2.3 wrote an edge that runs back along its closed curve
+/// as running forward along it.
+#[test]
+fn an_old_export_s_edge_back_along_its_closed_curve_keeps_its_span() {
+    let curve = outline(0.0);
+    let forward = |record: &str| {
+        if record.contains("=EDGE_CURVE(") {
+            record.replace(".F.)", ".T.)")
+        } else {
+            record.to_string()
+        }
+    };
+    let text = prism(&curve, &curve, &[0.0, 0.2, 0.4, 0.6, 0.8], true, 0.0)
+        .replace(
+            "FILE_DESCRIPTION(('test')",
+            "FILE_DESCRIPTION(('brepkit STEP export','face bounds per ISO 10303-42')",
+        )
+        .lines()
+        .map(forward)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let truth = (outline_area() * HEIGHT, 1e-6, 0.37 * HEIGHT);
+    let wrong = faults("an old export", &curve, truth, |topo, pose| {
+        part(topo, &text, pose)
+    });
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
