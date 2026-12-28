@@ -1,0 +1,29 @@
+crates/operations/src/offset_walls.rs
+  s_53389b109e49fd::t_d03f80054a9ddd 19-20,43-45,48,328,359-361,363-370,374-375
+  s_53389b109e49fd::t_c02e7baee6753a 222-223,227,229,240,330-338,340
+  s_53389b109e49fd::t_e1a5f7d279f14a 9,203-205,207-208,215-216,219-221,224-226,228,230-238,262,275-286,302-305,315-316,325-327,339,376
+  s_53389b109e49fd::t_6a82a7c057d4de 33-37,40,42,53
+  s_53389b109e49fd::t_a7f259f3f277f0 248-251,377
+crates/operations/src/offset_v2.rs
+  s_53389b109e49fd::t_d03f80054a9ddd 6,9,52-58,60,62,67
+crates/operations/tests/offset_exact.rs
+  s_53389b109e49fd::t_5d229e13cce407 968,971-972,974-977,980-1014,1017-1020
+  s_53389b109e49fd::t_0d07d18b0bdae1 711,713-714,912-913,916-964,969-970
+  s_53389b109e49fd::t_99f1fc90690f7f 914-915,965-967,973
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "535a9ef97c9c36b0dd88837c36a051adc0ce3261",
+  "prompts": {},
+  "sessions": {
+    "s_53389b109e49fd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "1d82b00a-508f-49e2-8f84-14a79bc54779",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
