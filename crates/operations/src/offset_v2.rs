@@ -40,6 +40,23 @@ fn valid_offset(
     })
 }
 
+/// An error where `result`, an offset of `solid` or its shell with `openings`,
+/// has walls that moved past each other.
+pub(crate) fn keep_walls_apart(
+    topo: &Topology,
+    solid: SolidId,
+    result: SolidId,
+    distance: f64,
+    openings: Option<&[FaceId]>,
+) -> Result<(), OperationsError> {
+    if walls_passed(topo, solid, result, distance, openings)? {
+        return Err(OperationsError::InvalidInput {
+            reason: "the offset moves walls of the solid past each other".into(),
+        });
+    }
+    Ok(())
+}
+
 /// The offset of `solid`, valid and with no wall moved past another, where the
 /// cavities that sharp joints close up are filled.
 fn checked_offset(
@@ -59,11 +76,7 @@ fn checked_offset(
         let result = valid_offset(topo, |topo| {
             brepkit_offset::offset_solid(topo, solid, distance, options)
         })?;
-        if walls_passed(topo, solid, result, distance)? {
-            return Err(OperationsError::InvalidInput {
-                reason: "the offset moves walls of the solid past each other".into(),
-            });
-        }
+        keep_walls_apart(topo, solid, result, distance, None)?;
         *topo.solid_mut(solid)? = whole;
         Ok(result)
     })
@@ -87,15 +100,20 @@ pub fn offset_solid_v2(
 ///
 /// # Errors
 ///
-/// Returns an error if the offset fails or its result is not a valid solid.
+/// Returns an error if the offset fails, if its result is not a valid solid, or
+/// if it moves walls of the solid past each other.
 pub fn shell_v2(
     topo: &mut Topology,
     solid: SolidId,
     thickness: f64,
     exclude: &[FaceId],
 ) -> Result<SolidId, OperationsError> {
-    valid_offset(topo, |topo| {
-        brepkit_offset::thick_solid(topo, solid, thickness, exclude, OffsetOptions::default())
+    topo.transaction(|topo| {
+        let result = valid_offset(topo, |topo| {
+            brepkit_offset::thick_solid(topo, solid, thickness, exclude, OffsetOptions::default())
+        })?;
+        keep_walls_apart(topo, solid, result, thickness, Some(exclude))?;
+        Ok(result)
     })
 }
 

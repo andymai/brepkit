@@ -11,11 +11,12 @@ use brepkit_math::curves::Circle3D;
 use brepkit_math::mat::Mat4;
 use brepkit_math::nurbs::fitting::interpolate;
 use brepkit_math::vec::{Point3, Vec3};
+use brepkit_operations::OperationsError;
 use brepkit_operations::blend_ops::fillet_v2;
 use brepkit_operations::boolean::{BooleanOp, boolean};
 use brepkit_operations::extrude::extrude;
 use brepkit_operations::measure::solid_volume;
-use brepkit_operations::offset_v2::offset_solid_v2;
+use brepkit_operations::offset_v2::{offset_solid_v2, shell_v2};
 use brepkit_operations::primitives::{
     make_box, make_cone, make_convex_hull, make_cylinder, make_sphere, make_torus,
 };
@@ -763,6 +764,61 @@ fn a_pointed_cone_offsets_inward() {
     }
 }
 
+/// Cavities cut from a ball, a ring, a rod and a cone by one plane, whose
+/// deepest point is `depth` from their walls. Just past it they close up, just
+/// before it they do not.
+#[test]
+fn a_cavity_cut_by_a_plane_closes_up_at_its_depth() {
+    // A ball of radius 2 up to a height, and the ring's tube of radius 0.8.
+    let (ball, ring): (Make, Make) = (
+        |t| make_sphere(t, 2.0, 32).unwrap(),
+        |t| make_torus(t, 2.5, 0.8, 32).unwrap(),
+    );
+    let (rod, cone): (Make, Make) = (
+        |t| make_cylinder(t, 1.5, 6.0).unwrap(),
+        |t| make_cone(t, 2.0, 0.0, 5.0).unwrap(),
+    );
+    // In the plane through the axis and across the cut, a ball touches the
+    // base, the cut at `2.5 + x tan 0.5`, and the wall on the cut's high side.
+    let (rise, slant) = (0.5_f64.tan(), 1.0 / 0.5_f64.cos());
+    let in_rod = 1.5_f64.mul_add(rise, 2.5) / (1.0 + rise + slant);
+    let side = 1.16_f64.sqrt();
+    let in_cone = 2.0_f64.mul_add(rise, 2.5) / (1.0 + slant + rise * (0.4 + side));
+    let cases = [
+        ("half ball", ball, 0.0, 0.0, 1.0),
+        ("ball", ball, 1.0, 0.0, 1.5),
+        ("cap", ball, -1.0, 0.0, 0.5),
+        ("half ring", ring, 0.0, 0.0, 0.4),
+        ("ring", ring, 0.4, 0.0, 0.6),
+        ("rod", rod, 2.5, 0.5, in_rod),
+        ("cone", cone, 2.5, 0.5, in_cone),
+    ];
+    for (name, make, height, tilt, depth) in cases {
+        for (pose, place) in poses() {
+            let mut topo = Topology::new();
+            let void = make(&mut topo);
+            let above = make_box(&mut topo, 20.0, 20.0, 20.0).unwrap();
+            let on = Mat4::translation(0.0, 0.0, height)
+                * Mat4::rotation_x(tilt)
+                * Mat4::translation(-10.0, -10.0, 0.0);
+            transform_solid(&mut topo, above, &on).unwrap();
+            let void = boolean(&mut topo, BooleanOp::Cut, void, above).unwrap();
+            let solid = block_around(&mut topo, void, (6.0, 6.0, 6.0));
+            transform_solid(&mut topo, solid, &place).unwrap();
+            for past in [1.001, 1.2] {
+                let label = format!("{name} {pose}, by {past} of its depth");
+                let offset = offset_solid_v2(&mut topo, solid, past * depth).expect(&label);
+                let truth = 2.0_f64.mul_add(past * depth, 12.0).powi(3);
+                assert_exact(&topo, offset, truth, &label);
+                assert_eq!(cavity_count(&topo, offset), 0, "{label}");
+            }
+            if let Ok(offset) = offset_solid_v2(&mut topo, solid, 0.999 * depth) {
+                assert_eq!(cavity_count(&topo, offset), 1, "{name} {pose}");
+            }
+        }
+    }
+}
+
 /// Cavities wider than twice the offset across each of their walls, yet with
 /// no point farther than the offset from them all: a pointed cone, a frustum, a
 /// tetrahedron, a prism and a rod with a flat along it. Each closes up. By
@@ -971,6 +1027,28 @@ fn wide_walls_that_pass_by_a_little_are_an_error() {
     }
 }
 
+/// A square plate with two holes, tilted against each other, whose axes pass
+/// each other `half` either side of its middle.
+fn plate_with_tilted_holes(
+    topo: &mut Topology,
+    [side, height]: [f64; 2],
+    radius: f64,
+    tilt: f64,
+    half: f64,
+) -> SolidId {
+    let mut plate = make_box(topo, side, side, height).unwrap();
+    for way in [-1.0, 1.0] {
+        let rod = make_cylinder(topo, radius, 6.0 * height).unwrap();
+        let across = Mat4::translation(half.mul_add(way, 0.5 * side), 0.5 * side, 0.0)
+            * Mat4::translation(0.0, 0.0, 0.5 * height)
+            * Mat4::rotation_x(tilt * way)
+            * Mat4::translation(0.0, 0.0, -3.0 * height);
+        transform_solid(topo, rod, &across).unwrap();
+        plate = boolean(topo, BooleanOp::Cut, plate, rod).unwrap();
+    }
+    plate
+}
+
 /// Two holes of radius 1 through a plate, tilted one way and the other, that
 /// come closest in the middle of the plate. Grown there they cross, far from
 /// every rim: by 1.6 in a plate of 10, and by 0.2 in one of 300, a small part
@@ -978,28 +1056,20 @@ fn wide_walls_that_pass_by_a_little_are_an_error() {
 #[test]
 fn holes_that_grow_into_each_other_are_an_error() {
     let cases = [
-        ([30.0, 10.0], 0.6_f64, 1.2_f64, [1.0, 0.15]),
-        ([60.0, 300.0], 0.1, 1.5, [0.6, 0.4]),
+        ([30.0, 10.0], 1.0, 0.6_f64, 1.2_f64, [1.0, 0.15]),
+        ([60.0, 300.0], 1.0, 0.1, 1.5, [0.6, 0.4]),
+        ([100.0, 100.0], 5.0, 0.3, 5.25, [0.3, 0.2]),
     ];
-    for ([side, height], tilt, half, [crossed, apart]) in cases {
+    for ([side, height], radius, tilt, half, [crossed, apart]) in cases {
         for (pose, place) in poses() {
             let label = format!("{pose}, {height} thick");
             let mut topo = Topology::new();
-            let mut plate = make_box(&mut topo, side, side, height).unwrap();
-            for way in [-1.0, 1.0] {
-                let rod = make_cylinder(&mut topo, 1.0, 6.0 * height).unwrap();
-                let across = Mat4::translation(half.mul_add(way, 0.5 * side), 0.5 * side, 0.0)
-                    * Mat4::translation(0.0, 0.0, 0.5 * height)
-                    * Mat4::rotation_x(tilt * way)
-                    * Mat4::translation(0.0, 0.0, -3.0 * height);
-                transform_solid(&mut topo, rod, &across).unwrap();
-                plate = boolean(&mut topo, BooleanOp::Cut, plate, rod).unwrap();
-            }
+            let plate = plate_with_tilted_holes(&mut topo, [side, height], radius, tilt, half);
             transform_solid(&mut topo, plate, &place).unwrap();
             let passed = offset_solid_v2(&mut topo, plate, -crossed);
             assert!(passed.is_err(), "{label}: {passed:?}");
             let offset = offset_solid_v2(&mut topo, plate, -apart).expect(&label);
-            let hole = PI * (1.0 + apart).powi(2) / tilt.cos();
+            let hole = PI * (radius + apart).powi(2) / tilt.cos();
             let [side, height] = [side, height].map(|l| 2.0_f64.mul_add(-apart, l));
             let truth = height * 2.0_f64.mul_add(-hole, side * side);
             assert_exact(&topo, offset, truth, &label);
@@ -1007,17 +1077,110 @@ fn holes_that_grow_into_each_other_are_an_error() {
     }
 }
 
-/// A frustum of radii 4 and 2 and height 9 offset inward by 3. Its wall closes
-/// to a tip before it is as high as its top, so the offset wall and the offset
-/// top do not meet.
+/// Frustums offset inward until the wall closes to a tip before it is as high
+/// as the top, so the offset wall and the offset top do not meet.
 #[test]
 fn a_frustum_offset_past_its_tip_is_an_error() {
-    for (pose, place) in poses() {
-        let mut topo = Topology::new();
-        let solid = make_cone(&mut topo, 4.0, 2.0, 9.0).unwrap();
-        transform_solid(&mut topo, solid, &place).unwrap();
-        let offset = offset_solid_v2(&mut topo, solid, -3.0);
-        assert!(offset.is_err(), "{pose}: {offset:?}");
+    let cases = [([4.0, 2.0, 9.0], [2.5, 3.0]), ([3.0, 0.3, 8.0], [2.0, 3.5])];
+    for ([bottom, top, height], distances) in cases {
+        for (pose, place) in poses() {
+            let mut topo = Topology::new();
+            let solid = make_cone(&mut topo, bottom, top, height).unwrap();
+            transform_solid(&mut topo, solid, &place).unwrap();
+            for distance in distances {
+                let offset = offset_solid_v2(&mut topo, solid, -distance);
+                assert!(offset.is_err(), "{pose}, by {distance}: {offset:?}");
+            }
+        }
+    }
+}
+
+/// A solid to hollow out: its name, its build, the normal of the face that is
+/// left open, its volume from the thickness and the count of walls across that
+/// face, and for each of closed and open a thickness that fits and two that do
+/// not.
+type Hollowed<'a> = (
+    &'a str,
+    Build<'a>,
+    Vec3,
+    &'a dyn Fn(f64, f64) -> f64,
+    [[f64; 3]; 2],
+);
+
+/// The two shells of `solid` with walls of `thickness`, by both operations.
+fn shells(
+    topo: &mut Topology,
+    solid: SolidId,
+    thickness: f64,
+    open: &[FaceId],
+) -> [Result<SolidId, OperationsError>; 2] {
+    [
+        shell_v2(topo, solid, -thickness, open),
+        shell(topo, solid, thickness, open),
+    ]
+}
+
+/// A solid with a thin web, hollowed out closed and through an opening. Up to
+/// the thickness at which the inner walls meet, both shells measure their closed
+/// form. Past it both are an error.
+#[test]
+fn walls_of_a_shell_that_pass_each_other_are_an_error() {
+    // Two tilted holes 0.4 apart, open at a side.
+    let holes = |t: &mut Topology| plate_with_tilted_holes(t, [30.0, 10.0], 1.0, 0.6, 1.2);
+    let holed = |d: f64, ends: f64| {
+        let hole = |grown: f64| 2.0 * PI * (1.0 + grown).powi(2) / 0.6_f64.cos();
+        let inner = (30.0 - ends * d) * (30.0 - 2.0 * d) - hole(d);
+        10.0 * (900.0 - hole(0.0)) - (10.0 - 2.0 * d) * inner
+    };
+    // A blind hole from below that leaves 1 under the open top.
+    let blind = |t: &mut Topology| {
+        let block = make_box(t, 20.0, 20.0, 10.0).unwrap();
+        let rod = make_cylinder(t, 3.0, 14.0).unwrap();
+        transform_solid(t, rod, &Mat4::translation(10.0, 10.0, -5.0)).unwrap();
+        boolean(t, BooleanOp::Cut, block, rod).unwrap()
+    };
+    let bored = |d: f64, ends: f64| {
+        let inner = (20.0 - 2.0 * d).powi(2) * (10.0 - ends * d) - 9.0 * PI * (3.0 + d).powi(2);
+        4000.0 - 81.0 * PI - inner
+    };
+    let cube = |t: &mut Topology| make_box(t, 10.0, 8.0, 6.0).unwrap();
+    let boxed = |d: f64, ends: f64| 480.0 - (10.0 - 2.0 * d) * (8.0 - 2.0 * d) * (6.0 - ends * d);
+    let (side, up) = (Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0));
+    let cases: [Hollowed; 3] = [
+        ("holes", &holes, side, &holed, [[0.15, 0.25, 1.0]; 2]),
+        (
+            "blind hole",
+            &blind,
+            up,
+            &bored,
+            [[0.4, 0.6, 0.9], [0.9, 1.1, 1.5]],
+        ),
+        ("box", &cube, up, &boxed, [[2.9, 3.1, 3.5], [3.5, 4.1, 4.5]]),
+    ];
+    for (name, make, out, volume, thicknesses) in cases {
+        for (pose, place) in poses() {
+            let mut topo = Topology::new();
+            let solid = make(&mut topo);
+            transform_solid(&mut topo, solid, &place).unwrap();
+            let origin = Point3::new(0.0, 0.0, 0.0);
+            let turned_out = place.mul_point(origin + out) - place.mul_point(origin);
+            let opening = [top_face(&topo, solid, turned_out)];
+            for (open, [fits, close, far], ends) in [
+                (&opening[..0], thicknesses[0], 2.0),
+                (&opening[..], thicknesses[1], 1.0),
+            ] {
+                let label = format!("{name} {pose}, {} open", open.len());
+                for hollow in shells(&mut topo, solid, fits, open) {
+                    let hollow = hollow.expect(&label);
+                    assert_exact(&topo, hollow, volume(fits, ends), &label);
+                }
+                for thickness in [close, far] {
+                    for hollow in shells(&mut topo, solid, thickness, open) {
+                        assert!(hollow.is_err(), "{label}, {thickness}: {hollow:?}");
+                    }
+                }
+            }
+        }
     }
 }
 

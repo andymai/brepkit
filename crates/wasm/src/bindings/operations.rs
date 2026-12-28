@@ -182,7 +182,8 @@ impl BrepKernel {
     ///
     /// # Errors
     ///
-    /// Returns an error if thickness is non-positive or the solid is invalid.
+    /// Returns an error if thickness is non-positive, the solid is invalid, or
+    /// the inner walls pass each other or leave the solid.
     #[wasm_bindgen(js_name = "shell")]
     #[allow(clippy::needless_pass_by_value)]
     pub fn shell_solid(
