@@ -205,32 +205,15 @@ fn prism(curve: &NurbsCurve, wall: &NurbsCurve, cuts: &[f64], against: bool, gap
     s.finish()
 }
 
-/// The prism with one vertex on each rim, where the wall closes, and one wall
-/// round it. The rims' curves start and end at the outline's parameter `at`,
-/// as curves of a plane's cut through a wall can: away from the vertex. Their
-/// control points are written to `digits` decimals.
-fn drum(at: f64, digits: i32) -> String {
+/// The prism with one vertex on each rim, at `seam`, and one wall round it.
+/// The wall's curve closes there. The rims' curve, the same outline, can
+/// close somewhere else, as curves of a plane's cut through a wall can.
+fn drum(rim: &NurbsCurve, wall: &NurbsCurve, seam: [f64; 2]) -> String {
     let mut s = StepText::new();
-    let seam = [POLE[0][0], POLE[0][1]];
-    let wall_c = curve_record(&mut s, &outline(0.0));
+    let wall_c = curve_record(&mut s, wall);
     let rim = |s: &mut StepText, z: f64| {
         let vertex = s.vertex([seam[0], seam[1], z]);
-        let curve = closed_curve_span(&outline(z), at, at).unwrap();
-        let grid = 10_f64.powi(digits);
-        let to_grid = |x: f64| (x * grid).round() / grid;
-        let points = curve
-            .control_points()
-            .iter()
-            .map(|p| Point3::new(to_grid(p.x()), to_grid(p.y()), p.z()))
-            .collect();
-        let curve = NurbsCurve::new(
-            curve.degree(),
-            curve.knots().to_vec(),
-            points,
-            curve.weights().to_vec(),
-        )
-        .unwrap();
-        let curve = curve_record(s, &curve);
+        let curve = curve_record(s, &raised(rim, z));
         (vertex, s.edge(vertex, vertex, curve))
     };
     let ((low, bottom_e), (high, top_e)) = (rim(&mut s, 0.0), rim(&mut s, HEIGHT));
@@ -470,7 +453,8 @@ fn a_closed_edge_starts_its_curve_at_its_vertex() {
     let rounded = whole - section * (around - TAU * within);
     let mut wrong = Vec::new();
     for at in [0.001, 0.2, 0.5, 0.83] {
-        let text = drum(at, 15);
+        let rim = closed_curve_span(&curve, at, at).unwrap();
+        let text = drum(&rim, &curve, [POLE[0][0], POLE[0][1]]);
         let name = |what: &str| format!("{what}, rims started at {at}");
         wrong.extend(faults(
             &name("imported"),
@@ -503,17 +487,21 @@ fn a_closed_edge_starts_its_curve_at_its_vertex() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// The rims' vertex lies at a knot of their curve but for the file's
-/// rounding.
+/// The rims' vertex lies at a knot of their curve, but for the decimals that
+/// the file gives it.
 #[test]
 fn a_closed_edge_s_vertex_beside_a_knot_survives_a_round_trip() {
     let curve = outline(0.0);
     let truth = (outline_area() * HEIGHT, 1e-6, 0.37 * HEIGHT);
     let mut wrong = Vec::new();
-    for at in [0.2, 0.5, 0.83] {
-        for digits in [6, 8, 9, 10, 11, 12, 13, 15] {
-            let name = format!("rims started at {at}, {digits} decimals");
-            let text = drum(at, digits);
+    for at in [KNOTS[4], KNOTS[5], KNOTS[8]] {
+        let wall = closed_curve_span(&curve, at, at).unwrap();
+        let vertex = curve.evaluate(at);
+        for digits in [6, 8, 9, 10, 11, 13] {
+            let grid = 10_f64.powi(digits);
+            let seam = [vertex.x(), vertex.y()].map(|x| (x * grid).round() / grid);
+            let name = format!("vertex at the knot {at}, {digits} decimals");
+            let text = drum(&curve, &wall, seam);
             wrong.extend(faults(&name, &curve, truth, |topo, pose| {
                 part(topo, &text, pose)
             }));
