@@ -1,0 +1,57 @@
+crates/operations/src/offset_v2.rs
+  s_53389b109e49fd::t_89be4d950132a2 72-73,119-120
+  s_53389b109e49fd::t_044784246136ea 9,43-67,79,130
+crates/operations/tests/offset_exact.rs
+  s_53389b109e49fd::t_67da46165122af 19-21,27,720-743,763-764,767,769-791,800,802-803,805-817,845-846,851-933
+  s_53389b109e49fd::t_c0c3de333665c3 765-766,792-799,804
+  s_53389b109e49fd::t_14b3b1142d46f3 801,818,821-824,829-844,847-850
+  s_53389b109e49fd::t_383e27554a9020 819-820,825-828
+  s_53389b109e49fd::t_11a67ad21241a6 768
+  s_53389b109e49fd::t_e7cc8650808c74 744-762
+  s_9c6ed041e0e91b::t_4fcee2ea42a57d 934
+crates/operations/src/lib.rs
+  s_53389b109e49fd::t_044784246136ea 163
+CLAUDE.md
+  s_53389b109e49fd::t_e7cc8650808c74 348
+crates/offset/src/lib.rs
+  s_53389b109e49fd::t_11a67ad21241a6 55
+crates/wasm/src/bindings/operations.rs
+  s_53389b109e49fd::t_89be4d950132a2 794,807-808
+crates/offset/src/image.rs
+  s_53389b109e49fd::t_e06bc455a8eb22 34-37
+  s_53389b109e49fd::t_044784246136ea 50
+crates/operations/src/offset_walls.rs
+  s_53389b109e49fd::t_560dec089f1148 5,98,115,120,125,131-136,138,141,145,149,163-170,262-263
+  s_53389b109e49fd::t_8c5a76c4303b0e 79-83,90
+  s_53389b109e49fd::t_e30e29886c61dc 267-270,275,278-280,285-286,291-294
+  s_53389b109e49fd::t_383e27554a9020 4,12,84,86,189,207-210,212-219,221-225,227-228,231,237,247-252,254,261,276-277,282-284,287-288
+  s_53389b109e49fd::t_352eb5a2cf1a98 264-266,271-274
+  s_53389b109e49fd::t_042b20bcf16ae9 238-239,308-312
+  s_53389b109e49fd::t_5ea7d16f9663be 16,76,175-178,195
+  s_53389b109e49fd::t_67da46165122af 324,330-363
+  s_53389b109e49fd::t_044784246136ea 1-3,6-11,13-15,17-75,77-78,85,87-89,91-97,99-114,116-119,121-124,126-130,137,139-140,142-144,146-148,150-162,171-174,179-188,190-194,196-206,211,220,226,229-230,232-236,240-246,253,255-260,281,289-290,295-307,313-323,325-329,364-365
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "17ac51d76a2297aae2495ad8300438575cd5e078",
+  "prompts": {},
+  "sessions": {
+    "s_53389b109e49fd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "1d82b00a-508f-49e2-8f84-14a79bc54779",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_9c6ed041e0e91b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5ffa12e6-47fc-4669-8230-cf63b1ffff1d",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
