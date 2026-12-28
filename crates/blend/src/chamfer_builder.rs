@@ -805,6 +805,7 @@ fn start_at_seam(
 ) -> Result<(), BlendError> {
     const SAMPLES: usize = 256;
     let vertex = topo.edge(edge_id)?.start();
+    let on_seam = crate::builder_utils::close_on_seam(topo, vertex, stripe)?;
     let (face, side, (along, seam, period)) = match (
         seam_through(topo, stripe.face1, vertex)?,
         seam_through(topo, stripe.face2, vertex)?,
@@ -819,6 +820,9 @@ fn start_at_seam(
             });
         }
     };
+    if on_seam[side] {
+        return Ok(());
+    }
     let surface = topo.face(face)?.surface().clone();
     let across = |p: Point3| {
         surface
@@ -912,24 +916,12 @@ fn seam_through(
     if periods.iter().all(Option::is_none) {
         return Ok(None);
     }
-    let mut uses: Vec<(EdgeId, usize)> = Vec::new();
-    for wid in std::iter::once(f.outer_wire()).chain(f.inner_wires().iter().copied()) {
-        for oe in topo.wire(wid)?.edges() {
-            match uses.iter_mut().find(|(edge, _)| *edge == oe.edge()) {
-                Some((_, count)) => *count += 1,
-                None => uses.push((oe.edge(), 1)),
-            }
-        }
-    }
     let at = topo.vertex(vertex)?.point();
     let Some(here) = surface.project_point(at) else {
         return Ok(None);
     };
-    for (edge_id, count) in uses {
+    for edge_id in crate::builder_utils::seams_at(topo, face, vertex)? {
         let edge = topo.edge(edge_id)?;
-        if count < 2 || (edge.start() != vertex && edge.end() != vertex) {
-            continue;
-        }
         let (a, b) = (
             topo.vertex(edge.start())?.point(),
             topo.vertex(edge.end())?.point(),

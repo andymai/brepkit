@@ -12,7 +12,7 @@
 #[path = "support/step_text.rs"]
 mod step_text;
 
-use std::f64::consts::{FRAC_PI_4, PI, TAU};
+use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_4, PI, TAU};
 
 use brepkit_io::step::reader::read_step;
 use brepkit_io::step::writer::write_step;
@@ -20,7 +20,7 @@ use brepkit_math::mat::Mat4;
 use brepkit_math::nurbs::curve::NurbsCurve;
 use brepkit_math::nurbs::knot_ops::{closed_curve_span, curve_split};
 use brepkit_math::vec::{Point3, Vec3};
-use brepkit_operations::blend_ops::fillet_v2;
+use brepkit_operations::blend_ops::{chamfer_v2, fillet_v2};
 use brepkit_operations::classify::{PointClassification, classify_point};
 use brepkit_operations::extrude::extrude;
 use brepkit_operations::measure::solid_volume;
@@ -28,7 +28,8 @@ use brepkit_operations::tessellate::{is_watertight, tessellate_solid};
 use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
-use brepkit_topology::explorer::solid_faces;
+use brepkit_topology::edge::EdgeCurve;
+use brepkit_topology::explorer::{solid_edges, solid_faces};
 use brepkit_topology::face::{FaceId, FaceSurface};
 use brepkit_topology::solid::SolidId;
 use step_text::StepText;
@@ -103,12 +104,23 @@ fn curve_record(s: &mut StepText, curve: &NurbsCurve) -> u64 {
     }
     let times: Vec<String> = knots.iter().map(|(_, n)| n.to_string()).collect();
     let knots: Vec<String> = knots.iter().map(|(k, _)| format!("{k:?}")).collect();
+    let (degree, points) = (curve.degree(), points.join(","));
+    let knots = format!("({}),({}),.UNSPECIFIED.", times.join(","), knots.join(","));
+    if curve
+        .weights()
+        .iter()
+        .all(|w| w.to_bits() == 1.0_f64.to_bits())
+    {
+        return s.add(format!(
+            "B_SPLINE_CURVE_WITH_KNOTS('',{degree},({points}),.UNSPECIFIED.,.F.,.F.,{knots})"
+        ));
+    }
+    let weights: Vec<String> = curve.weights().iter().map(|w| format!("{w:?}")).collect();
     s.add(format!(
-        "B_SPLINE_CURVE_WITH_KNOTS('',{},({}),.UNSPECIFIED.,.F.,.F.,({}),({}),.UNSPECIFIED.)",
-        curve.degree(),
-        points.join(","),
-        times.join(","),
-        knots.join(",")
+        "( BOUNDED_CURVE() B_SPLINE_CURVE({degree},({points}),.UNSPECIFIED.,.F.,.F.) \
+         B_SPLINE_CURVE_WITH_KNOTS({knots}) CURVE() GEOMETRIC_REPRESENTATION_ITEM() \
+         RATIONAL_B_SPLINE_CURVE(({})) REPRESENTATION_ITEM('') )",
+        weights.join(",")
     ))
 }
 
@@ -209,24 +221,57 @@ fn prism(curve: &NurbsCurve, wall: &NurbsCurve, cuts: &[f64], against: bool, gap
 /// The wall's curve closes there. The rims' curve, the same outline, can
 /// close somewhere else, as curves of a plane's cut through a wall can.
 fn drum(rim: &NurbsCurve, wall: &NurbsCurve, seam: [f64; 2]) -> String {
+    drum_in(&Mat4::identity(), None, rim, wall, seam)
+}
+
+/// The same prism, moved by `pose` in the file, which gives each coordinate
+/// to `decimals` places.
+fn drum_in(
+    pose: &Mat4,
+    decimals: Option<i32>,
+    rim: &NurbsCurve,
+    wall: &NurbsCurve,
+    seam: [f64; 2],
+) -> String {
+    let placed = |p: Point3| {
+        let p = pose.mul_point(p);
+        let grid = decimals.map(|n| 10_f64.powi(n));
+        let put = |x: f64| grid.map_or(x, |g| (x * g).round() / g);
+        Point3::new(put(p.x()), put(p.y()), put(p.z()))
+    };
+    let at = |x: f64, y: f64, z: f64| {
+        let p = placed(Point3::new(x, y, z));
+        [p.x(), p.y(), p.z()]
+    };
+    let along = |x: f64, y: f64, z: f64| {
+        let d = pose.mul_point(Point3::new(x, y, z)) - pose.mul_point(Point3::new(0.0, 0.0, 0.0));
+        [d.x(), d.y(), d.z()]
+    };
+    let curve_in = |s: &mut StepText, curve: &NurbsCurve| {
+        let points = curve.control_points().iter().map(|&p| placed(p)).collect();
+        let (knots, weights) = (curve.knots().to_vec(), curve.weights().to_vec());
+        let curve = NurbsCurve::new(curve.degree(), knots, points, weights).unwrap();
+        curve_record(s, &curve)
+    };
     let mut s = StepText::new();
-    let wall_c = curve_record(&mut s, wall);
+    let wall_c = curve_in(&mut s, wall);
     let rim = |s: &mut StepText, z: f64| {
-        let vertex = s.vertex([seam[0], seam[1], z]);
-        let curve = curve_record(s, &raised(rim, z));
+        let vertex = s.vertex(at(seam[0], seam[1], z));
+        let curve = curve_in(s, &raised(rim, z));
         (vertex, s.edge(vertex, vertex, curve))
     };
     let ((low, bottom_e), (high, top_e)) = (rim(&mut s, 0.0), rim(&mut s, HEIGHT));
-    let line = s.line([seam[0], seam[1], 0.0], [0.0, 0.0, 1.0]);
+    let (up, across) = (along(0.0, 0.0, 1.0), along(1.0, 0.0, 0.0));
+    let line = s.line(at(seam[0], seam[1], 0.0), up);
     let side = s.edge(low, high, line);
 
-    let bottom_plane = s.plane([0.0; 3], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0]);
+    let bottom_plane = s.plane(at(0.0, 0.0, 0.0), up.map(|x| -x), across);
     let bottom_loop = s.edge_loop(&[(bottom_e, false)]);
     let bottom = s.face(&[bottom_loop], bottom_plane, true);
-    let top_plane = s.plane([0.0, 0.0, HEIGHT], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+    let top_plane = s.plane(at(0.0, 0.0, HEIGHT), up, across);
     let top_loop = s.edge_loop(&[(top_e, true)]);
     let top = s.face(&[top_loop], top_plane, true);
-    let up = s.direction([0.0, 0.0, 1.0]);
+    let up = s.direction(up);
     let sweep = s.add(format!("VECTOR('',#{up},1.)"));
     let wall_surface = s.add(format!(
         "SURFACE_OF_LINEAR_EXTRUSION('',#{wall_c},#{sweep})"
@@ -306,11 +351,11 @@ fn part(topo: &mut Topology, text: &str, pose: &Mat4) -> SolidId {
 /// The flat face at the top of a part moved by `pose`.
 fn cap(topo: &Topology, solid: SolidId, pose: &Mat4) -> FaceId {
     let on = pose.mul_point(Point3::new(0.0, 0.0, HEIGHT));
-    let holds = |&face: &FaceId| match topo.face(face).unwrap().surface() {
-        FaceSurface::Plane { normal, d } => {
-            (normal.dot(on - Point3::new(0.0, 0.0, 0.0)) - d).abs() < 1e-9
-        }
-        _ => false,
+    let holds = |&face: &FaceId| {
+        let FaceSurface::Plane { normal, d } = topo.face(face).unwrap().surface() else {
+            return false;
+        };
+        (normal.dot(on - Point3::new(0.0, 0.0, 0.0)) - d).abs() < 1e-3
     };
     let faces = solid_faces(topo, solid).unwrap();
     faces.into_iter().find(holds).unwrap()
@@ -322,8 +367,22 @@ fn cap(topo: &Topology, solid: SolidId, pose: &Mat4) -> FaceId {
 fn faults(
     name: &str,
     curve: &NurbsCurve,
-    (truth, within, level): (f64, f64, f64),
+    truth: (f64, f64, f64),
     make: impl Fn(&mut Topology, &Mat4) -> SolidId,
+) -> Vec<String> {
+    faults_in(&Mat4::identity(), name, curve, truth, |topo, pose| {
+        Ok(make(topo, pose))
+    })
+}
+
+/// The same for a part that the file itself holds moved by `placed`, and for
+/// a `make` that can fail.
+fn faults_in(
+    placed: &Mat4,
+    name: &str,
+    curve: &NurbsCurve,
+    (truth, within, level): (f64, f64, f64),
+    make: impl Fn(&mut Topology, &Mat4) -> Result<SolidId, String>,
 ) -> Vec<String> {
     let turned = Mat4::translation(30.0, -20.0, 10.0)
         * Mat4::rotation_y(0.7)
@@ -338,7 +397,14 @@ fn faults(
     let mut wrong = Vec::new();
     for (pose, m) in poses {
         let mut topo = Topology::new();
-        let solid = make(&mut topo, &m);
+        let solid = match make(&mut topo, &m) {
+            Ok(solid) => solid,
+            Err(error) => {
+                wrong.push(format!("{pose}, {name}: {error}"));
+                continue;
+            }
+        };
+        let whole = m * *placed;
         let report = validate_solid(&topo, solid).unwrap();
         let volume = solid_volume(&topo, solid, 1e-3).unwrap();
         let tight = is_watertight(&tessellate_solid(&topo, solid, 0.05).unwrap());
@@ -350,7 +416,7 @@ fn faults(
                 if distance < 0.2 {
                     continue;
                 }
-                let p = m.mul_point(Point3::new(x, y, level));
+                let p = whole.mul_point(Point3::new(x, y, level));
                 let read = classify_point(&topo, solid, p, 1e-3, 1e-7).unwrap();
                 let right = if inside {
                     PointClassification::Inside
@@ -484,6 +550,140 @@ fn a_closed_edge_starts_its_curve_at_its_vertex() {
             },
         ));
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// What is wrong with a round, or a chamfer, of 0.3 on a rim whose vertex
+/// lies on the seam of its wall, as a closed edge's vertex on a seamed wall
+/// does. The file's decimals leave the contact on the wall beside the seam,
+/// by 1e-16 to 1e-4, at its start, at its end, on one side of it or on both.
+/// The contact starts on the seam all the same, and is not cut again there.
+fn blends_from_the_seam(round: bool) -> Vec<String> {
+    let turned = Mat4::translation(30.0, -20.0, 10.0)
+        * Mat4::rotation_y(0.7)
+        * Mat4::rotation_x(0.4)
+        * Mat4::rotation_z(1.1);
+    let tilted =
+        Mat4::translation(-71.3, 12.9, 55.1) * Mat4::rotation_x(2.1) * Mat4::rotation_z(0.6);
+    let moved = Mat4::translation(0.123_456_7, 0.765_432_1, 3.333_333_3);
+    let blob = outline(0.0);
+    let quintic = {
+        let mut knots = vec![0.0; 6];
+        knots.extend([0.25, 0.5, 0.75]);
+        knots.extend([1.0; 6]);
+        NurbsCurve::new(5, knots, blob.control_points().to_vec(), vec![1.0; 9]).unwrap()
+    };
+    let circle = {
+        let corners = [
+            (1, 0),
+            (1, 1),
+            (0, 1),
+            (-1, 1),
+            (-1, 0),
+            (-1, -1),
+            (0, -1),
+            (1, -1),
+            (1, 0),
+        ];
+        let points =
+            corners.map(|(x, y)| Point3::new(10.0 * f64::from(x), 10.0 * f64::from(y), 0.0));
+        let knots = [
+            0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0,
+        ];
+        let weights = (0..9)
+            .map(|k| if k % 2 == 0 { 1.0 } else { FRAC_1_SQRT_2 })
+            .collect();
+        NurbsCurve::new(2, knots.to_vec(), points.to_vec(), weights).unwrap()
+    };
+    let sixth = 1.0 / 6.0;
+    let size = 0.3;
+    let mut wrong = Vec::new();
+    let rounds = [
+        ("blob", &blob, sixth, Mat4::identity(), Some(5)),
+        ("blob", &blob, sixth, Mat4::identity(), Some(4)),
+        ("blob", &blob, sixth, moved, Some(4)),
+        ("blob", &blob, sixth, turned, Some(4)),
+        ("circle", &circle, 0.25, tilted, Some(4)),
+    ];
+    let chamfers = [
+        ("blob", &blob, sixth - 1e-6, tilted, None),
+        ("blob", &blob, sixth, tilted, Some(6)),
+        ("quintic", &quintic, 0.5 + 2e-9, tilted, None),
+        ("circle", &circle, 0.25, tilted, Some(7)),
+        ("circle", &circle, 0.5, tilted, Some(7)),
+    ];
+    for (what, curve, at, placed, decimals) in if round { rounds } else { chamfers } {
+        let around: f64 = chords(curve, 4000)
+            .windows(2)
+            .map(|w| (w[1] - w[0]).length())
+            .sum();
+        // The section's area, and how far its centre lies inside the rim.
+        let (section, inside) = if round {
+            (
+                size * size * (1.0 - FRAC_PI_4),
+                size * (10.0 - 3.0 * PI) / (3.0 * (4.0 - PI)),
+            )
+        } else {
+            (0.5 * size * size, size / 3.0)
+        };
+        let cap_area = area(curve);
+        let truth = cap_area * HEIGHT - section * (around - TAU * inside);
+        // The decimals move each face by less than their grid.
+        let grid = decimals.map_or(0.0, |n| 10_f64.powi(-n));
+        let within = 1e-6 + grid * (around * HEIGHT + 2.0 * cap_area) / truth;
+        let wall = closed_curve_span(curve, at, at).unwrap();
+        let vertex = curve.evaluate(at);
+        let seam = [vertex.x(), vertex.y()];
+        let name = format!("{what}, vertex at {at}, {decimals:?} decimals");
+        let text = drum_in(&placed, decimals, curve, &wall, seam);
+        // At 0.37 of the height, one point of the grid reads wrong in the
+        // tilted circle's prism, also with no blend.
+        let level = 0.61 * HEIGHT;
+        wrong.extend(faults_in(
+            &placed,
+            &name,
+            curve,
+            (truth, within, level),
+            |topo, pose| {
+                let solid = part(topo, &text, pose);
+                let cap = cap(topo, solid, &(*pose * placed));
+                let cap = topo.face(cap).unwrap().outer_wire();
+                let rim = topo.wire(cap).unwrap().edges()[0].edge();
+                let blend = if round {
+                    fillet_v2(topo, solid, &[rim], size)
+                } else {
+                    chamfer_v2(topo, solid, &[rim], size, size)
+                }
+                .map_err(|e| e.to_string())?;
+                // The wall's seam is straight, and a chamfer's, but not
+                // a round's: its seam is an arc.
+                let straight = solid_edges(topo, blend.solid)
+                    .unwrap()
+                    .into_iter()
+                    .filter(|&e| matches!(topo.edge(e).unwrap().curve(), EdgeCurve::Line))
+                    .count();
+                if !blend.failed.is_empty() {
+                    Err(format!("{:?}", blend.failed))
+                } else if straight != if round { 1 } else { 2 } {
+                    Err(format!("{straight} straight edges"))
+                } else {
+                    Ok(blend.solid)
+                }
+            },
+        ));
+    }
+    wrong
+}
+
+#[test]
+fn a_rim_from_its_wall_s_seam_takes_a_round() {
+    let wrong = blends_from_the_seam(true);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn a_rim_from_its_wall_s_seam_takes_a_chamfer() {
+    let wrong = blends_from_the_seam(false);
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 

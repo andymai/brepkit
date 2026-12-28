@@ -139,11 +139,42 @@ pub fn seam_curve(
         ((sec.p1 - a).length() + (sec.p2 - b).length())
             .min((sec.p1 - b).length() + (sec.p2 - a).length())
     };
-    sections
-        .iter()
-        .filter(|sec| on_section(sec))
-        .min_by(|x, y| gap(x).total_cmp(&gap(y)))
+    // An end moved on to a seam that a file's decimals leave beside its wall
+    // stands off the section, farther than an edge may miss its vertex: the
+    // arc moves with it, to run through both ends.
+    let through_ends = |sec: &crate::section::CircSection| {
+        let half = (b - a) * 0.5;
+        let rise = sec.radius.madd(sec.radius, -half.length_squared());
+        // At a half turn, the ends and the center span no plane.
+        if rise <= 1e-6 * sec.radius * sec.radius {
+            return None;
+        }
+        let to_center = sec.center - (a + half);
+        let square = to_center - half * (to_center.dot(half) / half.length_squared());
+        let center = a + half + square.normalize().ok()? * rise.sqrt();
+        let moved = (center - sec.center).length() <= 2.0 * crate::trimmer::BESIDE_SEAM;
+        let sec = crate::section::CircSection {
+            center,
+            ..sec.clone()
+        };
+        moved.then(|| cross_section_curve(&sec, a, b)).flatten()
+    };
+    let meets_ends = |sec: &crate::section::CircSection| {
+        ((a - sec.center).length() - sec.radius).abs() <= 1e-5
+            && ((b - sec.center).length() - sec.radius).abs() <= 1e-5
+    };
+    let nearest = |on: &dyn Fn(&crate::section::CircSection) -> bool| {
+        sections
+            .iter()
+            .filter(|sec| on(sec))
+            .min_by(|x, y| gap(x).total_cmp(&gap(y)))
+    };
+    let section = nearest(&on_section);
+    section
+        .filter(|sec| meets_ends(sec))
         .and_then(|sec| cross_section_curve(sec, a, b))
+        .or_else(|| through_ends(section.or_else(|| nearest(&|_| true))?))
+        .or_else(|| cross_section_curve(section?, a, b))
         .unwrap_or(EdgeCurve::Line)
 }
 
@@ -223,6 +254,115 @@ pub fn create_periodic_blend_face(
         cross_end: None,
         cross_start: None,
     })
+}
+
+/// The edges ending at `vertex` that the wires of `face` run twice.
+pub fn seams_at(
+    topo: &Topology,
+    face: FaceId,
+    vertex: VertexId,
+) -> Result<Vec<EdgeId>, BlendError> {
+    let f = topo.face(face)?;
+    let mut uses: Vec<(EdgeId, usize)> = Vec::new();
+    for wid in std::iter::once(f.outer_wire()).chain(f.inner_wires().iter().copied()) {
+        for oe in topo.wire(wid)?.edges() {
+            match uses.iter_mut().find(|(edge, _)| *edge == oe.edge()) {
+                Some((_, count)) => *count += 1,
+                None => uses.push((oe.edge(), 1)),
+            }
+        }
+    }
+    let mut seams = Vec::new();
+    for (edge_id, count) in uses {
+        let edge = topo.edge(edge_id)?;
+        if count > 1 && (edge.start() == vertex || edge.end() == vertex) {
+            seams.push(edge_id);
+        }
+    }
+    Ok(seams)
+}
+
+/// Moves the ends of a closed stripe's contact on to the seam of its B-spline
+/// face, where they lie beside it, and closes the other contact on its own
+/// start. The blended edge starts at `vertex`, on the seam, so the contact
+/// starts there too, but for rounding and for a file's decimals. Left beside
+/// the seam, its ends can lie on both sides of it, so that the contact
+/// crosses it nowhere, or it is cut there a second time, right after its
+/// start. Returns, for each contact, whether it starts on a seam.
+pub fn close_on_seam(
+    topo: &Topology,
+    vertex: VertexId,
+    stripe: &mut Stripe,
+) -> Result<[bool; 2], BlendError> {
+    use crate::trimmer::{BESIDE_SEAM, nearest_on_edge};
+    let ends = |curve: &NurbsCurve| {
+        let (t0, t1) = curve.domain();
+        (curve.evaluate(t0), curve.evaluate(t1))
+    };
+    let mut meet = [None, None];
+    for (slot, face, contact) in [
+        (0, stripe.face1, &stripe.contact1),
+        (1, stripe.face2, &stripe.contact2),
+    ] {
+        if !matches!(topo.face(face)?.surface(), FaceSurface::Nurbs(_)) {
+            continue;
+        }
+        let (start, end) = ends(contact);
+        for seam in seams_at(topo, face, vertex)? {
+            let edge = topo.edge(seam)?;
+            let (a, b) = (
+                topo.vertex(edge.start())?.point(),
+                topo.vertex(edge.end())?.point(),
+            );
+            let foot = nearest_on_edge(edge.curve(), (a, b), start).filter(|&q| {
+                (start - q).length() <= BESIDE_SEAM && (end - q).length() <= BESIDE_SEAM
+            });
+            if foot.is_some() {
+                meet[slot] = foot;
+                break;
+            }
+        }
+    }
+    if meet == [None, None] {
+        return Ok([false; 2]);
+    }
+    let close = |points: &mut [Point3], at: Option<Point3>| {
+        if let [first, .., last] = points {
+            let at = at.unwrap_or(*first);
+            if (*first - at).length() <= BESIDE_SEAM && (*last - at).length() <= BESIDE_SEAM {
+                (*first, *last) = (at, at);
+            }
+        }
+    };
+    if let FaceSurface::Nurbs(band) = &stripe.surface {
+        let mut rows = band.control_points().to_vec();
+        // The band's sides run along the contacts, its other rows between.
+        if let [side1, between @ .., side2] = rows.as_mut_slice() {
+            close(side1, meet[0]);
+            for row in between {
+                close(row, None);
+            }
+            close(side2, meet[1]);
+        }
+        stripe.surface = FaceSurface::Nurbs(brepkit_math::nurbs::surface::NurbsSurface::new(
+            band.degree_u(),
+            band.degree_v(),
+            band.knots_u().to_vec(),
+            band.knots_v().to_vec(),
+            rows,
+            band.weights().to_vec(),
+        )?);
+    }
+    for (contact, at) in [&mut stripe.contact1, &mut stripe.contact2]
+        .into_iter()
+        .zip(meet)
+    {
+        let mut points = contact.control_points().to_vec();
+        close(&mut points, at);
+        let (knots, weights) = (contact.knots().to_vec(), contact.weights().to_vec());
+        *contact = NurbsCurve::new(contact.degree(), knots, points, weights)?;
+    }
+    Ok(meet.map(|at| at.is_some()))
 }
 
 /// Create a blend face from a stripe's surface and contact curves.
@@ -884,7 +1024,8 @@ pub fn face_v_period(surface: &FaceSurface) -> Option<f64> {
 /// before, across the surface's seams, and moved by whole turns into the
 /// domain of a surface that closes within it, where the surface is read
 /// (a B-spline surface runs on past its domain's ends, so it is not read
-/// there). Where that image is a straight line run at an even rate (a
+/// there, but for a curve's end that a file's decimals leave beside the
+/// seam). Where that image is a straight line run at an even rate (a
 /// circle round a cylinder's or a cone's axis), the pcurve is that line.
 /// Elsewhere a cubic interpolates the image at more and more points, until
 /// between them it lies within `FIT` times one more than the curve's size
@@ -1057,14 +1198,31 @@ pub fn pcurve_along_within(
             };
             let period = hi - lo;
             let value = |p: &Point2| if axis == 0 { p.x() } else { p.y() };
-            let (least, most) = image
-                .iter()
-                .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| {
-                    (a.min(value(p)), b.max(value(p)))
-                });
+            let by_value = |a: &&Point2, b: &&Point2| value(a).total_cmp(&value(b));
+            let (Some(&least), Some(&most)) =
+                (image.iter().min_by(by_value), image.iter().max_by(by_value))
+            else {
+                continue;
+            };
             let slack = 1e-9 * period;
-            let shift = period * ((least - lo + slack) / period).floor();
-            if most - shift > hi + slack && !across_seam {
+            let mut shift = period * ((value(&least) - lo + slack) / period).floor();
+            // An end beside the seam counts as on it, whichever side of it a
+            // file's decimals leave it on.
+            let beside = |p: Point2, seam: f64| {
+                let foot = if axis == 0 {
+                    Point2::new(seam, p.y())
+                } else {
+                    Point2::new(p.x(), seam)
+                };
+                (value(&p) - seam).abs() <= 1e-3 * period
+                    && (on(p) - on(foot)).length() <= crate::trimmer::BESIDE_SEAM
+            };
+            let seam = hi + shift;
+            if value(&most) - seam > seam - value(&least) && beside(least, seam) {
+                shift += period;
+            }
+            let end = hi + shift;
+            if value(&most) > end + slack && !beside(most, end) && !across_seam {
                 return None;
             }
             for p in &mut image {

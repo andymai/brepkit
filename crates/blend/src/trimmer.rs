@@ -2204,6 +2204,43 @@ fn mapped_planar_corner_geometry(
     )))
 }
 
+/// How near a face's seam a contact's end counts as on it.
+pub const BESIDE_SEAM: f64 = 1e3 * VERTEX_TOL;
+
+/// The point nearest `q` on an edge's curve between `a` and `b`: a line's
+/// foot, on past its ends, else a scan of the edge refined by thirds.
+pub fn nearest_on_edge(curve: &EdgeCurve, (a, b): (Point3, Point3), q: Point3) -> Option<Point3> {
+    if matches!(curve, EdgeCurve::Line) {
+        let dir = (b - a).normalize().ok()?;
+        return Some(a + dir * (q - a).dot(dir));
+    }
+    let (s0, s1) = curve.domain_with_endpoints(a, b);
+    let at = |s: f64| curve.evaluate_with_endpoints(s, a, b);
+    let samples = 64_u32;
+    let step = (s1 - s0) / f64::from(samples);
+    let mut best = (s0, (at(s0) - q).length());
+    for i in 1..=samples {
+        let s = step.madd(f64::from(i), s0);
+        let d = (at(s) - q).length();
+        if d < best.1 {
+            best = (s, d);
+        }
+    }
+    let (low, high) = (s0.min(s1), s0.max(s1));
+    let mut lo = (best.0 - step.abs()).clamp(low, high);
+    let mut hi = (best.0 + step.abs()).clamp(low, high);
+    for _ in 0..80 {
+        let m1 = lo + (hi - lo) / 3.0;
+        let m2 = hi - (hi - lo) / 3.0;
+        if (at(m1) - q).length() < (at(m2) - q).length() {
+            hi = m2;
+        } else {
+            lo = m1;
+        }
+    }
+    Some(at(0.5 * (lo + hi)))
+}
+
 /// Where a contact crosses its face's own seam (an edge a wire of the face
 /// runs twice), away from both the contact's ends and the seam's: the point
 /// on the seam and the contact curve's parameter there. The seam may be
@@ -2239,39 +2276,7 @@ fn contact_crosses_own_seam(
             let a = topo.vertex(edge.start())?.point();
             let b = topo.vertex(edge.end())?.point();
             let seam_curve = edge.curve();
-            let (s0, s1) = seam_curve.domain_with_endpoints(a, b);
-            // The seam's point nearest `q`: a line's foot, else a scan of
-            // the seam refined by thirds.
-            let nearest = |q: Point3| -> Option<Point3> {
-                if matches!(seam_curve, EdgeCurve::Line) {
-                    let dir = (b - a).normalize().ok()?;
-                    return Some(a + dir * (q - a).dot(dir));
-                }
-                let at = |s: f64| seam_curve.evaluate_with_endpoints(s, a, b);
-                let samples = 64_u32;
-                let step = (s1 - s0) / f64::from(samples);
-                let mut best = (s0, (at(s0) - q).length());
-                for i in 1..=samples {
-                    let s = step.madd(f64::from(i), s0);
-                    let d = (at(s) - q).length();
-                    if d < best.1 {
-                        best = (s, d);
-                    }
-                }
-                let (low, high) = (s0.min(s1), s0.max(s1));
-                let mut lo = (best.0 - step.abs()).clamp(low, high);
-                let mut hi = (best.0 + step.abs()).clamp(low, high);
-                for _ in 0..80 {
-                    let m1 = lo + (hi - lo) / 3.0;
-                    let m2 = hi - (hi - lo) / 3.0;
-                    if (at(m1) - q).length() < (at(m2) - q).length() {
-                        hi = m2;
-                    } else {
-                        lo = m1;
-                    }
-                }
-                Some(at(0.5 * (lo + hi)))
-            };
+            let nearest = |q: Point3| nearest_on_edge(seam_curve, (a, b), q);
             let off = |t: f64| {
                 let q = curve.evaluate_with_endpoints(t, cs, ce);
                 nearest(q).map_or(f64::INFINITY, |p| (p - q).length())
@@ -2309,7 +2314,7 @@ fn contact_crosses_own_seam(
             let Some(point) = nearest(q) else {
                 continue;
             };
-            let clear = 1e3 * VERTEX_TOL;
+            let clear = BESIDE_SEAM;
             // A closed contact may run through the seam's foot (a round
             // swallowing a ledge, its band meeting the wall beyond along the
             // wall's rim): it is cut there all the same.
