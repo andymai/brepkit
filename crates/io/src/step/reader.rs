@@ -1715,26 +1715,35 @@ impl<'a> StepBuilder<'a> {
         if (first - last).length() > close {
             return Ok(curve);
         }
-        let (at_start, at_end) = ((p0 - first).length() <= weld, (p1 - first).length() <= weld);
-        if at_start && at_end {
-            return Ok(curve);
-        }
+        let at_closure = |p: Point3| (p - first).length() <= weld;
+        // Vertices this near the curve for the distance between them lie on
+        // it in the order of their feet.
+        let allowed = self.gap_allowed(span);
+        let reach = if at_closure(p0) || at_closure(p1) {
+            weld.max(allowed)
+        } else {
+            allowed
+        };
         let (d0, d1) = ParametricCurve::domain(&curve);
         let slack = 1e-9 * (d1 - d0);
-        // Where a vertex within `reach` of the curve lies on it, clear of the
-        // closure.
-        let foot = |p: Point3, reach: f64| {
+        // Where a vertex lies on the curve, the closure read as its start;
+        // `None` for one farther off than `reach`.
+        let foot = |p: Point3| {
+            if at_closure(p) {
+                return Some(d0);
+            }
             let hit = project_point_to_curve(&curve, p, 1e-12).ok()?;
-            (hit.distance <= reach && hit.parameter > d0 + slack && hit.parameter < d1 - slack)
-                .then_some(hit.parameter)
+            let inside = hit.parameter > d0 + slack && hit.parameter < d1 - slack;
+            (hit.distance <= reach).then_some(if inside { hit.parameter } else { d0 })
         };
-        if !at_start && !at_end {
-            // Vertices this near the curve for the distance between them lie
-            // on it in the order of their feet.
-            let reach = 1e-3 * span;
-            let (Some(from), Some(to)) = (foot(p0, reach), foot(p1, reach)) else {
-                return Ok(curve);
-            };
+        let (Some(from), Some(to)) = (foot(p0), foot(p1)) else {
+            return Ok(curve);
+        };
+        let (clear_start, clear_end) = (from > d0, to > d0);
+        if !clear_start && !clear_end {
+            return Ok(curve);
+        }
+        if clear_start && clear_end {
             let left_whole = if start == end {
                 // Its vertex off the curve can stand for the closure as well
                 // as for the foot beside it.
@@ -1749,14 +1758,11 @@ impl<'a> StepBuilder<'a> {
                 reason: format!("an edge across the start of its closed curve: {e}"),
             });
         }
-        let Some(at) = foot(if at_start { p1 } else { p0 }, weld.max(1e-3 * span)) else {
-            return Ok(curve);
-        };
         // Ending at the closure: the run from the other vertex on to the
         // curve's end. Starting there: from the curve's start to it.
-        Ok(match curve_split(&curve, at) {
+        Ok(match curve_split(&curve, from.max(to)) {
             Ok((before, after)) => {
-                if at_end {
+                if clear_start {
                     after
                 } else {
                     before
@@ -1764,6 +1770,15 @@ impl<'a> StepBuilder<'a> {
             }
             Err(_) => curve,
         })
+    }
+
+    /// How far a vertex may stand off its B-spline edge's curve and still
+    /// bound the edge there, for vertices `span` apart: a thousandth of that.
+    /// A gap the file's own uncertainty covers is the writer's rounding
+    /// however short the edge (a 0.07 edge with its vertex 5.6e-4 off its
+    /// curve, in a file stating 1e-3), up to a hundredth of the edge.
+    fn gap_allowed(&self, span: f64) -> f64 {
+        (1e-3 * span).max(self.uncertainty.min(1e-2 * span))
     }
 
     /// A B-spline edge's curve cut to the part between its vertices, where a
@@ -1810,11 +1825,7 @@ impl<'a> StepBuilder<'a> {
             return Ok(curve);
         };
         let (gap0, gap1) = (h0.distance, h1.distance);
-        // A gap the file's own uncertainty covers is the writer's rounding
-        // however short the edge (a 0.07 edge with its vertex 5.6e-4 off its
-        // curve, in a file stating 1e-3), up to a hundredth of the edge.
-        let allowed = (1e-3 * span).max(self.uncertainty.min(1e-2 * span));
-        if gap0.max(gap1) <= band || gap0.max(gap1) > allowed {
+        if gap0.max(gap1) <= band || gap0.max(gap1) > self.gap_allowed(span) {
             return Ok(curve);
         }
         let (d0, d1) = ParametricCurve::domain(&curve);

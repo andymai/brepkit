@@ -100,15 +100,20 @@ fn curve_record(s: &mut StepText, curve: &NurbsCurve) -> u64 {
 
 /// The prism with a vertex at each of the outline's parameters `cuts`, in
 /// their order round it. With `against`, every other edge of the outline is
-/// written from its end back to its start, against the curve.
-fn prism(cuts: &[f64], against: bool) -> String {
+/// written from its end back to its start, against the curve. The vertices
+/// stand `gap` off the curve, by turns outside and inside it, and the file
+/// states an uncertainty of twice that.
+fn prism(cuts: &[f64], against: bool, gap: f64) -> String {
     let mut s = StepText::new();
     let curve = outline(0.0);
     let n = cuts.len();
     let corners: Vec<[f64; 2]> = cuts
         .iter()
-        .map(|&t| curve.evaluate(t))
-        .map(|p| [p.x(), p.y()])
+        .zip([gap, -gap].into_iter().cycle())
+        .map(|(&t, off)| {
+            let (p, along) = (curve.evaluate(t), curve.tangent(t).unwrap());
+            [p.x() + off * along.y(), p.y() - off * along.x()]
+        })
         .collect();
     let (bottom_c, top_c) = (
         curve_record(&mut s, &curve),
@@ -171,7 +176,17 @@ fn prism(cuts: &[f64], against: bool) -> String {
 
     let solid = s.solid(&faces);
     let origin = s.placement([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
-    s.representation("ADVANCED_BREP_SHAPE_REPRESENTATION", &[origin, solid]);
+    let measure = s.add(format!(
+        "UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE({:?}),#1,'distance_accuracy_value','')",
+        2.0 * gap
+    ));
+    let context = s.add(format!(
+        "( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#{measure})) \
+         GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#2,#3)) REPRESENTATION_CONTEXT('','3D') )"
+    ));
+    s.add(format!(
+        "ADVANCED_BREP_SHAPE_REPRESENTATION('',(#{origin},#{solid}),#{context})"
+    ));
     s.finish()
 }
 
@@ -241,7 +256,7 @@ fn outline_area() -> f64 {
 #[test]
 fn an_edge_running_round_a_closed_spline_the_long_way_keeps_its_span() {
     let mut topo = Topology::new();
-    let solid = read_step(&prism(&[0.0, 0.3], false), &mut topo).unwrap()[0];
+    let solid = read_step(&prism(&[0.0, 0.3], false, 0.0), &mut topo).unwrap()[0];
     let report = validate_solid(&topo, solid).unwrap();
     assert!(report.is_valid(), "{:?}", report.issues);
     let volume = solid_volume(&topo, solid, 1e-3).unwrap();
@@ -287,10 +302,11 @@ fn cap(topo: &Topology, solid: SolidId, pose: &Mat4) -> FaceId {
 }
 
 /// What is wrong, in three poses, with the solid that `make` gives: its
-/// volume must be `truth`, and at height `level` it must hold the outline.
+/// volume must be `truth`, `within` a share of it, and at height `level` it
+/// must hold the outline.
 fn faults(
     name: &str,
-    (truth, level): (f64, f64),
+    (truth, within, level): (f64, f64, f64),
     make: impl Fn(&mut Topology, &Mat4) -> SolidId,
 ) -> Vec<String> {
     let turned = Mat4::translation(30.0, -20.0, 10.0)
@@ -328,7 +344,7 @@ fn faults(
                 misread += usize::from(read != right);
             }
         }
-        if !report.is_valid() || !tight || misread > 0 || (volume - truth).abs() > 1e-6 * truth {
+        if !report.is_valid() || !tight || misread > 0 || (volume - truth).abs() > within * truth {
             wrong.push(format!(
                 "{pose}, {name}: valid {}, closed mesh {tight}, volume {volume} for {truth}, \
                  {misread} points misread",
@@ -341,7 +357,7 @@ fn faults(
 
 #[test]
 fn an_edge_across_a_closed_spline_s_start_keeps_its_span() {
-    let truth = (outline_area() * HEIGHT, 0.37 * HEIGHT);
+    let truth = (outline_area() * HEIGHT, 1e-6, 0.37 * HEIGHT);
     let mut wrong = Vec::new();
     for cuts in [
         &[0.1, 0.4, 0.7][..],
@@ -352,7 +368,29 @@ fn an_edge_across_a_closed_spline_s_start_keeps_its_span() {
     ] {
         for against in [false, true] {
             let name = format!("cut at {cuts:?}, edges written backward {against}");
-            let text = prism(cuts, against);
+            let text = prism(cuts, against, 0.0);
+            wrong.extend(faults(&name, truth, |topo, pose| part(topo, &text, pose)));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Vertices 5e-4 off the outline, in a file that states 1e-3, at the ends of
+/// a short edge across the closure, up to it, and on from it. The vertices
+/// move the volume by less than their gap times the walls' area.
+#[test]
+fn a_short_edge_at_the_closure_keeps_its_span_with_vertices_off_the_curve() {
+    let truth = (outline_area() * HEIGHT, 2e-5, 0.37 * HEIGHT);
+    let mut wrong = Vec::new();
+    for cuts in [
+        [0.002, 0.5, 0.998],
+        [0.001, 0.5, 0.996],
+        [0.0, 0.5, 0.998],
+        [0.0, 0.002, 0.5],
+    ] {
+        for against in [false, true] {
+            let name = format!("cut at {cuts:?}, edges written backward {against}");
+            let text = prism(&cuts, against, 5e-4);
             wrong.extend(faults(&name, truth, |topo, pose| part(topo, &text, pose)));
         }
     }
@@ -382,12 +420,12 @@ fn a_closed_edge_starts_its_curve_at_its_vertex() {
         let name = |what: &str| format!("{what}, rims started at {at}");
         wrong.extend(faults(
             &name("imported"),
-            (whole, 0.37 * HEIGHT),
+            (whole, 1e-6, 0.37 * HEIGHT),
             |topo, pose| part(topo, &text, pose),
         ));
         wrong.extend(faults(
             &name("extruded"),
-            (whole, 1.37 * HEIGHT),
+            (whole, 1e-6, 1.37 * HEIGHT),
             |topo, pose| {
                 let solid = part(topo, &text, pose);
                 let cap = cap(topo, solid, pose);
@@ -396,7 +434,7 @@ fn a_closed_edge_starts_its_curve_at_its_vertex() {
         ));
         wrong.extend(faults(
             &name("rounded"),
-            (rounded, 0.37 * HEIGHT),
+            (rounded, 1e-6, 0.37 * HEIGHT),
             |topo, pose| {
                 let solid = part(topo, &text, pose);
                 let cap = topo.face(cap(topo, solid, pose)).unwrap().outer_wire();
