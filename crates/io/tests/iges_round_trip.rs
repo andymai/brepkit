@@ -778,29 +778,24 @@ fn a_closed_curve_keeps_its_span_and_direction() {
     }
 }
 
-/// A line and an S across it share their ends and their middle, and are not
-/// one edge: the faces on them are separate solids.
-#[test]
-fn a_line_and_an_s_across_it_stay_apart() {
+/// Two flat faces either side of the stretch from the origin to `(width, 0, 0)`:
+/// the one above runs along it on a line, the one below on `curve`, a 126.
+fn faces_on_a_line_and(curve: &str, width: f64) -> Vec<(u32, String)> {
+    let w = width;
     let mut entities = Vec::new();
     push_quad(
         &mut entities,
         [
             [0.0, 0.0, 0.0],
-            [3.0, 0.0, 0.0],
-            [3.0, 1.0, 0.0],
+            [w, 0.0, 0.0],
+            [w, 1.0, 0.0],
             [0.0, 1.0, 0.0],
         ],
         [0.0, 0.0, 1.0],
         0.0,
     );
-    let curve = entities.len();
-    entities.push((
-        126,
-        "126,3,3,0,0,1,0,0.,0.,0.,0.,1.,1.,1.,1.,1.,1.,1.,1.,\
-         0.,0.,0.,1.,1.,0.,2.,-1.,0.,3.,0.,0.,0.,1.,0.,0.,1.;"
-            .to_string(),
-    ));
+    let along = entities.len();
+    entities.push((126, curve.to_string()));
     let mut side = |a: [f64; 3], b: [f64; 3]| {
         entities.push((
             110,
@@ -811,13 +806,13 @@ fn a_line_and_an_s_across_it_stay_apart() {
         ));
         2 * (entities.len() - 1) + 1
     };
-    let down = side([3.0, 0.0, 0.0], [3.0, -5.0, 0.0]);
-    let across = side([3.0, -5.0, 0.0], [0.0, -5.0, 0.0]);
+    let down = side([w, 0.0, 0.0], [w, -5.0, 0.0]);
+    let across = side([w, -5.0, 0.0], [0.0, -5.0, 0.0]);
     let up = side([0.0, -5.0, 0.0], [0.0, 0.0, 0.0]);
     let composite = entities.len();
     entities.push((
         102,
-        format!("102,4,{},{down},{across},{up};", 2 * curve + 1),
+        format!("102,4,{},{down},{across},{up};", 2 * along + 1),
     ));
     let plane = entities.len();
     entities.push((108, "108,0.,0.,1.,0.,0,0.,0.,0.;".to_string()));
@@ -825,10 +820,68 @@ fn a_line_and_an_s_across_it_stay_apart() {
         144,
         format!("144,{},1,0,{};", 2 * plane + 1, 2 * composite + 1),
     ));
+    entities
+}
 
-    let mut topo = Topology::new();
-    let solids = read_iges(&iges_file(&entities), &mut topo).unwrap();
-    assert_eq!(solids.len(), 2);
+/// A curve that weaves across a line shares its ends with it, and an S its
+/// middle, and a wave of four bows its quarters too. None is one edge with the
+/// line: the faces on them are separate solids.
+#[test]
+fn a_line_and_a_curve_weaving_across_it_stay_apart() {
+    let s_curve = "126,3,3,0,0,1,0,0.,0.,0.,0.,1.,1.,1.,1.,1.,1.,1.,1.,\
+                   0.,0.,0.,1.,1.,0.,2.,-1.,0.,3.,0.,0.,0.,1.,0.,0.,1.;";
+    let wave = "126,8,2,0,0,1,0,0.,0.,0.,1.,1.,2.,2.,3.,3.,4.,4.,4.,\
+                1.,1.,1.,1.,1.,1.,1.,1.,1.,\
+                0.,0.,0.,0.5,0.2,0.,1.,0.,0.,1.5,-0.2,0.,2.,0.,0.,\
+                2.5,0.2,0.,3.,0.,0.,3.5,-0.2,0.,4.,0.,0.,0.,4.,0.,0.,1.;";
+    for (name, curve, width) in [("an S", s_curve, 3.0), ("a wave", wave, 4.0)] {
+        let mut topo = Topology::new();
+        let text = iges_file(&faces_on_a_line_and(curve, width));
+        let solids = read_iges(&text, &mut topo).unwrap();
+        assert_eq!(solids.len(), 2, "{name}");
+    }
+}
+
+/// A box whose faces meet on a line one of them writes as a cubic that runs
+/// the same way at another pace, slow or fast in its middle, still closes.
+#[test]
+fn faces_that_run_along_one_edge_at_different_paces_share_it() {
+    let mut faces = Vec::new();
+    push_box(&mut faces, 1.0);
+    let lines: Vec<usize> = (0..faces.len()).filter(|&i| faces[i].0 == 110).collect();
+    assert_eq!(lines.len(), 24);
+    for shares in [[0.0, 0.5, 0.5, 1.0], [0.0, 0.1, 0.2, 1.0]] {
+        for &line in &lines {
+            let what = format!("line {line} at the pace of {shares:?}");
+            let mut entities = faces.clone();
+            let ends: Vec<f64> = entities[line].1[4..]
+                .trim_end_matches(';')
+                .split(',')
+                .map(|v| v.parse().unwrap())
+                .collect();
+            let controls: Vec<String> = shares
+                .iter()
+                .flat_map(|t| {
+                    (0..3)
+                        .map(|k| (1.0 - t) * ends[k] + t * ends[k + 3])
+                        .collect::<Vec<_>>()
+                })
+                .map(|v: f64| format!("{v:?}"))
+                .collect();
+            entities[line] = (
+                126,
+                format!(
+                    "126,3,3,0,0,1,0,0.,0.,0.,0.,1.,1.,1.,1.,1.,1.,1.,1.,{},0.,1.,0.,0.,1.;",
+                    controls.join(",")
+                ),
+            );
+            let mut topo = Topology::new();
+            let solids = read_iges(&iges_file(&entities), &mut topo).unwrap();
+            assert_eq!(solids.len(), 1, "{what}");
+            assert_eq!(solid_edges(&topo, solids[0]).unwrap().len(), 12, "{what}");
+            assert_sound(&topo, solids[0], 8.0, 1e-9, &what);
+        }
+    }
 }
 
 /// An open sheet facing down inside a box reads a negative signed volume, but
@@ -946,6 +999,7 @@ fn a_closed_curves_span_is_read_safely() {
         .len()
     };
     assert_eq!(read(2.0, 2.0), 0);
+    assert_eq!(read(2.0, 2.000_000_000_1), 0);
     // A parameter range this small is still a whole unit square.
     let entities = vec![
         (108, "108,0.,0.,1.,0.,0,0.,0.,0.;".to_string()),

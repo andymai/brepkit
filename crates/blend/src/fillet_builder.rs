@@ -26,7 +26,7 @@ use crate::builder_utils::{
 };
 
 use crate::corner;
-use crate::fillet_plan::FilletPlan;
+use crate::fillet_plan::{FilletPlan, faces_tangent_along_edge};
 use crate::radius_law::RadiusLaw;
 use crate::spine::Spine;
 use crate::stripe::{Stripe, StripeResult};
@@ -328,6 +328,7 @@ impl<'a> FilletBuilder<'a> {
             }
         } else {
             let mut seen = HashSet::new();
+            let mut no_angle: Vec<EdgeId> = Vec::new();
             let duplicate_edges: HashSet<usize> = all_edges
                 .iter()
                 .filter(|(edge_id, _)| {
@@ -354,6 +355,12 @@ impl<'a> FilletBuilder<'a> {
                 if !seen.insert(edge_id.index()) {
                     continue;
                 }
+                if let &[a, b] = adjacency.faces_for_edge(edge_id)
+                    && faces_tangent_along_edge(topo, edge_id, a, b)
+                {
+                    no_angle.push(edge_id);
+                    continue;
+                }
                 match compute_stripe_for_edge(topo, &adjacency, edge_id, &laws[law_idx]) {
                     Ok(sr) => {
                         touched_faces.insert(sr.stripe.face1);
@@ -362,6 +369,13 @@ impl<'a> FilletBuilder<'a> {
                     }
                     Err(error) => failed.push((edge_id, error)),
                 }
+            }
+            if stripe_results.is_empty() {
+                failed.extend(
+                    no_angle
+                        .into_iter()
+                        .map(|edge| (edge, BlendError::no_angle())),
+                );
             }
         }
         if let Some(plan) = plan.as_ref() {
@@ -9775,7 +9789,10 @@ fn compute_stripe_for_spine(
                 )?
                 .is_empty())
             };
-            if fits && (on_faces || (!spine.is_closed() && !open_band()?)) {
+            if fits
+                && contacts_leave_into_faces(topo, &spine, &result.stripe)?
+                && (on_faces || (!spine.is_closed() && !open_band()?))
+            {
                 return Ok(result);
             }
         }
@@ -10986,6 +11003,35 @@ pub(crate) fn join_bands(
         points,
         weights,
     )?)
+}
+
+/// Whether the band's contacts lie on its faces' sides of the spine where it
+/// starts. The closed forms between two curved faces, and between a plane and
+/// a ball, read the ball's side off the faces' `reversed` flags alone: right
+/// where the two walls meet in a crook, but across the walls where they meet
+/// in a ridge (a flat that cuts a ball, a lens), where the ball rolls inside
+/// both.
+fn contacts_leave_into_faces(
+    topo: &Topology,
+    spine: &Spine,
+    stripe: &Stripe,
+) -> Result<bool, BlendError> {
+    let (Some(&edge), Some(&forward), Some(section)) = (
+        spine.edges().first(),
+        spine.directions().first(),
+        stripe.sections.first(),
+    ) else {
+        return Ok(true);
+    };
+    let at = if forward { 0.0 } else { 1.0 };
+    let start = spine.evaluate(topo, 0.0)?;
+    for (face, contact) in [(stripe.face1, section.p1), (stripe.face2, section.p2)] {
+        let into = crate::builder_utils::into_face_along_edge(topo, face, edge, at)?;
+        if into.is_some_and(|into| into.dot(contact - start) < 0.0) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Whether every contact a band leaves on a plane face lies inside that

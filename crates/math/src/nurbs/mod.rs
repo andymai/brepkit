@@ -13,6 +13,7 @@ pub mod intersection;
 pub mod knot_ops;
 pub mod power_basis;
 pub mod projection;
+pub mod reach;
 pub mod self_intersection;
 pub mod span_index;
 pub mod surface;

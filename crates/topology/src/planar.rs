@@ -3,6 +3,7 @@
 use brepkit_math::madd::Madd;
 use brepkit_math::nurbs::curve::NurbsCurve;
 use brepkit_math::nurbs::decompose::curve_bezier_between;
+use brepkit_math::nurbs::projection::project_point_to_curve;
 use brepkit_math::quadrature;
 use brepkit_math::region2d::{Boundary2, distance_to_boundary, point_in_region};
 use brepkit_math::vec::{Point2, Point3, Vec2, Vec3};
@@ -78,6 +79,45 @@ impl Plane2 {
             }
         }
     }
+
+    /// Twice the area swept about the plane's origin from `a` to `b` along
+    /// `curve`: `None` for a NURBS curve. On a conic
+    /// `c + A cos t u + B sin t v` that is
+    /// `c × (b - a) + A B (u × v) (t1 - t0)`.
+    fn swept(self, curve: &EdgeCurve, a: Point3, b: Point3) -> Option<f64> {
+        let conic = |c: Point3, u: Vec3, v: Vec3, semi_a: f64, semi_b: f64| {
+            let (t0, t1) = curve.domain_with_endpoints(a, b);
+            cross(self.flat(c), self.point(b) - self.point(a))
+                + semi_a * semi_b * cross(self.direction(u), self.direction(v)) * (t1 - t0)
+        };
+        match curve {
+            EdgeCurve::Line => Some(cross(self.flat(a), self.flat(b))),
+            EdgeCurve::Circle(c) => Some(conic(
+                c.center(),
+                c.u_axis(),
+                c.v_axis(),
+                c.radius(),
+                c.radius(),
+            )),
+            EdgeCurve::Ellipse(e) => Some(conic(
+                e.center(),
+                e.u_axis(),
+                e.v_axis(),
+                e.semi_major(),
+                e.semi_minor(),
+            )),
+            EdgeCurve::NurbsCurve(_) => None,
+        }
+    }
+
+    /// The way from the plane's origin to `p`.
+    fn flat(self, p: Point3) -> Vec2 {
+        self.direction(p - self.origin)
+    }
+}
+
+fn cross(a: Vec2, b: Vec2) -> f64 {
+    a.x() * b.y() - a.y() * b.x()
 }
 
 /// A planar face's boundary flattened into its plane, holes included.
@@ -205,9 +245,7 @@ pub fn loop_area_2d(
     let origin = topo
         .vertex(first.oriented_start(topo.edge(first.edge())?))?
         .point();
-    let along = |v: Vec3| (v.dot(x), v.dot(y));
-    let flat = |p: Point3| along(p - origin);
-    let cross = |a: (f64, f64), b: (f64, f64)| a.0 * b.1 - a.1 * b.0;
+    let plane = Plane2 { origin, x, y };
     let mut twice = 0.0;
     for oe in edges {
         let edge = topo.edge(oe.edge())?;
@@ -216,38 +254,143 @@ pub fn loop_area_2d(
             topo.vertex(edge.end())?.point(),
         );
         let curve = edge.curve();
-        // Twice the area swept about `origin` from the edge's start vertex
-        // to its end. On a conic `c + A cos t u + B sin t v` that is
-        // `c × (end - start) + A B (u × v) (t1 - t0)`.
-        let conic = |c: Point3, u: Vec3, v: Vec3, semi_a: f64, semi_b: f64| {
+        let swept = if let EdgeCurve::NurbsCurve(n) = curve {
             let (t0, t1) = curve.domain_with_endpoints(a, b);
-            let (fa, fb) = (flat(a), flat(b));
-            cross(flat(c), (fb.0 - fa.0, fb.1 - fa.1))
-                + semi_a * semi_b * cross(along(u), along(v)) * (t1 - t0)
+            nurbs_swept(n, t0, t1, origin, x, y)
+        } else {
+            plane.swept(curve, a, b)
         };
-        let swept = match curve {
-            EdgeCurve::Line => cross(flat(a), flat(b)),
-            EdgeCurve::Circle(c) => {
-                conic(c.center(), c.u_axis(), c.v_axis(), c.radius(), c.radius())
-            }
-            EdgeCurve::Ellipse(e) => conic(
-                e.center(),
-                e.u_axis(),
-                e.v_axis(),
-                e.semi_major(),
-                e.semi_minor(),
-            ),
-            EdgeCurve::NurbsCurve(n) => {
-                let (t0, t1) = curve.domain_with_endpoints(a, b);
-                let Some(swept) = nurbs_swept(n, t0, t1, origin, x, y) else {
-                    return Ok(None);
-                };
-                swept
-            }
+        let Some(swept) = swept else {
+            return Ok(None);
         };
         twice += if oe.is_forward() { swept } else { -swept };
     }
     Ok(Some(0.5 * twice))
+}
+
+/// An area with the sign of the one a closed run of edges encloses in the
+/// plane spanned by the orthonormal `x` and `y`: positive when it winds
+/// counterclockwise about `x × y`.
+///
+/// Lines and conic arcs count exactly, and a NURBS edge by the chords of its
+/// Bezier pieces. The pieces are halved until the area is larger than all
+/// that can lie between them and their chords, so its sign is proved however
+/// unevenly a curve spends its parameter. A loop so thin that thousands of
+/// pieces do not settle it reads as [`loop_area_2d`] integrates it, or by its
+/// chords where that declines. An edge whose curve has a weight of zero or
+/// less counts by its chord.
+///
+/// # Errors
+///
+/// Returns [`TopologyError`] if an entity lookup fails.
+pub(crate) fn winding_area_2d(
+    topo: &Topology,
+    edges: &[OrientedEdge],
+    x: Vec3,
+    y: Vec3,
+) -> Result<f64, TopologyError> {
+    /// Settles a bent strip whose width is a millionth of its length.
+    const MOST_PIECES: usize = 1 << 14;
+    let Some(first) = edges.first() else {
+        return Ok(0.0);
+    };
+    let origin = topo
+        .vertex(first.oriented_start(topo.edge(first.edge())?))?
+        .point();
+    let plane = Plane2 { origin, x, y };
+    let chord = |a: Point3, b: Point3| cross(plane.flat(a), plane.flat(b));
+    let mut exact = 0.0;
+    let mut pieces: Vec<(BezierPiece, f64)> = Vec::new();
+    for oe in edges {
+        let edge = topo.edge(oe.edge())?;
+        let (a, b) = (
+            topo.vertex(edge.start())?.point(),
+            topo.vertex(edge.end())?.point(),
+        );
+        let way = if oe.is_forward() { 1.0 } else { -1.0 };
+        let EdgeCurve::NurbsCurve(spline) = edge.curve() else {
+            exact += way * plane.swept(edge.curve(), a, b).unwrap_or(0.0);
+            continue;
+        };
+        let mut at = a;
+        for (t0, t1) in spline_stretches(edge.curve(), spline, a, b) {
+            let (from, to) = (spline.evaluate(t0), spline.evaluate(t1));
+            exact += way * chord(at, from);
+            let mut run = Vec::new();
+            if bezier_pieces(spline, (t0, t1), from, to, plane, &mut run) {
+                pieces.extend(run.into_iter().map(|piece| (piece, way)));
+            } else {
+                exact += way * chord(from, to);
+            }
+            at = to;
+        }
+        exact += way * chord(at, b);
+    }
+    loop {
+        let twice = exact
+            + pieces
+                .iter()
+                .map(|(piece, way)| way * piece.chord_swept())
+                .sum::<f64>();
+        let doubts: Vec<f64> = pieces
+            .iter()
+            .map(|(piece, _)| 2.0 * piece.doubt())
+            .collect();
+        let share = 0.5 * twice.abs() / pieces.len().max(1) as f64;
+        if twice.abs() > doubts.iter().sum::<f64>() {
+            return Ok(0.5 * twice);
+        }
+        if pieces.len() >= MOST_PIECES || !doubts.iter().any(|&d| d > share) {
+            return Ok(loop_area_2d(topo, edges, x, y)?.unwrap_or(0.5 * twice));
+        }
+        pieces = pieces
+            .into_iter()
+            .zip(doubts)
+            .flat_map(|((piece, way), doubt)| {
+                if doubt > share {
+                    let (left, right) = piece.split();
+                    vec![(left, way), (right, way)]
+                } else {
+                    vec![(piece, way)]
+                }
+            })
+            .collect();
+    }
+}
+
+/// The stretches of its spline's parameters that the edge from `a` to `b`
+/// runs over, in order.
+///
+/// That is one, but for an edge over the start of its closed spline, which
+/// has no one range of parameters: [`EdgeCurve::domain_with_endpoints`] gives
+/// the whole curve for it.
+fn spline_stretches(
+    curve: &EdgeCurve,
+    spline: &NurbsCurve,
+    a: Point3,
+    b: Point3,
+) -> Vec<(f64, f64)> {
+    const ON_CURVE: f64 = 1e-5;
+    let (t0, t1) = curve.domain_with_endpoints(a, b);
+    let (from, to) = (spline.evaluate(t0), spline.evaluate(t1));
+    let off_ends = (from - a).length().max((to - b).length()) > ON_CURVE;
+    if off_ends && (to - from).length() < ON_CURVE && (b - a).length() > ON_CURVE {
+        let foot = |p: Point3| project_point_to_curve(spline, p, 1e-9).map(|foot| foot.parameter);
+        if let (Ok(leaves), Ok(comes)) = (foot(a), foot(b)) {
+            return if leaves > comes {
+                vec![(leaves, t0.max(t1)), (t0.min(t1), comes)]
+            } else {
+                vec![(leaves, comes)]
+            };
+        }
+    }
+    // Vertices too far off the curve's ends to tell it by read the whole
+    // curve forward, and it can run from the edge's end to its start.
+    if (from - b).length() < (from - a).length() {
+        vec![(t1, t0)]
+    } else {
+        vec![(t0, t1)]
+    }
 }
 
 /// Twice the area a NURBS curve sweeps about `origin` from `t0` to `t1`
@@ -424,6 +567,25 @@ impl BezierPiece {
     /// either lies farther.
     fn bound(&self) -> f64 {
         self.reach
+    }
+
+    /// The most area that can lie between the piece and its chord. Its
+    /// distance from the chord, at most [`Self::bound`], is taken along the
+    /// chord as far as the piece runs to and fro, which is no farther than
+    /// its control points do: with positive weights it crosses no line more
+    /// often than they do.
+    fn doubt(&self) -> f64 {
+        let points = self.hull.iter().map(|&[x, y, w]| Point2::new(x / w, y / w));
+        let (length, last) = points.fold((0.0, self.start), |(length, last), p| {
+            (length + (p - last).length(), p)
+        });
+        self.bound() * (length + (self.end - last).length())
+    }
+
+    /// Twice the area the chord sweeps about the plane's origin.
+    fn chord_swept(&self) -> f64 {
+        let origin = Point2::new(0.0, 0.0);
+        cross(self.start - origin, self.end - origin)
     }
 
     fn read(&self, p: Point2, margin: f64) -> Reading {
@@ -739,6 +901,51 @@ mod tests {
                 d: 0.0,
             },
         ))
+    }
+
+    /// The area between a rational piece and its chord never passes the bound
+    /// on it, and the bounds of the piece's parts shrink to nothing.
+    #[test]
+    fn no_more_area_lies_by_a_chord_than_its_bound() {
+        fn leaves(piece: BezierPiece, depth: u32) -> Vec<BezierPiece> {
+            let mut pieces = vec![piece];
+            for _ in 0..depth {
+                pieces = pieces
+                    .iter()
+                    .flat_map(|piece| <[BezierPiece; 2]>::from(piece.split()))
+                    .collect();
+            }
+            pieces
+        }
+        let mut seed = 7_u64;
+        let mut random = || {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 40) as f64 / f64::from(1_u32 << 24)
+        };
+        for case in 0..60 {
+            let hull: Vec<[f64; 3]> = (0..3 + case % 4)
+                .map(|_| {
+                    let w = 10.0_f64.powf(4.0 * random() - 2.0);
+                    [w * (2.0 * random() - 1.0), w * (2.0 * random() - 1.0), w]
+                })
+                .collect();
+            let ends = [hull[0], hull[hull.len() - 1]].map(|[x, y, w]| Point2::new(x / w, y / w));
+            let piece = BezierPiece::new(hull, ends[0], ends[1]);
+            for part in leaves(piece.clone(), 2) {
+                let twice: f64 = leaves(part.clone(), 9)
+                    .iter()
+                    .map(BezierPiece::chord_swept)
+                    .sum();
+                let between = 0.5 * (twice - part.chord_swept()).abs();
+                assert!(
+                    between <= part.doubt() + 1e-12,
+                    "case {case}: {between} between, bound {}",
+                    part.doubt()
+                );
+            }
+            let left: f64 = leaves(piece, 11).iter().map(BezierPiece::doubt).sum();
+            assert!(left < 1e-3, "case {case}: a bound of {left} is left");
+        }
     }
 
     /// A half disc flattens to its arc and its diameter: a point just inside
