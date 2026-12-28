@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798470723436,
+  "lastUpdate": 1798489026705,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -85049,6 +85049,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 26731109,
             "range": "± 125194",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hi@andymai.com",
+            "name": "Andy Aragon",
+            "username": "andymai"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5dc58c26546130315e40d54d4d8ebf0bb8040810",
+          "message": "fix(io,blend): keep an imported edge that runs across its closed curve's start (#3102)\n\n## What\n\nA closed B-spline curve starts and ends at one point. On `main`, a solid\nfrom a STEP file is wrong when an edge runs across that point. The\nimport gives no error. With this change, the edge keeps its true run,\nand the solid is right.\n\nI measured a prism 5 high on a closed cubic. Its right volume is\n1408.83. All edges of the outline share the one closed curve, as some\nprograms write them.\n\n| Vertices at | Volume on `main` | With this change |\n|---|---|---|\n| 0.1, 0.4, 0.7 | 2069.52 | 1408.83 |\n| 0.3, 0.8 | 796.00 | 1408.83 |\n| 0.05, 0.95 | 1885.91 | 1408.83 |\n| 0.25, 0.5, 0.75 | 791.20 | 1408.83 |\n| 0.1, 0.3, 0.5, 0.7, 0.9 | 2772.45 | 1408.83 |\n\nOne closed edge can also make the whole rim, with its vertex at another\npoint of the curve. `main` imports that part right, but the next\noperation on it can be wrong. I extruded the top face by 5, where\n1408.83 is right. I also rounded the top rim with a radius of 0.5, where\n1405.67 is right.\n\n| Vertex at | Extruded, `main` | Extruded, this change | Rounded, `main`\n| Rounded, this change |\n|---|---|---|---|---|\n| 0.001 | 1406.67, invalid | 1408.83 | 1405.67, invalid | 1405.67 |\n| 0.2 | 231.40, invalid | 1408.83 | 1405.67 | 1405.67 |\n| 0.5 | 546.83, invalid | 1408.83 | 244.45 | 1405.67 |\n| 0.83 | 1124.48, invalid | 1408.83 | 1405.67 | 1405.67 |\n\nPart of #3084. The issue also shows `extrude`, called directly on such\nedges. This change does not cover that.\n\n## Why it failed\n\nThe kernel reads an edge as one range of parameters on its curve. An\nedge from 0.7 across the start of the curve to 0.1 has no such range.\nThe reader left it on the whole curve, so the kernel read the piece from\n0.7 back to 0.1.\n\n## The fix\n\n`cut_from_closure` in the STEP reader already cuts the curve of an edge\nthat starts or ends at that point. Now it also takes an edge whose end\ncomes before its start on the curve. That edge gets a curve of its own:\nthe piece up to the end of the closed curve, joined to the piece after\nits start. The direction of the edge comes from the file (`same_sense`).\n\nA closed edge on the whole curve starts and ends at its one vertex. When\nthat vertex lies at another point of the curve, the reader now starts\nthe edge's curve there.\n\nFiles also need these four rules:\n\n- A file can put a vertex a little off its curve. The reader already\naccepts a gap up to a thousandth of the edge on other edges. It accepts\nthe uncertainty that the file states, up to a hundredth of the edge.\n`cut_from_closure` now uses the same limit. The reader joins a vertex to\nits edge within 1e-5 mm. `cut_from_closure` accepts that gap too, up to\na tenth of the edge.\n- The digits of a file leave the ends of a closed curve a little apart.\nThe reader takes the curve as closed when the gap is up to a millionth\nof the curve's size, or 1e-5 mm.\n- A vertex at a knot of the curve reads a rounding error beside it. The\nreader cuts at the knot, because the STEP writer writes two knots less\nthan 1e-10 apart as one. It does so only when the knot is the same point\nof the curve.\n- Exports from before brepkit 4.2.3 state the wrong direction for some\nedges. In a file with the brepkit header, such an edge keeps the shorter\nway round when neither of its vertices lies at the closing point.\n\nWhen the reader cannot join the two pieces, it returns an error that\nnames the `EDGE_CURVE`.\n\nA rim that starts at its vertex also reaches an older fault in the blend\nengine. The line where a round or a chamfer meets the wall must start on\nthe wall's seam. Rounding and the decimals of a file put it a little\nbeside the seam. There, the engine cut the line again, refused it, or\nread it a whole turn off the wall. Now the ends of the line meet on the\nseam, and the round closes with them.\n\nThis covers a rim of one closed edge. Two rounds that cross on one wall\nstart on its seam too.\n\nThe blend engine had a private function that joins two pieces of a\nclosed curve. It is now `closed_curve_span` in `brepkit-math`, and both\ncallers use it. It is a new public function.\n\n## How verified\n\nEach test in this table is in `step_edge_round_closed_spline.rs` and\nuses three poses. For each solid it compares the validity, the mesh, the\nvolume, and a grid of points with the true outline. It also writes the\nsolid to STEP and reads it back.\n\n| Test | Solids | Wrong on `main` |\n|---|---|---|\n| The five prisms above, with edges written forward, and with every\nother edge written backward | 30 | 30 |\n| One closed edge on each rim: imported, extruded, rounded | 36 | 18 |\n| Short edges at the closing point, with vertices 5e-4 off the curve |\n24 | 24 |\n| Curves with their ends 3e-8 to 8e-6 apart, and a curve on uniform\nknots, also with a vertex at the closing point | 144 | 93 |\n| Two vertices 1e-4 to 5e-3 mm apart and up to 8e-6 mm off the curve, so\nthat one edge runs nearly all the way round | 18 | 18 |\n| A round or a chamfer of 0.3 on a rim whose vertex lies on the wall's\nseam, in files with 4 to 7 decimals or exact numbers | 30 | 9 |\n| A closed edge with its vertex at a knot, in 6 to 13 decimals | 54 | 0\n|\n| A file with directions as brepkit wrote them before 4.2.3 | 3 | 0 |\n\nWith this change, all of these solids are right. The tests with 0 in the\nlast column guard results that `main` also gives.\n\n- I imported 56 prisms with one edge that runs nearly all the way round,\nwith vertices 0 to 9.9e-6 off the curve. On `main`, all 56 have a wrong\nvolume. With this change, all 56 are right.\n- I imported 500 more prisms with vertices up to 5e-4 off the curve and\nedges down to 0.03 long. On `main`, 402 are wrong. With this change, 6\nare: 4 with a gap over the limit above, and 2 with a gap of 1e-5,\nexactly the reader's weld band.\n- I rounded both rims of a plate 1.0 high at once, with radii of 0.5 and\n0.6. The two rounds then meet or cross on the wall. That makes 120\ninputs, in files with 4 to 7 decimals and with exact numbers. On `main`,\n38 of them are wrong. With this change, 8 of them are wrong. No input is\nright on `main` and wrong here.\n- `two_rounds_that_cross_on_a_wall_start_on_its_seam` holds three of\nthese inputs. It takes the right volume from a formula.\n- I made 128 rounds and chamfers of 0.3 on rims whose vertex lies on the\nwall's seam. The files have 4 to 6 decimals or exact numbers. On `main`,\n66 return an error, an invalid solid, or an open mesh. With this change,\nall 128 are valid with a closed mesh.\n- I ran 720 more extrusions, rounds and chamfers of a rim with its\nvertex at or near a knot. Of these, 316 are wrong on `main` and right\nwith this change, and 98 are wrong on both sides. Of the 98, 78 are at\nthe corner that the limits below describe. The other 20 are extrusions\nfrom files with 4 or 5 decimals. Their volume is up to 0.05 off, or the\nvalidation reports an issue. The last two are the wrong shapes from\n`main` in the limits below, where this change returns an error.\n- I imported 313 STEP files on both sides: 166 exports from brepkit\n4.2.2, and 147 files from `crates/io/tests/data`. 312 give the same\nvolume. `tilted_cap_rounds.step` gives 363.13921 in place of 363.13946.\n- Unit tests compare the result of `closed_curve_span` with three\ncurves: a rational one, one cut beside a knot, and one on uniform knots.\n- `brepkit-math`: 869 passed. `brepkit-blend`: 244 passed. `brepkit-io`:\n734 passed. `brepkit-operations`: 3119 passed. `brepkit-wasm --lib`: 342\npassed.\n- The pose sweep and the truth audit give the same lines as `main`.\n\n## Limits\n\n- This change covers STEP import. An edge that a caller of the Rust API\nbuilds on the whole closed curve still reads the other way round. The\nAPI has no field for the direction.\n- The volume is still wrong when the wall's own curve has ends 1e-7 or\n1e-6 apart. `main` has the same fault when no edge crosses the closing\npoint. With vertices at 0, 0.4 and 0.7, both sides give 1721.86 in place\nof 1408.83 (#3103).\n- A chamfer of a rim whose outline has a corner away from its vertex\nreturns an error. I tried 40 chamfers of 0.3 at a corner of 108 degrees.\n`main` refuses 38 of them and completes 2 with a wrong shape: their mesh\nstands 0.0908 mm outside the original part.\n- A round of such a rim returns an error too. I tried 40 rounds of 0.3\nat the same corner, and this change refuses all of them. `main` refuses\n18 and completes 22 with an open mesh. #3107 covers the corner.\n- An export from before brepkit 4.2.3 can still import wrong, as on\n`main`. It needs an edge that runs backward and starts or ends at the\nclosing point. I built two such files, with vertices at 0, 0.3 and 0.65.\nBoth sides give 1252.25 and 1173.12 in place of 1408.83 (#3108).\n- An edge keeps the whole closed curve when it covers less than a\nmillionth of the curve's parameters. With vertices 4.9e-5 mm apart, both\nsides give a wrong volume, and `validate_solid` reports it. With\nvertices 5.9e-5 mm apart, the solid is right here and wrong on `main`.\n- Eight of the 120 rounds on the plate stay wrong, as on `main`. Their\nradius is half the height of the plate, and their files have 4 or 6\ndecimals.\n- The blend change does not cover a rim of two edges. A round of 0.3 on\nsuch a rim returns an error when the file has 4 decimals, as on `main`.\n\n## Review findings\n\nFour findings are on inputs that are not realistic. The code now handles\neach input, and a test holds it.\n\n- Two knots 5e-12 apart with a side of 1 mm between them\n(`cut_from_closure`): the edge started 1 mm off its vertex. Now it\nstarts at its vertex.\n- Two knots 4e-15 apart in `closed_curve_span`: the span started at the\nwrong one, 1 mm away. Now it starts at the nearer one.\n- A domain of [0, 1e9] with its first knot at 1e-9: the joined curve\nlost a side 10 mm long. Now the function returns an error.\n- Weights of 1e-200 and 1e100 on one curve: one joined weight was\ninfinite. Now the function returns an error.\n\nFive later findings are correct too, and the code stays as it is. I ran\nthe first three on both sides, and none of them is a regression. I ran\nthe last two on this change only, because `closed_curve_span` is new.\n\n- After a round's end moves to the seam, the seam edge can lie off the\nround's surface (`close_on_seam`). The largest distance in the 128\nblends is 3.24e-5 mm. The file of that blend has edges 9.2e-5 mm off its\nown faces.\n- The pcurve of such a line can run past the end of the wall's\nparameters. Read through the surface, it lies up to 6.49e-5 mm off its\nedge, in files with the same rounding.\n- A short edge can keep the whole curve. The limits above describe it.\n- `closed_curve_span` with a cut between two knots 4e-15 apart starts\n0.5 mm off. One step of an `f64` parameter is already 0.028 mm there.\n- `closed_curve_span` with weights of 1e-108 and 1e100 on one curve\ngives points that are not finite. With 1e-100 and 1e100, all points are\nfinite.",
+          "timestamp": "2026-12-28T12:05:02-08:00",
+          "tree_id": "8fcf50aa523b1e2943a9321deef028cfe28316ec",
+          "url": "https://github.com/andymai/brepkit/commit/5dc58c26546130315e40d54d4d8ebf0bb8040810"
+        },
+        "date": 1798489016487,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1264980,
+            "range": "± 3388",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1333862,
+            "range": "± 2863",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 19493,
+            "range": "± 153",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 786031,
+            "range": "± 5705",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 28757080,
+            "range": "± 86468",
             "unit": "ns/iter"
           }
         ]
