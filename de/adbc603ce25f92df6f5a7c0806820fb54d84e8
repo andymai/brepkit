@@ -1,0 +1,21 @@
+crates/operations/tests/pin_loose_in_a_bars_notch.rs
+  s_53389b109e49fd::t_008e0ddccbc218 1-40
+crates/algo/src/builder/face_splitter/mod.rs
+  s_53389b109e49fd::t_33a8b0c9167cbe 12899-12900,12906-12915,12918-12922
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "deadbc603ce25f92df6f5a7c0806820fb54d84e8",
+  "prompts": {},
+  "sessions": {
+    "s_53389b109e49fd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "1d82b00a-508f-49e2-8f84-14a79bc54779",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
