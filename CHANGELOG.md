@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.12.16](https://github.com/andymai/brepkit/compare/v4.12.15...v4.12.16) (2026-12-28)
+
+
+### Bug Fixes
+
+* measure part-turn walls, spline bulges and opposite-bowing lofts ([#3088](https://github.com/andymai/brepkit/issues/3088)) ([3d14205](https://github.com/andymai/brepkit/commit/3d14205de7dbef1661f6525f9b4687b72d6037ef))
+
 ## [4.12.15](https://github.com/andymai/brepkit/compare/v4.12.14...v4.12.15) (2026-12-27)
 
 
