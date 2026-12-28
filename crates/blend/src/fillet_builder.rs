@@ -389,14 +389,6 @@ impl<'a> FilletBuilder<'a> {
                 is_partial: false,
             });
         }
-        for sr in &mut stripe_results {
-            if let &[edge] = sr.stripe.spine_edges()
-                && sr.stripe.spine.is_closed()
-            {
-                let vertex = topo.edge(edge)?.start();
-                crate::builder_utils::close_on_seam(topo, vertex, &mut sr.stripe)?;
-            }
-        }
         // The cavities carry over untouched, so the material a stripe takes
         // off must stay clear of them: a fillet reaching one would leave the
         // new outer shell running through it.
@@ -454,6 +446,16 @@ impl<'a> FilletBuilder<'a> {
             )?;
         }
         pivot_crossing_rounds(topo, &mut stripe_results, &pick_order)?;
+        // A round pivoted on another is built again from its sections, so the
+        // contacts close on their seams after it.
+        for sr in &mut stripe_results {
+            if let &[edge] = sr.stripe.spine_edges()
+                && sr.stripe.spine.is_closed()
+            {
+                let vertex = topo.edge(edge)?.start();
+                crate::builder_utils::close_on_seam(topo, vertex, &mut sr.stripe)?;
+            }
+        }
         let mut carried_to_walls = HashSet::new();
         let tilted_caps = if let Some(plan) = plan.as_ref() {
             run_stripes_to_tilted_caps(

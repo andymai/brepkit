@@ -103,9 +103,10 @@ pub fn cylinder_plane_arc(
 /// band's own curve there. A line between them would cut across the round,
 /// standing off the band by up to `r (1 - cos(θ/2))` for a section of angle
 /// `θ`. A torus band's seam is its tube circle through both points; a
-/// walked band's is the section through them. Falls back to that line only
-/// when neither passes through both points. `surface` and `sections` are
-/// the stripe's.
+/// walked band's is the section through them, or the nearest one moved to
+/// run through points that [`close_on_seam`] moved off it. Falls back to that
+/// line only when none of these passes through both points. `surface` and
+/// `sections` are the stripe's.
 #[must_use]
 pub fn seam_curve(
     surface: &FaceSurface,

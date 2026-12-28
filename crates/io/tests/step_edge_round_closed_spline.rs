@@ -221,14 +221,15 @@ fn prism(curve: &NurbsCurve, wall: &NurbsCurve, cuts: &[f64], against: bool, gap
 /// The wall's curve closes there. The rims' curve, the same outline, can
 /// close somewhere else, as curves of a plane's cut through a wall can.
 fn drum(rim: &NurbsCurve, wall: &NurbsCurve, seam: [f64; 2]) -> String {
-    drum_in(&Mat4::identity(), None, rim, wall, seam)
+    drum_in(&Mat4::identity(), None, HEIGHT, rim, wall, seam)
 }
 
-/// The same prism, moved by `pose` in the file, which gives each coordinate
-/// to `decimals` places.
+/// The same prism, `height` high and moved by `pose` in the file, which gives
+/// each coordinate to `decimals` places.
 fn drum_in(
     pose: &Mat4,
     decimals: Option<i32>,
+    height: f64,
     rim: &NurbsCurve,
     wall: &NurbsCurve,
     seam: [f64; 2],
@@ -260,7 +261,7 @@ fn drum_in(
         let curve = curve_in(s, &raised(rim, z));
         (vertex, s.edge(vertex, vertex, curve))
     };
-    let ((low, bottom_e), (high, top_e)) = (rim(&mut s, 0.0), rim(&mut s, HEIGHT));
+    let ((low, bottom_e), (high, top_e)) = (rim(&mut s, 0.0), rim(&mut s, height));
     let (up, across) = (along(0.0, 0.0, 1.0), along(1.0, 0.0, 0.0));
     let line = s.line(at(seam[0], seam[1], 0.0), up);
     let side = s.edge(low, high, line);
@@ -268,7 +269,7 @@ fn drum_in(
     let bottom_plane = s.plane(at(0.0, 0.0, 0.0), up.map(|x| -x), across);
     let bottom_loop = s.edge_loop(&[(bottom_e, false)]);
     let bottom = s.face(&[bottom_loop], bottom_plane, true);
-    let top_plane = s.plane(at(0.0, 0.0, HEIGHT), up, across);
+    let top_plane = s.plane(at(0.0, 0.0, height), up, across);
     let top_loop = s.edge_loop(&[(top_e, true)]);
     let top = s.face(&[top_loop], top_plane, true);
     let up = s.direction(up);
@@ -503,6 +504,102 @@ fn a_short_edge_at_the_closure_keeps_its_span_with_vertices_off_the_curve() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// Two vertices near each other, so that one edge runs nearly all the way
+/// round, and off the curve by less than the band that a vertex welds to its
+/// edge in. The file states an uncertainty far below that.
+#[test]
+fn an_edge_nearly_all_the_way_round_keeps_its_span_with_vertices_off_the_curve() {
+    let curve = outline(0.0);
+    let truth = (outline_area() * HEIGHT, 1e-6, 0.37 * HEIGHT);
+    let mut wrong = Vec::new();
+    for (apart, gap) in [(1e-4, 8e-6), (1e-5, 5e-6), (2e-6, 2e-6)] {
+        for against in [false, true] {
+            let name = format!("{apart} apart, {gap} off, edges written backward {against}");
+            let stated = format!("LENGTH_MEASURE({:?})", 2.0 * gap);
+            let text = prism(&curve, &curve, &[0.51, 0.51 + apart], against, gap);
+            assert_eq!(text.matches(&stated).count(), 1);
+            let text = text.replace(&stated, "LENGTH_MEASURE(1.E-7)");
+            wrong.extend(faults(&name, &curve, truth, |topo, pose| {
+                part(topo, &text, pose)
+            }));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A closed outline of straight sides, a corner at each of its knots.
+fn straight_sides(corners: &[[f64; 2]], knots: &[f64], weights: Vec<f64>) -> NurbsCurve {
+    let mut clamped = vec![knots[0]];
+    clamped.extend_from_slice(knots);
+    clamped.push(knots[knots.len() - 1]);
+    let points = corners.iter().map(|p| Point3::new(p[0], p[1], 0.0));
+    NurbsCurve::new(1, clamped, points.collect(), weights).unwrap()
+}
+
+/// A side 1 long between two knots nearer than the writer tells apart, and a
+/// vertex at the second one.
+#[test]
+fn an_edge_starts_at_its_vertex_and_not_at_a_knot_beside_it() {
+    let corners = [
+        [10.0, 0.0],
+        [10.0, 10.0],
+        [0.0, 10.0],
+        [-1.0, 10.0],
+        [-10.0, 0.0],
+        [0.0, -10.0],
+        [10.0, 0.0],
+    ];
+    for apart in [5e-12, 5e-11, 5e-9] {
+        let at = 0.5 + apart;
+        let knots = [0.0, 0.2, 0.5, at, 0.7, 0.85, 1.0];
+        let curve = straight_sides(&corners, &knots, vec![1.0; 7]);
+        let text = prism(&curve, &curve, &[at, 0.3], false, 0.0);
+        let mut topo = Topology::new();
+        let solid = read_step(&text, &mut topo).unwrap()[0];
+        let mut cut = 0;
+        for e in solid_edges(&topo, solid).unwrap() {
+            let edge = topo.edge(e).unwrap();
+            let EdgeCurve::NurbsCurve(c) = edge.curve() else {
+                continue;
+            };
+            let (t0, t1) = c.domain();
+            let (first, last) = (c.evaluate(t0), c.evaluate(t1));
+            if (first - last).length() < 1e-9 {
+                continue;
+            }
+            cut += 1;
+            let start = topo.vertex(edge.start()).unwrap().point();
+            let end = topo.vertex(edge.end()).unwrap().point();
+            let off = (first - start).length().max((last - end).length());
+            assert!(off < 1e-6, "knots {apart} apart: {off} off the vertex");
+        }
+        assert_eq!(cut, 2, "knots {apart} apart");
+    }
+}
+
+/// A side of the outline runs over so little of a long domain that the edge
+/// across the curve's start would lose it.
+#[test]
+fn an_edge_that_cannot_be_cut_is_named_in_the_error() {
+    let corners = [
+        [0.0, 0.0],
+        [10.0, 0.0],
+        [10.0, 10.0],
+        [0.0, 10.0],
+        [0.0, 0.0],
+    ];
+    let curve = straight_sides(&corners, &[0.0, 1e-9, 3e8, 6e8, 1e9], vec![1.0; 5]);
+    let text = prism(&curve, &curve, &[2e8, 7e8], false, 0.0);
+    let error = read_step(&text, &mut Topology::new()).unwrap_err();
+    let error = error.to_string();
+    let named = error
+        .split("EDGE_CURVE #")
+        .nth(1)
+        .and_then(|rest| rest.split(':').next())
+        .map(|id| text.contains(&format!("#{id}=EDGE_CURVE(")));
+    assert_eq!(named, Some(true), "{error}");
+}
+
 /// The part's cap extruded on by its height, and its rim rounded. The round
 /// takes off its section times the way that the section's centre goes, a
 /// whole turn inside the rim.
@@ -639,7 +736,7 @@ fn blends_from_the_seam(round: bool) -> Vec<String> {
         let vertex = curve.evaluate(at);
         let seam = [vertex.x(), vertex.y()];
         let name = format!("{what}, vertex at {at}, {decimals:?} decimals");
-        let text = drum_in(&placed, decimals, curve, &wall, seam);
+        let text = drum_in(&placed, decimals, HEIGHT, curve, &wall, seam);
         // At 0.37 of the height, one point of the grid reads wrong in the
         // tilted circle's prism, also with no blend.
         let level = 0.61 * HEIGHT;
@@ -691,6 +788,72 @@ fn a_rim_from_its_wall_s_seam_takes_a_chamfer() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// Rounds on both rims of a plate lower than twice their radius. The ball of
+/// the second one rolls on the line where the first one meets the wall, and
+/// both start on the wall's seam. At each height, a round takes off the strip
+/// between the outline and an inner parallel of it.
+#[test]
+fn two_rounds_that_cross_on_a_wall_start_on_its_seam() {
+    let curve = outline(0.0);
+    let around: f64 = chords(&curve, 4000)
+        .windows(2)
+        .map(|w| (w[1] - w[0]).length())
+        .sum();
+    let (height, radius, at) = (1.0_f64, 0.6_f64, 1.0 / 6.0);
+    let second = (radius * radius - (2.0 * radius - height).powi(2)).sqrt();
+    let slices = 20_000;
+    let cut: f64 = (0..slices)
+        .map(|k| {
+            let z = height * (f64::from(k) + 0.5) / f64::from(slices);
+            let (middle, up) = if z < radius {
+                (radius, radius - z)
+            } else {
+                (second, z - (height - radius))
+            };
+            let wide = middle - (radius * radius - up * up).sqrt();
+            (around * wide - PI * wide * wide) * height / f64::from(slices)
+        })
+        .sum();
+    let truth = area(&curve) * height - cut;
+    let wall = closed_curve_span(&curve, at, at).unwrap();
+    let vertex = curve.evaluate(at);
+    let seam = [vertex.x(), vertex.y()];
+    let mut wrong = Vec::new();
+    for decimals in [None, Some(5), Some(4)] {
+        let grid = decimals.map_or(0.0, |n| 10_f64.powi(-n));
+        let within = 1e-6 + grid * (around * height + 2.0 * area(&curve)) / truth;
+        let text = drum_in(&Mat4::identity(), decimals, height, &curve, &wall, seam);
+        let name = format!("{decimals:?} decimals");
+        // At half the height, the rounds take off 0.01, and no point of the
+        // grid lies that near the outline.
+        wrong.extend(faults_in(
+            &Mat4::identity(),
+            &name,
+            &curve,
+            (truth, within, 0.5 * height),
+            |topo, pose| {
+                let solid = part(topo, &text, pose);
+                let rims: Vec<_> = solid_edges(topo, solid)
+                    .unwrap()
+                    .into_iter()
+                    .filter(|&e| {
+                        let edge = topo.edge(e).unwrap();
+                        edge.start() == edge.end()
+                    })
+                    .collect();
+                assert_eq!(rims.len(), 2);
+                let blend = fillet_v2(topo, solid, &rims, radius).map_err(|e| e.to_string())?;
+                if blend.failed.is_empty() {
+                    Ok(blend.solid)
+                } else {
+                    Err(format!("{:?}", blend.failed))
+                }
+            },
+        ));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// The rims' vertex lies at a knot of their curve, but for the decimals that
 /// the file gives it.
 #[test]
@@ -739,12 +902,21 @@ fn an_edge_across_the_start_of_a_curve_closed_another_way_keeps_its_span() {
     let mut wrong = Vec::new();
     for (what, curve, wall) in outlines {
         let truth = (area(&curve) * HEIGHT, 1e-6, 0.37 * HEIGHT);
-        for cuts in [&[0.1, 0.4, 0.7][..], &[0.3, 0.8], &[0.25, 0.5, 0.75]] {
-            let name = format!("{what}, cut at {cuts:?}");
-            let text = prism(&curve, &wall, cuts, false, 0.0);
-            wrong.extend(faults(&name, &curve, truth, |topo, pose| {
-                part(topo, &text, pose)
-            }));
+        for cuts in [
+            &[0.1, 0.4, 0.7][..],
+            &[0.3, 0.8],
+            &[0.25, 0.5, 0.75],
+            &[0.0, 0.4, 0.7],
+            &[0.0, 0.3],
+            &[0.0, 0.8],
+        ] {
+            for against in [false, true] {
+                let name = format!("{what}, cut at {cuts:?}, edges written backward {against}");
+                let text = prism(&curve, &wall, cuts, against, 0.0);
+                wrong.extend(faults(&name, &curve, truth, |topo, pose| {
+                    part(topo, &text, pose)
+                }));
+            }
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");

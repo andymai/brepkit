@@ -1656,7 +1656,14 @@ impl<'a> StepBuilder<'a> {
         };
         let curve = match curve {
             EdgeCurve::NurbsCurve(n) => {
-                let n = self.cut_from_closure(n, start_vp, end_vp)?;
+                let n = self
+                    .cut_from_closure(n, start_vp, end_vp)
+                    .map_err(|e| match e {
+                        IoError::ParseError { reason } => IoError::ParseError {
+                            reason: format!("EDGE_CURVE #{ec_ref}: {reason}"),
+                        },
+                        other => other,
+                    })?;
                 EdgeCurve::NurbsCurve(self.trimmed_to_vertices_off_it(n, start_vp, end_vp)?)
             }
             other => other,
@@ -1722,8 +1729,9 @@ impl<'a> StepBuilder<'a> {
         let off_closure = |p: Point3| (p - first).length().min((p - last).length());
         let at_closure = |p: Point3| off_closure(p) <= weld;
         // Vertices this near the curve for the distance between them lie on
-        // it in the order of their feet.
-        let allowed = self.gap_allowed(span);
+        // it in the order of their feet. In the weld band, that is so for a
+        // gap up to a tenth of the distance.
+        let allowed = self.gap_allowed(span).max(self.weld_band().min(0.1 * span));
         let reach = if at_closure(p0) || at_closure(p1) {
             weld.max(allowed)
         } else {
@@ -1733,15 +1741,20 @@ impl<'a> StepBuilder<'a> {
         // Where a vertex lies on the curve, the closure read as its start;
         // `None` for one farther off than `reach`. One at a knot but for its
         // rounding reads there: a cut beside the knot leaves a span so short
-        // that the writer takes its two knots for one.
+        // that the writer takes its two knots for one. A knot this near can
+        // still lie far along the curve, and then the foot stays.
         let foot = |p: Point3| {
             if at_closure(p) {
                 return Some(d0);
             }
             let hit = project_point_to_curve(&curve, p, 1e-12).ok()?;
-            let near = |k: &&f64| (**k - hit.parameter).abs() <= slack;
-            let at = curve.knots().iter().find(near).copied();
-            let at = at.unwrap_or(hit.parameter);
+            let off = |k: &f64| (k - hit.parameter).abs();
+            let beside =
+                |k: &f64| off(k) <= slack && (curve.evaluate(*k) - hit.point).length() <= weld;
+            let knots = curve.knots().iter().copied().filter(beside);
+            let at = knots
+                .min_by(|a, b| off(a).total_cmp(&off(b)))
+                .unwrap_or(hit.parameter);
             (hit.distance <= reach).then_some(if at > d0 && at < d1 { at } else { d0 })
         };
         let (Some(from), Some(to)) = (foot(p0), foot(p1)) else {

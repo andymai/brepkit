@@ -482,6 +482,16 @@ fn at_knot(knots: &[f64], u: f64) -> f64 {
         .unwrap_or(u)
 }
 
+/// The knot of `knots` nearest to `u`, if one lies within `reach` of it.
+fn nearest_knot(knots: &[f64], u: f64, reach: f64) -> Option<f64> {
+    let off = |k: &f64| (k - u).abs();
+    knots
+        .iter()
+        .copied()
+        .filter(|k| off(k) <= reach)
+        .min_by(|a, b| off(a).total_cmp(&off(b)))
+}
+
 /// Split a curve at parameter `u` into two curves.
 ///
 /// Inserts the knot to full multiplicity (degree + 1) at `u`, then
@@ -559,15 +569,16 @@ pub fn curve_split(curve: &NurbsCurve, u: f64) -> Result<(NurbsCurve, NurbsCurve
 ///
 /// # Errors
 ///
-/// Returns an error if either parameter is not inside the curve's domain.
+/// Returns an error if either parameter is not inside the curve's domain, if
+/// a span of the curve rounds to nothing where its knots are shifted, or if a
+/// weight of the joined part is too large or too small to store.
 pub fn closed_curve_span(curve: &NurbsCurve, from: f64, to: f64) -> Result<NurbsCurve, MathError> {
     let (min, max) = curve.domain();
     let shift = max - min;
     // A span this short can round to nothing where its knots are shifted.
     let rounding = 16.0 * f64::EPSILON * (min.abs().max(max.abs()) + shift);
     let inside = |u: f64| {
-        let near = |k: &&f64| (**k - u).abs() <= rounding;
-        let value = curve.knots().iter().find(near).copied().unwrap_or(u);
+        let value = nearest_knot(curve.knots(), u, rounding).unwrap_or(u);
         if value > min && value < max {
             Ok(value)
         } else {
@@ -582,6 +593,17 @@ pub fn closed_curve_span(curve: &NurbsCurve, from: f64, to: f64) -> Result<Nurbs
     let second = curve_split(&second, min).map_or(second, |(_, after)| after);
     let p = curve.degree();
     let (k1, k2) = (first.knots(), second.knots());
+    // `degree + 1` knots that shift to one value leave the curve a jump there.
+    let lost = k2[1..k2.len() - 1]
+        .windows(p + 1)
+        .find(|w| w[p] > w[0] && w[p] + shift <= w[0] + shift);
+    if let Some(w) = lost {
+        return Err(MathError::ParameterOutOfRange {
+            value: w[p],
+            min,
+            max,
+        });
+    }
     let mut knots = k1[..k1.len() - 1].to_vec();
     knots.extend(k2[p + 1..].iter().map(|k| k + shift));
     let mut points = first.control_points().to_vec();
@@ -590,6 +612,10 @@ pub fn closed_curve_span(curve: &NurbsCurve, from: f64, to: f64) -> Result<Nurbs
     // the weight of the point they share.
     let (w1, w2) = (first.weights(), second.weights());
     let scale = w1[w1.len() - 1] / w2[0];
+    if w2.iter().any(|w| w.is_normal() && !(w * scale).is_normal()) {
+        let (start, end) = (from, to + shift);
+        return Err(MathError::PoleAtInfinity { start, end });
+    }
     let mut weights = w1.to_vec();
     weights.extend(w2[1..].iter().map(|w| w * scale));
     NurbsCurve::new(p, knots, points, weights)
@@ -700,6 +726,70 @@ mod tests {
                 assert!(gap < 1e-12, "{gap} apart at {t} from {from} to {to}");
             }
         }
+    }
+
+    /// A closed curve of straight sides, a corner at each of its knots.
+    fn sides(corners: &[(f64, f64)], knots: &[f64], weights: Vec<f64>) -> NurbsCurve {
+        let mut clamped = vec![knots[0]];
+        clamped.extend_from_slice(knots);
+        clamped.push(knots[knots.len() - 1]);
+        let points = corners.iter().map(|&(x, y)| Point3::new(x, y, 0.0));
+        NurbsCurve::new(1, clamped, points.collect(), weights).expect("curve")
+    }
+
+    /// A side 1 long between two knots that the band about a knot holds both.
+    #[test]
+    fn a_closed_curve_is_cut_at_the_nearer_of_two_knots() {
+        let (one, other) = (0.5, 0.500_000_000_000_004);
+        let corners = [(0.0, 0.0), (4.0, 0.0), (5.0, 0.0), (5.0, 5.0), (0.0, 0.0)];
+        let curve = sides(&corners, &[0.0, one, other, 0.75, 1.0], vec![1.0; 5]);
+        for (at, x) in [(one, 4.0), (other, 5.0)] {
+            let corner = Point3::new(x, 0.0, 0.0);
+            let from = closed_curve_span(&curve, at, 0.25).expect("from the knot");
+            assert!((from.evaluate(from.domain().0) - corner).length() < 1e-12);
+            let to = closed_curve_span(&curve, 0.75, at).expect("to the knot");
+            assert!((to.evaluate(to.domain().1) - corner).length() < 1e-12);
+        }
+    }
+
+    /// Past the curve's start, the knots move by the length of the domain. A
+    /// side whose two knots then round to one value would be a jump.
+    #[test]
+    fn a_span_that_would_lose_a_side_to_rounding_is_refused() {
+        let corners = [
+            (0.0, 0.0),
+            (10.0, 0.0),
+            (10.0, 10.0),
+            (0.0, 10.0),
+            (0.0, 0.0),
+        ];
+        let cut = |first: f64| {
+            let knots = [0.0, first, 3e8, 6e8, 1e9];
+            closed_curve_span(&sides(&corners, &knots, vec![1.0; 5]), 7e8, 3e8)
+        };
+        assert!(matches!(
+            cut(1e-9),
+            Err(crate::MathError::ParameterOutOfRange { .. })
+        ));
+        let whole = cut(1.0).expect("a side the shifted knots keep");
+        assert!((whole.evaluate(1e9 + 0.5) - Point3::new(5.0, 0.0, 0.0)).length() < 1e-6);
+    }
+
+    #[test]
+    fn a_span_whose_weights_cannot_be_stored_is_refused() {
+        let corners = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 0.0)];
+        let cut = |weights: [f64; 4]| {
+            let curve = sides(&corners, &[0.0, 0.4, 0.6, 1.0], weights.to_vec());
+            closed_curve_span(&curve, 0.75, 0.25)
+        };
+        for weights in [[1e-200, 1e100, 1e100, 1e100], [1e200, 1.0, 1.0, 1e-200]] {
+            assert!(
+                matches!(cut(weights), Err(crate::MathError::PoleAtInfinity { .. })),
+                "{weights:?}"
+            );
+        }
+        let kept = cut([1e-100, 1e100, 1e100, 1e100]).expect("weights that fit");
+        assert!(kept.weights().iter().all(|w| w.is_normal()));
     }
 
     /// Knots closer than the split can tell apart read as one, past the degree
