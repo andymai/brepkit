@@ -1,0 +1,39 @@
+crates/algo/src/builder/fill_images_faces.rs
+  s_53389b109e49fd::t_46bc5f84f939a7 5023-5024
+crates/algo/src/builder/same_domain.rs
+  s_53389b109e49fd::t_8cbbb621a2ddae 652-653,661-664,844-861,863-866
+crates/algo/src/builder/same_domain/tests.rs
+  s_53389b109e49fd::t_21f27497378ebd 95-127
+crates/algo/src/pave_filler/phase_ef.rs
+  s_53389b109e49fd::t_d099932fbc9fd4 118-119,154-158,298-312,324,4384,5753-5801
+crates/algo/src/pave_filler/phase_ff.rs
+  s_53389b109e49fd::t_3de661dab4915d 11852,12225-12226,12231,12242-12243,12246,12268,12275,14786,14793,14800,14803-14804,14810-14821,14841-14851,14854
+crates/algo/src/spline_side.rs
+  s_53389b109e49fd::t_5c7ee3ffad9a27 4,20-22,25,39-40,54-77,123,185,216,229-258,273
+crates/operations/src/boolean/mod.rs
+  s_53389b109e49fd::t_cf9645c2a48439 259-263
+crates/operations/tests/boolean_with_itself.rs
+  s_53389b109e49fd::t_22a0422025559f 5,7,14-16,79-108
+crates/operations/tests/cut_of_one_of_two_lumps.rs
+  s_53389b109e49fd::t_ea6ab83cac80bf 6,8,32-33,35,37-38,40-47
+crates/operations/tests/frustum_sunk_in_a_plate_edge.rs
+  s_53389b109e49fd::t_2f7c0fe124e070 10,82-89
+crates/operations/tests/revolved_discs.rs
+  s_53389b109e49fd::t_e1e63b7e3ec0f5 143-144
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8b65ce19c8ed261da431db906f7b7a31dba6d8ac",
+  "prompts": {},
+  "sessions": {
+    "s_53389b109e49fd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "1d82b00a-508f-49e2-8f84-14a79bc54779",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
