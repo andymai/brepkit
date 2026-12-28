@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.12.17](https://github.com/andymai/brepkit/compare/v4.12.16...v4.12.17) (2026-12-28)
+
+
+### Bug Fixes
+
+* **io,blend:** keep an imported edge that runs across its closed curve's start ([#3102](https://github.com/andymai/brepkit/issues/3102)) ([5dc58c2](https://github.com/andymai/brepkit/commit/5dc58c26546130315e40d54d4d8ebf0bb8040810))
+
 ## [4.12.16](https://github.com/andymai/brepkit/compare/v4.12.15...v4.12.16) (2026-12-28)
 
 
