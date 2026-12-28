@@ -115,6 +115,8 @@ struct PlanarContainment {
     polygon: Vec<Point2>,
     /// The face's inner wires, sampled as the outer one is.
     holes: Vec<Vec<Point2>>,
+    /// What each inner wire encloses, read as `outer` is.
+    openings: Vec<PlanarRegion>,
     margin: f64,
     /// The outer wire read on its own lines, arcs and NURBS pieces, in
     /// `frame`. The polygon cuts inside each arc by up to a chord's
@@ -149,9 +151,11 @@ impl FaceContainment {
             return true;
         };
         let p2 = planar.frame.project(pt);
-        if planar.holes.iter().any(|hole| {
-            point_in_polygon_2d(p2, hole) && distance_to_polygon_boundary(p2, hole) > planar.margin
-        }) {
+        if planar
+            .openings
+            .iter()
+            .any(|opening| opening.contains_clear(p2, planar.near))
+        {
             return false;
         }
         if let Some(inside) = planar
@@ -291,14 +295,21 @@ fn build_face_containment(
             // twice the largest keeps true near-boundary crossings accepted.
             let margin = (2.0 * max_sag).max(tol.linear * 10.0);
             let frame = PlaneFrame::from_normal_and_point(*normal, outer_points[0]);
-            let outer = brepkit_topology::planar::wire_region_2d(
-                topo,
-                outer_wire_id,
-                frame.origin(),
-                frame.u_axis(),
-                frame.v_axis(),
-                tol.linear,
-            )?;
+            let region = |wire| {
+                brepkit_topology::planar::wire_region_2d(
+                    topo,
+                    wire,
+                    frame.origin(),
+                    frame.u_axis(),
+                    frame.v_axis(),
+                    tol.linear,
+                )
+            };
+            let outer = region(outer_wire_id)?;
+            let mut openings = Vec::new();
+            for &inner_wid in face.inner_wires() {
+                openings.extend(region(inner_wid)?);
+            }
             let polygon: Vec<Point2> = outer_points.iter().map(|&p| frame.project(p)).collect();
             let holes = hole_points
                 .iter()
@@ -310,6 +321,7 @@ fn build_face_containment(
                     frame,
                     polygon,
                     holes,
+                    openings,
                     margin,
                     outer,
                     near: 10.0 * tol.linear,
@@ -4369,7 +4381,7 @@ fn find_crossings_by_sampling(
     }
     if let EdgeCurve::NurbsCurve(nurbs) = curve {
         let at = |t| curve.evaluate_with_endpoints(t, start_pos, end_pos);
-        crate::spline_side::add_dips(nurbs, &mut samples, at, signed_dist, tol_linear);
+        crate::spline_side::add_dips(nurbs, (t0, t1), &mut samples, at, signed_dist, tol_linear);
     }
 
     for pair in samples.windows(2) {
@@ -5736,6 +5748,55 @@ mod tests {
                 assert!((p.y() - crest + below).abs() < 1e-9, "{below} below: {p:?}");
             }
         }
+    }
+
+    /// A notch 0.08 deep and 0.004 wide in a square hole's spline side, between
+    /// two of the side's samples: the plate runs out to the notch's bottom, and
+    /// a crossing there lies on it. One in the hole beside it does not.
+    #[test]
+    fn a_crossing_in_a_narrow_notch_of_a_hole_is_on_the_face() {
+        use brepkit_topology::edge::Edge;
+        use brepkit_topology::face::Face;
+        use brepkit_topology::vertex::Vertex;
+        use brepkit_topology::wire::{OrientedEdge, Wire};
+        let at = |x: f64, y: f64| Point3::new(x, y, 0.0);
+        let mut topo = Topology::new();
+        let ring = |topo: &mut Topology, corners: [Point3; 4], first: EdgeCurve| {
+            let ids = corners.map(|p| topo.add_vertex(Vertex::new(p, 1e-7)));
+            let curves = [first, EdgeCurve::Line, EdgeCurve::Line, EdgeCurve::Line];
+            let edges = curves.into_iter().enumerate().map(|(i, curve)| {
+                let edge = topo.add_edge(Edge::new(ids[i], ids[(i + 1) % 4], curve));
+                OrientedEdge::new(edge, true)
+            });
+            let edges = edges.collect();
+            topo.add_wire(Wire::new(edges, true).unwrap())
+        };
+        let outline = [at(-5.0, -5.0), at(5.0, -5.0), at(5.0, 5.0), at(-5.0, 5.0)];
+        let outer = ring(&mut topo, outline, EdgeCurve::Line);
+        let side = brepkit_math::nurbs::curve::NurbsCurve::new(
+            1,
+            vec![0.0, 0.0, 0.512, 0.514, 0.516, 1.0, 1.0],
+            vec![
+                at(1.0, -1.0),
+                at(1.0, 0.024),
+                at(0.92, 0.026),
+                at(1.0, 0.028),
+                at(1.0, 1.0),
+            ],
+            vec![1.0; 5],
+        )
+        .unwrap();
+        let opening = [at(1.0, -1.0), at(1.0, 1.0), at(-1.0, 1.0), at(-1.0, -1.0)];
+        let inner = ring(&mut topo, opening, EdgeCurve::NurbsCurve(side));
+        let plane = FaceSurface::Plane {
+            normal: Vec3::new(0.0, 0.0, 1.0),
+            d: 0.0,
+        };
+        let face = topo.add_face(Face::new(outer, vec![inner], plane));
+        let held = build_face_containment(&topo, face, Tolerance::new()).unwrap();
+        assert!(held.accepts(at(0.95, 0.026)), "in the notch");
+        assert!(!held.accepts(at(0.95, 0.1)), "in the hole");
+        assert!(held.accepts(at(1.05, 0.026)), "beside the hole");
     }
 
     /// Every point a curve takes over an edge's parameters lies in one of

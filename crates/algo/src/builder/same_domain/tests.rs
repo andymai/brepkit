@@ -92,6 +92,39 @@ fn detects_within_rank_planar_containment() {
     }
 }
 
+/// Two copies of one small face in one shell, inside a larger face of another
+/// shell of the same solid: one copy goes, and the larger face, no copy of
+/// either, takes neither with it.
+#[test]
+fn a_copy_goes_though_a_larger_face_of_another_shell_holds_it() {
+    let mut topo = Topology::new();
+    let mut square = |(lo, hi): (f64, f64)| {
+        let middle = 0.5 * (lo + hi);
+        let middle = Point3::new(middle, middle, 0.0);
+        rect_sub_face(&mut topo, lo, hi, lo, hi, Rank::A, middle)
+    };
+    let sub_faces = [(0.0, 10.0), (3.0, 5.0), (3.0, 5.0)].map(&mut square);
+    let shells: HashMap<FaceId, usize> = sub_faces
+        .iter()
+        .zip([1, 0, 0])
+        .map(|(face, shell)| (face.source_face, shell))
+        .collect();
+    let result = detect_same_domain_with_shells(
+        &topo,
+        &GfaArena::new(),
+        &sub_faces,
+        &HashMap::new(),
+        Tolerance::new(),
+        Some(&shells),
+    );
+    let dups: Vec<_> = result
+        .within_rank_dups
+        .iter()
+        .map(|d| (d.representative, d.duplicate))
+        .collect();
+    assert_eq!(dups, [(1, 2)]);
+}
+
 /// A containment-matched same-rank face whose edges serve a face OUTSIDE
 /// the SD group is a structural shim, not #696 residue. The grouped-scoop
 /// pinch: a horn-torus corner patch touches the pocket floor tangentially,

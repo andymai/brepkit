@@ -7,6 +7,7 @@ use brepkit_math::mat::Mat4;
 use brepkit_math::nurbs::curve::NurbsCurve;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_operations::boolean::{BooleanOp, boolean, mesh_fallback_count};
+use brepkit_operations::classify::{PointClassification, classify_point};
 use brepkit_operations::extrude::extrude;
 use brepkit_operations::measure::solid_volume;
 use brepkit_operations::primitives::make_cone;
@@ -78,6 +79,14 @@ fn a_frustum_sunk_in_a_plate_edge_adds_up() {
             let solid = boolean(&mut topo, op, base, frustum).unwrap();
             assert_eq!(mesh_fallback_count(), before, "{op:?}, spline {spline}");
             volumes[k] = solid_volume(&topo, solid, 0.01).unwrap();
+            let in_both = Point3::new(-2.5, -2.75, 1.0);
+            let got = classify_point(&topo, solid, in_both, 0.01, 1e-7).unwrap();
+            let want = if op == BooleanOp::Cut {
+                PointClassification::Outside
+            } else {
+                PointClassification::Inside
+            };
+            assert_eq!(got, want, "{op:?}, spline {spline}: a point in both");
         }
         let [base, frustum] = operands;
         let [fused, cut, common] = volumes;

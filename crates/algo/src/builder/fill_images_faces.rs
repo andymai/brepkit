@@ -5020,7 +5020,8 @@ fn arc_segment_crossings(
                 })
                 .collect();
             let depth = tol * dir.cross(n).length();
-            crate::spline_side::add_dips(nurbs, &mut samples, &eval, side, depth);
+            let span = curve.domain_with_endpoints(stored_start, stored_end);
+            crate::spline_side::add_dips(nurbs, span, &mut samples, &eval, side, depth);
             let mut hits = Vec::new();
             for pair in samples.windows(2) {
                 let [(prev_f, prev_s), (f, sv)] = [pair[0], pair[1]];

@@ -649,8 +649,8 @@ pub fn detect_same_domain_with_shells<S: BuildHasher>(
         }
         false
     };
-    let is_residue = |i: usize, j: usize, members: &HashSet<usize>| -> bool {
-        let cross_shell = face_shells.is_some_and(|fs| {
+    let in_other_shells = |i: usize, j: usize| {
+        face_shells.is_some_and(|fs| {
             match (
                 fs.get(&sub_faces[i].source_face),
                 fs.get(&sub_faces[j].source_face),
@@ -658,7 +658,10 @@ pub fn detect_same_domain_with_shells<S: BuildHasher>(
                 (Some(si), Some(sj)) => si != sj,
                 _ => false,
             }
-        });
+        })
+    };
+    let is_residue = |i: usize, j: usize, members: &HashSet<usize>| -> bool {
+        let cross_shell = in_other_shells(i, j);
         let coextensive = matches!(
             (&edge_sets[i], &edge_sets[j]),
             (Some(a), Some(b)) if a == b
@@ -838,23 +841,29 @@ pub fn detect_same_domain_with_shells<S: BuildHasher>(
                 });
             }
             // Within-rank only (A-only or B-only): cumulative boolean residue.
-            // Keep one face and mark the rest as duplicates so the BOP
-            // selector can drop them before classification (issue #696). Faces
-            // of one extent keep the lowest index; of faces of different
-            // extent the largest stays, as it covers the most of the group.
-            (Some(lowest), None) | (None, Some(lowest)) => {
-                let rep = if geometric_overlap {
-                    members
-                        .iter()
-                        .filter_map(|&m| Some((repr_face_area(topo, sub_faces[m].face_id)?, m)))
-                        .max_by(|(area_a, a), (area_b, b)| {
-                            area_a.total_cmp(area_b).then_with(|| b.cmp(a))
-                        })
-                        .map_or(lowest, |(_, m)| m)
-                } else {
-                    lowest
-                };
+            // Keep one face of each source shell and mark the rest as
+            // duplicates so the BOP selector can drop them before
+            // classification (issue #696). Faces of one extent keep the lowest
+            // index; of faces of different extent the largest stays, as it
+            // covers the most of the group.
+            (Some(_), None) | (None, Some(_)) => {
+                let mut ranked: Vec<(f64, usize)> = members
+                    .iter()
+                    .map(|&m| {
+                        let area = geometric_overlap
+                            .then(|| repr_face_area(topo, sub_faces[m].face_id))
+                            .flatten();
+                        (area.unwrap_or(0.0), m)
+                    })
+                    .collect();
+                ranked.sort_by(|(area_a, a), (area_b, b)| {
+                    area_b.total_cmp(area_a).then_with(|| a.cmp(b))
+                });
                 for &idx in members {
+                    let rep = ranked
+                        .iter()
+                        .find(|&&(_, m)| !in_other_shells(idx, m))
+                        .map_or(idx, |&(_, m)| m);
                     if idx != rep && is_residue(idx, rep, &member_set) {
                         within_rank_dups.push(WithinRankDuplicate {
                             representative: rep,

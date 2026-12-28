@@ -256,7 +256,11 @@ fn with_itself(
     solid: SolidId,
 ) -> Result<SolidId, crate::OperationsError> {
     match op {
-        BooleanOp::Fuse | BooleanOp::Intersect => crate::copy::copy_solid(topo, solid),
+        BooleanOp::Fuse | BooleanOp::Intersect => {
+            let copy = crate::copy::copy_solid(topo, solid)?;
+            crate::cavities::copy_solid_pcurves(topo, solid, copy)?;
+            Ok(copy)
+        }
         BooleanOp::Cut => Err(crate::OperationsError::EmptyResult {
             reason: "Cut of identical solids".into(),
         }),

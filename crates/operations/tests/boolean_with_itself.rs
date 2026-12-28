@@ -2,14 +2,18 @@
 //! are a copy of it, whatever its faces are, and the cut leaves nothing.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use brepkit_math::curves2d::{Curve2D, Line2D};
 use brepkit_math::mat::Mat4;
+use brepkit_math::vec::{Point2, Vec2};
 use brepkit_operations::OperationsError;
 use brepkit_operations::boolean::{BooleanOp, boolean, boolean_with_evolution};
 use brepkit_operations::measure::solid_volume;
 use brepkit_operations::primitives::{make_box, make_cylinder, make_torus};
 use brepkit_operations::transform::transform_solid;
 use brepkit_topology::Topology;
-use brepkit_topology::explorer::{solid_edges, solid_faces, solid_vertices};
+use brepkit_topology::explorer::{face_edges, solid_edges, solid_faces, solid_vertices};
+use brepkit_topology::face::FaceSurface;
+use brepkit_topology::pcurve::PCurve;
 use brepkit_topology::solid::SolidId;
 
 fn hollow_box(topo: &mut Topology) -> SolidId {
@@ -69,6 +73,36 @@ fn a_fuse_or_an_intersect_with_itself_is_a_copy() {
                 "{name}, {op:?}: scaling the result took the input from {before} to {after}"
             );
         }
+    }
+}
+
+/// The curve that trims a B-spline wall in the wall's own parameters comes
+/// along on the copy.
+#[test]
+fn a_fuse_with_itself_keeps_the_trim_curves() {
+    let mut topo = Topology::new();
+    let rod = elliptic_rod(&mut topo);
+    let wall = *solid_faces(&topo, rod)
+        .unwrap()
+        .iter()
+        .find(|&&f| matches!(topo.face(f).unwrap().surface(), FaceSurface::Nurbs(_)))
+        .unwrap();
+    let edge = face_edges(&topo, wall).unwrap()[0];
+    let trim = Line2D::new(Point2::new(0.0, 0.25), Vec2::new(1.0, 0.0)).unwrap();
+    topo.pcurves_mut()
+        .set(edge, wall, PCurve::new(Curve2D::Line(trim), 0.0, 1.0));
+    let trims = |topo: &Topology, solid| {
+        let faces = solid_faces(topo, solid).unwrap();
+        faces
+            .iter()
+            .map(|&f| topo.pcurves().pcurves_for_face(f).len())
+            .sum::<usize>()
+    };
+    let before = trims(&topo, rod);
+    assert!(before > 0);
+    for op in [BooleanOp::Fuse, BooleanOp::Intersect] {
+        let copy = boolean(&mut topo, op, rod, rod).unwrap();
+        assert_eq!(trims(&topo, copy), before, "{op:?}");
     }
 }
 

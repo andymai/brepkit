@@ -140,7 +140,8 @@ fn a_disc_revolved_part_way_less_a_smaller_one_is_exact() {
 /// Revolved a quarter turn and stretched along one axis, the tubes are
 /// B-spline walls between their end rims, and the engine still reads the
 /// smaller one as inside the larger: the cut keeps both walls and the two
-/// end rings.
+/// end rings. Two edges of that shell stay open, so [`boolean`] does not take
+/// it.
 #[test]
 fn a_stretched_quarter_ring_less_a_smaller_one_keeps_both_walls() {
     let mut topo = Topology::new();

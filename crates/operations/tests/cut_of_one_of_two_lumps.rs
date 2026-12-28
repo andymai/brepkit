@@ -3,7 +3,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use brepkit_math::mat::Mat4;
+use brepkit_math::vec::Point3;
 use brepkit_operations::boolean::{BooleanOp, boolean};
+use brepkit_operations::classify::{PointClassification, classify_point};
 use brepkit_operations::measure::solid_volume;
 use brepkit_operations::primitives::{make_box, make_cone, make_sphere};
 use brepkit_operations::transform::transform_solid;
@@ -26,11 +28,21 @@ fn a_cut_of_the_ball_keeps_the_ball() {
 
     let tool = make_cone(&mut topo, 2.5, 3.5, 3.5).unwrap();
     transform_solid(&mut topo, tool, &Mat4::translation(-2.5, 2.0, -1.5)).unwrap();
-    let tool_volume = solid_volume(&topo, tool, 0.01).unwrap();
     let cut = boolean(&mut topo, BooleanOp::Cut, part, tool).unwrap();
+    // The tool and the ball have 20.569 in common, summed over sections of the
+    // two along z. The result is a mesh, whose flat facets lie inside the ball.
     let left = solid_volume(&topo, cut, 0.01).unwrap();
+    let lost = whole - 20.569 - left;
     assert!(
-        left > whole - tool_volume,
-        "{left} is left of {whole}, by a tool of {tool_volume}"
+        (0.0..5.0).contains(&lost),
+        "{left} is left of {whole}, {lost} too little"
     );
+    for ((x, y, z), want) in [
+        ((-2.5, 1.0, -1.0), PointClassification::Outside),
+        ((-2.5, -5.0, -1.125), PointClassification::Inside),
+        ((23.5, 4.5, 0.375), PointClassification::Inside),
+    ] {
+        let got = classify_point(&topo, cut, Point3::new(x, y, z), 0.01, 1e-7).unwrap();
+        assert_eq!(got, want, "({x}, {y}, {z})");
+    }
 }

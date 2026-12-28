@@ -1,6 +1,7 @@
 //! The crossings of a plane by a B-spline curve that samples of its side of
 //! the plane step over.
 
+use brepkit_math::madd::Madd;
 use brepkit_math::nurbs::curve::NurbsCurve;
 use brepkit_math::vec::Point3;
 
@@ -16,8 +17,12 @@ const STEPS: usize = 30;
 /// `side` is linear in the point, so the curve crosses the plane at most as
 /// often as its control polygon does. Where the samples show all of those
 /// crossings but one at most, no dip is left and `at` is not called.
+/// Otherwise the curve is sampled at the parameter that each of its control
+/// points acts about too, so that a dip between two close knots is seen: the
+/// samples run evenly over `span`, the curve's own parameters at their ends.
 pub fn add_dips(
     curve: &NurbsCurve,
+    span: (f64, f64),
     samples: &mut Vec<(f64, f64)>,
     at: impl Fn(f64) -> Point3,
     side: impl Fn(Point3) -> f64,
@@ -31,6 +36,8 @@ pub fn add_dips(
             break;
         }
         let s = side(p);
+        // A point on the plane that rounding puts beside it only adds to
+        // `allowed`: no dip goes unread for it.
         if s != 0.0 {
             allowed += usize::from(last * s < 0.0);
             last = s;
@@ -44,6 +51,30 @@ pub fn add_dips(
     if allowed < shown + 2 {
         return;
     }
+    let ends = (samples.first().map(|s| s.0), samples.last().map(|s| s.0));
+    let (Some(first), Some(last)) = ends else {
+        return;
+    };
+    let by_run = |samples: &mut Vec<(f64, f64)>| {
+        samples.sort_by(|x, y| x.0.total_cmp(&y.0));
+        if first > last {
+            samples.reverse();
+        }
+    };
+    let (knots, degree) = (curve.knots(), curve.degree());
+    #[allow(clippy::cast_precision_loss)]
+    let centres = knots[1..]
+        .windows(degree)
+        .take(curve.control_points().len())
+        .map(|k| (k.iter().sum::<f64>() / degree as f64 - span.0) / (span.1 - span.0))
+        .filter(|&share| share > 0.0 && share < 1.0)
+        .map(|share| share.madd(last - first, first));
+    for t in centres {
+        if samples.iter().all(|s| (s.0 - t).abs() > f64::EPSILON) {
+            samples.push((t, side(at(t))));
+        }
+    }
+    by_run(samples);
 
     let mut found = Vec::new();
     for run in samples.chunk_by(|a, b| below(a.1) == below(b.1)) {
@@ -88,22 +119,14 @@ pub fn add_dips(
             }
         }
     }
-    if found.is_empty() {
-        return;
-    }
-    let descending = samples.first().map(|s| s.0) > samples.last().map(|s| s.0);
     samples.append(&mut found);
-    samples.sort_by(|x, y| x.0.total_cmp(&y.0));
-    if descending {
-        samples.reverse();
-    }
+    by_run(samples);
 }
 
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
-    use brepkit_math::madd::Madd;
 
     fn wave() -> NurbsCurve {
         let heights = [0.0, 3.0, -2.0, 2.5, 0.4, 0.9, -1.5, 1.0];
@@ -159,6 +182,7 @@ mod tests {
                 missed += usize::from(crossings(&samples) != expected);
                 add_dips(
                     &curve,
+                    range,
                     &mut samples,
                     |t| curve.evaluate(t),
                     |p| p.y() - y,
@@ -189,6 +213,7 @@ mod tests {
         let searched = std::cell::Cell::new(false);
         add_dips(
             &curve,
+            (0.0, 1.0),
             &mut samples,
             |t| {
                 searched.set(true);
@@ -199,6 +224,36 @@ mod tests {
         );
         assert_eq!(samples, before);
         assert!(!searched.get());
+    }
+
+    /// A line that rises but for one spike down between two knots close
+    /// together, narrower than a step: 32 samples rise all along.
+    #[test]
+    fn a_spike_between_two_samples_that_rise_is_two_crossings() {
+        let heights = [1.0, 1.4, -1.0, 1.402, 2.0];
+        let curve = NurbsCurve::new(
+            1,
+            vec![0.0, 0.0, 0.4, 0.401, 0.402, 1.0, 1.0],
+            (0..5_u8)
+                .zip(heights)
+                .map(|(i, y)| Point3::new(f64::from(i), y, 0.0))
+                .collect(),
+            vec![1.0; 5],
+        )
+        .unwrap();
+        for range in [(0.0, 1.0), (1.0, 0.0)] {
+            let mut samples = sampled(&curve, 32, range, 0.0);
+            assert_eq!(crossings(&samples), 0);
+            add_dips(
+                &curve,
+                range,
+                &mut samples,
+                |t| curve.evaluate(t),
+                Point3::y,
+                1e-7,
+            );
+            assert_eq!(crossings(&samples), 2, "over {range:?}");
+        }
     }
 
     /// A dip no deeper than the tolerance asked for is a touch, not two
@@ -215,6 +270,7 @@ mod tests {
             assert_eq!(crossings(&samples), 0);
             add_dips(
                 &curve,
+                (0.0, 0.3),
                 &mut samples,
                 |t| curve.evaluate(t),
                 |p| p.y() - y,

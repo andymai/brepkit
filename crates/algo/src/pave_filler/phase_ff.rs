@@ -11849,7 +11849,7 @@ fn clip_line_to_face(topo: &Topology, face_id: FaceId, raw: &RawCurve, tol: Tole
     let range = if polygon_is_convex(&poly) {
         clip_line_to_polygon((s.x(), s.y()), (e.x(), e.y()), &poly)
     } else {
-        clip_line_to_polygon_general((s.x(), s.y()), (e.x(), e.y()), &poly)
+        clip_line_to_polygon_general((s.x(), s.y()), (e.x(), e.y()), &poly, tol.linear)
     };
     match range {
         Some((lo, hi)) if (hi - lo) * (e - s).length() > tol.linear => FaceClip::Range((lo, hi)),
@@ -12222,11 +12222,13 @@ fn clip_line_to_polygon(
 /// longer over-reaches past the face, while still covering every in-face part.
 /// Crossings are found at each polygon edge; the parametric midpoints between
 /// consecutive crossings are classified by a point-in-polygon test so that
-/// grazing/collinear touches do not spuriously open an interval.
+/// grazing/collinear touches do not spuriously open an interval. Crossings
+/// within `linear` of each other along the segment are one.
 fn clip_line_to_polygon_general(
     start: (f64, f64),
     end: (f64, f64),
     polygon: &[(f64, f64)],
+    linear: f64,
 ) -> Option<(f64, f64)> {
     use brepkit_math::predicates::point_in_polygon;
     use brepkit_math::vec::Point2;
@@ -12237,9 +12239,11 @@ fn clip_line_to_polygon_general(
     }
     let dx = end.0 - start.0;
     let dy = end.1 - start.1;
-    if dx.hypot(dy) < 1e-12 {
+    let length = dx.hypot(dy);
+    if length < 1e-12 {
         return None;
     }
+    let apart = linear / length;
 
     // Collect t-parameters along the segment where it crosses a polygon edge.
     let mut ts: Vec<f64> = vec![0.0, 1.0];
@@ -12261,14 +12265,14 @@ fn clip_line_to_polygon_general(
         }
     }
     ts.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    ts.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+    ts.dedup_by(|a, b| (*a - *b).abs() < apart);
 
     let poly_pts: Vec<Point2> = polygon.iter().map(|&(x, y)| Point2::new(x, y)).collect();
     let mut lo = f64::MAX;
     let mut hi = f64::MIN;
     for w in ts.windows(2) {
         let (ta, tb) = (w[0], w[1]);
-        if tb - ta < 1e-9 {
+        if tb - ta < apart {
             continue;
         }
         let tm = 0.5 * (ta + tb);
@@ -14779,39 +14783,42 @@ mod tests {
             (0.0, 2.0),
         ];
         // Line at y=0.5 (in the wide lower arm): inside for x in [0,2].
-        let r = clip_line_to_polygon_general((-5.0, 0.5), (5.0, 0.5), &poly).unwrap();
+        let r = clip_line_to_polygon_general((-5.0, 0.5), (5.0, 0.5), &poly, 1e-7).unwrap();
         let x0 = -5.0 + 10.0 * r.0;
         let x1 = -5.0 + 10.0 * r.1;
         assert!((x0 - 0.0).abs() < 1e-6, "x0={x0}");
         assert!((x1 - 2.0).abs() < 1e-6, "x1={x1}");
 
         // Line at y=1.5 (in the narrow upper arm): inside only for x in [0,1].
-        let r = clip_line_to_polygon_general((-5.0, 1.5), (5.0, 1.5), &poly).unwrap();
+        let r = clip_line_to_polygon_general((-5.0, 1.5), (5.0, 1.5), &poly, 1e-7).unwrap();
         let x0 = -5.0 + 10.0 * r.0;
         let x1 = -5.0 + 10.0 * r.1;
         assert!((x0 - 0.0).abs() < 1e-6, "x0={x0}");
         assert!((x1 - 1.0).abs() < 1e-6, "x1={x1}");
 
         // A line entirely outside returns None.
-        assert!(clip_line_to_polygon_general((-5.0, 3.0), (5.0, 3.0), &poly).is_none());
+        assert!(clip_line_to_polygon_general((-5.0, 3.0), (5.0, 3.0), &poly, 1e-7).is_none());
     }
 
-    /// A line 1000 long across the side of a groove 5e-4 wide keeps the
-    /// 5e-4 that it runs on it, on a convex face and on one with a step.
+    /// A line 1000 or 2,000,000 long across the side of a groove 5e-4 wide keeps
+    /// the 5e-4 that it runs on it, on a convex face and on one with a step.
     /// Within the linear tolerance of a corner it only touches the face.
     #[test]
     fn a_long_line_across_a_narrow_face_is_clipped_to_the_face() {
         use brepkit_topology::builder::{make_face_from_wire, make_polygon_wire};
         let tol = Tolerance::default();
-        let (from, to) = (Point3::new(-500.0, 1.0, 0.0), Point3::new(500.0, 1.0, 0.0));
-        let raw = RawCurve {
-            curve: EdgeCurve::Line,
-            bbox: Aabb3 { min: from, max: to },
-            t_range: (0.0, 1000.0),
-            p_start: from,
-            p_end: to,
-        };
-        let clip = |outline: &[(f64, f64)]| {
+        let clip = |outline: &[(f64, f64)], length: f64| {
+            let (from, to) = (
+                Point3::new(-0.5 * length, 1.0, 0.0),
+                Point3::new(0.5 * length, 1.0, 0.0),
+            );
+            let raw = RawCurve {
+                curve: EdgeCurve::Line,
+                bbox: Aabb3 { min: from, max: to },
+                t_range: (0.0, length),
+                p_start: from,
+                p_end: to,
+            };
             let mut topo = Topology::new();
             let pts: Vec<Point3> = outline
                 .iter()
@@ -14831,15 +14838,20 @@ mod tests {
             (wide, 2.0),
             (0.0, 2.0),
         ];
-        for outline in [&groove[..], &step[..]] {
-            let (lo, hi) = match clip(outline) {
-                FaceClip::Range(range) => range,
-                FaceClip::Empty | FaceClip::Indeterminate => (0.0, 0.0),
-            };
-            assert!((1000.0 * (hi - lo) - wide).abs() < 1e-9, "{lo} to {hi}");
+        for (length, slack) in [(1e3, 1e-9), (2e6, 1e-6)] {
+            for outline in [&groove[..], &step[..]] {
+                let (lo, hi) = match clip(outline, length) {
+                    FaceClip::Range(range) => range,
+                    FaceClip::Empty | FaceClip::Indeterminate => (0.0, 0.0),
+                };
+                assert!(
+                    (length * (hi - lo) - wide).abs() < slack,
+                    "{lo} to {hi} of {length}"
+                );
+            }
         }
         let tip = [(-0.5, 0.0), (0.5, 0.0), (0.0, 1.0 + 5e-8)];
-        assert!(matches!(clip(&tip), FaceClip::Empty));
+        assert!(matches!(clip(&tip, 1e3), FaceClip::Empty));
     }
 
     /// A unit circle in the plane of a square inscribed in it meets the
