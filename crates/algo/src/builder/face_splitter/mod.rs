@@ -2212,8 +2212,8 @@ fn split_sections_at_seam_meridian(
 
 /// The points, in order from its start, where section `s` crosses the seam
 /// meridian at `seam_u`: where its `u`, lifted along it, passes a copy of
-/// the seam's. A crossing within `10 tol` of an end is that end's own, and so
-/// is one the section keeps to the seam from, to within a fit's error
+/// the seam's. A crossing within `10 tol` of an end, the vertex or the curve's
+/// own end by it, is that end's own, and so is one the section keeps to the seam from, to within a fit's error
 /// (`100 tol`), all the way to that end: a section ending tangent to the seam
 /// (a round's, whose cylinder touches the plane the seam ends) may stray
 /// across it just before. A closed section stays whole, as the band and hole
@@ -2306,6 +2306,8 @@ fn seam_crossings(s: &SectionEdge, surface: &FaceSurface, seam_u: f64, tol: f64)
                 && clear(s.start)
                 && clear(s.end)
                 && found.last().is_none_or(|&q| clear(q))
+                && clear(at(0.0))
+                && clear(at(1.0))
                 && !runs_out_along(t, 0.0)
                 && !runs_out_along(t, 1.0)
             {
@@ -18945,6 +18947,43 @@ mod tests {
         let square = line_section(at(1.0, 0.0), at(-2e-6, 1e-7));
         let split = split_sections_at_seam_meridian(&[square], &surface, 0.0, &[], 1e-7);
         assert_eq!(split.len(), 2, "{split:?}");
+    }
+
+    /// A fitted section whose curve ends on the seam, its vertex 1.5e-6 up
+    /// the seam from there, as a file's own vertex may lie: the crossing at
+    /// the curve's end is that end's, and the section stays whole.
+    #[test]
+    fn a_section_whose_curve_ends_on_the_seam_off_its_vertex_stays_whole() {
+        use brepkit_math::nurbs::curve::NurbsCurve;
+
+        let cylinder = brepkit_math::surfaces::CylindricalSurface::new(
+            Point3::new(0.0, 0.0, 0.0),
+            brepkit_math::vec::Vec3::new(0.0, 0.0, 1.0),
+            10.0,
+        )
+        .unwrap();
+        let at = |across: f64, z: f64| {
+            Point3::new(0.0, 0.0, z) + cylinder.x_axis() * 10.0 + cylinder.y_axis() * across
+        };
+        let surface = FaceSurface::Cylinder(cylinder.clone());
+        for side in [-1.0, 1.0] {
+            let poles = vec![at(side, 0.0), at(0.4 * side, 0.7), at(0.0, 1.0)];
+            let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+            let curve = NurbsCurve::new(2, knots, poles.clone(), vec![1.0; 3]).unwrap();
+            let spline = EdgeCurve::NurbsCurve(curve);
+            let vertex = at(0.0, 1.0 + 1.5e-6);
+            for (curve, start, end) in [
+                (spline.clone(), poles[0], vertex),
+                (spline.reversed().unwrap(), vertex, poles[0]),
+            ] {
+                let section = SectionEdge {
+                    curve_3d: curve,
+                    ..line_section(start, end)
+                };
+                let split = split_sections_at_seam_meridian(&[section], &surface, 0.0, &[], 1e-7);
+                assert_eq!(split.len(), 1, "from {start:?}: {split:?}");
+            }
+        }
     }
 
     /// A ball face round its north pole, below which its one rim of three
