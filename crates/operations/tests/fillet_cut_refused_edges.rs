@@ -13,7 +13,7 @@ use brepkit_operations::blend_ops::fillet_v2;
 use brepkit_operations::boolean::{BooleanOp, boolean};
 use brepkit_operations::extrude::extrude;
 use brepkit_operations::measure::solid_volume;
-use brepkit_operations::primitives::make_box;
+use brepkit_operations::primitives::{make_box, make_cylinder};
 use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
@@ -184,13 +184,19 @@ fn rim_round() -> f64 {
     })
 }
 
-/// `picks` rounded at 1 in several poses take off `removed`.
+/// The part's `picks` rounded at 1 in several poses take off `removed`.
 fn check(picks: &[Point3], removed: f64) {
+    check_on(part, picks, 1.0, removed);
+}
+
+/// The `picks` of what `build` makes, rounded at `radius` in several poses,
+/// take off `removed`.
+fn check_on(build: impl Fn(&mut Topology) -> SolidId, picks: &[Point3], radius: f64, removed: f64) {
     for mirrored in [false, true] {
         for turn in 0..4 {
             let case = format!("mirrored {mirrored} turn {turn}");
             let mut topo = Topology::new();
-            let solid = part(&mut topo);
+            let solid = build(&mut topo);
             let edges: Vec<EdgeId> = picks.iter().map(|&p| edge_at(&topo, solid, p)).collect();
             let mut pose = Mat4::translation(3.0, -7.0, 11.0)
                 * Mat4::rotation_x(0.4 * f64::from(turn))
@@ -200,8 +206,8 @@ fn check(picks: &[Point3], removed: f64) {
             }
             transform_solid(&mut topo, solid, &pose).unwrap();
             let before = solid_volume(&topo, solid, 1e-3).unwrap();
-            let result =
-                fillet_v2(&mut topo, solid, &edges, 1.0).unwrap_or_else(|e| panic!("{case}: {e}"));
+            let result = fillet_v2(&mut topo, solid, &edges, radius)
+                .unwrap_or_else(|e| panic!("{case}: {e}"));
             assert!(result.failed.is_empty(), "{case}: {:?}", result.failed);
             assert!(
                 validate_solid(&topo, result.solid).unwrap().is_valid(),
@@ -270,35 +276,140 @@ fn a_round_does_not_run_off_a_narrowing_strip() {
         if !made.failed.is_empty() {
             continue;
         }
-        let uses = edge_to_face_map(&topo, made.solid).unwrap();
-        for edge in solid_edges(&topo, made.solid).unwrap() {
-            let data = topo.edge(edge).unwrap();
-            let (a, b) = (
-                topo.vertex(data.start()).unwrap().point(),
-                topo.vertex(data.end()).unwrap().point(),
+        assert_no_crest(&topo, made.solid, Vec3::new(0.0, 1.0, 0.0), &case);
+    }
+}
+
+/// Each face of `solid` along `along` meets its rounds tangent to them.
+fn assert_no_crest(topo: &Topology, solid: SolidId, along: Vec3, case: &str) {
+    let uses = edge_to_face_map(topo, solid).unwrap();
+    for edge in solid_edges(topo, solid).unwrap() {
+        let data = topo.edge(edge).unwrap();
+        let (a, b) = (
+            topo.vertex(data.start()).unwrap().point(),
+            topo.vertex(data.end()).unwrap().point(),
+        );
+        let (t0, t1) = data.curve().domain_with_endpoints(a, b);
+        let mid = data
+            .curve()
+            .evaluate_with_endpoints(f64::midpoint(t0, t1), a, b);
+        let normals: Vec<(bool, Vec3)> = uses[&edge.index()]
+            .iter()
+            .map(|&f| {
+                let surface = topo.face(f).unwrap().surface().clone();
+                let (u, v) = surface.project_point(mid).unwrap_or((0.0, 0.0));
+                (surface.is_planar(), surface.normal(u, v))
+            })
+            .collect();
+        let round = normals.iter().find(|(planar, _)| !planar);
+        let flat = normals
+            .iter()
+            .find(|(planar, n)| *planar && n.dot(along).abs() < 0.9);
+        if let (Some((_, m)), Some((_, n))) = (round, flat) {
+            let off = 1.0 - m.dot(*n).abs();
+            assert!(off < 1e-6, "{case}: a crest of {off} at {mid:?}");
+        }
+    }
+}
+
+fn box_between(topo: &mut Topology, lo: [f64; 3], hi: [f64; 3]) -> SolidId {
+    let solid = make_box(topo, hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]).unwrap();
+    transform_solid(topo, solid, &Mat4::translation(lo[0], lo[1], lo[2])).unwrap();
+    solid
+}
+
+/// A strip as wide as the round for part of its length, then narrower, the
+/// part falling away beyond it: the contact runs along the wide stretch's
+/// own outline, and past its end over the drop.
+#[test]
+fn a_round_does_not_run_off_a_strip_that_steps_in() {
+    for radius in [3.0, 3.3, 4.4] {
+        for (near, far) in [(36.0, 61.0), (-1.0, 24.0)] {
+            let mut topo = Topology::new();
+            let block = box_between(&mut topo, [0.0; 3], [60.0, 40.0, 20.0]);
+            let beyond = box_between(&mut topo, [-1.0, radius, 15.0], [61.0, 41.0, 25.0]);
+            let step = box_between(
+                &mut topo,
+                [near, radius - 1.0, 15.0],
+                [far, radius + 1.0, 25.0],
             );
-            let (t0, t1) = data.curve().domain_with_endpoints(a, b);
-            let mid = data
-                .curve()
-                .evaluate_with_endpoints(f64::midpoint(t0, t1), a, b);
-            let normals: Vec<(bool, Vec3)> = uses[&edge.index()]
-                .iter()
-                .map(|&f| {
-                    let surface = topo.face(f).unwrap().surface().clone();
-                    let (u, v) = surface.project_point(mid).unwrap_or((0.0, 0.0));
-                    (surface.is_planar(), surface.normal(u, v))
-                })
-                .collect();
-            let round = normals.iter().find(|(planar, _)| !planar);
-            let flat = normals
-                .iter()
-                .find(|(planar, n)| *planar && n.y().abs() < 0.9);
-            if let (Some((_, m)), Some((_, n))) = (round, flat) {
-                let off = 1.0 - m.dot(*n).abs();
-                assert!(off < 1e-6, "{case}: a crest of {off} at {mid:?}");
+            let part = boolean(&mut topo, BooleanOp::Cut, block, beyond).unwrap();
+            let part = boolean(&mut topo, BooleanOp::Cut, part, step).unwrap();
+            let edge = edge_at(&topo, part, Point3::new(30.0, 0.0, 20.0));
+            if let Ok(made) = fillet_v2(&mut topo, part, &[edge], radius)
+                && made.failed.is_empty()
+            {
+                let case = format!("radius {radius}, narrower from {near} to {far}");
+                assert_no_crest(&topo, made.solid, Vec3::new(1.0, 0.0, 0.0), &case);
             }
         }
     }
+}
+
+/// A block, `beside` fused to it by its long edge and `pocket` cut from both,
+/// and a rod standing clear, whose rim the walking engine rounds.
+fn block_with(topo: &mut Topology, beside: SolidId, pocket: Option<SolidId>) -> SolidId {
+    let block = box_between(topo, [0.0; 3], [60.0, 40.0, 20.0]);
+    let mut part = boolean(topo, BooleanOp::Fuse, block, beside).unwrap();
+    if let Some(pocket) = pocket {
+        part = boolean(topo, BooleanOp::Cut, part, pocket).unwrap();
+    }
+    let rod = make_cylinder(topo, 7.0, 11.0).unwrap();
+    transform_solid(topo, rod, &Mat4::translation(50.0, 28.0, 19.0)).unwrap();
+    boolean(topo, BooleanOp::Fuse, part, rod).unwrap()
+}
+
+/// What a round of `radius` takes off an edge as long as `run` gives for
+/// each depth in from the face beside it, and off the clear rod's rim.
+fn with_rod_rim(radius: f64, run: impl Fn(f64) -> f64) -> f64 {
+    integral(0.0, radius, |s| {
+        radius * depth(s / radius) * std::f64::consts::TAU.mul_add(7.0 - s, run(s))
+    })
+}
+const ROD_RIM: Point3 = Point3::new(50.0, 21.0, 30.0);
+
+/// The round passes under a round boss that stands a quarter radius in.
+#[test]
+fn a_round_passes_under_a_boss_s_foot_beside_a_walked_rim() {
+    let build = |topo: &mut Topology| {
+        let boss = make_cylinder(topo, 4.0, 9.0).unwrap();
+        transform_solid(topo, boss, &Mat4::translation(25.0, 5.0, 19.0)).unwrap();
+        block_with(topo, boss, None)
+    };
+    let edge = Point3::new(30.0, 0.0, 20.0);
+    check_on(build, &[edge, ROD_RIM], 4.0, with_rod_rim(4.0, |_| 60.0));
+}
+
+/// The edge ends on a small face that cuts off the block's corner, short of
+/// the block's end, and the boss runs on to the other end.
+#[test]
+fn a_round_ends_on_a_cut_off_corner_beside_a_boss() {
+    let build = |topo: &mut Topology| {
+        let boss = box_between(topo, [30.0, 1.5, 19.0], [60.0, 14.0, 25.0]);
+        let corner = make_box(topo, 10.0, 10.0, 22.0).unwrap();
+        let turn = Mat4::translation(0.0, 1.0, 0.0)
+            * Mat4::rotation_z(-std::f64::consts::FRAC_PI_4)
+            * Mat4::translation(-5.0, -10.0, -1.0);
+        transform_solid(topo, corner, &turn).unwrap();
+        block_with(topo, boss, Some(corner))
+    };
+    let run = |s: f64| 60.0 - (1.0 - s).max(0.0) - if s > 1.5 { 30.0 } else { 0.0 };
+    let edge = Point3::new(30.5, 0.0, 20.0);
+    check_on(build, &[edge, ROD_RIM], 3.0, with_rod_rim(3.0, run));
+}
+
+/// The boss is hollow down into the block, its wall thinner than the round
+/// reaches: the round stops at the wall, and its contact lies in the pocket.
+#[test]
+fn a_round_stops_at_the_wall_of_a_hollow_boss() {
+    let build = |topo: &mut Topology| {
+        let boss = box_between(topo, [20.0, 1.0, 19.0], [60.0, 14.0, 25.0]);
+        let pocket = box_between(topo, [24.0, 2.2, 8.0], [56.0, 12.0, 40.0]);
+        block_with(topo, boss, Some(pocket))
+    };
+    let run = |s: f64| if s > 1.0 { 20.0 } else { 60.0 };
+    let edge = Point3::new(30.0, 0.0, 20.0);
+    check_on(build, &[edge, ROD_RIM], 3.0, with_rod_rim(3.0, run));
 }
 
 /// A boss stands on a block nearer to its long edge than two radii. The

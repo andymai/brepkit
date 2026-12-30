@@ -130,7 +130,7 @@ pub fn fillet_cutting_refused(
         return Ok(None);
     }
     for &(edge, tool) in &tools {
-        if breaks_into(topo, solid, edge, tool, result)? {
+        if breaks_into(topo, solid, (edge, radius), tool, result)? {
             log::debug!("fillet cutting refused edges: {edge:?}'s cut breaks into or under a face");
             return Ok(None);
         }
@@ -152,13 +152,12 @@ pub fn fillet_cutting_refused(
 /// round's way, which it would open. Beside the edge are its two faces, those
 /// at its ends, and those round its two faces' outlines (round a straight
 /// edge's faces' holes too: its prism already refuses one that runs down
-/// into the part, and passes over a boss's foot). Also where it meets one
-/// beside the edge turned the other way: the roof of a groove it cut under
-/// what a round before it filled in there.
+/// into the part, and passes under a boss's foot). Also where it cuts a
+/// groove under what a round before it filled in on a face beside the edge.
 fn breaks_into(
     topo: &Topology,
     solid: SolidId,
-    edge: EdgeId,
+    (edge, radius): (EdgeId, f64),
     tool: SolidId,
     result: SolidId,
 ) -> Result<bool, OperationsError> {
@@ -217,13 +216,69 @@ fn breaks_into(
                         continue;
                     }
                     met.retain(|f| beside.contains(f));
+                    if met.is_empty() {
+                        return Ok(true);
+                    }
                     let mut faces_on = false;
                     for face in met {
                         faces_on |= same_way(topo.face(face)?, topo.face(next)?);
                     }
-                    if !faces_on {
+                    if !faces_on && roofs_a_fill(topo, solid, next, result, radius)? {
                         return Ok(true);
                     }
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Whether some of the material on `roof`, a face of `result`, is none of
+/// `solid`'s, but what a round filled in: under a boss's own foot it all is.
+/// What is filled in reaches the face's outline, so points just inside it
+/// tell.
+fn roofs_a_fill(
+    topo: &Topology,
+    solid: SolidId,
+    roof: FaceId,
+    result: SolidId,
+    radius: f64,
+) -> Result<bool, OperationsError> {
+    use crate::classify::{PointClassification, classify_point};
+    const STEPS: u32 = 16;
+    // In from the outline, and up into the material: a fill `x` in from its
+    // tangent contact is `x^2 / 2r` thick.
+    let (aside, up) = (1e-2 * radius, 1e-5 * radius);
+    let data = topo.face(roof)?;
+    for &wire in std::iter::once(&data.outer_wire()).chain(data.inner_wires()) {
+        for oe in topo.wire(wire)?.edges() {
+            let edge = topo.edge(oe.edge())?;
+            let (s, e) = (
+                topo.vertex(edge.start())?.point(),
+                topo.vertex(edge.end())?.point(),
+            );
+            let (t0, t1) = edge.curve().domain_with_endpoints(s, e);
+            for k in 0..STEPS {
+                let t = t0 + (t1 - t0) * (f64::from(k) + 0.5) / f64::from(STEPS);
+                let q = edge.curve().evaluate_with_endpoints(t, s, e);
+                let tangent = edge.curve().tangent_with_endpoints(t, s, e);
+                let Some(out) = crate::fillet_prism::outward(topo, roof, q) else {
+                    continue;
+                };
+                // A wire runs about its surface's normal, with the face to
+                // its left.
+                let turned = (t1 < t0) != (oe.is_forward() == data.is_reversed());
+                let Ok(left) = out
+                    .cross(if turned { -tangent } else { tangent })
+                    .normalize()
+                else {
+                    continue;
+                };
+                let p = q + left * aside - out * up;
+                if classify_point(topo, result, p, 0.0, 1e-7)? == PointClassification::Inside
+                    && classify_point(topo, solid, p, 0.0, 1e-7)? == PointClassification::Outside
+                {
+                    return Ok(true);
                 }
             }
         }

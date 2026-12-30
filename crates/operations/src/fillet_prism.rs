@@ -63,7 +63,8 @@ struct Prism {
     volume: f64,
     /// Its contacts, as lines along the edge: each face and a point on it.
     contacts: [(FaceId, Point3); 2],
-    /// How far along the edge each contact runs, from end face to end face.
+    /// How far along the edge's own run each contact goes, from end face to
+    /// end face.
     spans: [[f64; 2]; 2],
     /// Stretches where a contact lies past a concave edge of its plane face
     /// (the face narrower than the round there): the wall beyond rises to
@@ -72,11 +73,14 @@ struct Prism {
     clips: Vec<Clip>,
 }
 
-/// A wall's plane cutting a prism over a stretch of the edge: its outward
-/// normal, a point of it, and the stretch along the edge from the edge's
-/// start (unbounded where the wall runs on past the edge's end).
+/// A wall's plane cutting a prism over a stretch of the edge, short of the
+/// contact on a face: its outward normal, a point of it, and the stretch
+/// along the edge from the edge's start (unbounded where the wall runs on
+/// past the edge's end).
 #[derive(Clone, Copy)]
 struct Clip {
+    /// The face the contact lies on.
+    face: FaceId,
     normal: Vec3,
     point: Point3,
     lo: f64,
@@ -90,7 +94,7 @@ struct Clip {
 type ContactLine = (FaceId, Point3, Vec3, [f64; 2]);
 
 /// The outward normal of `face` at the foot of `p` on its surface.
-fn outward(topo: &Topology, face: FaceId, p: Point3) -> Option<Vec3> {
+pub fn outward(topo: &Topology, face: FaceId, p: Point3) -> Option<Vec3> {
     let data = topo.face(face).ok()?;
     let surface = data.surface();
     let n = if let FaceSurface::Plane { normal, .. } = surface {
@@ -603,7 +607,7 @@ fn prism(
             let Some(t) = hit(p) else {
                 return Ok(None);
             };
-            span[k] = t;
+            span[k] = if k == 0 { t.max(0.0) } else { t.min(length) };
         }
         for &p in &ring {
             let Some(t) = hit(p) else {
@@ -990,6 +994,7 @@ fn walls_under_contact(
         let (t0, t1) = ((s - a).dot(along), (e - a).dot(along));
         let (lo, hi) = (t0.min(t1), t0.max(t1));
         clips.push(Clip {
+            face,
             normal: wall_normal,
             point: s,
             lo: if lo <= TOL * length.max(1.0) {
@@ -1100,8 +1105,9 @@ fn tool(topo: &mut Topology, p: &Prism, r: f64) -> Result<Option<SolidId>, crate
 /// Whether a contact of `p` leaves `solid` between its ends: past an edge of
 /// its face that the part falls away over, where a ball rolls on to the face
 /// beyond and the prism would leave a crest. A contact goes on or off the
-/// part only where an outline of its surface's faces crosses its line, so one
-/// point between each two crossings tells.
+/// part only where an outline of its surface's faces crosses its line or
+/// turns off it, so one point between each two such places tells. Where a
+/// wall stops the prism short of the contact, nothing is cut there.
 fn contact_leaves(
     topo: &Topology,
     solid: SolidId,
@@ -1110,13 +1116,17 @@ fn contact_leaves(
     r: f64,
 ) -> Result<bool, crate::OperationsError> {
     const STEPS: u32 = 64;
+    /// An outline's vertex this near the contact's line lies on it.
+    const ON_LINE: f64 = 1e-7;
     for ((face, at), [from, to]) in p.contacts.into_iter().zip(p.spans) {
         let Some(normal) = outward(topo, face, at) else {
             return Ok(true);
         };
         let across = p.along.cross(normal);
         let surface = topo.face(face)?.surface();
+        let walls = || p.clips.iter().filter(|clip| clip.face == face);
         let mut stops = vec![from, to];
+        stops.extend(walls().flat_map(|clip| [clip.lo, clip.hi]));
         for &face in faces {
             let data = topo.face(face)?;
             if !crate::cavities::same_surface(data.surface(), surface) {
@@ -1140,6 +1150,9 @@ fn contact_leaves(
                         {
                             stops.push((run - run0).madd(side0 / (side0 - side), run0));
                         }
+                        if (k == 0 || k == STEPS) && side.abs() <= ON_LINE {
+                            stops.push(run);
+                        }
                         last = Some((run, side));
                     }
                 }
@@ -1151,7 +1164,11 @@ fn contact_leaves(
             if pair[1] - pair[0] <= 1e-6 * r {
                 continue;
             }
-            let q = at + p.along * f64::midpoint(pair[0], pair[1]);
+            let mid = f64::midpoint(pair[0], pair[1]);
+            if walls().any(|clip| (clip.lo..=clip.hi).contains(&mid)) {
+                continue;
+            }
+            let q = at + p.along * mid;
             if crate::classify::classify_point(topo, solid, q, 0.0, 1e-7)?
                 == crate::classify::PointClassification::Outside
             {
