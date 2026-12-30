@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798634080810,
+  "lastUpdate": 1798644486336,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -85805,6 +85805,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 22973393,
             "range": "± 77831",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hi@andymai.com",
+            "name": "Andy Aragon",
+            "username": "andymai"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "670ccd3bf2be8c1ed2d2f9dd8bfcf1802bd2d972",
+          "message": "fix(io): read an old export's edge back to its closed curve's start (#3142)\n\n## What\n\nA STEP file that brepkit wrote before 4.2.3 can import as a wrong solid.\nThe import gives no error, and `validate_solid` accepts most of these\nsolids. It happens when an edge runs backward along a closed B-spline\ncurve, and one of its vertices is the point where the curve closes. With\nthis change, such an edge keeps its true run, and the solid is right.\n\nThe part in the table is a prism 5 high on a closed cubic. Its right\nvolume is 1408.83. The outline has vertices at the parameters 0, 0.3 and\n0.65 of the one closed curve. The file has the header of an old export\nand states the direction as those versions wrote it.\n\n| Edge written backward | Volume on `main` | With this change |\n|---|---|---|\n| 0 to 0.3 | 1252.25 | 1408.83 |\n| 0.65 to 0 | 1173.12 | 1408.83 |\n| both | 1955.76 | 1408.83 |\n\nCloses #3108. Part of #3084.\n\n## Why it failed\n\nVersions before 4.2.3 wrote `.T.` (the edge runs along its curve) for\neach edge, also for an edge that runs against its curve. When a vertex\nlies at the closing point, the two vertices leave two pieces of the\ncurve. The reader took the piece that the file states. For an old export\nthat is the wrong piece, and it lies over the other edges of the same\nloop.\n\n## The fix\n\n`cut_from_closure` in the STEP reader selects the piece. In a brepkit\nexport where no `EDGE_CURVE` states `.F.`, it now looks at the other\nedges of the loop that lie on the same curve. Two records give the same\ncurve when their poles agree within the tolerance of the kernel (1e-7).\nTheir knots must agree to 1e-9 of the curve's range, and each weight to\n1e-9 of its size. When the stated piece covers one of the other edges,\nand the other piece covers none, the edge gets the other piece. The\ncurve of that edge is turned round, so that it runs from the start\nvertex to the end vertex.\n\nAn old edge that runs back between two other points of its closed curve\ngets its curve turned round too. Before, a vertex 0.0002 off the curve\nmade such a solid invalid.\n\nWhen a vertex lies off the curve, its nearest point on the curve can be\non the other side of the closing point. The reader now uses the other\nedges of the loop there too, before it takes the shorter piece.\n\nThe other edges only show the way. If one of them cannot be read, the\nimport goes on without it. A file from another program reads as before.\n\nA brepkit export with a `.F.` edge states the direction of each edge,\nand the reader now follows it. Before, an edge that runs on across the\nstart of its closed curve, over more than half of it, kept the wrong\npiece.\n\n## How verified\n\n- `an_export_s_edge_back_to_its_closed_curve_s_start_keeps_its_span`\nmakes 200 files. They have four outlines, five sets of backward edges,\nand old and true directions. The vertices lie 0, 5e-6 or 2e-4 off the\ncurve. In 40 files, they also lie 2e-4 back along it. In 40 more, each\nedge has its own record of the curve, with other last digits.\n- The test imports each file in three poses. On `main`, 222 of the 600\nsolids are wrong. With this change, all 600 are right.\n- For each solid, the test compares the validity, the mesh, the volume,\na grid of points, and the solid after a STEP write and read.\n- `an_export_that_states_its_senses_runs_an_edge_far_across_the_start`\nimports three files with one `.F.` edge, each in three poses. On `main`,\nall 9 solids are wrong. With this change, all are right.\n- `an_old_export_s_long_side_between_close_knots_tells_the_way` imports\ntwo files. One side of the outline is 10 long, and it lies between two\nknots 1e-7 apart. On `main`, all 6 solids are wrong. With this change,\nall are right.\n- `a_loop_that_cannot_be_read_does_not_stop_an_old_export` imports a\nfile with a loop that has a broken edge.\n- I compared the first commit (1bb9dada4) with `main` on 2263 more made\nfiles. A file is right when each solid is valid, the mesh is closed, and\nthe volume is right.\n\n| Files | `main` | With this change |\n|---|---|---|\n| 852 | right | right |\n| 1081 | wrong | right |\n| 0 | right | wrong |\n| 330 | wrong | wrong |\n\n- Of the last 330 files, 212 have the right volume to 0.01% with this\nchange, and 148 of these 212 have an open mesh. The volume stays wrong\nin 118. In 100 of them, no other edge of the loop lies on the curve (see\nLimits). In 17, the vertices lie off the curve.\n- For one of the 1081 files, `main` makes a solid whose mesh does not\nend in 60 seconds. With this change, the mesh takes 0.03 seconds.\n- I compared the seventh commit (90e9f4f57) with `main` on 1500 other\nmade files, by validity and volume. This change makes 425 more files\nright, and it loses none. 512 files are right on both sides, and 563 are\nwrong on both. I did not look for the causes of these 563.\n- I made 1400 more files whose vertices lie up to 1e-3 off the curve,\nand up to 1e-3 forward or back along it. On the same commit, this change\nmakes 627 more files right, and it loses none. 765 files are right on\nboth sides, and 8 are wrong on both (see Limits).\n- On the second commit, the suites of all crates but `render` pass: 6946\ntests. On the last commit (5aedc80f8), the suite of the `io` crate\npasses: 747 tests. The last commit changes only the test file. The 13\ntests that `main` has in that file pass with the reader of this change.\n\nI built these files by hand. I did not find an old export with such an\nedge.\n\n## Limits\n\nA brepkit export without a `.F.` edge takes longer to read when it has\nmany edges on closed B-spline curves. Before the fourth commit, eight\nsuch files of 5 to 63 MB took 1.06 to 1.39 times as long. A file with\n10,000 edges in one loop, each on its own closed curve, takes 357 ms in\nplace of 267 ms. If the plane of that loop is exactly square to (0.4373,\n0.5641, 0.7004), it takes 1449 ms in place of 327 ms.\n\nA curve with a long side between two knots less than 1e-6 of its range\napart can still give a wrong solid. In my test shapes, a side like this\nthat does not touch the closing point is wrong on `main` too, also with\nno backward edge.\n\nAn old export keeps the stated direction when the other edges of the\nloop do not show the right one:\n\n- Each piece of the curve in the loop starts or ends at the closing\npoint.\n- No other edge of the loop lies on the same curve.\n\nAn old backward edge over exactly half of its closed curve can still get\nthe wrong half. It happens when the vertices lie off the curve, and back\nalong it. This is so on `main` too.\n\n`extrude`, called directly on a face whose edges cross the start of\ntheir shared closed curve, still gives a wrong volume. #3084 stays open\nfor that.",
+          "timestamp": "2026-12-30T07:22:27-08:00",
+          "tree_id": "46f39010d366cb5bac95a08f836e1339ea87a52c",
+          "url": "https://github.com/andymai/brepkit/commit/670ccd3bf2be8c1ed2d2f9dd8bfcf1802bd2d972"
+        },
+        "date": 1798644475999,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1283770,
+            "range": "± 10438",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1355084,
+            "range": "± 8163",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 19784,
+            "range": "± 95",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 800460,
+            "range": "± 18086",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 29505296,
+            "range": "± 515584",
             "unit": "ns/iter"
           }
         ]
