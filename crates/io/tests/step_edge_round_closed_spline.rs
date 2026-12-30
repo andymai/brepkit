@@ -128,8 +128,8 @@ fn curve_record(s: &mut StepText, curve: &NurbsCurve) -> u64 {
 /// a vertex at each of the parameters `cuts` of `curve`, in
 /// their order round it. With `against`, every other edge of the outline is
 /// written from its end back to its start, against the curve. The vertices
-/// stand `gap` off the curve, by turns outside and inside it, and the file
-/// states an uncertainty of twice that.
+/// stand `gap` off the curve, by turns outside and inside it, and as far back
+/// along it. The file states an uncertainty of twice that.
 fn prism(curve: &NurbsCurve, wall: &NurbsCurve, cuts: &[f64], against: bool, gap: f64) -> String {
     let along = |k: usize| !against || k.is_multiple_of(2);
     prism_along(curve, wall, cuts, along, gap, 0.0)
@@ -153,7 +153,8 @@ fn prism_along(
         .zip([gap, -gap].into_iter().cycle())
         .map(|(&t, off)| {
             let (p, along) = (curve.evaluate(t), curve.tangent(t).unwrap());
-            [p.x() + off * along.y(), p.y() - off * along.x()]
+            let at = p + (Vec3::new(along.y(), -along.x(), 0.0) * off - along * off.abs());
+            [at.x(), at.y()]
         })
         .collect();
     let rim = |s: &mut StepText, z: f64| -> Vec<u64> {
@@ -1041,12 +1042,8 @@ fn an_export_that_states_its_senses_runs_an_edge_far_across_the_start() {
     for cuts in [&[0.3, 0.45, 0.6][..], &[0.2, 0.3, 0.4], &[0.6, 0.8, 0.95]] {
         let text = prism_along(&curve, &curve, cuts, |k| k != 0, 0.0, 0.0);
         let text = brepkit_export(&text, false);
-        wrong.extend(faults(
-            &format!("cut at {cuts:?}"),
-            &curve,
-            truth,
-            |topo, pose| part(topo, &text, pose),
-        ));
+        let read = |topo: &mut Topology, pose: &Mat4| part(topo, &text, pose);
+        wrong.extend(faults(&format!("{cuts:?}"), &curve, truth, read));
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }

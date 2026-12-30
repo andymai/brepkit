@@ -1791,7 +1791,8 @@ impl<'a> StepBuilder<'a> {
                 _ => None,
             };
             if let Some(read) = read
-                && self.runs_over_its_loop(ec_ref, &curve, read.0.max(read.1), read.0 > d0)
+                && let at = read.0.max(read.1)
+                && self.runs_back(ec_ref, &curve, at, read.0 > d0).is_some()
             {
                 (from, to) = read;
             }
@@ -1826,27 +1827,26 @@ impl<'a> StepBuilder<'a> {
         let Ok((before, after)) = curve_split(&curve, at) else {
             return Ok(curve);
         };
-        let back = self.runs_over_its_loop(ec_ref, &curve, at, clear_start);
+        let back = self.runs_back(ec_ref, &curve, at, clear_start) == Some(true);
         let piece = if clear_start == back { before } else { after };
         Ok(if back { turned_round(piece) } else { piece })
     }
 
     /// Whether the edge `ec_ref` of a file whose senses are not stated, which
     /// runs from `at` to its closed curve's end (`to_the_end`), or from the
-    /// curve's start to `at`, would run over another edge of its loop there,
-    /// and over none the other way round: the sense left out is that one.
-    ///
-    /// The other edges only tell the way: one that cannot be read tells none,
-    /// and is no error here.
-    fn runs_over_its_loop(
+    /// curve's start to `at`, runs the other way round: it would run over
+    /// another edge of its loop on one of the two ways, and takes the other.
+    /// `None` where its loop does not tell. An edge of the loop that cannot be
+    /// read tells nothing, and is no error here.
+    fn runs_back(
         &self,
         ec_ref: u64,
         curve: &brepkit_math::nurbs::NurbsCurve,
         at: f64,
         to_the_end: bool,
-    ) -> bool {
+    ) -> Option<bool> {
         if !self.unstated_senses {
-            return false;
+            return None;
         }
         let near = 2.0 * brepkit_math::tolerance::Tolerance::new().linear;
         let place = place_of(curve);
@@ -1868,7 +1868,7 @@ impl<'a> StepBuilder<'a> {
                 over_other |= if to_the_end { before } else { after };
             }
         }
-        over && !over_other
+        (over != over_other).then_some(over)
     }
 
     /// The loops that the edge `ec_ref` is in, each once.
@@ -2908,7 +2908,7 @@ struct SplineEdge {
 /// same have the same place, and few others in a loop do.
 fn place_of(curve: &brepkit_math::nurbs::NurbsCurve) -> f64 {
     let start = curve.control_points()[0];
-    0.36 * start.x() + 0.48 * start.y() + 0.8 * start.z()
+    0.4373 * start.x() + 0.5641 * start.y() + 0.7004 * start.z()
 }
 
 /// Whether `curve` from `a` on to `b` is more than rounding: a part of its
@@ -2921,18 +2921,17 @@ fn is_a_run(curve: &brepkit_math::nurbs::NurbsCurve, a: f64, b: f64, band: f64) 
 
 /// Whether two records give one curve, within the rounding of their numbers.
 fn same_curve(a: &brepkit_math::nurbs::NurbsCurve, b: &brepkit_math::nurbs::NurbsCurve) -> bool {
-    let tol = brepkit_math::tolerance::Tolerance::new();
-    let near = |a: &[f64], b: &[f64]| {
-        a.len() == b.len() && a.iter().zip(b).all(|(&a, &b)| tol.approx_eq(a, b))
+    let near = |a: &[f64], b: &[f64], scale: f64| {
+        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (a - b).abs() <= 1e-9 * scale)
     };
+    let (d0, d1) = brepkit_math::traits::ParametricCurve::domain(b);
     let (p, q) = (a.control_points(), b.control_points());
+    let linear = brepkit_math::tolerance::Tolerance::new().linear;
     a.degree() == b.degree()
         && p.len() == q.len()
-        && p.iter()
-            .zip(q)
-            .all(|(&p, &q)| (p - q).length() <= tol.linear)
-        && near(a.knots(), b.knots())
-        && near(a.weights(), b.weights())
+        && p.iter().zip(q).all(|(&p, &q)| (p - q).length() <= linear)
+        && near(a.knots(), b.knots(), d1 - d0)
+        && near(a.weights(), b.weights(), b.weights()[0])
 }
 
 /// Whether a vertex at `p`, whose foot on a closed curve is at `at`, can stand
