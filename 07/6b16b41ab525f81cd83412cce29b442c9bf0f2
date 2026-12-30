@@ -1,0 +1,29 @@
+CLAUDE.md
+  s_41b62f23fdb57f::t_dab1e028e82abf 158
+crates/algo/src/pave_filler/phase_ff.rs
+  s_41b62f23fdb57f::t_e3cf005ce6deba 28,897-904,2119-2121,2124-2125,2127,2156,2162-2196,10121-10157,10201-10203,10475-10477,16765-16777
+crates/algo/src/pave_filler/phase_ff/between_corners.rs
+  s_41b62f23fdb57f::t_b7616e92b0afa9 1-245
+crates/algo/src/pave_filler/phase_ff_coplanar.rs
+  s_41b62f23fdb57f::t_bad657efc8283f 120,466-467,487-492,497-511,605-607,807,839-847,849-853,875-919,921-942,1315-1317,1344-1346,1590-1596,1620-1621,1644-1661,1672-1673,1675-1693,3227,3229,3263,3265,3374,3548,4019
+crates/io/tests/flush_corner_past_a_spline.rs
+  s_41b62f23fdb57f::t_44ca52b78a7163 1-211
+crates/io/tests/rod_in_a_slot_cut.rs
+  s_41b62f23fdb57f::t_9fda1d2e94f6d0 12-15,24,46-54
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "076b16b41ab525f81cd83412cce29b442c9bf0f2",
+  "prompts": {},
+  "sessions": {
+    "s_41b62f23fdb57f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "09e606c1-53dd-4a44-bc95-1ef463bb26e2",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
