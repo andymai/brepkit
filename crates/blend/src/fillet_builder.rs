@@ -37,6 +37,7 @@ use crate::{BlendError, BlendResult};
 mod concave_first;
 mod junction_carry;
 mod one_sphere;
+mod support_switch;
 mod tangent_hand_over;
 mod wall_run_up;
 
@@ -188,6 +189,47 @@ impl<'a> FilletBuilder<'a> {
             .into_iter()
             .map(|(edges, law)| (edges, std::sync::Arc::new(law)))
             .collect();
+        // A round whose ball leaves the face it rests on over a convex
+        // crease (the face narrowing under it) is made again with its edge
+        // cut where the ball switches faces, the piece past it resting on
+        // the face beyond.
+        let switched = topo.transaction(|topo| {
+            let Some((sets, switches)) = support_switch::split_at_switches(topo, solid, &shared)
+                .map_err(|error| {
+                    log::debug!("support switch: {error}");
+                })?
+            else {
+                return Err(());
+            };
+            let built = support_switch::with_switches(switches, || {
+                build_in_place(topo, solid, sets, kink_hand_over)
+            });
+            let built = match built {
+                Ok(result) => {
+                    let preserve = snapshot.clone_result_source_faces(topo, result.solid);
+                    snapshot.restore(topo).map_err(|_| ())?;
+                    preserve.map_err(|_| ())?;
+                    result
+                }
+                Err(error) => {
+                    log::debug!("support switch: build failed: {error}");
+                    return Err(());
+                }
+            };
+            if built.failed.is_empty() {
+                // The pieces the picked edges were cut into are rounded;
+                // the result names the edges as picked.
+                Ok(BlendResult {
+                    succeeded: picked.clone(),
+                    ..built
+                })
+            } else {
+                Err(())
+            }
+        });
+        if let Ok(result) = switched {
+            return Ok(result);
+        }
         let first = build_after_joins(topo, solid, &snapshot, &shared, kink_hand_over, |topo| {
             one_sphere::join_sphere_faces_the_rim_crosses(topo, solid, &picked).map(Some)
         })
@@ -241,7 +283,13 @@ impl<'a> FilletBuilder<'a> {
         // Every valid request is represented by one ordered contour; the
         // contour spine is then used for one coherent stripe computation.
         let mut plan = match FilletPlan::build(self.topo, self.solid, &self.edge_sets) {
-            Ok(plan) => Some(plan),
+            Ok(mut plan) => {
+                for contour in &mut plan.contours {
+                    support_switch::override_sides(contour);
+                }
+                support_switch::drop_switch_junctions(&mut plan);
+                Some(plan)
+            }
             Err(BlendError::PlanningFailure { reason })
                 if reason.starts_with("unsupported ordered junction valence") =>
             {
@@ -1640,6 +1688,14 @@ impl<'a> FilletBuilder<'a> {
                 &mut boundary_registry,
             )?;
             corner_face_ids.extend(corner_results.iter().map(|result| result.face_id));
+        }
+        {
+            let bands: Vec<FaceId> = stripe_faces.iter().flatten().copied().collect();
+            corner_face_ids.extend(support_switch::junction_faces(
+                topo,
+                &bands,
+                &mut boundary_registry,
+            )?);
         }
         // Faces using each vertex, over the ORIGINAL shell: a stripe end
         // whose outline vertex belongs to a third face (a perpendicular
@@ -9747,6 +9803,11 @@ fn compute_stripe_for_spine(
     // Compute inward normals from the surface normals and face reversal:
     // - Not reversed: outward = surface_normal → inward = -surface_normal
     // - Reversed: outward = -surface_normal → inward = surface_normal
+    if matches!(law, RadiusLaw::Constant(_))
+        && let Some(result) = support_switch::switched_stripe(topo, &spine, face1, face2, radius)?
+    {
+        return Ok(result);
+    }
     if matches!(law, RadiusLaw::Constant(_)) {
         let flipped1 = orient_plane_surface(&surf1);
         let flipped2 = orient_plane_surface(&surf2);

@@ -117,7 +117,7 @@ pub fn perform(
             for fid in [fa, fb] {
                 if let Entry::Vacant(slot) = regions.entry(fid) {
                     let mut region = face_region_2d(topo, fid, &frame, tol.linear)?;
-                    attach_paves(&mut region, topo, arena);
+                    attach_paves(&mut region, &frame, topo, arena, tol.linear);
                     slot.insert(region);
                 }
             }
@@ -463,7 +463,8 @@ struct Arc2 {
 
 /// The 2D shape of a boundary edge: a straight segment, an exact arc, or a
 /// sampled polyline for the other curve kinds (their region test and
-/// crossings use the samples; as a section source they keep their chord).
+/// crossings use the samples; as a section source they keep their chord but
+/// between known crossings, see [`BoundaryEdge::cut`]).
 enum Shape2 {
     Seg,
     Arc(Arc2),
@@ -483,8 +484,29 @@ struct BoundaryEdge {
     /// The paves an ellipse edge has from the earlier phases, each a point
     /// and its parameter: where it crosses or touches another edge.
     paves: Vec<(Point3, f64)>,
+    /// A sampled B-spline edge's samples with its paves inside it set among
+    /// them, each point with its parameter and whether it is a pave or an
+    /// end. A chord of the samples alone crosses another edge its sag away
+    /// from the pave both edges have there. Empty for any other edge, and
+    /// for one with no pave inside it.
+    cut: Vec<(Point2, f64, bool)>,
     /// The edge's curve and its ends in the edge's own order.
     own: (EdgeCurve, Point3, Point3),
+}
+
+impl BoundaryEdge {
+    /// The chords of a sampled edge, through its paves where it has any
+    /// among its samples. Nothing for a line or an arc.
+    fn chords(&self) -> Vec<(Point2, Point2)> {
+        let Shape2::Poly(poly) = &self.shape else {
+            return Vec::new();
+        };
+        if self.cut.is_empty() {
+            poly.windows(2).map(|w| (w[0], w[1])).collect()
+        } else {
+            self.cut.windows(2).map(|w| (w[0].0, w[1].0)).collect()
+        }
+    }
 }
 
 /// An edge's curve over the edge, read in its wire's direction: the
@@ -580,8 +602,9 @@ enum SectionPiece {
         mid: Point3,
     },
     /// A piece of an ellipse boundary edge, or a B-spline boundary edge's
-    /// whole length, along its curve from parameter `span.0` (at `start`) to
-    /// `span.1` (at `end`), `span.0 < span.1`.
+    /// whole length or its run between two paves, along its curve from
+    /// parameter `span.0` (at `start`) to `span.1` (at `end`),
+    /// `span.0 < span.1`.
     Curve {
         target: FaceId,
         along: CurveSpan,
@@ -781,6 +804,7 @@ fn face_region_2d(
                 shape,
                 along,
                 paves: Vec::new(),
+                cut: Vec::new(),
                 own,
             });
         }
@@ -812,10 +836,21 @@ fn face_region_2d(
 
 /// Give each ellipse edge of `region` its paves from the earlier phases:
 /// every pave of its pave blocks and their children, ends and extra paves
-/// alike, as a point and its parameter.
-fn attach_paves(region: &mut Region2, topo: &Topology, arena: &GfaArena) {
+/// alike, as a point and its parameter. A sampled B-spline edge takes those
+/// inside it among its samples ([`BoundaryEdge::cut`]).
+fn attach_paves(
+    region: &mut Region2,
+    frame: &PlaneFrame2D,
+    topo: &Topology,
+    arena: &GfaArena,
+    tol: f64,
+) {
     for e in &mut region.edges {
-        if e.along.is_none() {
+        let spline = matches!(
+            (&e.shape, &e.own.0),
+            (Shape2::Poly(_), EdgeCurve::NurbsCurve(_))
+        );
+        if e.along.is_none() && !spline {
             continue;
         }
         let mut pending: Vec<_> = arena
@@ -837,7 +872,74 @@ fn attach_paves(region: &mut Region2, topo: &Topology, arena: &GfaArena) {
                 }
             }
         }
+        if spline {
+            let paves = std::mem::take(&mut e.paves);
+            e.cut = samples_with_paves(e, &paves, frame, tol);
+        }
     }
+}
+
+/// [`BoundaryEdge::cut`] of the sampled B-spline edge `e`: empty where none
+/// of `paves` lies on its curve between its ends.
+fn samples_with_paves(
+    e: &BoundaryEdge,
+    paves: &[(Point3, f64)],
+    frame: &PlaneFrame2D,
+    tol: f64,
+) -> Vec<(Point2, f64, bool)> {
+    let Shape2::Poly(poly) = &e.shape else {
+        return Vec::new();
+    };
+    let (curve, a, b) = &e.own;
+    let (t0, t1) = curve.domain_with_endpoints(*a, *b);
+    let (lo, hi) = (t0.min(t1), t0.max(t1));
+    let inside: Vec<(Point2, f64, bool)> = paves
+        .iter()
+        .filter(|&&(p, t)| {
+            t > lo
+                && t < hi
+                && [*a, *b].iter().all(|&end| (p - end).length() > tol)
+                && (curve.evaluate_with_endpoints(t, *a, *b) - p).length() <= tol
+        })
+        .map(|&(p, t)| (frame.project(p), t, true))
+        .collect();
+    if inside.is_empty() {
+        return Vec::new();
+    }
+    let n = poly.len() - 1;
+    // The samples run in the wire's direction, the curve's own or against it.
+    let at = |f: f64| {
+        let t = (t1 - t0).madd(f, t0);
+        frame.project(curve.evaluate_with_endpoints(t, *a, *b))
+    };
+    let first = 1.0 / n as f64;
+    let with = (at(first) - poly[1]).length() <= (at(1.0 - first) - poly[1]).length();
+    let (from, to) = if with { (0.0, 1.0) } else { (1.0, 0.0) };
+    if (at(from) - poly[0]).length() > tol || (at(to) - poly[n]).length() > tol {
+        return Vec::new();
+    }
+    let mut cut: Vec<(Point2, f64, bool)> = poly
+        .iter()
+        .enumerate()
+        .map(|(k, &p)| {
+            let f = k as f64 / n as f64;
+            let f = if with { f } else { 1.0 - f };
+            (p, (t1 - t0).madd(f, t0), k == 0 || k == n)
+        })
+        // A sample at a pave gives way to it.
+        .filter(|&(p, _, end)| end || inside.iter().all(|q| (q.0 - p).length() > tol))
+        .collect();
+    cut.extend(inside);
+    let rising = with == (t0 <= t1);
+    cut.sort_by(|x, y| {
+        if rising {
+            x.1.total_cmp(&y.1)
+        } else {
+            y.1.total_cmp(&x.1)
+        }
+    });
+    cut.dedup_by(|x, y| x.2 && y.2 && (x.0 - y.0).length() <= tol);
+    cut
 }
 
 /// The arc a NURBS boundary edge traces in the pair's frame, when it is a
@@ -1210,9 +1312,9 @@ fn seg_crossings(a: Point2, b: Point2, t: &BoundaryEdge, tol: f64, out: &mut Vec
     };
     match &t.shape {
         Shape2::Seg => seg(t.p2_start, t.p2_end),
-        Shape2::Poly(poly) => {
-            for w in poly.windows(2) {
-                seg(w[0], w[1]);
+        Shape2::Poly(_) => {
+            for (c, d) in t.chords() {
+                seg(c, d);
             }
         }
         Shape2::Arc(arc) => {
@@ -1239,9 +1341,9 @@ fn arc_crossings(arc: &Arc2, t: &BoundaryEdge, tol: f64, out: &mut Vec<f64>) {
                 push_point(p);
             }
         }
-        Shape2::Poly(poly) => {
-            for w in poly.windows(2) {
-                for (_, p) in seg_circle(w[0], w[1], arc.center, arc.radius, tol) {
+        Shape2::Poly(_) => {
+            for (c, d) in t.chords() {
+                for (_, p) in seg_circle(c, d, arc.center, arc.radius, tol) {
                     push_point(p);
                 }
             }
@@ -1485,7 +1587,13 @@ fn clip_to_region(
                 });
             }
         }
-        Shape2::Poly(poly) => {
+        Shape2::Poly(samples) => {
+            let through_paves: Vec<Point2> = e.cut.iter().map(|c| c.0).collect();
+            let poly = if e.cut.is_empty() {
+                samples
+            } else {
+                &through_paves
+            };
             let n = poly.len().saturating_sub(1);
             if n == 0 {
                 return Ok(());
@@ -1509,7 +1617,8 @@ fn clip_to_region(
                 // true pieces, and this only partitions the partner alike. A
                 // run over its whole length is the edge's own curve between
                 // its own vertices: an end-keyed weld would put the curve back
-                // in place of the chord.
+                // in place of the chord. A run between two of its paves, or a
+                // pave and an end, is the curve's too, for the same reason.
                 let mut ss: Vec<f64> = vec![0.0, nf];
                 ss.extend(sampled(&target.edges.iter().collect::<Vec<_>>()));
                 ss.sort_by(|x, y| x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal));
@@ -1532,7 +1641,24 @@ fn clip_to_region(
                     if dist(sa, sb) < tol {
                         continue;
                     }
-                    let mid = at(0.5 * (sa + sb));
+                    let known = |s: f64| {
+                        e.cut
+                            .iter()
+                            .find(|c| c.2 && (c.0 - at(s)).length() <= tol)
+                            .map(|c| c.1)
+                    };
+                    let run = match (known(sa), known(sb)) {
+                        (Some(ta), Some(tb)) if (ta - tb).abs() > 0.0 => Some((ta, tb)),
+                        _ => None,
+                    };
+                    let (curve, a, b) = &e.own;
+                    let mid = run.map_or_else(
+                        || at(0.5 * (sa + sb)),
+                        |(ta, tb)| {
+                            let t = f64::midpoint(ta, tb);
+                            frame.project(curve.evaluate_with_endpoints(t, *a, *b))
+                        },
+                    );
                     if !target.holds(mid, tol) {
                         continue;
                     }
@@ -1543,10 +1669,28 @@ fn clip_to_region(
                     if runs_along_partner_spline(e, frame.unproject(mid), target, tol) {
                         continue;
                     }
-                    if sa <= 0.0
-                        && sb >= nf
-                        && let (curve @ EdgeCurve::NurbsCurve(_), a, b) = &e.own
+                    if let Some((ta, tb)) = run
+                        && (sa > 0.0 || sb < nf)
                     {
+                        let along = CurveSpan {
+                            curve: curve.clone(),
+                            ends: (*a, *b),
+                            span: curve.domain_with_endpoints(*a, *b),
+                            forward: true,
+                        };
+                        let (lo, hi) = (ta.min(tb), ta.max(tb));
+                        out.push(SectionPiece::Curve {
+                            target: target_face,
+                            span: (lo, hi),
+                            start: along.point(lo),
+                            end: along.point(hi),
+                            mid: along.point(f64::midpoint(lo, hi)),
+                            along,
+                            edge: e.eid,
+                        });
+                        continue;
+                    }
+                    if sa <= 0.0 && sb >= nf && matches!(curve, EdgeCurve::NurbsCurve(_)) {
                         let (ta, tb) = super::edge_pave_span(curve, *a, *b);
                         let (span, start, end) = if ta <= tb {
                             ((ta, tb), *a, *b)
@@ -3080,9 +3224,9 @@ mod tests {
         );
         let arena = GfaArena::new();
         let mut target_region = face_region_2d(&topo, target, &frame, 1e-7).unwrap();
-        attach_paves(&mut target_region, &topo, &arena);
+        attach_paves(&mut target_region, &frame, &topo, &arena, 1e-7);
         let mut piece_region = face_region_2d(&topo, piece_face, &frame, 1e-7).unwrap();
-        attach_paves(&mut piece_region, &topo, &arena);
+        attach_paves(&mut piece_region, &frame, &topo, &arena, 1e-7);
         let edge = piece_region.edges.iter().find(|e| e.eid == arc).unwrap();
         let mut out = Vec::new();
         clip_to_region(edge, (target, &target_region), &frame, tol.linear, &mut out).unwrap();
@@ -3116,9 +3260,9 @@ mod tests {
         let inner = face_down(&mut topo, vec![OrientedEdge::new(loop_edge, false)], vec![]);
         let arena = GfaArena::new();
         let mut target_region = face_region_2d(&topo, target, &frame, 1e-7).unwrap();
-        attach_paves(&mut target_region, &topo, &arena);
+        attach_paves(&mut target_region, &frame, &topo, &arena, 1e-7);
         let mut inner_region = face_region_2d(&topo, inner, &frame, 1e-7).unwrap();
-        attach_paves(&mut inner_region, &topo, &arena);
+        attach_paves(&mut inner_region, &frame, &topo, &arena, 1e-7);
         let edge = inner_region
             .edges
             .iter()
@@ -3227,7 +3371,7 @@ mod tests {
                     let mut regions = Vec::new();
                     for face in [pacman, target] {
                         let mut region = face_region_2d(&topo, face, &frame, 1e-7).unwrap();
-                        attach_paves(&mut region, &topo, &arena);
+                        attach_paves(&mut region, &frame, &topo, &arena, 1e-7);
                         regions.push(region);
                     }
                     process_coplanar_pair(
@@ -3401,7 +3545,7 @@ mod tests {
         let mut regions = Vec::new();
         for face in faces {
             let mut region = face_region_2d(topo, face, &frame, tol.linear).unwrap();
-            attach_paves(&mut region, topo, &arena);
+            attach_paves(&mut region, &frame, topo, &arena, tol.linear);
             regions.push(region);
         }
         process_coplanar_pair(
@@ -3872,7 +4016,7 @@ mod tests {
             let mut regions = Vec::new();
             for face in [oval, disc] {
                 let mut region = face_region_2d(&topo, face, &frame, tol.linear).unwrap();
-                attach_paves(&mut region, &topo, &arena);
+                attach_paves(&mut region, &frame, &topo, &arena, 1e-7);
                 regions.push(region);
             }
             process_coplanar_pair(
