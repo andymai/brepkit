@@ -65,15 +65,15 @@ fn failure(why: &str) -> BlendError {
 
 /// The ball rolling under the plane of the rim.
 #[derive(Clone, Copy)]
-struct Ball {
+pub struct Ball {
     /// The plane face's outward normal.
-    up: Vec3,
+    pub up: Vec3,
     /// The plane's height along `up`.
-    level: f64,
-    radius: f64,
+    pub level: f64,
+    pub radius: f64,
 }
 
-fn height(p: Point3, up: Vec3) -> f64 {
+pub fn height(p: Point3, up: Vec3) -> f64 {
     up.dot(p - Point3::new(0.0, 0.0, 0.0))
 }
 
@@ -86,7 +86,7 @@ impl Ball {
     }
 
     /// The section of the ball touching a face at `p` and the plane.
-    fn section(&self, p: Point3, out: Vec3, t: f64) -> CircSection {
+    pub fn section(&self, p: Point3, out: Vec3, t: f64) -> CircSection {
         let center = p - out * self.radius;
         CircSection {
             p1: center + self.up * self.radius,
@@ -101,29 +101,32 @@ impl Ball {
 }
 
 /// A B-spline face the ball rolls on.
-struct Wall {
-    face: FaceId,
-    surface: NurbsSurface,
+pub struct Wall {
+    pub face: FaceId,
+    pub surface: NurbsSurface,
     /// +1 where the face's outward side is its surface's, else -1.
     side: f64,
-    loops: Vec<Vec<OrientedEdge>>,
+    pub loops: Vec<Vec<OrientedEdge>>,
 }
 
 /// The contact at one point of a wall: the point, the outward normal, the
 /// height of the ball over its level, the way in (u, v) and in space that
 /// the contact runs at unit speed with the part left standing on its left,
-/// and the step in (u, v) to the contact.
-struct Contact {
-    point: Point3,
-    out: Vec3,
-    run_uv: (f64, f64),
+/// and the step in (u, v) to the contact. `over` is that height, and `rates`
+/// how it changes with u and v.
+pub struct Contact {
+    pub point: Point3,
+    pub out: Vec3,
+    pub over: f64,
+    pub rates: (f64, f64),
+    pub run_uv: (f64, f64),
     run: Vec3,
     back: (f64, f64),
     back_length: f64,
 }
 
 impl Wall {
-    fn read(topo: &Topology, face: FaceId) -> Result<Option<Self>, BlendError> {
+    pub fn read(topo: &Topology, face: FaceId) -> Result<Option<Self>, BlendError> {
         let data = topo.face(face)?;
         let FaceSurface::Nurbs(surface) = data.surface() else {
             return Ok(None);
@@ -146,7 +149,7 @@ impl Wall {
         Some(self.surface.normal(u, v).ok()? * self.side)
     }
 
-    fn contact(&self, ball: Ball, (u, v): (f64, f64)) -> Option<Contact> {
+    pub fn contact(&self, ball: Ball, (u, v): (f64, f64)) -> Option<Contact> {
         let d = self.surface.derivatives(u, v, 2);
         let point = self.surface.evaluate(u, v);
         let (su, sv) = (d[1][0], d[0][1]);
@@ -185,6 +188,8 @@ impl Wall {
         Some(Contact {
             point,
             out,
+            over: ball.over(point, out),
+            rates: (gu, gv),
             run_uv: (-gv * way, gu * way),
             run: run * way,
             back_length: (su * back.0 + sv * back.1).length(),
@@ -266,7 +271,7 @@ impl Wall {
     }
 
     /// How far `p` lies off the face's surface.
-    fn off(&self, p: Point3) -> Option<f64> {
+    pub fn off(&self, p: Point3) -> Option<f64> {
         let (u, v) = self.project(p)?;
         Some((self.surface.evaluate(u, v) - p).length())
     }
@@ -274,12 +279,12 @@ impl Wall {
     /// The spans between `sections` where the band's `side` lies off the
     /// face by more than `OFF_FACE`, or than `gap` near its ends, with the
     /// contact to add in each; and how far it lies off.
-    fn loose(
+    pub fn loose(
         &self,
-        ball: Ball,
         sections: &[CircSection],
         side: &NurbsCurve,
         gap: f64,
+        between: impl Fn(&CircSection, &CircSection, Point3) -> Option<CircSection>,
     ) -> Option<(Vec<(usize, CircSection)>, f64)> {
         let params = chord_params(sections)?;
         let mut loose = Vec::new();
@@ -296,8 +301,8 @@ impl Wall {
                 off = off.max(self.off(at(x))?);
             }
             if off > limit {
-                let (_, contact) = self.settle(ball, self.project(at(0.5))?)?;
-                loose.push((k, ball.section(contact.point, contact.out, 0.0)));
+                let between = between(&sections[k], &sections[k + 1], at(0.5))?;
+                loose.push((k, between));
                 farthest = farthest.max(off);
             }
         }
@@ -307,24 +312,24 @@ impl Wall {
 
 /// Where the ball's contact crosses an edge.
 #[derive(Clone)]
-struct Crossing {
+pub struct Crossing {
     /// The fraction along the edge from its start.
-    s: f64,
+    pub s: f64,
     /// How far the edge lies off the faces there.
-    gap: f64,
-    section: CircSection,
+    pub gap: f64,
+    pub section: CircSection,
 }
 
 /// An edge of the faces the ball rolls on.
-struct Cut {
+pub struct Cut {
     /// In the edge's order.
-    crossings: Vec<Crossing>,
+    pub crossings: Vec<Crossing>,
     /// Whether the round takes off the edge's start.
-    starts_off: bool,
+    pub starts_off: bool,
 }
 
 /// The crossings of `edge` by the ball's contact, read on `wall`.
-fn cut_edge(topo: &Topology, ball: Ball, wall: &Wall, edge: EdgeId) -> Result<Cut, BlendError> {
+pub fn cut_edge(topo: &Topology, ball: Ball, wall: &Wall, edge: EdgeId) -> Result<Cut, BlendError> {
     let curve = Curve::read(topo, edge)?;
     let over = |s: f64| -> Result<(f64, Point3, Vec3), BlendError> {
         let p = curve.at(curve.param(s));
@@ -452,7 +457,12 @@ fn ends(wall: &Wall, cuts: &HashMap<EdgeId, Cut>) -> Result<[(EdgeId, usize); 2]
 
 /// Whether the wall runs down from the plane at the rim, so that the rim is
 /// convex.
-fn convex(topo: &Topology, wall: &Wall, rim: OrientedEdge, up: Vec3) -> Result<bool, BlendError> {
+pub fn convex(
+    topo: &Topology,
+    wall: &Wall,
+    rim: OrientedEdge,
+    up: Vec3,
+) -> Result<bool, BlendError> {
     let points = edge_points(topo, rim.edge(), rim.is_forward(), 64)?;
     for pair in points.windows(2) {
         let out = wall
@@ -595,12 +605,17 @@ fn plan(
         pieces,
         cuts,
     };
-    floor_holds(topo, &plan)?;
+    // The plane face runs each wall's contact the other way.
+    let mut side = Vec::new();
+    for piece in &plan.pieces {
+        side.extend(piece.sections.iter().skip(1).rev().map(|s| s.p1));
+    }
+    floor_holds(topo, plan.floor, plan.rim, up, &side)?;
     Ok(Some(plan))
 }
 
 /// The side of `band` on the plane (`row` 0) or on the wall (`row` 2).
-fn side(band: &NurbsSurface, row: usize) -> Result<NurbsCurve, BlendError> {
+pub fn side(band: &NurbsSurface, row: usize) -> Result<NurbsCurve, BlendError> {
     Ok(NurbsCurve::new(
         band.degree_v(),
         band.knots_v().to_vec(),
@@ -630,7 +645,10 @@ fn piece(ball: Ball, wall: Wall, from: &Crossing, to: &Crossing) -> Result<Piece
         }
         let band = interpolate_blend_surface(&sections)?;
         let (loose, off) = wall
-            .loose(ball, &sections, &side(&band, 2)?, limit)
+            .loose(&sections, &side(&band, 2)?, limit, |_, _, p| {
+                let (_, contact) = wall.settle(ball, wall.project(p)?)?;
+                Some(ball.section(contact.point, contact.out, 0.0))
+            })
             .ok_or_else(|| failure("a band off its wall"))?;
         if loose.is_empty() {
             return Ok(Piece {
@@ -678,19 +696,22 @@ fn meet(a: [(f64, f64); 2], b: [(f64, f64); 2]) -> bool {
         && turn(b[0], b[1], a[0]) * turn(b[0], b[1], a[1]) <= 0.0
 }
 
-/// Checks that the round's side on the plane face crosses neither itself nor
+/// Checks that the round's `side` on the plane face `floor` crosses neither itself nor
 /// the face's other wires, and has each of them on the side the rim had it.
-fn floor_holds(topo: &Topology, plan: &Plan) -> Result<(), BlendError> {
-    let origin = plan.pieces[0].sections[0].p1;
-    let up = plan.ball.up;
-    let x = (plan.pieces[0].sections[1].p1 - origin).normalize()?;
+pub fn floor_holds(
+    topo: &Topology,
+    floor: FaceId,
+    rim: EdgeId,
+    up: Vec3,
+    side: &[Point3],
+) -> Result<(), BlendError> {
+    let (Some(&origin), Some(&next)) = (side.first(), side.get(1)) else {
+        return Err(failure("a round with no side on the plane"));
+    };
+    let x = (next - origin).normalize()?;
     let y = up.cross(x);
     let flat = |p: Point3| ((p - origin).dot(x), (p - origin).dot(y));
-    // The plane face runs each wall's contact the other way.
-    let mut new = Vec::new();
-    for piece in &plan.pieces {
-        new.extend(piece.sections.iter().skip(1).rev().map(|s| flat(s.p1)));
-    }
+    let new: Vec<(f64, f64)> = side.iter().copied().map(flat).collect();
     let n = new.len();
     let segment = |k: usize| [new[k], new[(k + 1) % n]];
     for i in 0..n {
@@ -700,14 +721,14 @@ fn floor_holds(topo: &Topology, plan: &Plan) -> Result<(), BlendError> {
             }
         }
     }
-    for wire in outward_wires(topo, plan.floor, false)? {
-        if wire.iter().any(|oe| oe.edge() == plan.rim) {
+    for wire in outward_wires(topo, floor, false)? {
+        if wire.iter().any(|oe| oe.edge() == rim) {
             if wire.len() != 1 {
                 return Err(failure("a closed rim in a longer wire"));
             }
             continue;
         }
-        let rim: Vec<(f64, f64)> = edge_points(topo, plan.rim, true, 4 * ALONG_EDGE)?
+        let rim: Vec<(f64, f64)> = edge_points(topo, rim, true, 4 * ALONG_EDGE)?
             .into_iter()
             .map(flat)
             .collect();

@@ -192,6 +192,7 @@ Quick reference — find the right file for any task:
 | Closed rim whose outline bends tighter than the round's radius, rounded past its tips and folded off along a crease | `tight_tip.rs` |
 | Rim of a plane cap on a cylinder wall lower than the radius near the rim's ends, rounded by balls that roll over the concave edge the wall ends on | `rim_roll_over.rs` |
 | Closed rim of a plane face on a B-spline wall lower than the round reaches along part of the rim: the ball rolls on to the face joined smoothly past it | `rim_run_on.rs` |
+| Closed rim on a leaning B-spline wall whose outline bends tighter than the round's radius, its sheets cut off along the creases they fold on | `folded_rim.rs` |
 | Chamfer builder (orchestration) | `chamfer_builder.rs` |
 | Vertex blend / corner solver | `corner.rs` |
 | Corner set back along its rounds (patches and surgery) | `setback_corner.rs` |
