@@ -505,6 +505,23 @@ fn perturbation_tangent(
 /// — the two must move together.
 const NONPERIODIC_CLAMP_MARGIN: f64 = 0.001;
 
+/// The share of the widest parameter span a long march's steps may grow to.
+const LONG_STEP: f64 = 1.0 / 400.0;
+
+/// How many times the budget of steps a march over a wide span has.
+const LONG_BUDGET: usize = 4;
+
+/// How many steps a long march takes between doublings of its longest step.
+const STEPS_PER_DOUBLING: usize = 10;
+
+/// The widest parameter span of the two surfaces.
+fn widest_span(s1: &NurbsSurface, s2: &NurbsSurface) -> f64 {
+    [s1.domain_u(), s1.domain_v(), s2.domain_u(), s2.domain_v()]
+        .iter()
+        .map(|(min, max)| max - min)
+        .fold(0.0, f64::max)
+}
+
 /// Constrain a parameter value to the domain, wrapping if periodic or
 /// clamping if not.
 ///
@@ -615,7 +632,22 @@ fn march_direction(
     // near-tangential cases -- thousands of tiny steps each requiring
     // full RKF45 + Newton cycles.
     let h_min = (step_size * 1e-3).max(tolerance);
-    let max_h = step_size * 4.0;
+    let short_h = step_size * 4.0;
+    let mut max_h = short_h;
+    // The step is a length in the surfaces' parameters. On a surface whose
+    // parameters run to hundreds the budget of steps would end the march part
+    // of the way along, and a section read every 0.4 mm of metres is slow to
+    // use. So there the longest step grows, up to a share of the widest span,
+    // and the budget is larger. A step's chord must still sag from the curve
+    // by less than half a step, the distance a seed or a retrace is known at.
+    let span = widest_span(s1, s2);
+    #[allow(clippy::cast_precision_loss)]
+    let wide = span > short_h * (max_steps / 2) as f64;
+    let (max_steps, long_h) = if wide {
+        (max_steps * LONG_BUDGET, short_h.max(span * LONG_STEP))
+    } else {
+        (max_steps, short_h)
+    };
     // Angular thresholds in radians for curvature adaptation.
     let max_angle = 10.0_f64.to_radians(); // halve step if tangent turns > 10 deg
     let min_angle = 2.0_f64.to_radians(); // double step if tangent turns < 2 deg
@@ -640,7 +672,10 @@ fn march_direction(
     let mut turning_points_count = 0_usize;
     let mut closed_loop = false;
 
-    for _ in 0..max_steps {
+    for step in 0..max_steps {
+        if step % STEPS_PER_DOUBLING == STEPS_PER_DOUBLING - 1 {
+            max_h = (max_h * 2.0).min(long_h);
+        }
         let y = [
             current.param1.0,
             current.param1.1,
@@ -771,6 +806,14 @@ fn march_direction(
                     h = (h * 2.0).min(max_h);
                 }
                 // Otherwise keep current step size.
+                if max_h > short_h {
+                    let sag = (refined.point - current.point).length() * angle / 8.0;
+                    if sag > step_size / 4.0 {
+                        h = h.min((accepted_h * 0.5).max(short_h));
+                    } else if sag > step_size / 16.0 {
+                        h = h.min(accepted_h.max(short_h));
+                    }
+                }
             }
 
             prev_tangent = cur_tangent;

@@ -6,7 +6,7 @@ use crate::nurbs::curve::NurbsCurve;
 use crate::nurbs::fitting::{chord_length_params, interpolate};
 use crate::vec::{Point3, Vec3};
 
-use super::surface_marching::near_existing_segment;
+use super::surface_marching::{near_existing_segment, point_to_segment_dist};
 use super::{IntersectionCurve, IntersectionPoint};
 
 /// Assemble the marcher's traced segments into ordered chains.
@@ -157,6 +157,51 @@ pub(super) fn build_curves_from_chains(
     }
 
     Ok(curves)
+}
+
+/// A marched chain of more points than this is thinned before it is fitted.
+const LONG_CHAIN: usize = 256;
+
+/// About how many points a long chain is thinned to where it runs straight.
+const THINNED: usize = 64;
+
+/// How far a point dropped from a chain may stand off the chord over it, over
+/// the chord's length.
+const THIN_SAG: f64 = 0.01;
+
+/// Drops points of long marched chains where they run nearly straight.
+///
+/// A march's points lie as close as it needs to follow the section and to
+/// tell a retrace, not as a curve through them needs: a section metres long
+/// came out with a span every few millimetres, and every integral along it
+/// pays for each. [`fit_within`] puts points back wherever the curve through
+/// those left strays from the section.
+pub(super) fn thin_long_chains(chains: &mut [Vec<IntersectionPoint>]) {
+    for chain in chains {
+        if chain.len() <= LONG_CHAIN {
+            continue;
+        }
+        let most = chain.len() / THINNED;
+        let mut kept = vec![chain[0]];
+        let mut at = 0;
+        while at + 1 < chain.len() {
+            let mut next = (at + most).min(chain.len() - 1);
+            while next > at + 1 {
+                let (a, b) = (chain[at].point, chain[next].point);
+                let sag = THIN_SAG * (b - a).length();
+                if chain[at + 1..next]
+                    .iter()
+                    .all(|p| point_to_segment_dist(p.point, a, b) <= sag)
+                {
+                    break;
+                }
+                next = at + (next - at) / 2;
+            }
+            kept.push(chain[next]);
+            at = next;
+        }
+        *chain = kept;
+    }
 }
 
 /// Most points a chain grows to while its fit is refined.

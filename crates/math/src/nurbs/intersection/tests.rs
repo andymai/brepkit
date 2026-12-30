@@ -3693,3 +3693,83 @@ fn a_loop_marched_in_two_halves_closes_across_its_seam() {
         .fold(0.0, f64::max);
     assert!(longest < 0.11, "no step-wide gap: {longest}");
 }
+
+/// A section 9 m long on a sheet whose parameter along it is in
+/// millimetres comes back whole, in one piece: the march's step is a length
+/// in the parameters, so its budget of steps ran out part of the way along,
+/// and the section stopped short with nothing to say so. The wall's height
+/// at the crossing and the ends are known, turned and mirrored too.
+#[test]
+fn a_march_along_a_sheet_in_millimetres_reaches_its_end() {
+    const LENGTH: f64 = 9000.0;
+    let poses: [fn(f64, f64, f64) -> Point3; 3] = [
+        |x, y, z| Point3::new(x, y, z),
+        |x, y, z| Point3::new(0.6 * x - 0.8 * y, 0.8 * x + 0.6 * y, z),
+        |x, y, z| Point3::new(-x, y, z),
+    ];
+    for (pose, at) in poses.iter().enumerate() {
+        // z = 100 - 100 (x / 1000)^2 for |x| <= 1000, ruled along y.
+        let sheet = NurbsSurface::new(
+            2,
+            1,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![0.0, 0.0, LENGTH, LENGTH],
+            [(-1000.0, 0.0), (0.0, 200.0), (1000.0, 0.0)]
+                .iter()
+                .map(|&(x, z)| vec![at(x, 0.0, z), at(x, LENGTH, z)])
+                .collect(),
+            vec![vec![1.0; 2]; 3],
+        )
+        .unwrap();
+        // An upright wall swinging across the sheet as it runs along it.
+        let xs = [-300.0, 600.0, -700.0, 400.0];
+        let wall = NurbsSurface::new(
+            3,
+            1,
+            vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            vec![0.0, 0.0, 1.0, 1.0],
+            xs.iter()
+                .enumerate()
+                .map(|(k, &x)| {
+                    let y = LENGTH * k as f64 / 3.0;
+                    vec![at(x, y, -300.0), at(x, y, 400.0)]
+                })
+                .collect(),
+            vec![vec![1.0; 2]; 4],
+        )
+        .unwrap();
+        for (a, b, order) in [
+            (&sheet, &wall, "sheet first"),
+            (&wall, &sheet, "wall first"),
+        ] {
+            let curves = intersect_nurbs_nurbs(a, b, 32, 0.01).unwrap();
+            assert_eq!(curves.len(), 1, "pose {pose}, {order}: one section");
+            let curve = &curves[0].curve;
+            let count = curve.control_points().len();
+            assert!(count < 200, "pose {pose}, {order}: {count} points");
+            let (t0, t1) = curve.domain();
+            let height = |x: f64| 1e-4f64.mul_add(-(x * x), 100.0);
+            let ends = [
+                at(-300.0, 0.0, height(-300.0)),
+                at(400.0, LENGTH, height(400.0)),
+            ];
+            let (p, q) = (curve.evaluate(t0), curve.evaluate(t1));
+            let off = ((p - ends[0]).length() + (q - ends[1]).length())
+                .min((p - ends[1]).length() + (q - ends[0]).length());
+            assert!(off < 1e-3, "pose {pose}, {order}: ends {off} off");
+            for k in 0..=200 {
+                let s = k as f64 / 200.0;
+                let r = 1.0 - s;
+                let x = r * r * r * xs[0]
+                    + 3.0 * r * r * s * xs[1]
+                    + 3.0 * r * s * s * xs[2]
+                    + s * s * s * xs[3];
+                let on = at(x, LENGTH * s, height(x));
+                let foot = crate::nurbs::projection::project_point_to_curve(curve, on, 1e-9)
+                    .unwrap()
+                    .distance;
+                assert!(foot < 1e-3, "pose {pose}, {order}: {foot} off at {s}");
+            }
+        }
+    }
+}

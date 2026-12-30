@@ -15,7 +15,7 @@ use crate::nurbs::projection::{
 use crate::nurbs::surface::NurbsSurface;
 use crate::vec::{Point3, Vec3};
 
-use super::chaining::{Section, build_curves_from_chains, chain_traced_segments};
+use super::chaining::{Section, build_curves_from_chains, chain_traced_segments, thin_long_chains};
 use super::curve_surface::intersect_curve_surface;
 use super::surface_marching::{
     constrain_param, constrain_state, march_with_branches, near_existing_segment,
@@ -451,6 +451,7 @@ fn sections_of(
         let b = foot(surface2, p, near.param2)?;
         refine_ssi_point(surface1, surface2, a.u, a.v, b.u, b.v, tolerance * 0.1)
     };
+    thin_long_chains(&mut chains);
     build_curves_from_chains(
         &chains,
         tolerance,
