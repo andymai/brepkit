@@ -187,8 +187,107 @@ fn taken_off(lean: f64, r: f64) -> f64 {
         .sum()
 }
 
+/// The frustum, its wall cut along two such lines, the second across from the
+/// seam: the face at the rim is low in two places, and runs down to the
+/// bottom between them.
+fn part_low_twice(topo: &mut Topology, lean: f64, dip: f64) -> SolidId {
+    let vertex = |topo: &mut Topology, p| topo.add_vertex(Vertex::new(p, 1e-7));
+    let circle =
+        |r: f64, z: f64| EdgeCurve::Circle(Circle3D::new(Point3::new(0.0, 0.0, z), UP, r).unwrap());
+    let half = PI / 3.0;
+    let line = |middle: f64, way: f64| {
+        let points: Vec<Point3> = (0..=60)
+            .map(|k| {
+                let x = f64::from(k) / 60.0;
+                let d = (HEIGHT - dip).mul_add(x * x, dip);
+                on_wall(lean, way.mul_add(x * half, middle), d)
+            })
+            .collect();
+        EdgeCurve::NurbsCurve(interpolate(&points, 5).unwrap())
+    };
+    let low = radius(lean, HEIGHT);
+    let top = vertex(topo, on_wall(lean, 0.0, 0.0));
+    let rim = topo.add_edge(Edge::new(top, top, circle(RIM, HEIGHT)));
+    // Of each low place: its peak, and its lines to the bottom with their
+    // ends, the second a turn on from the first.
+    let [a, b] = [0.0, PI].map(|middle| {
+        let peak = vertex(topo, on_wall(lean, middle, dip));
+        let ends = [-1.0, 1.0].map(|way: f64| {
+            let end = vertex(topo, on_wall(lean, way.mul_add(half, middle), HEIGHT));
+            (end, topo.add_edge(Edge::new(peak, end, line(middle, way))))
+        });
+        (peak, ends)
+    });
+    let seam = topo.add_edge(Edge::new(a.0, top, EdgeCurve::Line));
+    let mut arc = |from: usize, to: usize| {
+        let ends = [a.1[0].0, a.1[1].0, b.1[0].0, b.1[1].0];
+        topo.add_edge(Edge::new(ends[from], ends[to], circle(low, 0.0)))
+    };
+    let (under_a, a_to_b, under_b, b_to_a) = (arc(0, 1), arc(1, 2), arc(2, 3), arc(3, 0));
+    let face = |topo: &mut Topology, surface: FaceSurface, wire: &[(EdgeId, bool)]| {
+        let edges = wire.iter().map(|&(e, way)| OrientedEdge::new(e, way));
+        let wire = topo.add_wire(Wire::new(edges.collect(), true).unwrap());
+        topo.add_face(Face::new(wire, Vec::new(), surface))
+    };
+    let side = || FaceSurface::Nurbs(wall(lean));
+    let plane = |normal: Vec3, d: f64| FaceSurface::Plane { normal, d };
+    let (a, b) = (a.1.map(|end| end.1), b.1.map(|end| end.1));
+    let faces = vec![
+        face(
+            topo,
+            side(),
+            &[
+                (a[1], true),
+                (a_to_b, true),
+                (b[0], false),
+                (b[1], true),
+                (b_to_a, true),
+                (a[0], false),
+                (seam, true),
+                (rim, false),
+                (seam, false),
+            ],
+        ),
+        face(
+            topo,
+            side(),
+            &[(under_a, true), (a[1], false), (a[0], true)],
+        ),
+        face(
+            topo,
+            side(),
+            &[(under_b, true), (b[1], false), (b[0], true)],
+        ),
+        face(topo, plane(UP, HEIGHT), &[(rim, true)]),
+        face(
+            topo,
+            plane(-UP, 0.0),
+            &[
+                (b_to_a, false),
+                (under_b, false),
+                (a_to_b, false),
+                (under_a, false),
+            ],
+        ),
+    ];
+    let shell = topo.add_shell(Shell::new(faces).unwrap());
+    topo.add_solid(Solid::new(shell, Vec::new()))
+}
+
 #[test]
 fn a_ball_rolls_off_a_low_wall_on_to_the_face_past_it() {
+    check(part, 6);
+}
+
+#[test]
+fn a_wall_low_in_two_places_is_left_in_two() {
+    // Four bands, the two faces past the wall, and its two pieces.
+    check(part_low_twice, 10);
+}
+
+/// Rounds the top rim of what `part` builds, and checks the result: `faces`
+/// faces, and the volume taken off.
+fn check(part: impl Fn(&mut Topology, f64, f64) -> SolidId, faces: usize) {
     // Leaning in, upright, and leaning out as the wall runs down.
     for lean in [-0.4, 0.0, 0.3] {
         for (r, low) in [(3.0, 0.4), (5.0, 0.8)] {
@@ -215,7 +314,7 @@ fn a_ball_rolls_off_a_low_wall_on_to_the_face_past_it() {
                 let rounded = result.solid;
                 let report = validate_solid(&topo, rounded).unwrap();
                 assert!(report.is_valid(), "{case}: {:?}", report.issues);
-                assert_eq!(solid_faces(&topo, rounded).unwrap().len(), 6, "{case}");
+                assert_eq!(solid_faces(&topo, rounded).unwrap().len(), faces, "{case}");
                 let mesh = tessellate_solid(&topo, rounded, 0.05).unwrap();
                 assert!(is_watertight(&mesh), "{case}");
                 let taken = before - solid_volume(&topo, rounded, 0.01).unwrap();

@@ -12,7 +12,8 @@
 //! in along its normal, lies on that level. Each piece is followed from one
 //! crossing of the edges to the next. The round is a band for each face, and
 //! the bands meet on the section through the crossing, where both faces have
-//! one normal.
+//! one normal. A face the ball leaves and comes back to has a piece for each
+//! stretch, and may be left in several faces.
 
 use std::collections::{HashMap, HashSet};
 
@@ -371,10 +372,17 @@ pub fn cut_edge(topo: &Topology, ball: Ball, wall: &Wall, edge: EdgeId) -> Resul
     })
 }
 
-/// One piece of the round: the wall it rests on and its sections, in the
-/// order the wall's outward wire runs its contact.
+/// A crossing: the edge, and which of its crossings.
+type At = (EdgeId, usize);
+
+/// One piece of the round: the wall it rests on, the crossings its contact
+/// runs from and to, and its sections, in the order the wall's outward wire
+/// runs its contact.
 struct Piece {
-    wall: Wall,
+    /// Its place in [`Plan::walls`].
+    wall: usize,
+    from: At,
+    to: At,
     sections: Vec<CircSection>,
     band: NurbsSurface,
 }
@@ -383,6 +391,7 @@ struct Plan {
     floor: FaceId,
     rim: EdgeId,
     ball: Ball,
+    walls: Vec<Wall>,
     /// In the order the plane face runs them.
     pieces: Vec<Piece>,
     cuts: HashMap<EdgeId, Cut>,
@@ -430,9 +439,9 @@ pub fn round(
     }
 }
 
-/// The two crossings between which `wall`'s wires leave the part the round
-/// takes off: where the kept part ends and where it starts again.
-fn ends(wall: &Wall, cuts: &HashMap<EdgeId, Cut>) -> Result<[(EdgeId, usize); 2], BlendError> {
+/// The crossings at which the kept parts of `wall`'s wires end, and those at
+/// which they start again.
+fn ends(wall: &Wall, cuts: &HashMap<EdgeId, Cut>) -> (Vec<At>, Vec<At>) {
     let (mut stop, mut start) = (Vec::new(), Vec::new());
     for oe in wall.loops.iter().flatten() {
         let Some(cut) = cuts.get(&oe.edge()) else {
@@ -449,10 +458,30 @@ fn ends(wall: &Wall, cuts: &HashMap<EdgeId, Cut>) -> Result<[(EdgeId, usize); 2]
             off = !off;
         }
     }
-    match (stop.as_slice(), start.as_slice()) {
-        (&[stop], &[start]) => Ok([stop, start]),
-        _ => Err(failure("a face the ball crosses more than once")),
+    (stop, start)
+}
+
+/// How far round the rim, as its wall's wire runs it, the ball at `section`
+/// rests: a fraction of the way from the rim's start.
+fn round_rim(curve: &Curve, forward: bool, section: &CircSection) -> f64 {
+    let off = |s: f64| (curve.at(curve.param(s)) - section.p1).length();
+    let share = |k: u32| f64::from(k) / f64::from(ALONG_EDGE);
+    let near = (0..ALONG_EDGE)
+        .map(share)
+        .min_by(|&a, &b| off(a).total_cmp(&off(b)))
+        .unwrap_or(0.0);
+    let (mut lo, mut hi) = (near - share(1), near + share(1));
+    let round = |s: f64| s.rem_euclid(1.0);
+    for _ in 0..60 {
+        let (a, b) = (lo + (hi - lo) / 3.0, hi - (hi - lo) / 3.0);
+        if off(round(a)) < off(round(b)) {
+            hi = b;
+        } else {
+            lo = a;
+        }
     }
+    let s = round(f64::midpoint(lo, hi));
+    if forward { s } else { round(1.0 - s) }
 }
 
 /// Whether the wall runs down from the plane at the rim, so that the rim is
@@ -566,30 +595,57 @@ fn plan(
         walls.extend(beyond);
         next += 1;
     }
+    // Each wall's stretches of the contact: from each crossing its kept part
+    // ends at to the next one round the rim that it starts at.
+    let rim_curve = Curve::read(topo, rim)?;
+    let crossing = |(edge, k): At| -> Result<&Crossing, BlendError> {
+        cuts.get(&edge)
+            .and_then(|cut| cut.crossings.get(k))
+            .ok_or_else(|| failure("a crossing of no edge"))
+    };
+    let mut left: Vec<(usize, At, At)> = Vec::new();
+    for (k, wall) in walls.iter().enumerate() {
+        let (stops, starts) = ends(wall, &cuts);
+        if stops.len() != starts.len() || stops.is_empty() {
+            return Err(failure("a face the ball does not leave where it came on"));
+        }
+        let place = |at: At| -> Result<f64, BlendError> {
+            let section = &crossing(at)?.section;
+            Ok(round_rim(&rim_curve, rim_use.is_forward(), section))
+        };
+        let starts: Vec<(At, f64)> = starts
+            .into_iter()
+            .map(|at| Ok((at, place(at)?)))
+            .collect::<Result<_, BlendError>>()?;
+        for stop in stops {
+            let from = place(stop)?;
+            let on = |s: f64| (s - from).rem_euclid(1.0);
+            let next = starts.iter().min_by(|a, b| on(a.1).total_cmp(&on(b.1)));
+            if let Some(&(start, _)) = next {
+                left.push((k, stop, start));
+            }
+        }
+    }
     // The pieces in the order the plane face runs them: each starts where
     // the wall's kept part starts, the one before it having ended there.
-    let mut left: Vec<(Wall, [(EdgeId, usize); 2])> = walls
-        .into_iter()
-        .map(|wall| {
-            let ends = ends(&wall, &cuts)?;
-            Ok((wall, ends))
-        })
-        .collect::<Result<_, BlendError>>()?;
     let mut pieces = Vec::with_capacity(left.len());
-    let first = left[0].1[1];
+    let first = left[0].2;
     let mut at = first;
     loop {
         let k = left
             .iter()
-            .position(|(_, [_, start])| *start == at)
+            .position(|&(_, _, start)| start == at)
             .ok_or_else(|| failure("the ball's contact does not close"))?;
-        let (wall, [stop, start]) = left.swap_remove(k);
-        let crossing = |(edge, k): (EdgeId, usize)| -> Result<&Crossing, BlendError> {
-            cuts.get(&edge)
-                .and_then(|cut| cut.crossings.get(k))
-                .ok_or_else(|| failure("a crossing of no edge"))
-        };
-        pieces.push(piece(ball, wall, crossing(stop)?, crossing(start)?)?);
+        let (wall, stop, start) = left.swap_remove(k);
+        let (from, to) = (crossing(stop)?, crossing(start)?);
+        let (sections, band) = piece(ball, &walls[wall], from, to)?;
+        pieces.push(Piece {
+            wall,
+            from: stop,
+            to: start,
+            sections,
+            band,
+        });
         at = stop;
         if at == first {
             break;
@@ -602,6 +658,7 @@ fn plan(
         floor,
         rim,
         ball,
+        walls,
         pieces,
         cuts,
     };
@@ -625,8 +682,13 @@ pub fn side(band: &NurbsSurface, row: usize) -> Result<NurbsCurve, BlendError> {
 }
 
 /// The band on `wall` between two sections, through sections close enough
-/// that its side lies on the wall.
-fn piece(ball: Ball, wall: Wall, from: &Crossing, to: &Crossing) -> Result<Piece, BlendError> {
+/// that its side lies on the wall; with those sections.
+fn piece(
+    ball: Ball,
+    wall: &Wall,
+    from: &Crossing,
+    to: &Crossing,
+) -> Result<(Vec<CircSection>, NurbsSurface), BlendError> {
     let limit = OFF_FACE.max(2.0 * from.gap.max(to.gap));
     let (from, to) = (&from.section, &to.section);
     let step = (0.25 * ball.radius).min((to.p2 - from.p2).length() / 8.0);
@@ -651,11 +713,7 @@ fn piece(ball: Ball, wall: Wall, from: &Crossing, to: &Crossing) -> Result<Piece
             })
             .ok_or_else(|| failure("a band off its wall"))?;
         if loose.is_empty() {
-            return Ok(Piece {
-                wall,
-                sections,
-                band,
-            });
+            return Ok((sections, band));
         }
         if sections.len() + loose.len() > MOST_SECTIONS {
             return Err(failure(&format!("a band lies {off:.1e} off its wall")));
@@ -758,7 +816,7 @@ type Pieces = Vec<Option<EdgeId>>;
 fn make(topo: &mut Topology, solid: SolidId, plan: &Plan) -> Result<SolidId, BlendError> {
     // Each crossing's vertex on the edge, its vertex on the plane, and the
     // arc from the first to the second; and each cut edge's pieces.
-    let mut meets: HashMap<(EdgeId, usize), (VertexId, VertexId, EdgeId)> = HashMap::new();
+    let mut meets: HashMap<At, (VertexId, VertexId, EdgeId)> = HashMap::new();
     let mut pieces: HashMap<EdgeId, Pieces> = HashMap::new();
     let mut cut_edges: Vec<(&EdgeId, &Cut)> = plan.cuts.iter().collect();
     cut_edges.sort_by_key(|(edge, _)| edge.index());
@@ -800,15 +858,16 @@ fn make(topo: &mut Topology, solid: SolidId, plan: &Plan) -> Result<SolidId, Ble
 
     let mut floor_run = Vec::new();
     let mut new_faces = Vec::new();
+    // Each piece's contact with its wall, from where to where.
+    let mut contacts: Vec<(VertexId, VertexId, EdgeId)> = Vec::new();
     for piece in &plan.pieces {
-        let [stop, start] = ends(&piece.wall, &plan.cuts)?;
-        let meet = |at: (EdgeId, usize)| {
+        let meet = |at: At| {
             meets
                 .get(&at)
                 .copied()
                 .ok_or_else(|| failure("a crossing of no edge"))
         };
-        let ((on0, foot0, arc0), (on1, foot1, arc1)) = (meet(stop)?, meet(start)?);
+        let ((on0, foot0, arc0), (on1, foot1, arc1)) = (meet(piece.from)?, meet(piece.to)?);
         let contact = topo.add_edge(Edge::new(
             on0,
             on1,
@@ -820,6 +879,7 @@ fn make(topo: &mut Topology, solid: SolidId, plan: &Plan) -> Result<SolidId, Ble
             EdgeCurve::NurbsCurve(side(&piece.band, 0)?),
         ));
         floor_run.push(OrientedEdge::new(foot, false));
+        contacts.push((on0, on1, contact));
         let middle = &piece.sections[piece.sections.len() / 2];
         let out = ((middle.p1 - middle.center) + (middle.p2 - middle.center)).normalize()?;
         let band_loop = along(
@@ -834,12 +894,15 @@ fn make(topo: &mut Topology, solid: SolidId, plan: &Plan) -> Result<SolidId, Ble
             (middle.center + out * middle.radius, out),
             false,
         )?);
+    }
 
-        // The wall, its wires with the part the round takes off replaced by
-        // the contact.
-        let mut loops = Vec::new();
-        let mut met = false;
-        for wire in &piece.wall.loops {
+    // The walls, the parts of their wires that the round takes off replaced
+    // by the contacts.
+    for (place, wall) in plan.walls.iter().enumerate() {
+        // The wires the round leaves whole, and the kept parts of the rest.
+        let mut whole = Vec::new();
+        let mut runs: Vec<Vec<OrientedEdge>> = Vec::new();
+        for wire in &wall.loops {
             let mut items: Vec<Option<OrientedEdge>> = Vec::new();
             for oe in wire {
                 if oe.edge() == plan.rim {
@@ -858,7 +921,7 @@ fn make(topo: &mut Topology, solid: SolidId, plan: &Plan) -> Result<SolidId, Ble
             }
             let kept = items.iter().flatten().count();
             if kept == items.len() {
-                loops.push(wire.clone());
+                whole.push(wire.clone());
                 continue;
             }
             if kept == 0 {
@@ -868,23 +931,75 @@ fn make(topo: &mut Topology, solid: SolidId, plan: &Plan) -> Result<SolidId, Ble
                 }
                 return Err(failure("the round takes off a whole wire of its wall"));
             }
-            let n = items.len();
-            let from = (0..n)
-                .find(|&k| items[k].is_some() && items[(k + n - 1) % n].is_none())
-                .ok_or_else(|| failure("a wall with no gap"))?;
-            let mut run: Vec<OrientedEdge> = (0..n).filter_map(|k| items[(from + k) % n]).collect();
-            run.push(OrientedEdge::new(contact, true));
-            loops.push(run);
-            met = true;
+            let gap = items.iter().position(Option::is_none).unwrap_or(0);
+            items.rotate_left(gap);
+            runs.extend(
+                items
+                    .split(Option::is_none)
+                    .filter(|run| !run.is_empty())
+                    .map(|run| run.iter().copied().flatten().collect()),
+            );
         }
-        if !met {
+        // Each contact runs from where a kept part ends to where one starts.
+        let mut on: Vec<(&Piece, (VertexId, VertexId, EdgeId))> = plan
+            .pieces
+            .iter()
+            .zip(contacts.iter().copied())
+            .filter(|(piece, _)| piece.wall == place)
+            .collect();
+        let mut made: Vec<(Point3, Vec<OrientedEdge>)> = Vec::new();
+        while let Some(mut run) = runs.pop() {
+            let begin = run
+                .first()
+                .map(|oe| Ok::<_, BlendError>(oe.oriented_start(topo.edge(oe.edge())?)))
+                .ok_or_else(|| failure("a kept part of no edge"))??;
+            loop {
+                let last = run
+                    .last()
+                    .copied()
+                    .ok_or_else(|| failure("a kept part of no edge"))?;
+                let end = last.oriented_end(topo.edge(last.edge())?);
+                let k = on
+                    .iter()
+                    .position(|(_, (from, _, _))| *from == end)
+                    .ok_or_else(|| failure("a wall its contact does not meet"))?;
+                let (piece, (_, to, contact)) = on.swap_remove(k);
+                run.push(OrientedEdge::new(contact, true));
+                if to == begin {
+                    made.push((piece.sections[piece.sections.len() / 2].p2, run));
+                    break;
+                }
+                let mut next = None;
+                for (k, other) in runs.iter().enumerate() {
+                    if let Some(oe) = other.first()
+                        && oe.oriented_start(topo.edge(oe.edge())?) == to
+                    {
+                        next = Some(k);
+                    }
+                }
+                let k = next.ok_or_else(|| failure("a wall its contact does not meet"))?;
+                run.extend(runs.swap_remove(k));
+            }
+        }
+        if made.is_empty() || !on.is_empty() {
             return Err(failure("a wall its contact does not meet"));
         }
-        let surface = topo.face(piece.wall.face)?.surface().clone();
-        let out = outward(topo, piece.wall.face, middle.p2)?;
-        let wall = add_face(topo, surface, &loops, (middle.p2, out), false)?;
-        carry_pcurves(topo, piece.wall.face, wall)?;
-        new_faces.push(wall);
+        // A wall left in several faces, each with one of these loops.
+        if made.len() > 1 && !whole.is_empty() {
+            return Err(failure("a wall left in pieces with holes in it"));
+        }
+        for (at, run) in made {
+            // The outline first, as the wall has it.
+            let mut loops = whole.clone();
+            let first = |wires: &[Vec<OrientedEdge>]| Some(wires.first()?.first()?.edge());
+            let outline = first(&wall.loops) != first(&loops);
+            loops.insert(if outline { 0 } else { loops.len() }, run);
+            let surface = topo.face(wall.face)?.surface().clone();
+            let out = outward(topo, wall.face, at)?;
+            let face = add_face(topo, surface, &loops, (at, out), false)?;
+            carry_pcurves(topo, wall.face, face)?;
+            new_faces.push(face);
+        }
     }
 
     // The plane face, the round's side in place of the rim.
@@ -905,9 +1020,9 @@ fn make(topo: &mut Topology, solid: SolidId, plan: &Plan) -> Result<SolidId, Ble
     new_faces.push(floor);
 
     let changed: HashSet<FaceId> = plan
-        .pieces
+        .walls
         .iter()
-        .map(|piece| piece.wall.face)
+        .map(|wall| wall.face)
         .chain([plan.floor])
         .collect();
     let input = topo.solid(solid)?.clone();
