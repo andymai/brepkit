@@ -806,7 +806,12 @@ mod tests {
                 face.set_reversed(!face.is_reversed());
             }
         }
-        let mut top: Vec<EdgeId> = solid_edges(&topo, solid)
+        assert_chain_runs_round_the_top(&topo, solid, height);
+    }
+
+    /// The chain from each edge of a plate's top outline is that outline.
+    fn assert_chain_runs_round_the_top(topo: &Topology, solid: SolidId, height: f64) {
+        let mut top: Vec<EdgeId> = solid_edges(topo, solid)
             .unwrap()
             .into_iter()
             .filter(|&e| {
@@ -819,10 +824,40 @@ mod tests {
         top.sort_unstable_by_key(|e| e.index());
         assert_eq!(top.len(), 4);
         for &pick in &top {
-            let mut chain = tangent_chain(&topo, solid, &[pick], 1e-3).unwrap();
+            let mut chain = tangent_chain(topo, solid, &[pick], 1e-3).unwrap();
             chain.sort_unstable_by_key(|e| e.index());
             assert_eq!(chain, top, "from {pick:?}");
         }
+    }
+
+    /// The plate's rounds on B-spline curves that run from their edges' ends
+    /// to their starts, as a boolean stores a section that it uses backward:
+    /// their edges are as convex as the lines, and the chain runs on.
+    #[test]
+    fn tangent_chain_runs_on_along_edges_stored_against_their_curves() {
+        use brepkit_topology::edge::EdgeCurve;
+
+        let height = 1.0;
+        let mut topo = Topology::new();
+        let solid = stadium(&mut topo, height);
+        for id in solid_edges(&topo, solid).unwrap() {
+            let edge = topo.edge(id).unwrap();
+            let EdgeCurve::Circle(circle) = edge.curve() else {
+                continue;
+            };
+            let (start, end) = (
+                topo.vertex(edge.start()).unwrap().point(),
+                topo.vertex(edge.end()).unwrap().point(),
+            );
+            let (t0, t1) = edge.curve().domain_with_endpoints(start, end);
+            let spline =
+                brepkit_geometry::convert::curve_to_nurbs::circle_to_nurbs(circle, t0, t1).unwrap();
+            let against = EdgeCurve::NurbsCurve(spline).reversed().unwrap();
+            let (from, to) = against.domain_with_endpoints(start, end);
+            assert!(to < from, "the edge runs down its curve's domain");
+            topo.edge_mut(id).unwrap().set_curve(against);
+        }
+        assert_chain_runs_round_the_top(&topo, solid, height);
     }
 
     /// A straight line that is a convex edge along half of a part and a
