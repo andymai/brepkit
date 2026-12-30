@@ -1771,6 +1771,52 @@ pub fn into_face_along_edge(
     Ok(surface.normal(u, v).cross(along).normalize().ok())
 }
 
+/// Whether the hole `hole` of the plane face `face` is the foot of a boss:
+/// every other face on its edges stands up from the plane, none of it below.
+pub fn is_boss_foot(
+    topo: &Topology,
+    face: FaceId,
+    hole: brepkit_topology::wire::WireId,
+) -> Result<bool, BlendError> {
+    const SAMPLES: u32 = 32;
+    const BELOW: f64 = 1e-5;
+    let Some(out) = topo.face(face)?.effective_plane_normal() else {
+        return Ok(false);
+    };
+    let edges = topo.wire(hole)?.edges();
+    let Some(first) = edges.first() else {
+        return Ok(false);
+    };
+    let origin = topo.vertex(topo.edge(first.edge())?.start())?.point();
+    for oe in edges {
+        let mut stands = false;
+        for beside in topo.faces_of_edge(oe.edge()) {
+            if beside == face {
+                continue;
+            }
+            for wall_edge in topo.wire(topo.face(beside)?.outer_wire())?.edges() {
+                let edge = topo.edge(wall_edge.edge())?;
+                let a = topo.vertex(edge.start())?.point();
+                let b = topo.vertex(edge.end())?.point();
+                let (t0, t1) = edge.curve().domain_with_endpoints(a, b);
+                for k in 0..=SAMPLES {
+                    let t = t0 + (t1 - t0) * f64::from(k) / f64::from(SAMPLES);
+                    let p = edge.curve().evaluate_with_endpoints(t, a, b);
+                    let height = (p - origin).dot(out);
+                    if height < -BELOW {
+                        return Ok(false);
+                    }
+                    stands |= height > BELOW;
+                }
+            }
+        }
+        if !stands {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]

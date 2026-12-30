@@ -2453,11 +2453,14 @@ fn closed_split_forward(
         topo.vertex(rim_edge.end())?.point(),
     );
     let (r0, r1) = rim_edge.curve().domain_with_endpoints(rs, re);
-    let mut rim_tangent = rim_edge.curve().tangent_with_endpoints(
-        if rim_first.is_forward() { r0 } else { r1 },
-        rs,
-        re,
-    );
+    // A closed circle runs from its frame's own zero, which need not be its
+    // vertex: the tangent is the one at the vertex.
+    let at = match rim_edge.curve() {
+        EdgeCurve::Circle(circle) if rim_edge.start() == rim_edge.end() => circle.project(rs),
+        _ if rim_first.is_forward() => r0,
+        _ => r1,
+    };
+    let mut rim_tangent = rim_edge.curve().tangent_with_endpoints(at, rs, re);
     if !rim_first.is_forward() {
         rim_tangent = -rim_tangent;
     }
@@ -3926,6 +3929,15 @@ fn check_holes_clear_of_closed_contacts(
         };
         for outline in &outlines {
             if outline.rounds.iter().any(|edge| edges.contains(edge)) {
+                continue;
+            }
+            // A boss's foot the contact crosses: the boss's walls run on down
+            // to the band once the solid is whole.
+            let within = |&point: &Flat| inside_flat(point, &outline.line.points);
+            if line.points.iter().any(within)
+                && !line.points.iter().all(within)
+                && crate::builder_utils::is_boss_foot(topo, face_id, hole)?
+            {
                 continue;
             }
             if inside_flat(probe, &outline.line.points) != outline.keep_inside

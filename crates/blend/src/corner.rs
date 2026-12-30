@@ -778,6 +778,10 @@ fn crossing_rounds_ellipse(
 /// Gauss-Newton steps, as a B-spline's projection stops about `1e-7` short
 /// of its foot, ten times what a crease is held to.
 fn surface_distance(surface: &FaceSurface, point: Point3) -> Option<f64> {
+    if let FaceSurface::Plane { normal, d } = surface {
+        let off = normal.dot(point - Point3::new(0.0, 0.0, 0.0)) - d;
+        return Some(off.abs() / normal.length());
+    }
     let (mut u, mut v) = surface.project_point(point)?;
     for _ in 0..4 {
         let r = surface.evaluate(u, v)? - point;

@@ -11,9 +11,16 @@
 //! contact, the seam between two bands covered so cut where the wall crosses
 //! it. Where a corner of the foot hangs over a band, the edge the boss's two
 //! walls meet in runs down to the band there too.
+//!
+//! A wall runs down along its rulings, or, where it is extruded along the
+//! foot (its rulings lie along the face), along its profile. The band round a
+//! whole rim has a seam of its own, which the wall over it cuts.
 
 use std::collections::HashSet;
 
+use brepkit_math::nurbs::curve::NurbsCurve;
+use brepkit_math::nurbs::knot_ops::curve_split;
+use brepkit_math::nurbs::surface::NurbsSurface;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{Edge, EdgeCurve, EdgeId};
@@ -22,8 +29,8 @@ use brepkit_topology::vertex::{Vertex, VertexId};
 use brepkit_topology::wire::{OrientedEdge, Wire, WireId};
 
 use super::wall_run_up::{
-    band_crossing_on_edge, band_meets_wall, edge_curve, edge_piece, line_meets_band, nearest_param,
-    one_use, run_on_surface,
+    band_crossing_on_edge, band_meets_wall, edge_curve, edge_piece, nearest_param, one_use,
+    path_meets_band, run_on_surface, surface_offset,
 };
 use super::{EdgeReads, straight_edge};
 use crate::BlendError;
@@ -89,11 +96,11 @@ enum End {
 }
 
 /// Where the boss's walls at a corner of its foot meet the band under it, and
-/// whether an edge of theirs runs down to there.
+/// the edge of theirs up from there, where one runs down to it.
 struct Corner {
     vertex: VertexId,
     at: Point3,
-    edge: bool,
+    edge: Option<EdgeCurve>,
 }
 
 /// One stretch of a foot's edge over the bands, in the edge's own direction:
@@ -192,6 +199,15 @@ fn frame(normal: Vec3) -> Option<(Vec3, Vec3)> {
     Some((x, normal.cross(x)))
 }
 
+/// Whether a surface's parameters each run round a whole turn.
+fn turns(surface: &FaceSurface) -> (bool, bool) {
+    match surface {
+        FaceSurface::Cylinder(_) | FaceSurface::Cone(_) | FaceSurface::Sphere(_) => (true, false),
+        FaceSurface::Torus(_) => (true, true),
+        FaceSurface::Plane { .. } | FaceSurface::Nurbs(_) => (false, false),
+    }
+}
+
 /// Points of the band's surface in its own parameters, each a whole turn from
 /// `first` at most.
 fn on_band(
@@ -200,11 +216,7 @@ fn on_band(
     first: Option<(f64, f64)>,
 ) -> Option<Vec<(f64, f64)>> {
     let turn = std::f64::consts::TAU;
-    let (round_u, round_v) = match band {
-        FaceSurface::Cylinder(_) | FaceSurface::Cone(_) | FaceSurface::Sphere(_) => (true, false),
-        FaceSurface::Torus(_) => (true, true),
-        FaceSurface::Plane { .. } | FaceSurface::Nurbs(_) => (false, false),
-    };
+    let (round_u, round_v) = turns(band);
     let mut last = first;
     let mut read = Vec::with_capacity(at.len());
     for &p in at {
@@ -221,6 +233,69 @@ fn on_band(
         read.push((u, v));
     }
     Some(read)
+}
+
+/// Whether the points, read on the band by [`on_band`], all lie in its
+/// `region`, the same whole turns away from where they were read.
+fn lies_in(band: &FaceSurface, region: &[(f64, f64)], points: &[(f64, f64)]) -> bool {
+    let turn = std::f64::consts::TAU;
+    let (round_u, round_v) = turns(band);
+    let shifts = |round: bool| if round { &[0.0, -1.0, 1.0][..] } else { &[0.0] };
+    shifts(round_u).iter().any(|du| {
+        shifts(round_v).iter().any(|dv| {
+            points
+                .iter()
+                .all(|p| inside(region, (p.0 + du * turn, p.1 + dv * turn)))
+        })
+    })
+}
+
+/// The seam of the band round the closed contact `contact`, an edge the band
+/// runs both ways, and the vertex it starts from there. `None` for an open
+/// contact.
+fn own_seam(
+    topo: &Topology,
+    contact: EdgeId,
+    contacts: &[(EdgeId, (FaceId, WireId))],
+) -> Result<Option<(EdgeId, VertexId)>, BlendError> {
+    let edge = topo.edge(contact)?;
+    let corner = edge.start();
+    let Some(&(_, (_, wire))) = contacts.iter().find(|c| c.0 == contact) else {
+        return Ok(None);
+    };
+    if edge.end() != corner {
+        return Ok(None);
+    }
+    let band = topo.wire(wire)?.edges();
+    for oe in band {
+        let edge = topo.edge(oe.edge())?;
+        if oe.edge() != contact
+            && (edge.start() == corner || edge.end() == corner)
+            && band.iter().filter(|o| o.edge() == oe.edge()).count() == 2
+        {
+            return Ok(Some((oe.edge(), corner)));
+        }
+    }
+    Ok(None)
+}
+
+/// The centre and radius of the circle the points of a flat curve lie on (an
+/// exact round's contact is a circle written as a B-spline), `None` where they
+/// lie on none.
+fn round(at: &[Point3]) -> Option<(Point3, f64)> {
+    let third = at.len() / 3;
+    let (a, b, c) = (*at.first()?, *at.get(third)?, *at.get(2 * third)?);
+    let (ab, ac) = (b - a, c - a);
+    let square = ab.cross(ac);
+    let size = 2.0 * square.dot(square);
+    if size <= 1e-24 {
+        return None;
+    }
+    let to = (square.cross(ab) * ac.dot(ac) + ac.cross(square) * ab.dot(ab)) * (1.0 / size);
+    let (centre, radius) = (a + to, to.length());
+    at.iter()
+        .all(|&p| ((p - centre).length() - radius).abs() <= 1e-9 * radius.max(1.0))
+        .then_some((centre, radius))
 }
 
 /// Where the edge `foot` crosses the straight or round edge `contact`, both
@@ -247,7 +322,12 @@ fn crossings_with(
             let (centre, radius) = (circle.center(), circle.radius());
             Box::new(move |x: Point3| (x - centre).length() - radius)
         }
-        EdgeCurve::Line | EdgeCurve::Ellipse(_) | EdgeCurve::NurbsCurve(_) => return Ok(None),
+        EdgeCurve::Line | EdgeCurve::Ellipse(_) | EdgeCurve::NurbsCurve(_) => {
+            let Some((centre, radius)) = round(&points(topo, contact)?) else {
+                return Ok(None);
+            };
+            Box::new(move |x: Point3| (x - centre).length() - radius)
+        }
     };
     let (t0, t1) = span(&curve, a, b);
     let (s0, s1) = span(&line, p, q);
@@ -315,10 +395,112 @@ fn crossings_with(
     Ok(Some(found))
 }
 
+/// The way a wall runs down past its foot from a point of the foot.
+enum Descent {
+    /// Straight, along this direction.
+    Line(Point3, Vec3),
+    /// Along the wall's own profile: a wall extruded along the foot.
+    Profile {
+        curve: NurbsCurve,
+        from: f64,
+        /// Its parameter's reach from there, signed.
+        reach: f64,
+    },
+}
+
+impl Descent {
+    /// The point `s` along: a length down a line, a share of a profile.
+    fn at(&self, s: f64) -> Point3 {
+        match self {
+            Self::Line(p, way) => *p + *way * s,
+            Self::Profile { curve, from, reach } => curve.evaluate(from + reach * s),
+        }
+    }
+
+    /// Where it comes down on the band past its contact `reads`. The band
+    /// leaves the face there along the face, so it is no deeper under a point
+    /// than the point is far from the contact.
+    fn meets(&self, band: &FaceSurface, reads: &EdgeReads<'_>, tol: f64) -> Option<f64> {
+        let (off, _) = reads.nearest(self.at(0.0));
+        if off <= 1e-9 {
+            return Some(0.0);
+        }
+        let reach = match self {
+            Self::Line(..) => 4.0 * off,
+            Self::Profile { .. } => 1.0,
+        };
+        path_meets_band(band, |s| self.at(s), reach, tol)
+    }
+
+    /// The edge up it, from the point `s` along to its start.
+    fn edge(&self, s: f64) -> Result<EdgeCurve, BlendError> {
+        let Self::Profile { curve, from, reach } = self else {
+            return Ok(EdgeCurve::Line);
+        };
+        let (lo, hi) = (from.min(from + reach * s), from.max(from + reach * s));
+        let (t0, t1) = curve.domain();
+        let near = 1e-12 * (t1 - t0);
+        let mut piece = curve.clone();
+        if hi < t1 - near {
+            piece = curve_split(&piece, hi)?.0;
+        }
+        if lo > t0 + near {
+            piece = curve_split(&piece, lo)?.1;
+        }
+        if *reach > 0.0 {
+            // Down its parameter's way: turned to run up.
+            let (t0, t1) = piece.domain();
+            piece = NurbsCurve::new(
+                piece.degree(),
+                piece.knots().iter().rev().map(|k| t0 + t1 - k).collect(),
+                piece.control_points().iter().rev().copied().collect(),
+                piece.weights().iter().rev().copied().collect(),
+            )?;
+        }
+        Ok(EdgeCurve::NurbsCurve(piece))
+    }
+}
+
+/// The curve across the rulings of a wall straight in one direction, at the
+/// ruling's parameter `at`.
+fn profile(nurbs: &NurbsSurface, along_u: bool, at: f64) -> Option<NurbsCurve> {
+    let (points, weights) = (nurbs.control_points(), nurbs.weights());
+    let ((lo, hi), degree, knots) = if along_u {
+        (nurbs.domain_v(), nurbs.degree_u(), nurbs.knots_u())
+    } else {
+        (nurbs.domain_u(), nurbs.degree_v(), nurbs.knots_v())
+    };
+    let f = (at - lo) / (hi - lo);
+    let count = if along_u {
+        points.len()
+    } else {
+        points[0].len()
+    };
+    let read = |k: usize, end: usize| {
+        if along_u {
+            (points[k][end], weights[k][end])
+        } else {
+            (points[end][k], weights[end][k])
+        }
+    };
+    let (rows, cols) = (points.len(), points[0].len());
+    if (if along_u { cols } else { rows }) != 2 {
+        return None;
+    }
+    let mut row = Vec::with_capacity(count);
+    let mut row_weights = Vec::with_capacity(count);
+    for k in 0..count {
+        let ((p, w), (q, _)) = (read(k, 0), read(k, 1));
+        row.push(p + (q - p) * f);
+        row_weights.push(w);
+    }
+    NurbsCurve::new(degree, knots.to_vec(), row, row_weights).ok()
+}
+
 /// The way a wall runs down past its foot at `p`, a point of the foot's edge
-/// whose chord is `along`: along its rulings, or square to the edge in a
-/// plane.
-fn down(wall: &FaceSurface, p: Point3, along: Vec3, out: Vec3) -> Option<Vec3> {
+/// whose chord is `along`: along its rulings, square to the edge in a plane,
+/// or along its profile where its rulings lie along the face.
+fn down(wall: &FaceSurface, p: Point3, along: Vec3, out: Vec3) -> Option<Descent> {
     let way = match wall {
         FaceSurface::Plane { normal, .. } => normal.cross(along),
         FaceSurface::Cylinder(cylinder) => cylinder.axis(),
@@ -326,12 +508,29 @@ fn down(wall: &FaceSurface, p: Point3, along: Vec3, out: Vec3) -> Option<Vec3> {
         FaceSurface::Nurbs(nurbs) => {
             let (u, v) = wall.project_point(p)?;
             let ((u0, u1), (v0, v1)) = (nurbs.domain_u(), nurbs.domain_v());
-            if nurbs.degree_v() == 1 {
+            let along_u = nurbs.degree_v() == 1;
+            let ruling = if along_u {
                 nurbs.evaluate(u, v1) - nurbs.evaluate(u, v0)
             } else if nurbs.degree_u() == 1 {
                 nurbs.evaluate(u1, v) - nurbs.evaluate(u0, v)
             } else {
                 return None;
+            };
+            if ruling.normalize().ok()?.dot(out).abs() > 1e-6 {
+                ruling
+            } else {
+                let (at, from, (t0, t1)) = if along_u {
+                    (v, u, (u0, u1))
+                } else {
+                    (u, v, (v0, v1))
+                };
+                let curve = profile(nurbs, along_u, at)?;
+                let lean = curve.tangent(from).ok()?.dot(out);
+                let reach = if lean > 0.0 { t0 - from } else { t1 - from };
+                // A wall that all but lies along the face does not stand on
+                // it, and one that ends at its foot does not run on.
+                return (lean.abs() > 0.1 && reach.abs() > 1e-9 * (t1 - t0))
+                    .then_some(Descent::Profile { curve, from, reach });
             }
         }
         FaceSurface::Sphere(_) | FaceSurface::Torus(_) => return None,
@@ -339,7 +538,39 @@ fn down(wall: &FaceSurface, p: Point3, along: Vec3, out: Vec3) -> Option<Vec3> {
     let way = way.normalize().ok()?;
     let lean = way.dot(out);
     // A wall that all but lies along the face does not stand on it.
-    (lean.abs() > 0.1).then_some(if lean > 0.0 { -way } else { way })
+    (lean.abs() > 0.1).then_some(Descent::Line(p, if lean > 0.0 { -way } else { way }))
+}
+
+/// The point of the foot, in the face through `origin`, that the wall runs
+/// down from to its point `x`.
+fn foot_above(
+    wall: &FaceSurface,
+    x: Point3,
+    along: Vec3,
+    out: Vec3,
+    origin: Point3,
+) -> Option<Point3> {
+    const SAMPLES: usize = 200;
+    let height = |p: Point3| (p - origin).dot(out);
+    match down(wall, x, along, out)? {
+        Descent::Line(_, way) => Some(x + way * (-height(x) / way.dot(out))),
+        Descent::Profile { curve, from, reach } => {
+            let (t0, t1) = curve.domain();
+            let up = if reach > 0.0 { t0 } else { t1 };
+            let at = |k: usize| fraction(k, SAMPLES, from, up);
+            let k = (1..=SAMPLES).find(|&k| height(curve.evaluate(at(k))) >= 0.0)?;
+            let (mut lo, mut hi) = (at(k - 1), at(k));
+            for _ in 0..100 {
+                let middle = f64::midpoint(lo, hi);
+                if height(curve.evaluate(middle)) >= 0.0 {
+                    hi = middle;
+                } else {
+                    lo = middle;
+                }
+            }
+            Some(curve.evaluate(f64::midpoint(lo, hi)))
+        }
+    }
 }
 
 /// Plans the foot `hole` of the plane face `face` run down to the bands it
@@ -407,6 +638,13 @@ fn plan(
     }
     let mut corners: Vec<Corner> = Vec::new();
     let mut runs = Vec::new();
+    // A band round a closed contact has a seam of its own. Where the foot
+    // covers the vertex it starts from, one wall crosses it, once.
+    let own_seam = match outer.as_slice() {
+        [only] => own_seam(topo, only.edge(), &contacts)?,
+        _ => None,
+    };
+    let mut own_crossings = 0_usize;
     let size = foot_ring.iter().map(|p| p.0.hypot(p.1)).fold(1.0, f64::max);
     let near = NEAR * size;
     for oe in &foot {
@@ -484,25 +722,52 @@ fn plan(
                                     } else {
                                         edge.start()
                                     };
-                                    (p - topo.vertex(up)?.point()).normalize().ok()
+                                    (p - topo.vertex(up)?.point())
+                                        .normalize()
+                                        .ok()
+                                        .filter(|way| way.dot(out) < -0.1)
+                                        .map(|way| Descent::Line(p, way))
                                 }
-                                _ => None,
+                                // The profile of whichever of its two walls
+                                // is extruded along the foot.
+                                Some(edge) => {
+                                    let own = down(&surface, p, b - a, out);
+                                    if matches!(own, Some(Descent::Profile { .. })) {
+                                        own
+                                    } else {
+                                        one_use(topo, faces, wall.0, edge)?
+                                            .and_then(|(other, _)| topo.face(other).ok())
+                                            .and_then(|other| run_on_surface(other.surface(), 2.0))
+                                            .and_then(|other| down(&other, p, b - a, out))
+                                            .filter(|way| matches!(way, Descent::Profile { .. }))
+                                    }
+                                }
+                                None => None,
                             }
                         };
-                        let Some(way) = way.filter(|way| way.dot(out) < -0.1) else {
+                        let Some(way) = way else {
                             return Ok(None);
                         };
-                        let Some((index, x)) = comes_down(topo, &outer, &contacts, p, way, near)?
+                        let Some((index, s)) = comes_down(topo, &outer, &contacts, &way, near)?
                         else {
                             return Ok(None);
                         };
+                        let x = way.at(s);
+                        // Its edge lies on this wall too.
+                        if [0.5, 1.0].iter().any(|f| {
+                            surface_offset(&surface, way.at(s * f))
+                                .is_none_or(|off| off.abs() > near)
+                        }) {
+                            return Ok(None);
+                        }
+                        let edge = if rises[k] { Some(way.edge(s)?) } else { None };
                         match corners.iter_mut().find(|c| c.vertex == vertex) {
                             Some(known) if (known.at - x).length() > near => return Ok(None),
-                            Some(known) => known.edge |= rises[k],
+                            Some(known) => known.edge = known.edge.take().or(edge),
                             None => corners.push(Corner {
                                 vertex,
                                 at: x,
-                                edge: rises[k],
+                                edge,
                             }),
                         }
                         (index, x)
@@ -566,13 +831,24 @@ fn plan(
                 bands.push(band);
                 under.push(outer[index].edge());
             }
+            if let Some((seam, corner)) = own_seam
+                && let Some((t, x)) = band_crossing_on_edge(topo, &surface, seam, corner, near)?
+                && let Some(on_face) = foot_above(&surface, x, b - a, out, origin)
+            {
+                let (_, gap) = nearest_param((&curve, a, b), (ta, tb), on_face);
+                if gap <= 10.0 * near {
+                    own_crossings += 1;
+                    seams.push((seam, corner, t, x));
+                    bands.push(bands[0]);
+                    under.push(under[0]);
+                }
+            }
             // The wall's intersection with each, by the foot's parameter.
             let mut stops = vec![(ta, start_at)];
             for &(.., x) in &seams {
-                let Some(way) = down(&surface, x, b - a, out) else {
+                let Some(on_face) = foot_above(&surface, x, b - a, out, origin) else {
                     return Ok(None);
                 };
-                let on_face = x + way * ((origin - x).dot(out) / way.dot(out));
                 let (t, gap) = nearest_param((&curve, a, b), (ta, tb), on_face);
                 if gap > 10.0 * near {
                     return Ok(None);
@@ -595,7 +871,7 @@ fn plan(
                             }
                             let p = at(fraction(k, count - 1, s0, s1));
                             let way = down(&surface, p, b - a, out)?;
-                            drop_on(band_surface, &reads, p, way, near)
+                            Some(way.at(way.meets(band_surface, &reads, near)?))
                         })
                         .collect()
                 };
@@ -610,12 +886,19 @@ fn plan(
                 else {
                     return Ok(None);
                 };
-                if !through.iter().all(|&p| inside(&region, p)) {
+                if !lies_in(band_surface, &region, &through) {
                     return Ok(None);
                 }
+                // A torus is followed by its parallels, each of which the wall
+                // must meet once.
+                let followed = !matches!(band_surface, FaceSurface::Torus(_))
+                    || through.windows(3).all(|run| {
+                        let steps = [run[1].1 - run[0].1, run[2].1 - run[1].1];
+                        steps[0] * steps[1] > 0.0
+                    });
                 let curve = if (p1 - p0).length() <= SHORT {
                     Some(EdgeCurve::Line)
-                } else if surface.is_planar() {
+                } else if surface.is_planar() && followed {
                     band_meets_wall(band_surface, &surface, p0, p1, near)
                 } else {
                     crate::corner::fitted_crease(sample, &surface, band_surface)
@@ -634,6 +917,12 @@ fn plan(
                 bands: met,
                 seams,
             });
+        }
+    }
+    if let Some((_, corner)) = own_seam {
+        let covered = inside(&foot_ring, flat(topo.vertex(corner)?.point()));
+        if own_crossings != usize::from(covered) {
+            return Ok(None);
         }
     }
     // A vertex on a contact is a crossing where the foot hangs over on one
@@ -677,49 +966,31 @@ fn neighbour(
     Ok((data.start() == vertex || data.end() == vertex).then_some(next.edge()))
 }
 
-/// Where the line from `p`, on the face, along `way` meets a band past its
-/// contact `reads`. The band leaves the face there along the face, so it is no
-/// deeper under `p` than `p` is far from the contact.
-fn drop_on(
-    band: &FaceSurface,
-    reads: &EdgeReads<'_>,
-    p: Point3,
-    way: Vec3,
-    tol: f64,
-) -> Option<Point3> {
-    let (off, _) = reads.nearest(p);
-    if off <= 1e-9 {
-        return Some(p);
-    }
-    line_meets_band(band, p, way, 4.0 * off, tol)
-}
-
-/// Where the line from the foot's corner `p` along `way` comes down on one of
-/// the bands: its contact's place in the face's outline, and the point.
+/// Where the wall's corner comes down along `way` on one of the bands: its
+/// contact's place in the face's outline, and how far along.
 fn comes_down(
     topo: &Topology,
     outer: &[OrientedEdge],
     contacts: &[(EdgeId, (FaceId, WireId))],
-    p: Point3,
-    way: Vec3,
+    way: &Descent,
     tol: f64,
-) -> Result<Option<(usize, Point3)>, BlendError> {
+) -> Result<Option<(usize, f64)>, BlendError> {
     for (index, oe) in outer.iter().enumerate() {
         let Some(&(contact, band)) = contacts.iter().find(|c| c.0 == oe.edge()) else {
             continue;
         };
         let surface = topo.face(band.0)?.surface();
         let reads = EdgeReads::new(topo, contact)?;
-        let Some(x) = drop_on(surface, &reads, p, way, tol) else {
+        let Some(s) = way.meets(surface, &reads, tol) else {
             continue;
         };
         let Some(region) = on_band(surface, &outline(topo, band.1)?, None) else {
             continue;
         };
-        if on_band(surface, &[x], region.first().copied())
-            .is_some_and(|read| inside(&region, read[0]))
+        if on_band(surface, &[way.at(s)], region.first().copied())
+            .is_some_and(|read| lies_in(surface, &region, &read))
         {
-            return Ok(Some((index, x)));
+            return Ok(Some((index, s)));
         }
     }
     Ok(None)
@@ -765,7 +1036,8 @@ fn cut(
 }
 
 /// Oriented edges chained end to end into closed loops. `None` where they do
-/// not close.
+/// not close. A seam, run both ways, is run as soon as a loop comes to its end,
+/// and not turned back along where another edge leads on.
 fn loops(
     topo: &Topology,
     mut edges: Vec<OrientedEdge>,
@@ -778,19 +1050,39 @@ fn loops(
             (e.end(), e.start())
         })
     };
+    let seams: HashSet<EdgeId> = edges
+        .iter()
+        .enumerate()
+        .filter(|(k, oe)| edges[..*k].iter().any(|o| o.edge() == oe.edge()))
+        .map(|(_, oe)| oe.edge())
+        .collect();
     let mut found = Vec::new();
     while !edges.is_empty() {
-        let mut ring = vec![edges.remove(0)];
+        // From a vertex one edge alone leaves, where there is one: a seam's
+        // end is passed twice, and the loop would close there too soon.
+        let starts = edges
+            .iter()
+            .map(|oe| Ok(ends(oe)?.0))
+            .collect::<Result<Vec<_>, BlendError>>()?;
+        let first = starts
+            .iter()
+            .position(|v| starts.iter().filter(|w| *w == v).count() == 1)
+            .unwrap_or(0);
+        let mut ring = vec![edges.remove(first)];
         let (start, mut end) = ends(&ring[0])?;
         while end != start {
             let mut next = None;
             for (k, oe) in edges.iter().enumerate() {
-                if ends(oe)?.0 == end {
-                    next = Some(k);
-                    break;
+                if ends(oe)?.0 != end {
+                    continue;
+                }
+                let back = ring.last().is_some_and(|last| last.edge() == oe.edge());
+                let rank = (!back, seams.contains(&oe.edge()));
+                if next.is_none_or(|(_, known)| rank > known) {
+                    next = Some((k, rank));
                 }
             }
-            let Some(k) = next else {
+            let Some((k, _)) = next else {
                 return Ok(None);
             };
             let oe = edges.remove(k);
@@ -822,7 +1114,8 @@ fn build(
         let low = topo.add_vertex(Vertex::new(corner.at, 1e-7));
         let edge = corner
             .edge
-            .then(|| topo.add_edge(Edge::new(low, corner.vertex, EdgeCurve::Line)));
+            .clone()
+            .map(|curve| topo.add_edge(Edge::new(low, corner.vertex, curve)));
         feet.push((corner.vertex, low, edge));
     }
     let flat = |p: Point3| ((p - origin).dot(x), (p - origin).dot(y));

@@ -11109,7 +11109,8 @@ fn contacts_leave_into_faces(
 
 /// Whether every contact a band leaves on a plane face lies inside that
 /// face, read against its exact outline in its plane (a box holds a tilted
-/// ring's whole circle a little past its rim). `true` where an outline
+/// ring's whole circle a little past its rim). A contact under the foot of a
+/// boss standing on the face counts as inside. `true` where an outline
 /// cannot be read.
 fn contacts_inside_plane_faces(
     topo: &Topology,
@@ -11142,7 +11143,17 @@ fn contacts_inside_plane_faces(
         for section in sections {
             let p = if side == 0 { section.p1 } else { section.p2 };
             let q = brepkit_math::vec::Point2::new((p - origin).dot(x), (p - origin).dot(y));
-            if !region.contains_clear(q, 0.0) {
+            if region.contains_clear(q, 0.0) {
+                continue;
+            }
+            let mut under_boss = false;
+            for &hole in topo.face(face_id)?.inner_wires() {
+                under_boss |=
+                    brepkit_topology::planar::wire_region_2d(topo, hole, origin, x, y, 1e-7)?
+                        .is_some_and(|foot| foot.contains_clear(q, 0.0))
+                        && crate::builder_utils::is_boss_foot(topo, face_id, hole)?;
+            }
+            if !under_boss {
                 return Ok(false);
             }
         }

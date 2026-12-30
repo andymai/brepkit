@@ -112,7 +112,7 @@ pub(super) fn one_use(
 /// A point's offset from `surface` along its normal there (either way, the
 /// same way at every point near the surface), `None` where it does not
 /// project on to it.
-fn surface_offset(surface: &FaceSurface, point: Point3) -> Option<f64> {
+pub(super) fn surface_offset(surface: &FaceSurface, point: Point3) -> Option<f64> {
     if let FaceSurface::Plane { normal, d } = surface {
         return Some(normal.dot(Vec3::new(point.x(), point.y(), point.z())) - d);
     }
@@ -541,8 +541,20 @@ pub(super) fn line_meets_band(
     reach: f64,
     tol: f64,
 ) -> Option<Point3> {
+    let s = path_meets_band(band, |s| from + up * s, reach, tol)?;
+    Some(from + up * s)
+}
+
+/// Where the path `run` meets the band, as [`line_meets_band`] reads a line:
+/// the path's parameter there, from zero to `reach`.
+pub(super) fn path_meets_band(
+    band: &FaceSurface,
+    run: impl Fn(f64) -> Point3,
+    reach: f64,
+    tol: f64,
+) -> Option<f64> {
     const SAMPLES: usize = 200;
-    let offset = |s: f64| surface_offset(band, from + up * s);
+    let offset = |s: f64| surface_offset(band, run(s));
     #[allow(clippy::cast_precision_loss)]
     let at = |k: usize| reach * (k as f64) / (SAMPLES as f64);
     let mut last = offset(0.0)?;
@@ -564,9 +576,10 @@ pub(super) fn line_meets_band(
             hi = middle;
         }
     }
-    let point = from + up * f64::midpoint(lo, hi);
+    let s = f64::midpoint(lo, hi);
+    let point = run(s);
     let (u, v) = band.project_point(point)?;
-    ((band.evaluate(u, v)? - point).length() <= tol).then_some(point)
+    ((band.evaluate(u, v)? - point).length() <= tol).then_some(s)
 }
 
 /// A runout patch's roles: the band's end section `b`, the wall's run up
