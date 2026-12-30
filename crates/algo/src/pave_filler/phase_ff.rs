@@ -25,6 +25,7 @@ use crate::builder::same_domain::nurbs_patch_lies_on;
 use crate::ds::{GfaArena, Interference, IntersectionCurveDS, Pave, PaveBlock};
 use crate::error::AlgoError;
 
+mod between_corners;
 mod extrusion_rulings;
 
 /// Default number of samples for NURBS intersection.
@@ -893,6 +894,14 @@ pub fn perform(
                 })
                 .flat_map(|raw| split_lens_off_boundary_edge(topo, arena, fa, fb, raw, tol))
                 .collect();
+            let raw_curves = between_corners::section_between_corners(
+                topo,
+                arena,
+                (fa, surf_a, extents_a[idx_a].get().and_then(Option::as_ref)),
+                (fb, surf_b, extents_b[idx_b].get().and_then(Option::as_ref)),
+                raw_curves,
+                tol,
+            );
             let raw_curves = drop_retraced_sections(raw_curves, tol);
             // Emit the EXACT faceted-ramp arcs with registry-aware endpoint
             // resolution: each arc's endpoints are bit-identical to the shared
@@ -1902,6 +1911,52 @@ fn extend_ends_to_gap_corners(
     }
 }
 
+/// The points where a boundary vertex or pave of each face is one: where the
+/// two faces' boundaries cross or touch.
+fn common_corners(
+    topo: &Topology,
+    arena: &GfaArena,
+    fa: FaceId,
+    fb: FaceId,
+    tol: Tolerance,
+) -> Vec<Point3> {
+    let boundary_vertices = |fid: FaceId| -> Vec<(brepkit_topology::vertex::VertexId, Point3)> {
+        let mut out = Vec::new();
+        let Ok(face) = topo.face(fid) else {
+            return out;
+        };
+        for wid in std::iter::once(face.outer_wire()).chain(face.inner_wires().iter().copied()) {
+            let Ok(wire) = topo.wire(wid) else { continue };
+            for oe in wire.edges() {
+                let Some(pbs) = arena.edge_pave_blocks.get(&oe.edge()) else {
+                    continue;
+                };
+                for &pb_id in pbs {
+                    let Some(pb) = arena.pave_blocks.get(pb_id) else {
+                        continue;
+                    };
+                    for pave in [pb.start, pb.end].iter().chain(pb.extra_paves.iter()) {
+                        let vid = arena.resolve_vertex(pave.vertex);
+                        if let Ok(v) = topo.vertex(vid) {
+                            out.push((vid, v.point()));
+                        }
+                    }
+                }
+            }
+        }
+        out
+    };
+    let on_a = boundary_vertices(fa);
+    let on_b = boundary_vertices(fb);
+    on_a.iter()
+        .filter(|(va, pa)| {
+            on_b.iter()
+                .any(|(vb, pb)| va == vb || (*pa - *pb).length() <= tol.linear)
+        })
+        .map(|&(_, p)| p)
+        .collect()
+}
+
 /// Pull an open marched section's end onto the corner where both faces'
 /// boundaries cross, when the march stopped short of it along a direction
 /// both surfaces contain.
@@ -1933,42 +1988,7 @@ fn pull_ends_onto_corners(
         return raw;
     }
     let hug = tol.linear * 10.0;
-    let boundary_vertices = |fid: FaceId| -> Vec<(brepkit_topology::vertex::VertexId, Point3)> {
-        let mut out = Vec::new();
-        let Ok(face) = topo.face(fid) else {
-            return out;
-        };
-        for wid in std::iter::once(face.outer_wire()).chain(face.inner_wires().iter().copied()) {
-            let Ok(wire) = topo.wire(wid) else { continue };
-            for oe in wire.edges() {
-                let Some(pbs) = arena.edge_pave_blocks.get(&oe.edge()) else {
-                    continue;
-                };
-                for &pb_id in pbs {
-                    let Some(pb) = arena.pave_blocks.get(pb_id) else {
-                        continue;
-                    };
-                    for pave in [pb.start, pb.end].iter().chain(pb.extra_paves.iter()) {
-                        let vid = arena.resolve_vertex(pave.vertex);
-                        if let Ok(v) = topo.vertex(vid) {
-                            out.push((vid, v.point()));
-                        }
-                    }
-                }
-            }
-        }
-        out
-    };
-    let on_a = boundary_vertices(fa);
-    let on_b = boundary_vertices(fb);
-    let corners: Vec<Point3> = on_a
-        .iter()
-        .filter(|(va, pa)| {
-            on_b.iter()
-                .any(|(vb, pb)| va == vb || (*pa - *pb).length() <= tol.linear)
-        })
-        .map(|&(_, p)| p)
-        .collect();
+    let corners = common_corners(topo, arena, fa, fb, tol);
     let on_both = |p: Point3| {
         surface_gap(surf_a, p).is_some_and(|d| d <= hug)
             && surface_gap(surf_b, p).is_some_and(|d| d <= hug)
