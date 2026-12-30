@@ -207,6 +207,27 @@ fn faces_run_on(
     Ok((smooth(f1, g1) && smooth(f2, g2)) || (smooth(f1, g2) && smooth(f2, g1)))
 }
 
+/// Whether an edge of two faces is convex (`true`) or concave (`false`);
+/// `None` where its faces are tangent along it or it cannot be read.
+fn edge_bend(topo: &Topology, edge: EdgeId, faces: &HashSet<FaceId>) -> Option<bool> {
+    use crate::feature_recognition::{ConcavityType, classify_concavity, compute_dihedral_angle};
+    let &[a, b] = faces.iter().copied().collect::<Vec<_>>().as_slice() else {
+        return None;
+    };
+    let face = topo.face(a).ok()?;
+    let forward = std::iter::once(face.outer_wire())
+        .chain(face.inner_wires().iter().copied())
+        .filter_map(|wire| topo.wire(wire).ok())
+        .flat_map(brepkit_topology::wire::Wire::edges)
+        .find(|oe| oe.edge() == edge)?
+        .is_forward();
+    match classify_concavity(compute_dihedral_angle(topo, a, b, edge, forward).ok()?) {
+        ConcavityType::Convex => Some(true),
+        ConcavityType::Concave => Some(false),
+        ConcavityType::Tangent => None,
+    }
+}
+
 /// The edges a round of `edges` runs along: each picked edge, and every
 /// edge that runs on from one tangent to it, as some kernels round a picked
 /// edge along its whole smooth chain.
@@ -215,8 +236,10 @@ fn faces_run_on(
 /// that vertex the opposite way, within `angle` radians, shares a face with
 /// it (or has two faces running on smoothly, within `angle`, from its two:
 /// faces split at the vertex), has two faces meeting at a crease (not a
-/// smooth edge, which has no round), and is the only such edge there. The result keeps the picks in
-/// their order, followed by the edges added.
+/// smooth edge, which has no round) that bends the same way (a ball in the
+/// air beside a convex edge does not roll on into a concave one), and is the
+/// only such edge there. The result keeps the picks in their order, followed
+/// by the edges added.
 ///
 /// # Errors
 ///
@@ -294,6 +317,7 @@ pub fn tangent_chain(
             continue;
         };
         let faces = faces.clone();
+        let bend = edge_bend(topo, edge_id, &faces);
         for (vertex, out) in leaving(edge_id)? {
             let mut runs_on = Vec::new();
             for &other in vertex_edges.get(&vertex).map_or(&[][..], Vec::as_slice) {
@@ -312,7 +336,11 @@ pub fn tangent_chain(
                 let tangent = leaving(other)?
                     .iter()
                     .any(|&(v, dir)| v == vertex && dir.dot(out) <= opposite);
-                if tangent && !edge_is_tangent(topo, other, other_faces)? {
+                let turns_over = match (bend, edge_bend(topo, other, other_faces)) {
+                    (Some(here), Some(there)) => here != there,
+                    _ => false,
+                };
+                if tangent && !turns_over && !edge_is_tangent(topo, other, other_faces)? {
                     runs_on.push(other);
                 }
             }
@@ -750,6 +778,66 @@ mod tests {
         got.sort_unstable_by_key(|e| e.index());
         pieces.sort_unstable_by_key(|e| e.index());
         assert_eq!(got, pieces, "both pieces, and nothing else");
+    }
+
+    /// A straight line that is a convex edge along half of a part and a
+    /// concave one along the other half, its faces on the same two planes
+    /// facing the same ways: a round of either half stays on it. Read in the
+    /// part's place, turned and mirrored.
+    #[test]
+    fn tangent_chain_stops_where_a_convex_edge_turns_concave() {
+        use crate::boolean::{BooleanOp, boolean};
+        use brepkit_math::mat::Mat4;
+        use brepkit_math::vec::{Point3, Vec3};
+
+        let block = |topo: &mut Topology, lo: [f64; 3], hi: [f64; 3]| {
+            let solid =
+                crate::primitives::make_box(topo, hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2])
+                    .unwrap();
+            let to = Mat4::translation(lo[0], lo[1], lo[2]);
+            crate::transform::transform_solid(topo, solid, &to).unwrap();
+            solid
+        };
+        for (turn, mirrored) in [(0.0, false), (0.7, false), (0.0, true), (0.7, true)] {
+            let mut topo = Topology::new();
+            let mut part = block(&mut topo, [0.0, -2.0, -2.0], [4.0, 2.0, 2.0]);
+            for (lo, hi) in [
+                ([-1.0, -3.0, -3.0], [2.0, 0.0, 3.0]),
+                ([-1.0, -3.0, 0.0], [2.0, 3.0, 3.0]),
+                ([2.0, -3.0, 0.0], [5.0, 0.0, 3.0]),
+            ] {
+                let tool = block(&mut topo, lo, hi);
+                part = boolean(&mut topo, BooleanOp::Cut, part, tool).unwrap();
+            }
+            let volume = crate::measure::solid_volume(&topo, part, 1e-3).unwrap();
+            assert!((volume - 32.0).abs() < 1e-9, "{volume}");
+            if mirrored {
+                let across = Vec3::new(1.0, 0.0, 0.0);
+                part = crate::mirror::mirror(&mut topo, part, Point3::new(0.0, 0.0, 0.0), across)
+                    .unwrap();
+            }
+            crate::transform::transform_solid(&mut topo, part, &Mat4::rotation_x(turn)).unwrap();
+            // The line is the x axis, which the turn leaves where it is.
+            let halves: Vec<EdgeId> = solid_edges(&topo, part)
+                .unwrap()
+                .into_iter()
+                .filter(|&e| {
+                    let edge = topo.edge(e).unwrap();
+                    [edge.start(), edge.end()].iter().all(|&v| {
+                        let p = topo.vertex(v).unwrap().point();
+                        p.y().hypot(p.z()) < 1e-9
+                    })
+                })
+                .collect();
+            assert_eq!(halves.len(), 2, "turned {turn}, mirrored {mirrored}");
+            for half in halves {
+                assert_eq!(
+                    tangent_chain(&topo, part, &[half], 1e-3).unwrap(),
+                    vec![half],
+                    "turned {turn}, mirrored {mirrored}"
+                );
+            }
+        }
     }
 
     #[test]

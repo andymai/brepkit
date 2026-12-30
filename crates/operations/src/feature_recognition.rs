@@ -259,7 +259,7 @@ fn classify_surface(surface: &FaceSurface) -> SurfaceClass {
 }
 
 /// Classify dihedral angle into a concavity type.
-fn classify_concavity(angle: f64) -> ConcavityType {
+pub(crate) fn classify_concavity(angle: f64) -> ConcavityType {
     const TOLERANCE: f64 = 0.01;
     if angle < std::f64::consts::PI - TOLERANCE {
         ConcavityType::Concave
@@ -278,7 +278,7 @@ fn classify_concavity(angle: f64) -> ConcavityType {
 /// runs as face A's boundary traverses it, which is counter-clockwise about
 /// A's outward normal, so the edge is convex exactly when `n_A × n_B` points
 /// along it.
-fn compute_dihedral_angle(
+pub(crate) fn compute_dihedral_angle(
     topo: &Topology,
     face_a: FaceId,
     face_b: FaceId,
