@@ -11,7 +11,6 @@ All jobs except `wasm-size` fan into `ci-pass` (display name `CI Pass`), the onl
 | `fmt` | Format | `cargo fmt --all -- --check` |
 | `clippy` | Clippy | `cargo clippy --all-targets --all-features -- -D warnings` |
 | `test` | Test | `cargo nextest run --workspace`, doc tests, complexity guards |
-| `coverage` | Coverage | llvm-cov coverage report |
 | `msrv` | MSRV (1.88) | build on the minimum supported Rust |
 | `wasm` | WASM Build & Validate | `cargo xtask wasm-build --skip-opt` (wasm-pack build + validation for `wasm32-unknown-unknown`) |
 | `wasm-size` | WASM Size Report | PR-only size delta comment (informational, not gated by `ci-pass`) |

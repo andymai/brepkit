@@ -155,6 +155,7 @@ Quick reference — find the right file for any task:
 | PaveFiller orchestrator | `pave_filler/mod.rs` |
 | Phases VV/VE/EE/VF/EF/FF | `pave_filler/phase_*.rs` |
 | Sections along loose tool edges (imprint) | `pave_filler/tool_edges.rs` |
+| A short section of a cylinder and a B-spline wall, traced between the two corners the faces share | `pave_filler/phase_ff/between_corners.rs` |
 | A NURBS face's pcurves in its surface's parameters (on which side of its wires a point lies) | `pave_filler/nurbs_trim.rs` |
 | Whether a NURBS surface's sides keep apart (no seam, fold or pole), for phase EF and the ray cast | `nurbs_sides.rs` |
 | A proved bound on how far a B-spline curve lies from a face's surface (plane, analytic or B-spline) | `surface_reach.rs` |
