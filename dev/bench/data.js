@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798498127913,
+  "lastUpdate": 1798611031617,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -85265,6 +85265,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 23430774,
             "range": "± 186402",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "74a9eb8366c1b0805a6d16b1c60dbac0053a554a",
+          "message": "fix(algo): run a section grazing into a corner of its faces on to it (#3115)\n\n## What\n\nA marched section that runs into a corner of its face pair along one\nface's boundary edge, tangent to it, now ends at that corner.\n\n## Why\n\nThe hinge part of #3049, built by another modeller's steps, has the same\nshape: a boss of radius 10 on the plane y = 0.2, cut by two bores of\nradius 15.2 about x. Its round at r = 7 is cut as the ring its section\nsweeps. The ring's torus is tangent to the boss's wall along its top\ncircle (y = 7.2).\n\nSo the torus and the boss's wall cut each bore's wall in two curves that\nare tangent at one point. That point is where the bore's edge with the\nboss meets the torus's top circle, and phase EE finds it as an edge-edge\ncrossing. For the last 0.17 before that corner, the torus section lies\nwithin 2e-3 of the bore's edge.\n\nThe trim against the bore face's extent took the first point of that\nstretch inside its margin as the crossing, so the section stopped 0.17\nshort of the corner. Its end touched no boundary vertex, and the bore's\nwall was not split (\"cut by sections but split into nothing\"). The cut\nthen needed the mesh fallback, which the rim ring declines, and the\nfillet was refused (\"wire crosses itself\").\n\n## How\n\n`run_on_to_grazed_junctions` in `phase_ff.rs` handles each open B-spline\nsection before its end vertices are made.\n\nIt looks at every edge-edge crossing between a boundary edge of one face\nand a boundary edge of the other. It moves the section's end to the\ncrossing when all of these hold:\n\n- the crossing lies on the section's curve, past the trimmed end, within\n1e-3 (and 1% of the section's length);\n- the run past the end is at most a quarter of the section's length;\n- the section's tangent there is within 0.05 (as a sine) of one of the\ntwo edges' tangents, so the section grazes into the corner along it;\n- the section's end lies within 5% of the run-on from that edge.\n\nAn end that another of the pair's sections shares also stays. A section\ncut in two near the corner has its next piece running to that corner\nalready, and moving the first piece's end there drew the stretch twice.\n\nA section that properly crosses an edge leaves at an angle, so it is not\nmoved. The last condition keeps a section that was split in two at a\npoint clear of the edges as it was: a fuse of two file-read parts in the\nsuite has such a split, and moving its piece's end there made that fuse\nfall back to the mesh.\n\n## Tests\n\n- `crates/io/tests/fillet_rim_arc_over_bores.rs`, new test\n`rim_arc_over_rebuilt_bores_rounds_to_the_same_ring`. It reads the\nrebuilt part from STEP (written by brepkit's writer) and rounds the rim\nat r = 7, as read, turned about x and y and moved, and mirrored and\nturned: 14 faces, valid, watertight, volume within 0.1% of another\nkernel's 9093.01 in each pose. It fails on `main` without this change.\n\nTurned about z, the ring cut fails on this part and on #3049's own part\nalike, with or without this change. That is a separate fault, in the box\nthe boolean gives the ring's round face. Neither fix depends on the\nother, so its fix comes as its own PR.\n\n- Unit test\n`a_grazing_end_runs_on_to_its_corner_unless_the_next_piece_starts_there`\ncovers both sides of that rule, and fails without it.\n- The math, algo, operations, blend, io, check, heal and offset tests on\nthis branch: 6270 passed, 0 failed, 27 ignored.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes fillet refusal when a section grazing into a corner stops short of\nit, so the rim ring now rounds correctly on parts rebuilt by another\nmodeller's steps.\n\nThe ring's torus is tangent to the boss's wall, so the section runs\nwithin a hair of the bore's edge for a stretch before the corner. The\ntrim took the first point of that stretch as the crossing, leaving the\nsection dangling 0.17 short of the corner and the fillet refused. Now\n`run_on_to_grazed_junctions` in `phase_ff.rs` moves an open B-spline\nsection's end to an edge-edge crossing when the crossing lies on the\nsection's curve past the end, the section runs there along one of the\ntwo edges, and the end is close to that edge.\n\nA section that properly crosses an edge is not moved. An end that\nanother of the pair's sections shares stays, so a piece cut in two keeps\nits end even when the cut is near the corner.\n\n**Tests**\n- New test `rim_arc_over_rebuilt_bores_rounds_to_the_same_ring` reads\nthe rebuilt part from STEP and rounds the rim at r = 7 in three poses:\nas read, turned, mirrored. Each is valid, watertight, and within 0.1% of\n9093.01 in volume. It fails on `main`.\n- Unit test\n`a_grazing_end_runs_on_to_its_corner_unless_the_next_piece_starts_there`\ncovers both the run-on and the stay.\n\n<sup>Written for commit 88ecb180326e3cd7598a5a359250166b4772f2c4.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3115?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T22:05:26-08:00",
+          "tree_id": "6e654c142f23f5f7cf38c1405dc9f1c67daa955c",
+          "url": "https://github.com/andymai/brepkit/commit/74a9eb8366c1b0805a6d16b1c60dbac0053a554a"
+        },
+        "date": 1798611014595,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1271256,
+            "range": "± 19357",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1344258,
+            "range": "± 8306",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 19540,
+            "range": "± 103",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 794056,
+            "range": "± 4598",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 28837317,
+            "range": "± 155581",
             "unit": "ns/iter"
           }
         ]
