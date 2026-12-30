@@ -2921,17 +2921,19 @@ fn is_a_run(curve: &brepkit_math::nurbs::NurbsCurve, a: f64, b: f64, band: f64) 
 
 /// Whether two records give one curve, within the rounding of their numbers.
 fn same_curve(a: &brepkit_math::nurbs::NurbsCurve, b: &brepkit_math::nurbs::NurbsCurve) -> bool {
-    let near = |a: &[f64], b: &[f64], scale: f64| {
-        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (a - b).abs() <= 1e-9 * scale)
-    };
+    let near = |a: f64, b: f64, scale: f64| (a - b).abs() <= 1e-9 * scale;
     let (d0, d1) = brepkit_math::traits::ParametricCurve::domain(b);
     let (p, q) = (a.control_points(), b.control_points());
+    let (mut knots, mut weights) = (
+        a.knots().iter().zip(b.knots()),
+        a.weights().iter().zip(b.weights()),
+    );
     let linear = brepkit_math::tolerance::Tolerance::new().linear;
     a.degree() == b.degree()
         && p.len() == q.len()
         && p.iter().zip(q).all(|(&p, &q)| (p - q).length() <= linear)
-        && near(a.knots(), b.knots(), d1 - d0)
-        && near(a.weights(), b.weights(), b.weights()[0])
+        && knots.all(|(&a, &b)| near(a, b, d1 - d0))
+        && weights.all(|(&a, &b)| near(a, b, b.abs()))
 }
 
 /// Whether a vertex at `p`, whose foot on a closed curve is at `at`, can stand
