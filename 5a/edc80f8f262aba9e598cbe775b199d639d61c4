@@ -1,0 +1,19 @@
+crates/io/tests/step_edge_round_closed_spline.rs
+  s_41b62f23fdb57f::t_722408f9944f33 131-132,135,138-140,146,156,986-987,996,998,1003,1028,1045,1058
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5aedc80f8f262aba9e598cbe775b199d639d61c4",
+  "prompts": {},
+  "sessions": {
+    "s_41b62f23fdb57f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "09e606c1-53dd-4a44-bc95-1ef463bb26e2",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
