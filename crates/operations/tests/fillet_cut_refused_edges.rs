@@ -13,12 +13,14 @@ use brepkit_operations::blend_ops::fillet_v2;
 use brepkit_operations::boolean::{BooleanOp, boolean};
 use brepkit_operations::extrude::extrude;
 use brepkit_operations::measure::solid_volume;
+use brepkit_operations::primitives::make_box;
 use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
 use brepkit_topology::builder::make_planar_face_from_wire;
 use brepkit_topology::edge::{Edge, EdgeCurve, EdgeId};
-use brepkit_topology::explorer::solid_edges;
+use brepkit_topology::explorer::{edge_to_face_map, solid_edges, solid_faces};
+use brepkit_topology::face::FaceSurface;
 use brepkit_topology::solid::SolidId;
 use brepkit_topology::vertex::Vertex;
 use brepkit_topology::wire::{OrientedEdge, Wire};
@@ -234,4 +236,108 @@ fn edges_that_round_only_apart_are_rounded_together() {
     let shared = integral(0.0, 1.0, |s| depth(s) * depth(s));
     let removed = corner_area() * (28.0 + arc_foot()) - shared + rim_round();
     check(&[end_edge(), over_edge(), rim(LOW)], removed);
+}
+
+/// A block's top falls away past a line that runs along the picked edge and
+/// nears it, so the strip beside the edge narrows below the round's contact:
+/// from `x` at the block's front to `y` at its back. A round of `radius`
+/// meets the falling face tangent to it or is not made: a cut that took the
+/// strip to run on would leave a crest there.
+#[test]
+fn a_round_does_not_run_off_a_narrowing_strip() {
+    for (deg, x, y, radius) in [
+        (10.0, 24.7, 0.0, 3.1),
+        (29.0, 44.4, 0.0, 8.8),
+        (17.2, 1.8, 20.1, 4.0),
+        (22.3, 18.1, 0.0, 11.2),
+    ] {
+        let case = format!("{deg} degrees, {x} to {y}, radius {radius}");
+        let mut topo = Topology::new();
+        let block = make_box(&mut topo, 60.0, 100.0, 30.0).unwrap();
+        let down = Mat4::translation(0.0, 0.0, -30.0);
+        transform_solid(&mut topo, block, &down).unwrap();
+        let above = make_box(&mut topo, 400.0, 600.0, 200.0).unwrap();
+        let turn = Mat4::translation(x, 0.0, 0.0)
+            * Mat4::rotation_z(((x - y) / 100.0).atan())
+            * Mat4::rotation_y(f64::to_radians(deg))
+            * Mat4::translation(0.0, -300.0, 0.0);
+        transform_solid(&mut topo, above, &turn).unwrap();
+        let part = boolean(&mut topo, BooleanOp::Cut, block, above).unwrap();
+        let edge = edge_at(&topo, part, Point3::new(0.0, 50.0, 0.0));
+        let Ok(made) = fillet_v2(&mut topo, part, &[edge], radius) else {
+            continue;
+        };
+        if !made.failed.is_empty() {
+            continue;
+        }
+        let uses = edge_to_face_map(&topo, made.solid).unwrap();
+        for edge in solid_edges(&topo, made.solid).unwrap() {
+            let data = topo.edge(edge).unwrap();
+            let (a, b) = (
+                topo.vertex(data.start()).unwrap().point(),
+                topo.vertex(data.end()).unwrap().point(),
+            );
+            let (t0, t1) = data.curve().domain_with_endpoints(a, b);
+            let mid = data
+                .curve()
+                .evaluate_with_endpoints(f64::midpoint(t0, t1), a, b);
+            let normals: Vec<(bool, Vec3)> = uses[&edge.index()]
+                .iter()
+                .map(|&f| {
+                    let surface = topo.face(f).unwrap().surface().clone();
+                    let (u, v) = surface.project_point(mid).unwrap_or((0.0, 0.0));
+                    (surface.is_planar(), surface.normal(u, v))
+                })
+                .collect();
+            let round = normals.iter().find(|(planar, _)| !planar);
+            let flat = normals
+                .iter()
+                .find(|(planar, n)| *planar && n.y().abs() < 0.9);
+            if let (Some((_, m)), Some((_, n))) = (round, flat) {
+                let off = 1.0 - m.dot(*n).abs();
+                assert!(off < 1e-6, "{case}: a crest of {off} at {mid:?}");
+            }
+        }
+    }
+}
+
+/// A boss stands on a block nearer to its long edge than two radii. The
+/// round that fills in the boss's foot and the one that takes off the edge
+/// reach over each other on the top. With the boss's upright edge, which ends
+/// on the foot, they are refused together, or meet with no groove under the
+/// fill.
+#[test]
+fn a_round_cuts_no_groove_under_the_fill_of_a_boss_s_foot() {
+    let mut topo = Topology::new();
+    let block = make_box(&mut topo, 57.0, 19.0, 12.5).unwrap();
+    let boss = make_box(&mut topo, 24.5, 5.0, 5.0).unwrap();
+    let on_top = Mat4::translation(26.5, 3.25, 12.5);
+    transform_solid(&mut topo, boss, &on_top).unwrap();
+    let part = boolean(&mut topo, BooleanOp::Fuse, block, boss).unwrap();
+    let edges = [
+        edge_at(&topo, part, Point3::new(38.75, 3.25, 12.5)),
+        edge_at(&topo, part, Point3::new(28.5, 0.0, 12.5)),
+        edge_at(&topo, part, Point3::new(26.5, 3.25, 15.0)),
+    ];
+    let Ok(made) = fillet_v2(&mut topo, part, &edges, 2.7) else {
+        return;
+    };
+    if !made.failed.is_empty() {
+        return;
+    }
+    for face in solid_faces(&topo, made.solid).unwrap() {
+        let face = topo.face(face).unwrap();
+        if let FaceSurface::Plane { normal, d } = face.surface() {
+            let up = if face.is_reversed() {
+                -*normal
+            } else {
+                *normal
+            };
+            let height = d * normal.z();
+            assert!(
+                up.z() > -0.5 || height.abs() < 1e-9,
+                "a face turned down at {height}"
+            );
+        }
+    }
 }

@@ -23,6 +23,7 @@
 use std::collections::{HashMap, HashSet};
 
 use brepkit_math::curves::Circle3D;
+use brepkit_math::madd::Madd;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{Edge, EdgeCurve, EdgeId};
@@ -62,6 +63,8 @@ struct Prism {
     volume: f64,
     /// Its contacts, as lines along the edge: each face and a point on it.
     contacts: [(FaceId, Point3); 2],
+    /// How far along the edge each contact runs, from end face to end face.
+    spans: [[f64; 2]; 2],
     /// Stretches where a contact lies past a concave edge of its plane face
     /// (the face narrower than the round there): the wall beyond rises to
     /// meet the round, so the prism keeps nothing on the wall's material
@@ -557,6 +560,7 @@ fn prism(
     let centroid = a + x * (cx / (6.0 * area)) + y * (cy / (6.0 * area));
     // Each end on a plane face, which the cut runs past.
     let mut along_at = [0.0; 2];
+    let mut spans = [[0.0; 2]; 2];
     let mut reach = [0.0_f64; 2];
     let mut stops = [false; 2];
     let mut curved = [false; 2];
@@ -595,6 +599,12 @@ fn prism(
             return Ok(None);
         };
         along_at[k] = t;
+        for (span, p) in spans.iter_mut().zip([p1, p2]) {
+            let Some(t) = hit(p) else {
+                return Ok(None);
+            };
+            span[k] = t;
+        }
         for &p in &ring {
             let Some(t) = hit(p) else {
                 return Ok(None);
@@ -661,6 +671,7 @@ fn prism(
         run,
         volume,
         contacts: [(f1, p1), (f2, p2)],
+        spans,
         clips,
     }))
 }
@@ -1086,8 +1097,74 @@ fn tool(topo: &mut Topology, p: &Prism, r: f64) -> Result<Option<SolidId>, crate
     Ok(Some(tool))
 }
 
+/// Whether a contact of `p` leaves `solid` between its ends: past an edge of
+/// its face that the part falls away over, where a ball rolls on to the face
+/// beyond and the prism would leave a crest. A contact goes on or off the
+/// part only where an outline of its surface's faces crosses its line, so one
+/// point between each two crossings tells.
+fn contact_leaves(
+    topo: &Topology,
+    solid: SolidId,
+    faces: &[FaceId],
+    p: &Prism,
+    r: f64,
+) -> Result<bool, crate::OperationsError> {
+    const STEPS: u32 = 64;
+    for ((face, at), [from, to]) in p.contacts.into_iter().zip(p.spans) {
+        let Some(normal) = outward(topo, face, at) else {
+            return Ok(true);
+        };
+        let across = p.along.cross(normal);
+        let surface = topo.face(face)?.surface();
+        let mut stops = vec![from, to];
+        for &face in faces {
+            let data = topo.face(face)?;
+            if !crate::cavities::same_surface(data.surface(), surface) {
+                continue;
+            }
+            for &wire in std::iter::once(&data.outer_wire()).chain(data.inner_wires()) {
+                for oe in topo.wire(wire)?.edges() {
+                    let edge = topo.edge(oe.edge())?;
+                    let (s, e) = (
+                        topo.vertex(edge.start())?.point(),
+                        topo.vertex(edge.end())?.point(),
+                    );
+                    let (t0, t1) = edge.curve().domain_with_endpoints(s, e);
+                    let mut last: Option<(f64, f64)> = None;
+                    for k in 0..=STEPS {
+                        let t = (t1 - t0).madd(f64::from(k) / f64::from(STEPS), t0);
+                        let q = edge.curve().evaluate_with_endpoints(t, s, e) - at;
+                        let (run, side) = (q.dot(p.along), q.dot(across));
+                        if let Some((run0, side0)) = last
+                            && (side0 > 0.0) != (side > 0.0)
+                        {
+                            stops.push((run - run0).madd(side0 / (side0 - side), run0));
+                        }
+                        last = Some((run, side));
+                    }
+                }
+            }
+        }
+        stops.retain(|t| (from..=to).contains(t));
+        stops.sort_by(f64::total_cmp);
+        for pair in stops.windows(2) {
+            if pair[1] - pair[0] <= 1e-6 * r {
+                continue;
+            }
+            let q = at + p.along * f64::midpoint(pair[0], pair[1]);
+            if crate::classify::classify_point(topo, solid, q, 0.0, 1e-7)?
+                == crate::classify::PointClassification::Outside
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// What rounding the one edge `edge` of `solid` at `r` cuts away, or `None`
-/// where it is no edge [`fillet_by_prisms`] takes.
+/// where it is no edge [`fillet_by_prisms`] takes or its round runs off a
+/// face on to one that falls away beyond.
 ///
 /// # Errors
 ///
@@ -1100,10 +1177,14 @@ pub fn edge_tool(
 ) -> Result<Option<SolidId>, crate::OperationsError> {
     let faces = brepkit_topology::explorer::solid_faces(topo, solid)?;
     let adjacency = brepkit_topology::adjacency::AdjacencyIndex::build_from_faces(topo, &faces)?;
-    match prism(topo, &faces, &adjacency, edge, r, &[])? {
-        Some(p) => tool(topo, &p, r),
-        None => Ok(None),
+    let Some(p) = prism(topo, &faces, &adjacency, edge, r, &[])? else {
+        return Ok(None);
+    };
+    if contact_leaves(topo, solid, &faces, &p, r)? {
+        log::debug!("fillet by prisms: {edge:?}'s round runs off its face");
+        return Ok(None);
     }
+    tool(topo, &p, r)
 }
 
 /// Rounds `edges` at `radius` by cutting away each one's prism (see the

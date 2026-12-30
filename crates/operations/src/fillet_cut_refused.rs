@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{EdgeCurve, EdgeId};
-use brepkit_topology::face::{FaceId, FaceSurface};
+use brepkit_topology::face::{Face, FaceId, FaceSurface};
 use brepkit_topology::solid::SolidId;
 use brepkit_topology::vertex::VertexId;
 
@@ -28,8 +28,8 @@ const MOST_LEFT_OUT: usize = 16;
 /// round on their own by cutting. Where the others do not round together,
 /// one of them is cut too. `None` where an edge to be cut has no such cut or
 /// meets two other rounds at a corner (which close on a ball), the walked
-/// edges still do not round together, a cut breaks into a bore or a cavity,
-/// or the result is not whole.
+/// edges still do not round together, a cut breaks into a bore or a cavity
+/// or leaves a groove under another round, or the result is not whole.
 ///
 /// # Errors
 ///
@@ -131,7 +131,7 @@ pub fn fillet_cutting_refused(
     }
     for &(edge, tool) in &tools {
         if breaks_into(topo, solid, edge, tool, result)? {
-            log::debug!("fillet cutting refused edges: {edge:?}'s cut breaks into another face");
+            log::debug!("fillet cutting refused edges: {edge:?}'s cut breaks into or under a face");
             return Ok(None);
         }
         if crate::fillet_rim_ring::arc_grooves(topo, solid, edge, radius, result)? {
@@ -152,7 +152,9 @@ pub fn fillet_cutting_refused(
 /// round's way, which it would open. Beside the edge are its two faces, those
 /// at its ends, and those round its two faces' outlines (round a straight
 /// edge's faces' holes too: its prism already refuses one that runs down
-/// into the part, and passes over a boss's foot).
+/// into the part, and passes over a boss's foot). Also where it meets one
+/// beside the edge turned the other way: the roof of a groove it cut under
+/// what a round before it filled in there.
 fn breaks_into(
     topo: &Topology,
     solid: SolidId,
@@ -210,8 +212,16 @@ fn breaks_into(
         for wire in std::iter::once(data.outer_wire()).chain(data.inner_wires().iter().copied()) {
             for oe in topo.wire(wire)?.edges() {
                 for &next in uses.get(&oe.edge().index()).into_iter().flatten() {
-                    let met = on(topo.face(next)?.surface())?;
-                    if !met.is_empty() && met.iter().all(|f| !beside.contains(f)) {
+                    let mut met = on(topo.face(next)?.surface())?;
+                    if met.is_empty() {
+                        continue;
+                    }
+                    met.retain(|f| beside.contains(f));
+                    let mut faces_on = false;
+                    for face in met {
+                        faces_on |= same_way(topo.face(face)?, topo.face(next)?);
+                    }
+                    if !faces_on {
                         return Ok(true);
                     }
                 }
@@ -219,6 +229,20 @@ fn breaks_into(
         }
     }
     Ok(false)
+}
+
+/// Whether `a` and `b`, faces on one surface, have their material on the same
+/// side of it.
+fn same_way(a: &Face, b: &Face) -> bool {
+    let turned =
+        if let (FaceSurface::Plane { normal: n, .. }, FaceSurface::Plane { normal: m, .. }) =
+            (a.surface(), b.surface())
+        {
+            n.dot(*m) < 0.0
+        } else {
+            false
+        };
+    turned == (a.is_reversed() != b.is_reversed())
 }
 
 /// The part one edge's round takes off, by its prism or its ring's sector.
