@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798625034375,
+  "lastUpdate": 1798628262045,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -85589,6 +85589,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 23290356,
             "range": "± 129368",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hi@andymai.com",
+            "name": "Andy Aragon",
+            "username": "andymai"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8bf56319cee2b99726952ac9ec272f76e442ccab",
+          "message": "ci: remove the coverage job and give the tests more time (#3137)\n\n## Summary\n\nThis PR removes the Coverage job from CI, and gives the Test job 45\nminutes instead of 30.\n\n## Why\n\nNothing uses its result:\n\n- The job fails when line coverage is below 60%. The coverage is 91%.\n- Codecov refuses each upload with \"Token required\", and the job ignores\nthat. Codecov has no data for this repository.\n- In the last 40 failed runs, Coverage was the only cause 7 times. Each\ntime, one test ran over its time limit because the counters make it\nslower.\n\nThe job is also the slowest one. It takes 47 to 145 minutes of runner\ntime on a PR, and the next longest job takes under 30 minutes. All\nrepositories of this account share 40 runners, so this job makes other\nPRs wait.\n\nNo test goes away: the Test job runs the same 6,962 tests.\n\nThe Test job takes 21 to 29 minutes now, and its limit is 30. On\n2026-12-30 the limit cut off two runs, this PR's first one included,\nafter all the tests had passed. The limit is there to stop a job that\nhangs, and 45 minutes still does that.\n\n## Changes\n\n- `ci.yml`: the job is gone, also from the list that `CI Pass` needs.\n- `ci.yml`: `timeout-minutes` of the Test job goes from 30 to 45.\n- The `pr-workflow` skill no longer names the Coverage job.\n\nTo measure the coverage on your own machine: `cargo llvm-cov nextest\n--workspace --cargo-profile ci`.\n\n## Proof\n\n- `actionlint` reports nothing new for the file.\n- No other workflow or script reads the coverage result.\n\n## Risk\n\nA large drop in coverage no longer fails CI. The weekly mutation tests\nstay.\n\n---------\n\nCo-authored-by: Claude <noreply@anthropic.com>",
+          "timestamp": "2026-12-30T02:52:43-08:00",
+          "tree_id": "52fc5ad7a667a69c84dec67201f7bedabdfd9607",
+          "url": "https://github.com/andymai/brepkit/commit/8bf56319cee2b99726952ac9ec272f76e442ccab"
+        },
+        "date": 1798628244451,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1014654,
+            "range": "± 4887",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1077941,
+            "range": "± 2258",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 16339,
+            "range": "± 199",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 636395,
+            "range": "± 2938",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 23165059,
+            "range": "± 75351",
             "unit": "ns/iter"
           }
         ]
