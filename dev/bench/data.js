@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798632113887,
+  "lastUpdate": 1798634080810,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -85751,6 +85751,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 28952913,
             "range": "± 97636",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hi@andymai.com",
+            "name": "Andy Aragon",
+            "username": "andymai"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c5381b83b3c57270e879bc49915b4e9b5bf51e50",
+          "message": "test(operations): read points beside a trimmed B-spline wall for any knots (#3141)\n\n## What\n\nThis PR adds a test for #3085. It changes no library code, because #3088\nalready repaired the fault.\n\nCloses #3085.\n\n## Why\n\n`classify_point` gave `OnBoundary` for points beside a solid, on the\nextension of one of its B-spline walls. This happened when the wall\ncovers only a part of its surface, and the surface's `u` knots run over\n10 or more. #3088 did not have a test of this case.\n\n## How verified\n\nThe test makes the prism of the issue with a wall on the full surface.\nIt reads 36 points on the wall and 36 points beside it, for six knot\nranges in three poses. I ran it on both commits:\n\n| `u` knots run from 0 to | Before #3088 (75ac2dc68) | `main`\n(553090bf4) |\n|---|---|---|\n| 1, 6 | 0 of 36 wrong | 0 of 36 wrong |\n| 10 | 18 of 36 wrong | 0 of 36 wrong |\n| 20, 100, 200 | 36 of 36 wrong | 0 of 36 wrong |\n\nThe numbers are for the points beside the wall, and they are the same in\neach pose. The points on the wall read right on both commits. For each\npoint, the test also compares `point_to_solid_distance`.\n\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nAdds a regression test for #3085: `classify_point` returned `OnBoundary`\nfor points beside a trimmed B-spline wall when the wall covers only part\nof its surface and the surface's `u` knots ran from 10 or more. No\nlibrary code changes here—#3088 already fixed the bug; this test locks\nthat behavior in. Closes #3085.\n\nThe test reads 36 points on the wall and 36 beside it across six knot\nranges and three poses, and also checks `point_to_solid_distance` for\neach point.\n\n<sup>Written for commit 97ecf70c2241cf472d3c3eac09c9f2e3149d9204.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3141?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n<a\nhref=\"https://www.cubic.dev/action/auto-fix/pr/andymai/brepkit/3141?returnTo=https%3A%2F%2Fgithub.com%2Fandymai%2Fbrepkit%2Fpull%2F3141&source=description\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/turn-on-auto-fix-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/turn-on-auto-fix-light.svg\"><img\nalt=\"Turn on auto-fix\"\nsrc=\"https://www.cubic.dev/buttons/turn-on-auto-fix-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->",
+          "timestamp": "2026-12-30T04:26:39-08:00",
+          "tree_id": "01fd235a26ffd2f2f42058c15becf0e7ffa34db1",
+          "url": "https://github.com/andymai/brepkit/commit/c5381b83b3c57270e879bc49915b4e9b5bf51e50"
+        },
+        "date": 1798634062953,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1019071,
+            "range": "± 26095",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1078716,
+            "range": "± 36499",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 16487,
+            "range": "± 7",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 637001,
+            "range": "± 5103",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 22973393,
+            "range": "± 77831",
             "unit": "ns/iter"
           }
         ]
