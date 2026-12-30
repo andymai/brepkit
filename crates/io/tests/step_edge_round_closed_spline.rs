@@ -131,6 +131,18 @@ fn curve_record(s: &mut StepText, curve: &NurbsCurve) -> u64 {
 /// stand `gap` off the curve, by turns outside and inside it, and the file
 /// states an uncertainty of twice that.
 fn prism(curve: &NurbsCurve, wall: &NurbsCurve, cuts: &[f64], against: bool, gap: f64) -> String {
+    prism_along(curve, wall, cuts, |k| !against || k.is_multiple_of(2), gap)
+}
+
+/// The same with the edges on from the cuts that `along` holds for written
+/// along the curve, and the others against it.
+fn prism_along(
+    curve: &NurbsCurve,
+    wall: &NurbsCurve,
+    cuts: &[f64],
+    along: impl Fn(usize) -> bool,
+    gap: f64,
+) -> String {
     let mut s = StepText::new();
     let n = cuts.len();
     let corners: Vec<[f64; 2]> = cuts
@@ -149,7 +161,6 @@ fn prism(curve: &NurbsCurve, wall: &NurbsCurve, cuts: &[f64], against: bool, gap
         corners.iter().map(|c| s.vertex([c[0], c[1], z])).collect()
     };
     let (low, high) = (rim(&mut s, 0.0), rim(&mut s, HEIGHT));
-    let along = |k: usize| !against || k.is_multiple_of(2);
     // Each edge carries the whole closed curve, run with its sense from its
     // start vertex to its end.
     let round = |s: &mut StepText, rim: &[u64], curve: u64| -> Vec<u64> {
@@ -922,29 +933,98 @@ fn an_edge_across_the_start_of_a_curve_closed_another_way_keeps_its_span() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// Exports before 4.2.3 wrote an edge that runs back along its closed curve
-/// as running forward along it.
-#[test]
-fn an_old_export_s_edge_back_along_its_closed_curve_keeps_its_span() {
-    let curve = outline(0.0);
+/// A brepkit export of `text`, every edge written as running along its curve
+/// where it is one of before 4.2.3.
+fn brepkit_export(text: &str, old: bool) -> String {
     let forward = |record: &str| {
-        if record.contains("=EDGE_CURVE(") {
+        if old && record.contains("=EDGE_CURVE(") {
             record.replace(".F.)", ".T.)")
         } else {
             record.to_string()
         }
     };
-    let text = prism(&curve, &curve, &[0.0, 0.2, 0.4, 0.6, 0.8], true, 0.0)
-        .replace(
-            "FILE_DESCRIPTION(('test')",
-            "FILE_DESCRIPTION(('brepkit STEP export','face bounds per ISO 10303-42')",
-        )
-        .lines()
-        .map(forward)
-        .collect::<Vec<_>>()
-        .join("\n");
+    text.replace(
+        "FILE_DESCRIPTION(('test')",
+        "FILE_DESCRIPTION(('brepkit STEP export','face bounds per ISO 10303-42')",
+    )
+    .lines()
+    .map(forward)
+    .collect::<Vec<_>>()
+    .join("\n")
+}
+
+/// Exports before 4.2.3 wrote an edge that runs back along its closed curve
+/// as running forward along it.
+#[test]
+fn an_old_export_s_edge_back_along_its_closed_curve_keeps_its_span() {
+    let curve = outline(0.0);
+    let text = prism(&curve, &curve, &[0.0, 0.2, 0.4, 0.6, 0.8], true, 0.0);
+    let text = brepkit_export(&text, true);
     let truth = (outline_area() * HEIGHT, 1e-6, 0.37 * HEIGHT);
     let wrong = faults("an old export", &curve, truth, |topo, pose| {
+        part(topo, &text, pose)
+    });
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The same where the edge written back starts or ends where the curve
+/// closes. Its vertices leave two ways round, the longer of which its other
+/// edges run along. An export that states the senses is read as it states
+/// them, also where such an edge runs the longer way round. Vertices off the
+/// curve move the volume by less than their gap times the walls' area.
+#[test]
+fn an_export_s_edge_back_to_its_closed_curve_s_start_keeps_its_span() {
+    let curve = outline(0.0);
+    let volume = outline_area() * HEIGHT;
+    let mut wrong = Vec::new();
+    for cuts in [
+        &[0.0, 0.3, 0.65][..],
+        &[0.0, 0.7, 0.85],
+        &[0.0, 0.1, 0.25],
+        &[0.0, 0.2, 0.5, 0.8],
+    ] {
+        for back in [&[0][..], &[1], &[cuts.len() - 1], &[0, cuts.len() - 1], &[]] {
+            for gap in [0.0, 5e-6, 2e-4] {
+                let text = prism_along(&curve, &curve, cuts, |k| !back.contains(&k), gap);
+                let within = 1e-6 + gap * 400.0 / volume;
+                for old in [false, true] {
+                    let text = brepkit_export(&text, old);
+                    let name = format!(
+                        "cut at {cuts:?}, edges {back:?} written backward, {gap} off, old {old}"
+                    );
+                    let truth = (volume, within, 0.37 * HEIGHT);
+                    wrong.extend(faults(&name, &curve, truth, |topo, pose| {
+                        part(topo, &text, pose)
+                    }));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The loops of an old export only tell which way an edge runs: one with an
+/// edge that cannot be read tells less, and the rest of the file is read.
+#[test]
+fn a_loop_that_cannot_be_read_does_not_stop_an_old_export() {
+    let curve = outline(0.0);
+    let text = prism_along(&curve, &curve, &[0.0, 0.3, 0.65], |k| k != 0, 0.0);
+    let text = brepkit_export(&text, true);
+    let edge = text
+        .lines()
+        .find(|line| line.contains("=EDGE_CURVE("))
+        .and_then(|line| line.split('=').next())
+        .unwrap();
+    let unread = format!(
+        "#900001=EDGE_CURVE('',#1,#1,#900009,.T.);\n\
+         #900002=ORIENTED_EDGE('',*,*,#900001,.T.);\n\
+         #900003=ORIENTED_EDGE('',*,*,{edge},.T.);\n\
+         #900004=EDGE_LOOP('',(#900002,#900003));\nENDSEC;\nEND-ISO"
+    );
+    let text = text.replace("ENDSEC;\nEND-ISO", &unread);
+    assert!(text.contains("#900004"));
+    let truth = (outline_area() * HEIGHT, 1e-6, 0.37 * HEIGHT);
+    let wrong = faults("a loop not read", &curve, truth, |topo, pose| {
         part(topo, &text, pose)
     });
     assert!(wrong.is_empty(), "{wrong:#?}");
