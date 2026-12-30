@@ -2788,7 +2788,7 @@ fn sphere_patch_flux(
 /// `None` for a face with a hole that winds either angle (one of two loops
 /// round the tube), which bounds no region of its own to take away.
 #[allow(clippy::too_many_lines)]
-fn analytic_torus_signed_volume(
+pub fn analytic_torus_signed_volume(
     topo: &Topology,
     face_id: FaceId,
     about: Point3,
