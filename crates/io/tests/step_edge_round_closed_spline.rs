@@ -131,17 +131,20 @@ fn curve_record(s: &mut StepText, curve: &NurbsCurve) -> u64 {
 /// stand `gap` off the curve, by turns outside and inside it, and the file
 /// states an uncertainty of twice that.
 fn prism(curve: &NurbsCurve, wall: &NurbsCurve, cuts: &[f64], against: bool, gap: f64) -> String {
-    prism_along(curve, wall, cuts, |k| !against || k.is_multiple_of(2), gap)
+    let along = |k: usize| !against || k.is_multiple_of(2);
+    prism_along(curve, wall, cuts, along, gap, 0.0)
 }
 
 /// The same with the edges on from the cuts that `along` holds for written
-/// along the curve, and the others against it.
+/// along the curve, and the others against it. Where `apart` is not 0, each
+/// edge has its own record of the curve, that much above the one before.
 fn prism_along(
     curve: &NurbsCurve,
     wall: &NurbsCurve,
     cuts: &[f64],
     along: impl Fn(usize) -> bool,
     gap: f64,
+    apart: f64,
 ) -> String {
     let mut s = StepText::new();
     let n = cuts.len();
@@ -153,19 +156,21 @@ fn prism_along(
             [p.x() + off * along.y(), p.y() - off * along.x()]
         })
         .collect();
-    let (bottom_c, top_c) = (
-        curve_record(&mut s, curve),
-        curve_record(&mut s, &raised(curve, HEIGHT)),
-    );
     let rim = |s: &mut StepText, z: f64| -> Vec<u64> {
         corners.iter().map(|c| s.vertex([c[0], c[1], z])).collect()
     };
     let (low, high) = (rim(&mut s, 0.0), rim(&mut s, HEIGHT));
     // Each edge carries the whole closed curve, run with its sense from its
     // start vertex to its end.
-    let round = |s: &mut StepText, rim: &[u64], curve: u64| -> Vec<u64> {
+    let round = |s: &mut StepText, rim: &[u64], z: f64| -> Vec<u64> {
+        let shared = curve_record(s, &raised(curve, z));
         (0..n)
             .map(|k| {
+                let curve = if apart > 0.0 {
+                    curve_record(s, &raised(curve, apart.mul_add(k as f64, z)))
+                } else {
+                    shared
+                };
                 let (from, to) = (rim[k], rim[(k + 1) % n]);
                 if along(k) {
                     s.edge(from, to, curve)
@@ -175,7 +180,7 @@ fn prism_along(
             })
             .collect()
     };
-    let (bottoms, tops) = (round(&mut s, &low, bottom_c), round(&mut s, &high, top_c));
+    let (bottoms, tops) = (round(&mut s, &low, 0.0), round(&mut s, &high, HEIGHT));
     let ups: Vec<u64> = (0..n)
         .map(|k| {
             let line = s.line([corners[k][0], corners[k][1], 0.0], [0.0, 0.0, 1.0]);
@@ -971,7 +976,8 @@ fn an_old_export_s_edge_back_along_its_closed_curve_keeps_its_span() {
 /// closes. Its vertices leave two ways round, one of which its other edges
 /// run along. An export that states the senses is read as it states them,
 /// also where such an edge runs the longer way round. Vertices off the curve
-/// move the volume by less than their gap times the walls' area.
+/// move the volume by less than their gap times the walls' area. Each edge
+/// can have a record of its own for the curve, with other last digits.
 #[test]
 fn an_export_s_edge_back_to_its_closed_curve_s_start_keeps_its_span() {
     let curve = outline(0.0);
@@ -984,13 +990,15 @@ fn an_export_s_edge_back_to_its_closed_curve_s_start_keeps_its_span() {
         &[0.0, 0.2, 0.5, 0.8],
     ] {
         for back in [&[0][..], &[1], &[cuts.len() - 1], &[0, cuts.len() - 1], &[]] {
-            for gap in [0.0, 5e-6, 2e-4] {
-                let text = prism_along(&curve, &curve, cuts, |k| !back.contains(&k), gap);
+            for (gap, apart) in [(0.0, 0.0), (5e-6, 0.0), (2e-4, 0.0), (0.0, 1e-9)] {
+                let along = |k: usize| !back.contains(&k);
+                let text = prism_along(&curve, &curve, cuts, along, gap, apart);
                 let within = 1e-6 + gap * 400.0 / volume;
                 for old in [false, true] {
                     let text = brepkit_export(&text, old);
                     let name = format!(
-                        "cut at {cuts:?}, edges {back:?} written backward, {gap} off, old {old}"
+                        "cut at {cuts:?}, edges {back:?} written backward, {gap} off, \
+                         records {apart} apart, old {old}"
                     );
                     let truth = (volume, within, 0.37 * HEIGHT);
                     wrong.extend(faults(&name, &curve, truth, |topo, pose| {
@@ -1003,54 +1011,22 @@ fn an_export_s_edge_back_to_its_closed_curve_s_start_keeps_its_span() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// `text` with a copy of its curve for each edge on a B-spline, the poles of
-/// each copy some 1e-9 off those of the others.
-fn on_copies_of_its_curves(text: &str) -> String {
-    let record = |id: &str| {
-        let start = format!("{id}=");
-        text.lines().find_map(|line| line.strip_prefix(&start))
-    };
-    let (mut lines, mut next, mut off) = (Vec::new(), 800_000, 0.0);
-    for line in text.lines() {
-        let fields: Vec<&str> = line.split(',').collect();
-        let curve = Some(fields[0])
-            .filter(|start| start.contains("=EDGE_CURVE("))
-            .and_then(|_| record(fields[3]))
-            .filter(|curve| curve.starts_with("B_SPLINE_CURVE"));
-        let Some(curve) = curve else {
-            lines.push(line.to_string());
-            continue;
-        };
-        off += 1e-9;
-        let (from, to) = (curve.find("(#").unwrap() + 1, curve.find("),").unwrap());
-        let mut points = Vec::new();
-        for id in curve[from..to].split(',') {
-            let at = record(id).unwrap().split(['(', ')']).nth(2).unwrap();
-            let moved = |x: &str| format!("{:?}", x.parse::<f64>().unwrap() + off);
-            let at = at.split(',').map(moved).collect::<Vec<_>>().join(",");
-            points.push(format!("#{next}"));
-            lines.push(format!("#{next}=CARTESIAN_POINT('',({at}));"));
-            next += 1;
-        }
-        let (start, end) = (&curve[..from], &curve[to..]);
-        lines.push(format!("#{next}={start}{}{end}", points.join(",")));
-        lines.push(line.replace(fields[3], &format!("#{next}")));
-        next += 1;
-    }
-    lines.join("\n")
-}
-
-/// The edges of a loop lie on one curve also where each names a record of its
-/// own, with other last digits.
+/// A long side of an outline can lie between two knots that are close.
 #[test]
-fn an_old_export_with_a_curve_record_for_each_edge_keeps_its_spans() {
-    let curve = outline(0.0);
-    let text = prism_along(&curve, &curve, &[0.0, 0.3, 0.65], |k| k != 0, 0.0);
-    let text = on_copies_of_its_curves(&brepkit_export(&text, true));
-    let truth = (outline_area() * HEIGHT, 1e-6, 0.37 * HEIGHT);
-    let wrong = faults("copies", &curve, truth, |topo, pose| {
-        part(topo, &text, pose)
-    });
+fn an_old_export_s_long_side_between_close_knots_tells_the_way() {
+    let corners = [[0.0, 0.0], [10.0, 0.0], [4.0, 9.0], [0.0, 0.0]];
+    let points = corners.map(|[x, y]| Point3::new(x, y, 0.0)).to_vec();
+    let truth = (45.0 * HEIGHT, 1e-9, 0.37 * HEIGHT);
+    let mut wrong = Vec::new();
+    let knots = vec![0.0, 0.0, 1e-7, 0.5, 1.0, 1.0];
+    let curve = NurbsCurve::new(1, knots, points, vec![1.0; 4]).unwrap();
+    let cuts = [0.0, 1e-7, 0.5];
+    for back in [0, 2] {
+        let text = prism_along(&curve, &curve, &cuts, |k| k != back, 0.0, 0.0);
+        let text = brepkit_export(&text, true);
+        let read = |topo: &mut Topology, pose: &Mat4| part(topo, &text, pose);
+        wrong.extend(faults(&format!("edge {back}"), &curve, truth, read));
+    }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
@@ -1063,7 +1039,7 @@ fn an_export_that_states_its_senses_runs_an_edge_far_across_the_start() {
     let truth = (outline_area() * HEIGHT, 1e-6, 0.37 * HEIGHT);
     let mut wrong = Vec::new();
     for cuts in [&[0.3, 0.45, 0.6][..], &[0.2, 0.3, 0.4], &[0.6, 0.8, 0.95]] {
-        let text = prism_along(&curve, &curve, cuts, |k| k != 0, 0.0);
+        let text = prism_along(&curve, &curve, cuts, |k| k != 0, 0.0, 0.0);
         let text = brepkit_export(&text, false);
         wrong.extend(faults(
             &format!("cut at {cuts:?}"),
@@ -1080,7 +1056,7 @@ fn an_export_that_states_its_senses_runs_an_edge_far_across_the_start() {
 #[test]
 fn a_loop_that_cannot_be_read_does_not_stop_an_old_export() {
     let curve = outline(0.0);
-    let text = prism_along(&curve, &curve, &[0.0, 0.3, 0.65], |k| k != 0, 0.0);
+    let text = prism_along(&curve, &curve, &[0.0, 0.3, 0.65], |k| k != 0, 0.0, 0.0);
     let text = brepkit_export(&text, true);
     let edge = text
         .lines()

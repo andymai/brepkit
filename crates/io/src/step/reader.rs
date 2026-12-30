@@ -1850,22 +1850,25 @@ impl<'a> StepBuilder<'a> {
         at: f64,
         to_the_end: bool,
     ) -> bool {
-        use brepkit_math::traits::ParametricCurve;
         if !self.unstated_senses {
             return false;
         }
-        let (d0, d1) = ParametricCurve::domain(curve);
-        let least = 1e-6 * (d1 - d0);
+        let near = 2.0 * brepkit_math::tolerance::Tolerance::new().linear;
+        let place = place_of(curve);
         let (mut over, mut over_other) = (false, false);
         for &loop_ref in self.loops_of(ec_ref) {
-            for beside in self.splines_of_loop(loop_ref).iter() {
+            let splines = self.splines_of_loop(loop_ref);
+            let first = splines.partition_point(|s| place_of(&s.curve) < place - near);
+            let same_place = |s: &&SplineEdge| place_of(&s.curve) <= place + near;
+            for beside in splines[first..].iter().take_while(same_place) {
                 if beside.edge == ec_ref {
                     continue;
                 }
                 let Some((lo, hi)) = self.run_along(beside, curve) else {
                     continue;
                 };
-                let (before, after) = (at.min(hi) - lo > least, hi - at.max(lo) > least);
+                let run = |a: f64, b: f64| is_a_run(curve, a, b, self.weld_band());
+                let (before, after) = (run(lo, at.min(hi)), run(at.max(lo), hi));
                 over |= if to_the_end { after } else { before };
                 over_other |= if to_the_end { before } else { after };
             }
@@ -1900,7 +1903,7 @@ impl<'a> StepBuilder<'a> {
             .collect()
     }
 
-    /// The B-spline edges of a loop that can be read, each once.
+    /// The B-spline edges of a loop that can be read, each once, by their places.
     fn splines_of_loop(&self, loop_ref: u64) -> std::rc::Rc<Vec<SplineEdge>> {
         if let Some(found) = self.loop_splines.borrow().get(&loop_ref) {
             return found.clone();
@@ -1919,8 +1922,10 @@ impl<'a> StepBuilder<'a> {
                 curve,
             })
         };
-        let edges = self.edges_of_loop(loop_ref);
-        let found = std::rc::Rc::new(edges.into_iter().filter_map(spline).collect::<Vec<_>>());
+        let edges = self.edges_of_loop(loop_ref).into_iter();
+        let mut found: Vec<_> = edges.filter_map(spline).collect();
+        found.sort_by(|a, b| place_of(&a.curve).total_cmp(&place_of(&b.curve)));
+        let found = std::rc::Rc::new(found);
         self.loop_splines
             .borrow_mut()
             .insert(loop_ref, found.clone());
@@ -1942,13 +1947,13 @@ impl<'a> StepBuilder<'a> {
             return None;
         }
         let (d0, d1) = ParametricCurve::domain(curve);
-        let least = 1e-6 * (d1 - d0);
+        let run = |a: f64, b: f64| is_a_run(curve, a, b, self.weld_band());
         let mut at = [0.0; 2];
         for (at, vertex) in at.iter_mut().zip(edge.vertices) {
             let &point = parse_refs(&self.get_entity(vertex).ok()?.attrs).first()?;
             let point = self.build_cartesian_point(point).ok()?;
             *at = project_point_to_curve(curve, point, 1e-12).ok()?.parameter;
-            if *at - d0 <= least || d1 - *at <= least || stands_for_closure(curve, point, *at) {
+            if !run(d0, *at) || !run(*at, d1) || stands_for_closure(curve, point, *at) {
                 return None;
             }
         }
@@ -2902,6 +2907,21 @@ struct SplineEdge {
     edge: u64,
     vertices: [u64; 2],
     curve: brepkit_math::nurbs::NurbsCurve,
+}
+
+/// How far along one oblique direction a curve starts: curves that are the
+/// same have the same place, and few others in a loop do.
+fn place_of(curve: &brepkit_math::nurbs::NurbsCurve) -> f64 {
+    let start = curve.control_points()[0];
+    0.36 * start.x() + 0.48 * start.y() + 0.8 * start.z()
+}
+
+/// Whether `curve` from `a` on to `b` is more than rounding: a part of its
+/// domain, or farther than `band`, as a long side between two close knots is.
+fn is_a_run(curve: &brepkit_math::nurbs::NurbsCurve, a: f64, b: f64, band: f64) -> bool {
+    let (d0, d1) = brepkit_math::traits::ParametricCurve::domain(curve);
+    let off = |t: f64| (curve.evaluate(t) - curve.evaluate(a)).length();
+    b - a > 1e-6 * (d1 - d0) || (a < b && off(b).max(off(0.5 * (a + b))) > band)
 }
 
 /// Whether two records give one curve, within the rounding of their numbers.
