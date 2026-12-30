@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798617508976,
+  "lastUpdate": 1798624707802,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -85481,6 +85481,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 28747668,
             "range": "± 66085",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "dbe07b92d0739490f838f5aa473ec0e17105c85b",
+          "message": "fix(algo): cut a cylinder flush with a side exactly where it runs on to a spline wall (#3129)\n\nA round's cutter lying flush with a slab's side and top, and reaching\njust past the flat on to a B-spline wall, was cut wrong or fell back to\nthe mesh.\n\nTwo faults meet on this shape, and fixing the first uncovered a third in\n`rod_in_a_slot_cut.rs`. They are in one PR because each fix alone leaves\na test failing.\n\n- **A flap of no thickness.** The step that divides two faces of one\nplane read a B-spline boundary edge by its samples' chords. It crossed\nthe cutter's upright a chord's sag away from the vertex the two edges\nalready share, so the result kept a flap between the two points: \"faces\nN and M lie on one plane and cover the same area\". The samples now run\nthrough the edge's known crossings, and a piece between two of them is\nthe curve itself.\n- **An open shell.** The cutter's cylinder touches the flush side, so\nits section on the wall leaves one corner along that side, and it can be\nshorter than a march's step. The march stopped a few thousandths short\nof the corners, or found nothing. Where a cylinder and a B-spline wall\nshare just two corners and no section joins them, the section is now\ntraced from one to the other on both surfaces\n(`phase_ff/between_corners.rs`). It is used only where every step lands\non both surfaces, the middle lies inside both faces, and every marched\nsection lies along it.\n\n- **A circle taken whole.** A plane face's long spline side can cross a\nsmall circle and come back within a sixty-fourth of its length. The\nsearch for crossings missed both, and the face took the whole circle as\na hole. In `rod_in_a_slot_cut.rs` a sliver of each of the rod's caps, 2\nlong and 0.05 wide, lies on the plates. The chords had missed that\ncrossing on the caps too, so the two errors hid each other. With the\ncaps cut on the true curve, one sliver was dropped (31414.81 for\n31415.93). The gap between the side and the circle is now also read\nwhere it turns between two samples.\n\n**Tests.** `crates/io/tests/flush_corner_past_a_spline.rs` cuts a\nround's cutter from a slab at three angles and four reaches, each\nupright, turned and mirrored. It checks the volume against one\nintegrated from the profile, the face count, validity, and that the mesh\nis watertight. It fails on main, and with either of the first two fixes\ntaken out.\n\nI changed `rod_in_a_slot_cut.rs`. Plain `boolean` now returns the rod's\ncaps in two pieces each, split where they rest on the plates, at the\nrod's exact volume. The test checks that volume, then makes its old\nchecks (three faces, valid, same volume) on `boolean_with_options`,\nwhich merges the pieces. A unit test covers the new samples.\n\nI also swept 2,286 similar cuts over the angle, the reach and the wall's\nslope. None that gave a valid exact solid on main stopped doing so, and\n500 more now do. Of the 549 left, 504 have a wall standing 1.15e-7 off\nthe side's plane, just past the tolerance; the other 45 still fall back\nto the mesh as before.\n\nThe math, algo, operations, blend, io, check, heal and offset tests on\nthis branch: 6270 passed, 0 failed, 27 ignored.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes the boolean cut so a round's cutter flush with a slab's side and\ntop, reaching just past the flat on to a B-spline wall, cuts exactly\ninstead of keeping a zero-thickness flap or falling back to a mesh.\n\nThree faults meet on this shape, and each fix alone leaves a test\nfailing, so they come in one PR.\n\n**Fixes**\n- The step that divides two faces of one plane read a B-spline boundary\nedge by its samples' chords, crossing the cutter's upright a chord's sag\nfrom the shared vertex. The samples now run through the edge's known\ncrossings, and a piece between two of them is the curve itself.\n- The cutter's cylinder touches the flush side, so its section on the\nwall leaves a corner along that side and can be shorter than a march's\nstep. Where a cylinder and a B-spline wall share just two corners and no\nsection joins them, the section is now traced between them on both\nsurfaces (`phase_ff/between_corners.rs`).\n- A plane face's long spline side can cross a small circle and come back\nwithin one sample step, missing both crossings and taking the whole\ncircle as a hole. The gap is now also read where it turns between two\nsamples.\n\n**Tests**\n- `flush_corner_past_a_spline.rs` cuts a round from a slab at three\nangles and four reaches, each upright, turned and mirrored, checking\nvolume, validity, and watertightness.\n- `rod_in_a_slot_cut.rs` now expects the rod's caps split on the true\ncurve and merged again under `boolean_with_options`.\n\n<sup>Written for commit faf000942e87e1c504bb883a89d19b7338313030.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3129?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-12-30T01:51:28-08:00",
+          "tree_id": "4df4956bdea441a5eb322b3e7aad919cb139810a",
+          "url": "https://github.com/andymai/brepkit/commit/dbe07b92d0739490f838f5aa473ec0e17105c85b"
+        },
+        "date": 1798624700104,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 759933,
+            "range": "± 16014",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 800610,
+            "range": "± 21202",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 12285,
+            "range": "± 202",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 472767,
+            "range": "± 7292",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 16648326,
+            "range": "± 505730",
             "unit": "ns/iter"
           }
         ]
