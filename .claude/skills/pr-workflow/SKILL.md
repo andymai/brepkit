@@ -34,7 +34,7 @@ Hooks live in `.husky/`. Read the hook files themselves when in doubt; the "Git 
 
 Hard rules:
 - Never `--no-verify`, never `HUSKY=0`, never edit a hook to get past it. If a hook fails on pre-existing breakage you did not cause, stop and report; do not bypass.
-- CI is the real gate: fmt, clippy, test (nextest workspace + doc tests), coverage, MSRV, wasm, boundaries, deny, audit, docs, machete, taplo, all fanned into one required check named `CI Pass`. Job catalog: see [reference.md](reference.md), "CI jobs".
+- CI is the real gate: fmt, clippy, test (nextest workspace + doc tests), MSRV, wasm, boundaries, deny, audit, docs, machete, taplo, all fanned into one required check named `CI Pass`. Job catalog: see [reference.md](reference.md), "CI jobs".
 
 ## Procedure: land a change
 
