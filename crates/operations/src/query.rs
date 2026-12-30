@@ -207,6 +207,33 @@ fn faces_run_on(
     Ok((smooth(f1, g1) && smooth(f2, g2)) || (smooth(f1, g2) && smooth(f2, g1)))
 }
 
+/// Whether an edge of two faces is convex (`true`) or concave (`false`);
+/// `None` where its faces are tangent along it, it cannot be read, or the
+/// faces are wound against each other, as an old file's can be: read from
+/// the one face it is then convex, from the other concave.
+fn edge_bend(topo: &Topology, edge: EdgeId, faces: &HashSet<FaceId>) -> Option<bool> {
+    use crate::feature_recognition::{ConcavityType, classify_concavity, compute_dihedral_angle};
+    let &[a, b] = faces.iter().copied().collect::<Vec<_>>().as_slice() else {
+        return None;
+    };
+    let read_from = |first: FaceId, second: FaceId| -> Option<bool> {
+        let face = topo.face(first).ok()?;
+        let forward = std::iter::once(face.outer_wire())
+            .chain(face.inner_wires().iter().copied())
+            .filter_map(|wire| topo.wire(wire).ok())
+            .flat_map(brepkit_topology::wire::Wire::edges)
+            .find(|oe| oe.edge() == edge)?
+            .is_forward();
+        let angle = compute_dihedral_angle(topo, first, second, edge, forward).ok()?;
+        match classify_concavity(angle) {
+            ConcavityType::Convex => Some(true),
+            ConcavityType::Concave => Some(false),
+            ConcavityType::Tangent => None,
+        }
+    };
+    read_from(a, b).filter(|&convex| read_from(b, a) == Some(convex))
+}
+
 /// The edges a round of `edges` runs along: each picked edge, and every
 /// edge that runs on from one tangent to it, as some kernels round a picked
 /// edge along its whole smooth chain.
@@ -215,8 +242,10 @@ fn faces_run_on(
 /// that vertex the opposite way, within `angle` radians, shares a face with
 /// it (or has two faces running on smoothly, within `angle`, from its two:
 /// faces split at the vertex), has two faces meeting at a crease (not a
-/// smooth edge, which has no round), and is the only such edge there. The result keeps the picks in
-/// their order, followed by the edges added.
+/// smooth edge, which has no round) that bends the same way (a ball in the
+/// air beside a convex edge does not roll on into a concave one), and is the
+/// only such edge there. The result keeps the picks in their order, followed
+/// by the edges added.
 ///
 /// # Errors
 ///
@@ -294,6 +323,7 @@ pub fn tangent_chain(
             continue;
         };
         let faces = faces.clone();
+        let bend = edge_bend(topo, edge_id, &faces);
         for (vertex, out) in leaving(edge_id)? {
             let mut runs_on = Vec::new();
             for &other in vertex_edges.get(&vertex).map_or(&[][..], Vec::as_slice) {
@@ -312,7 +342,11 @@ pub fn tangent_chain(
                 let tangent = leaving(other)?
                     .iter()
                     .any(|&(v, dir)| v == vertex && dir.dot(out) <= opposite);
-                if tangent && !edge_is_tangent(topo, other, other_faces)? {
+                let turns_over = match (bend, edge_bend(topo, other, other_faces)) {
+                    (Some(here), Some(there)) => here != there,
+                    _ => false,
+                };
+                if tangent && !turns_over && !edge_is_tangent(topo, other, other_faces)? {
                     runs_on.push(other);
                 }
             }
@@ -629,12 +663,9 @@ mod tests {
 
     use super::*;
 
-    /// A stadium plate (two lines and two half circles, extruded): a picked
-    /// top line runs on round the whole top outline, tangent at each join;
-    /// the vertical edges, where a flat side meets a round end smoothly, are
-    /// left out, and so is the bottom.
-    #[test]
-    fn tangent_chain_runs_round_a_stadium_outline() {
+    /// A stadium plate: two lines and two half circles in the plane z = 0,
+    /// extruded to `height`.
+    fn stadium(topo: &mut Topology, height: f64) -> SolidId {
         use brepkit_math::curves::Circle3D;
         use brepkit_math::vec::{Point3, Vec3};
         use brepkit_topology::edge::{Edge, EdgeCurve};
@@ -642,8 +673,7 @@ mod tests {
         use brepkit_topology::vertex::Vertex;
         use brepkit_topology::wire::{OrientedEdge, Wire};
 
-        let (length, radius, height) = (6.0, 2.0, 1.0);
-        let mut topo = Topology::new();
+        let (length, radius) = (6.0, 2.0);
         let z = Vec3::new(0.0, 0.0, 1.0);
         let corners = [
             (0.0, -radius),
@@ -667,7 +697,17 @@ mod tests {
             vec![],
             FaceSurface::Plane { normal: z, d: 0.0 },
         ));
-        let solid = crate::extrude::extrude(&mut topo, face, z, height).unwrap();
+        crate::extrude::extrude(topo, face, z, height).unwrap()
+    }
+
+    /// A picked top line of a stadium plate runs on round the whole top
+    /// outline, tangent at each join; the vertical edges, where a flat side
+    /// meets a round end smoothly, are left out, and so is the bottom.
+    #[test]
+    fn tangent_chain_runs_round_a_stadium_outline() {
+        let height = 1.0;
+        let mut topo = Topology::new();
+        let solid = stadium(&mut topo, height);
 
         let at_height = |edge: EdgeId, h: f64| {
             let edge = topo.edge(edge).unwrap();
@@ -750,6 +790,134 @@ mod tests {
         got.sort_unstable_by_key(|e| e.index());
         pieces.sort_unstable_by_key(|e| e.index());
         assert_eq!(got, pieces, "both pieces, and nothing else");
+    }
+
+    /// The plate's round walls flagged the wrong way round, as an old file's
+    /// are read: a rim edge there has no bend that both of its faces agree
+    /// on, and the chain runs on round the outline from each of its edges.
+    #[test]
+    fn tangent_chain_runs_on_past_faces_wound_against_each_other() {
+        let height = 1.0;
+        let mut topo = Topology::new();
+        let solid = stadium(&mut topo, height);
+        for face in brepkit_topology::explorer::solid_faces(&topo, solid).unwrap() {
+            let face = topo.face_mut(face).unwrap();
+            if matches!(face.surface(), FaceSurface::Cylinder(_)) {
+                face.set_reversed(!face.is_reversed());
+            }
+        }
+        assert_chain_runs_round_the_top(&topo, solid, height);
+    }
+
+    /// The chain from each edge of a plate's top outline is that outline.
+    fn assert_chain_runs_round_the_top(topo: &Topology, solid: SolidId, height: f64) {
+        let mut top: Vec<EdgeId> = solid_edges(topo, solid)
+            .unwrap()
+            .into_iter()
+            .filter(|&e| {
+                let edge = topo.edge(e).unwrap();
+                [edge.start(), edge.end()]
+                    .iter()
+                    .all(|&v| (topo.vertex(v).unwrap().point().z() - height).abs() < 1e-9)
+            })
+            .collect();
+        top.sort_unstable_by_key(|e| e.index());
+        assert_eq!(top.len(), 4);
+        for &pick in &top {
+            let mut chain = tangent_chain(topo, solid, &[pick], 1e-3).unwrap();
+            chain.sort_unstable_by_key(|e| e.index());
+            assert_eq!(chain, top, "from {pick:?}");
+        }
+    }
+
+    /// The plate's rounds on B-spline curves that run from their edges' ends
+    /// to their starts, as a boolean stores a section that it uses backward:
+    /// their edges are as convex as the lines, and the chain runs on.
+    #[test]
+    fn tangent_chain_runs_on_along_edges_stored_against_their_curves() {
+        use brepkit_topology::edge::EdgeCurve;
+
+        let height = 1.0;
+        let mut topo = Topology::new();
+        let solid = stadium(&mut topo, height);
+        for id in solid_edges(&topo, solid).unwrap() {
+            let edge = topo.edge(id).unwrap();
+            let EdgeCurve::Circle(circle) = edge.curve() else {
+                continue;
+            };
+            let (start, end) = (
+                topo.vertex(edge.start()).unwrap().point(),
+                topo.vertex(edge.end()).unwrap().point(),
+            );
+            let (t0, t1) = edge.curve().domain_with_endpoints(start, end);
+            let spline =
+                brepkit_geometry::convert::curve_to_nurbs::circle_to_nurbs(circle, t0, t1).unwrap();
+            let against = EdgeCurve::NurbsCurve(spline).reversed().unwrap();
+            let (from, to) = against.domain_with_endpoints(start, end);
+            assert!(to < from, "the edge runs down its curve's domain");
+            topo.edge_mut(id).unwrap().set_curve(against);
+        }
+        assert_chain_runs_round_the_top(&topo, solid, height);
+    }
+
+    /// A straight line that is a convex edge along half of a part and a
+    /// concave one along the other half, its faces on the same two planes
+    /// facing the same ways: a round of either half stays on it. Read in the
+    /// part's place, turned and mirrored.
+    #[test]
+    fn tangent_chain_stops_where_a_convex_edge_turns_concave() {
+        use crate::boolean::{BooleanOp, boolean};
+        use brepkit_math::mat::Mat4;
+        use brepkit_math::vec::{Point3, Vec3};
+
+        let block = |topo: &mut Topology, lo: [f64; 3], hi: [f64; 3]| {
+            let solid =
+                crate::primitives::make_box(topo, hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2])
+                    .unwrap();
+            let to = Mat4::translation(lo[0], lo[1], lo[2]);
+            crate::transform::transform_solid(topo, solid, &to).unwrap();
+            solid
+        };
+        for (turn, mirrored) in [(0.0, false), (0.7, false), (0.0, true), (0.7, true)] {
+            let mut topo = Topology::new();
+            let mut part = block(&mut topo, [0.0, -2.0, -2.0], [4.0, 2.0, 2.0]);
+            for (lo, hi) in [
+                ([-1.0, -3.0, -3.0], [2.0, 0.0, 3.0]),
+                ([-1.0, -3.0, 0.0], [2.0, 3.0, 3.0]),
+                ([2.0, -3.0, 0.0], [5.0, 0.0, 3.0]),
+            ] {
+                let tool = block(&mut topo, lo, hi);
+                part = boolean(&mut topo, BooleanOp::Cut, part, tool).unwrap();
+            }
+            let volume = crate::measure::solid_volume(&topo, part, 1e-3).unwrap();
+            assert!((volume - 32.0).abs() < 1e-9, "{volume}");
+            if mirrored {
+                let across = Vec3::new(1.0, 0.0, 0.0);
+                part = crate::mirror::mirror(&mut topo, part, Point3::new(0.0, 0.0, 0.0), across)
+                    .unwrap();
+            }
+            crate::transform::transform_solid(&mut topo, part, &Mat4::rotation_x(turn)).unwrap();
+            // The line is the x axis, which the turn leaves where it is.
+            let halves: Vec<EdgeId> = solid_edges(&topo, part)
+                .unwrap()
+                .into_iter()
+                .filter(|&e| {
+                    let edge = topo.edge(e).unwrap();
+                    [edge.start(), edge.end()].iter().all(|&v| {
+                        let p = topo.vertex(v).unwrap().point();
+                        p.y().hypot(p.z()) < 1e-9
+                    })
+                })
+                .collect();
+            assert_eq!(halves.len(), 2, "turned {turn}, mirrored {mirrored}");
+            for half in halves {
+                assert_eq!(
+                    tangent_chain(&topo, part, &[half], 1e-3).unwrap(),
+                    vec![half],
+                    "turned {turn}, mirrored {mirrored}"
+                );
+            }
+        }
     }
 
     #[test]
