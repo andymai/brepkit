@@ -1810,12 +1810,11 @@ impl<'a> StepBuilder<'a> {
                 // the shorter way round.
                 from <= to || (self.unstated_senses && from - to <= 0.5 * (d1 - d0))
             };
+            if left_whole && from > to {
+                return Ok(turned_round(curve));
+            }
             if left_whole {
-                return Ok(if from > to {
-                    turned_round(curve)
-                } else {
-                    curve
-                });
+                return Ok(curve);
             }
             return closed_curve_span(&curve, from, to).map_err(|e| IoError::ParseError {
                 reason: format!("an edge across the start of its closed curve: {e}"),
@@ -1827,13 +1826,9 @@ impl<'a> StepBuilder<'a> {
         let Ok((before, after)) = curve_split(&curve, at) else {
             return Ok(curve);
         };
-        let against = self.runs_over_its_loop(ec_ref, &curve, at, clear_start);
-        let piece = if clear_start == against {
-            before
-        } else {
-            after
-        };
-        Ok(if against { turned_round(piece) } else { piece })
+        let back = self.runs_over_its_loop(ec_ref, &curve, at, clear_start);
+        let piece = if clear_start == back { before } else { after };
+        Ok(if back { turned_round(piece) } else { piece })
     }
 
     /// Whether the edge `ec_ref` of a file whose senses are not stated, which
@@ -2953,7 +2948,13 @@ fn stands_for_closure(curve: &brepkit_math::nurbs::NurbsCurve, p: Point3, at: f6
 fn turned_round(curve: brepkit_math::nurbs::NurbsCurve) -> brepkit_math::nurbs::NurbsCurve {
     match EdgeCurve::NurbsCurve(curve.clone()).reversed() {
         Ok(EdgeCurve::NurbsCurve(turned)) if turned.is_well_formed() => turned,
-        _ => curve,
+        Ok(
+            EdgeCurve::NurbsCurve(_)
+            | EdgeCurve::Line
+            | EdgeCurve::Circle(_)
+            | EdgeCurve::Ellipse(_),
+        )
+        | Err(_) => curve,
     }
 }
 
