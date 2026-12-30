@@ -5,9 +5,11 @@ on:
     branches: [main]
   pull_request:
 
+# On main, a run continues to its end, because Coverage runs only there and
+# can take longer than the time between two merges.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -61,8 +63,11 @@ jobs:
       - name: Complexity guards
         run: cargo nextest run -p brepkit-operations --lib --cargo-profile ci --features perf-counters -E 'test(scaling_)'
 
+  # Main only. It runs the same tests as `test`, with counters, and holds a
+  # runner for an hour or more. `ci-pass` accepts a skipped job.
   coverage:
     name: Coverage
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     # Debug info is most of an instrumented test binary, and there are nearly
     # 600 of them. The coverage report does not read it.
