@@ -80,14 +80,49 @@ pub fn solid_volume(
 /// Returns an error if any topology entity is missing.
 pub fn exact_solid_volume(topo: &Topology, solid: SolidId) -> Result<Option<f64>, CheckError> {
     let about = Point3::new(0.0, 0.0, 0.0) + volume_anchor(topo, solid);
-    let mut total = 0.0;
-    for fid in brepkit_topology::explorer::solid_faces(topo, solid)? {
-        let Some(volume) = exact_face_volume(topo, fid, about)? else {
+    let faces = brepkit_topology::explorer::solid_faces(topo, solid)?;
+    // One face that does not read fails the solid, so the faces that cost
+    // least are read first: a long trimmed B-spline wall can take a second,
+    // and the caller then reads it again. The sum keeps the faces' order.
+    let mut order = Vec::with_capacity(faces.len());
+    for (at, &fid) in faces.iter().enumerate() {
+        order.push((face_cost(topo, fid)?, at));
+    }
+    order.sort_unstable();
+    let mut volumes = vec![0.0; faces.len()];
+    for (_, at) in order {
+        let Some(volume) = exact_face_volume(topo, faces[at], about)? else {
             return Ok(None);
         };
-        total += volume;
+        volumes[at] = volume;
     }
-    Ok(Some(total))
+    Ok(Some(volumes.iter().sum()))
+}
+
+/// About how much work [`exact_face_volume`] is for a face: its surface's
+/// control points times its edges'.
+fn face_cost(topo: &Topology, face_id: FaceId) -> Result<usize, CheckError> {
+    use brepkit_topology::edge::EdgeCurve;
+    use brepkit_topology::face::FaceSurface;
+    let face = topo.face(face_id)?;
+    let net = match face.surface() {
+        FaceSurface::Nurbs(s) => s.control_points().iter().map(Vec::len).sum(),
+        FaceSurface::Plane { .. }
+        | FaceSurface::Cylinder(_)
+        | FaceSurface::Cone(_)
+        | FaceSurface::Sphere(_)
+        | FaceSurface::Torus(_) => 1,
+    };
+    let mut along: usize = 0;
+    for &wire in std::iter::once(&face.outer_wire()).chain(face.inner_wires()) {
+        for oe in topo.wire(wire)?.edges() {
+            along += match topo.edge(oe.edge())?.curve() {
+                EdgeCurve::NurbsCurve(c) => c.control_points().len(),
+                EdgeCurve::Line | EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_) => 1,
+            };
+        }
+    }
+    Ok(net.saturating_mul(along))
 }
 
 /// The volume one face adds to its solid's, integrated exactly.
