@@ -7450,7 +7450,7 @@ fn compute_face_bbox(topo: &Topology, face_id: FaceId, tol: Tolerance) -> Result
         // A band of a ring bulges past its edges too: the tube's outer side
         // between two latitudes, whose boundary reaches the outer equator
         // only along the seam.
-        FaceSurface::Torus(t) => torus_patch_box(topo, face_id, t),
+        FaceSurface::Torus(t) => torus_patch_box(topo, face_id, t).or_else(|| Some(t.aabb())),
         // A NURBS face can bulge far past its boundary (a lofted wall
         // between its two rims); its control net bounds it.
         FaceSurface::Nurbs(n) => {
@@ -7484,16 +7484,21 @@ fn compute_face_bbox(topo: &Topology, face_id: FaceId, tol: Tolerance) -> Result
 /// seams, and the arcs between its seam points are the face's. Both read the
 /// wire's edges exactly (`torus_edge_reach`); a wire with an edge that does
 /// not read so takes the whole torus's box. `None` on a horn or spindle
-/// torus, whose far sheet's points do not project to their own angles.
+/// torus where an edge ends on the far sheet, past the axis, whose points do
+/// not project to their own angles; a face whose edges end on the near sheet
+/// (the round of a rim wider than half the rim) reads as a ring's does.
 pub(super) fn torus_patch_box(
     topo: &Topology,
     face_id: FaceId,
     torus: &brepkit_math::surfaces::ToroidalSurface,
 ) -> Option<Aabb3> {
     use std::f64::consts::TAU;
-    if torus.major_radius() <= torus.minor_radius() {
-        return None;
-    }
+    let folds = torus.major_radius() <= torus.minor_radius();
+    let near = Tolerance::new().linear * torus.minor_radius().max(1.0);
+    let on_near_sheet = |p: Point3| {
+        let (u, v) = torus.project_point(p);
+        (torus.evaluate(u, v) - p).length() <= near
+    };
     let face = topo.face(face_id).ok()?;
     let (mut ring, mut tube, mut steps) = (Vec::new(), Vec::new(), Vec::new());
     let mut first: Option<(f64, f64)> = None;
@@ -7503,6 +7508,9 @@ pub(super) fn torus_patch_box(
             topo.vertex(edge.start()).ok()?.point(),
             topo.vertex(edge.end()).ok()?.point(),
         );
+        if folds && !(on_near_sheet(ends.0) && on_near_sheet(ends.1)) {
+            return None;
+        }
         let Some(reach) = torus_edge_reach(torus, edge.curve(), ends, oe.is_forward()) else {
             return Some(torus.aabb());
         };
@@ -13142,6 +13150,62 @@ mod tests {
             }
         }
         assert!(bound.min.z() > -1e-9, "{bound:?}");
+    }
+
+    /// The round of a rim of radius 10 at 7: the quarter of a torus of ring
+    /// radius 3 and tube radius 7 from its outer equator to its top, a whole
+    /// turn about an axis off the world's. It bulges past both circles that
+    /// bound it, and its box holds the bulge but not the whole torus.
+    #[test]
+    fn a_spindle_torus_band_keeps_its_bulge_and_a_tight_box() {
+        use brepkit_math::curves::Circle3D;
+        use brepkit_math::surfaces::ToroidalSurface;
+        use brepkit_topology::face::Face;
+        use brepkit_topology::wire::{OrientedEdge, Wire};
+        let axis = Vec3::new(-0.6, 0.8, 0.0);
+        let centre = Point3::new(1.0, 2.0, 3.0);
+        let torus = ToroidalSurface::with_axis(centre, 3.0, 7.0, axis).unwrap();
+        let (z, x) = (torus.z_axis(), torus.x_axis());
+        let mut topo = Topology::new();
+        let low = topo.add_vertex(Vertex::new(centre + x * 10.0, 1e-7));
+        let high = topo.add_vertex(Vertex::new(centre + x * 3.0 + z * 7.0, 1e-7));
+        let circle = |c: Point3, n: Vec3, r: f64| {
+            EdgeCurve::Circle(Circle3D::new_with_ref(c, n, r, x).unwrap())
+        };
+        let equator = topo.add_edge(Edge::new(low, low, circle(centre, z, 10.0)));
+        let top = topo.add_edge(Edge::new(high, high, circle(centre + z * 7.0, z, 3.0)));
+        let meridian = circle(centre + x * 3.0, x.cross(z), 7.0);
+        let seam = topo.add_edge(Edge::new(low, high, meridian));
+        let wire = topo.add_wire(
+            Wire::new(
+                vec![
+                    OrientedEdge::new(equator, true),
+                    OrientedEdge::new(seam, true),
+                    OrientedEdge::new(top, false),
+                    OrientedEdge::new(seam, false),
+                ],
+                true,
+            )
+            .unwrap(),
+        );
+        let face = topo.add_face(Face::new(wire, vec![], FaceSurface::Torus(torus.clone())));
+        let bound = compute_face_bbox(&topo, face, Tolerance::new()).unwrap();
+        for i in 0..=64 {
+            for j in 0..=16 {
+                let u = std::f64::consts::TAU * f64::from(i) / 64.0;
+                let v = std::f64::consts::FRAC_PI_2 * f64::from(j) / 16.0;
+                let p = torus.evaluate(u, v);
+                assert!(
+                    bound.expanded(1e-9).contains_point(p),
+                    "{p:?} off {bound:?}"
+                );
+            }
+        }
+        let whole = torus.aabb();
+        assert!(
+            bound.min.y() > whole.min.y() + 1.0,
+            "{bound:?} in {whole:?}"
+        );
     }
 
     /// A face of a ring (10, 2) whose outer wire is one closed spline: a
