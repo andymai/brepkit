@@ -1566,7 +1566,11 @@ fn split_sections_at_boundary_crossings(
         // does: no piece is shorter than the linear tolerance.
         let mut cuts: Vec<(f64, VertexId, usize)> = Vec::new();
         for &(vertex, rank, hole, p, reach) in list {
-            if on_plane && !hole {
+            // On a plane face only a B-spline section is cut at a hole's
+            // edge, as one running on into a rod's hole must be. A line or a
+            // conic stays whole: the plane reads it across its holes, and cut
+            // there, its pieces inside a hole notched into the outline stay.
+            if on_plane && (!hole || !matches!(original.curve, EdgeCurve::NurbsCurve(_))) {
                 continue;
             }
             let at_an_end =
