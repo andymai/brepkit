@@ -1563,6 +1563,10 @@ fn shell_is_outward_oriented(topo: &Topology, faces: &[FaceId]) -> Option<bool> 
     }
     let outward = if (flux > 0.0) == (flux_wire > 0.0) {
         flux > 0.0
+    } else if flags_agree_with_wires(topo, faces) {
+        // Every edge is walked once each way: a rightly built reversed face
+        // reads backwards by its wire alone, so the flags are the datum.
+        flux > 0.0
     } else if rev_mass > 0.95 * tot_mass {
         // A coherent global flip is a Cut-minted cavity: the flags ARE the
         // datum (every kept tool face flag-flipped, wires untouched).
@@ -1584,6 +1588,31 @@ fn shell_is_outward_oriented(topo: &Topology, faces: &[FaceId]) -> Option<bool> 
         );
     }
     Some(outward)
+}
+
+/// Whether every edge of a shell is walked as often one way as the other,
+/// each face's walk turned round where the face is reversed: the faces'
+/// flags and wires then tell of one orientation all over the shell.
+fn flags_agree_with_wires(topo: &Topology, faces: &[FaceId]) -> bool {
+    let mut turns: HashMap<EdgeId, i32> = HashMap::new();
+    for &fid in faces {
+        let Ok(face) = topo.face(fid) else {
+            return false;
+        };
+        for wid in std::iter::once(face.outer_wire()).chain(face.inner_wires().iter().copied()) {
+            let Ok(wire) = topo.wire(wid) else {
+                return false;
+            };
+            for oe in wire.edges() {
+                *turns.entry(oe.edge()).or_default() += if oe.is_forward() == face.is_reversed() {
+                    -1
+                } else {
+                    1
+                };
+            }
+        }
+    }
+    turns.values().all(|&n| n == 0)
 }
 
 /// Three directions in general position for a containment vote.
