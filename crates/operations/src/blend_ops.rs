@@ -231,17 +231,8 @@ fn fillet_some_way(
         Ok(None) => {}
         Err(e) => log::debug!("fillet across flat seams: {e}"),
     }
-    // Rounds along walls meeting at a slight kink, each ended on its own
-    // section, can leave a face whose outline crosses itself; made again
-    // ending on one section through the walls' edge, kept where it is whole.
-    if brepkit_blend::fillet_builder::run_on_at_a_kink(topo, edges)? {
-        for &degrees in &brepkit_blend::fillet_builder::KINK_STEPS {
-            if let Ok(result) = fillet_built(topo, solid, edges, radius, degrees)
-                && result.failed.is_empty()
-            {
-                return Ok(result);
-            }
-        }
+    if let Some(result) = fillet_at_kinks(topo, solid, edges, radius)? {
+        return Ok(result);
     }
     // Straight edges between planes and cylinders along them, rounded by
     // cutting each one's prism in turn: rounds the walking engine refuses as
@@ -273,7 +264,70 @@ fn fillet_some_way(
         Ok(None) => {}
         Err(e) => log::debug!("fillet rim by ring: {e}"),
     }
+    // A recess whose mouth reaches under the rounds: filled, the edges
+    // rounded, and the recess cut out again.
+    match crate::fillet_over_recess::fillet_over_recess(topo, solid, edges, radius) {
+        Ok(Some(rounded)) => {
+            return Ok(BlendResult {
+                solid: rounded,
+                succeeded: edges.to_vec(),
+                failed: Vec::new(),
+                is_partial: false,
+            });
+        }
+        Ok(None) => {}
+        Err(e) => log::debug!("fillet over a recess: {e}"),
+    }
     direct
+}
+
+/// Rounds along walls meeting at a slight kink, each ended on its own
+/// section, can leave a face whose outline crosses itself. This makes them
+/// again ending on one section through the walls' edge, where that rounds
+/// every edge.
+fn fillet_at_kinks(
+    topo: &mut Topology,
+    solid: SolidId,
+    edges: &[EdgeId],
+    radius: f64,
+) -> Result<Option<BlendResult>, OperationsError> {
+    if brepkit_blend::fillet_builder::run_on_at_a_kink(topo, edges)? {
+        for &degrees in &brepkit_blend::fillet_builder::KINK_STEPS {
+            if let Ok(result) = fillet_built(topo, solid, edges, radius, degrees)
+                && result.failed.is_empty()
+            {
+                return Ok(Some(result));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// [`rounded_directly`], or with rounds handed over at slight kinks.
+pub(crate) fn rounded_with_kinks(
+    topo: &mut Topology,
+    solid: SolidId,
+    edges: &[EdgeId],
+    radius: f64,
+) -> Result<Option<SolidId>, OperationsError> {
+    if let Some(rounded) = rounded_directly(topo, solid, edges, radius) {
+        return Ok(Some(rounded));
+    }
+    Ok(fillet_at_kinks(topo, solid, edges, radius)?.map(|result| result.solid))
+}
+
+/// `edges` of `solid` rounded together by the walking engine, where it
+/// rounds them all.
+fn rounded_directly(
+    topo: &mut Topology,
+    solid: SolidId,
+    edges: &[EdgeId],
+    radius: f64,
+) -> Option<SolidId> {
+    fillet_directly(topo, solid, edges, radius)
+        .ok()
+        .filter(|result| result.failed.is_empty())
+        .map(|result| result.solid)
 }
 
 /// `edges` of `solid` rounded by the walking engine as they are.
@@ -1087,7 +1141,7 @@ const CONVEXITY_SAMPLES: u32 = 8;
 /// Whether the solid is convex all along `edge_id` between its faces `a`
 /// and `b`: at each sample, each face runs off the edge to the material's
 /// side of the other's tangent plane.
-fn is_convex(
+pub(crate) fn is_convex(
     topo: &Topology,
     edge_id: EdgeId,
     a: FaceId,

@@ -344,6 +344,7 @@ Quick reference — find the right file for any task:
 | Round a prism cap's whole rim when the walls are shorter than the radius (the ball rolls over the floor's rim) | `fillet_short_wall.rs` |
 | Round straight edges between planes and cylinders along them by cutting their prisms, kept to the walls of faces narrower than the round | `fillet_prism.rs` |
 | Round a convex circular rim (whole or an arc, a plane cap on a coaxial wall) by cutting the ring its section sweeps, less the ring's pieces the part keeps apart from the rim | `fillet_rim_ring.rs` |
+| Round edges a recess's mouth reaches under: fill the recess, round the filled part, and cut the recess out again | `fillet_over_recess.rs` |
 | Offset v2 (delegates to brepkit-offset) | `offset_v2.rs` |
 | Cavities that an offset closes up, and walls that it moves past each other | `offset_walls.rs` |
 | Shared winding utilities | `winding.rs` |
