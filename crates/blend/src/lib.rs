@@ -19,6 +19,7 @@ pub(crate) mod g1_chain;
 pub(crate) mod kinked_rim;
 pub mod radius_law;
 pub(crate) mod rim_roll_over;
+pub(crate) mod rim_run_on;
 pub(crate) mod section;
 pub mod setback_corner;
 pub(crate) mod signed_volume;

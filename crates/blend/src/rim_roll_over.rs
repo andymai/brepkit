@@ -217,7 +217,7 @@ pub fn round(
 
 /// Whether `error` means that the round does not fit, so that the builder
 /// goes on to its other paths. A topology lookup error is not one.
-const fn declined(error: &BlendError) -> bool {
+pub const fn declined(error: &BlendError) -> bool {
     matches!(
         error,
         BlendError::PlanningFailure { .. } | BlendError::Math(_)
@@ -225,7 +225,11 @@ const fn declined(error: &BlendError) -> bool {
 }
 
 /// The faces of `solid`'s outer shell that use `edge`.
-fn faces_using(topo: &Topology, solid: SolidId, edge: EdgeId) -> Result<Vec<FaceId>, BlendError> {
+pub fn faces_using(
+    topo: &Topology,
+    solid: SolidId,
+    edge: EdgeId,
+) -> Result<Vec<FaceId>, BlendError> {
     let mut found = Vec::new();
     for &face in topo.shell(topo.solid(solid)?.outer_shell())?.faces() {
         let data = topo.face(face)?;
@@ -250,14 +254,14 @@ fn normal_at(surface: &FaceSurface, p: Point3) -> Result<Vec3, BlendError> {
 }
 
 /// The outward normal of `face` at `p`, a point on it.
-fn outward(topo: &Topology, face: FaceId, p: Point3) -> Result<Vec3, BlendError> {
+pub fn outward(topo: &Topology, face: FaceId, p: Point3) -> Result<Vec3, BlendError> {
     let data = topo.face(face)?;
     let n = normal_at(data.surface(), p)?;
     Ok(if data.is_reversed() { -n } else { n })
 }
 
 /// An edge's points from start to end, the way `forward` runs.
-fn edge_points(
+pub fn edge_points(
     topo: &Topology,
     edge: EdgeId,
     forward: bool,
@@ -302,7 +306,7 @@ fn region(
 }
 
 /// An edge's curve, its two ends and its parameter range from start to end.
-struct Curve {
+pub struct Curve {
     geometry: EdgeCurve,
     start: Point3,
     end: Point3,
@@ -317,7 +321,7 @@ struct Curve {
 const SAMPLES: u32 = 512;
 
 impl Curve {
-    fn read(topo: &Topology, edge: EdgeId) -> Result<Self, BlendError> {
+    pub fn read(topo: &Topology, edge: EdgeId) -> Result<Self, BlendError> {
         let data = topo.edge(edge)?;
         let (start, end) = (
             topo.vertex(data.start())?.point(),
@@ -338,13 +342,13 @@ impl Curve {
         Ok(curve)
     }
 
-    fn at(&self, t: f64) -> Point3 {
+    pub fn at(&self, t: f64) -> Point3 {
         self.geometry
             .evaluate_with_endpoints(t, self.start, self.end)
     }
 
     /// The parameter a fraction `s` of the way from start to end.
-    fn param(&self, s: f64) -> f64 {
+    pub fn param(&self, s: f64) -> f64 {
         (self.t1 - self.t0).madd(s, self.t0)
     }
 
@@ -361,7 +365,7 @@ impl Curve {
     }
 
     /// The curve between fractions `a` and `b`, start to end.
-    fn piece(&self, a: f64, b: f64) -> Result<EdgeCurve, BlendError> {
+    pub fn piece(&self, a: f64, b: f64) -> Result<EdgeCurve, BlendError> {
         let EdgeCurve::NurbsCurve(nurbs) = &self.geometry else {
             return Ok(self.geometry.clone());
         };
@@ -781,7 +785,7 @@ fn plan_side(
 }
 
 /// Oriented edges along a path of vertices: `path[k]` onward by `edges[k]`.
-fn along(
+pub fn along(
     topo: &Topology,
     edges: &[EdgeId],
     path: &[VertexId],
@@ -794,7 +798,7 @@ fn along(
 }
 
 /// `wire` run the other way.
-fn flip(wire: &[OrientedEdge]) -> Vec<OrientedEdge> {
+pub fn flip(wire: &[OrientedEdge]) -> Vec<OrientedEdge> {
     wire.iter()
         .rev()
         .map(|oe| OrientedEdge::new(oe.edge(), !oe.is_forward()))
@@ -824,7 +828,7 @@ fn closes(topo: &Topology, wire: &[OrientedEdge]) -> Result<bool, BlendError> {
 
 /// The wires of `face`, each run round the face's outward side, and the
 /// other way round when `mirror` holds.
-fn outward_wires(
+pub fn outward_wires(
     topo: &Topology,
     face: FaceId,
     mirror: bool,
@@ -842,7 +846,7 @@ fn outward_wires(
 
 /// A face on `surface` with the wires `loops`, given as [`outward_wires`]
 /// gives them. `outside` is the face's outward side at `at`, a point on it.
-fn add_face(
+pub fn add_face(
     topo: &mut Topology,
     surface: FaceSurface,
     loops: &[Vec<OrientedEdge>],
@@ -875,7 +879,7 @@ fn add_face(
 }
 
 /// A copy of `face` with its own wires, its pcurves carried over.
-fn copy_face(topo: &mut Topology, face: FaceId) -> Result<FaceId, BlendError> {
+pub fn copy_face(topo: &mut Topology, face: FaceId) -> Result<FaceId, BlendError> {
     let data = topo.face(face)?.clone();
     let mut wires = Vec::new();
     for w in std::iter::once(data.outer_wire()).chain(data.inner_wires().iter().copied()) {
@@ -893,7 +897,7 @@ fn copy_face(topo: &mut Topology, face: FaceId) -> Result<FaceId, BlendError> {
 }
 
 /// The pcurves of `from`'s edges, set on `to` for the edges it keeps.
-fn carry_pcurves(topo: &mut Topology, from: FaceId, to: FaceId) -> Result<(), BlendError> {
+pub fn carry_pcurves(topo: &mut Topology, from: FaceId, to: FaceId) -> Result<(), BlendError> {
     let data = topo.face(to)?;
     let mut kept = HashSet::new();
     for w in std::iter::once(data.outer_wire()).chain(data.inner_wires().iter().copied()) {
@@ -977,7 +981,7 @@ fn off_surface(surface: &FaceSurface, p: Point3) -> Result<f64, BlendError> {
 }
 
 /// The circular arc about `centre` from `from` to `to`, under a half turn.
-fn arc(centre: Point3, from: Point3, to: Point3) -> Result<EdgeCurve, BlendError> {
+pub fn arc(centre: Point3, from: Point3, to: Point3) -> Result<EdgeCurve, BlendError> {
     let normal = (from - centre).cross(to - centre).normalize()?;
     Ok(EdgeCurve::Circle(Circle3D::new_with_ref(
         centre,
@@ -989,7 +993,7 @@ fn arc(centre: Point3, from: Point3, to: Point3) -> Result<EdgeCurve, BlendError
 
 /// Whether each edge of `solid`'s shells bounds two of its faces, once each
 /// way round their outward sides.
-fn edges_paired(topo: &Topology, solid: SolidId) -> Result<bool, BlendError> {
+pub fn edges_paired(topo: &Topology, solid: SolidId) -> Result<bool, BlendError> {
     let mut uses: HashMap<EdgeId, [usize; 2]> = HashMap::new();
     let data = topo.solid(solid)?;
     for shell in std::iter::once(data.outer_shell()).chain(data.inner_shells().iter().copied()) {
