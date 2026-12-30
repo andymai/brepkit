@@ -1,5 +1,17 @@
 # Changelog
 
+## [4.12.19](https://github.com/andymai/brepkit/compare/v4.12.18...v4.12.19) (2026-12-30)
+
+
+### Bug Fixes
+
+* **algo:** box a spindle torus band with its bulge ([#3117](https://github.com/andymai/brepkit/issues/3117)) ([64be533](https://github.com/andymai/brepkit/commit/64be533ef267cc4140debc0648863aa6b440038a))
+* **algo:** drop a section's crumb past the edge it ends on ([#3126](https://github.com/andymai/brepkit/issues/3126)) ([8dd25a7](https://github.com/andymai/brepkit/commit/8dd25a75b643454fdea8247854534fc6fc3feafc))
+* **algo:** run a section grazing into a corner of its faces on to it ([#3115](https://github.com/andymai/brepkit/issues/3115)) ([74a9eb8](https://github.com/andymai/brepkit/commit/74a9eb8366c1b0805a6d16b1c60dbac0053a554a))
+* **io:** leave a ball's outline through its poles to its neighbours ([#3128](https://github.com/andymai/brepkit/issues/3128)) ([341b5cb](https://github.com/andymai/brepkit/commit/341b5cba41a2f03a938390e20a03da84b2d1582c))
+* **math:** cut a plane whose normal is off unit on unit axes ([#3124](https://github.com/andymai/brepkit/issues/3124)) ([2a054e0](https://github.com/andymai/brepkit/commit/2a054e0fe17fbed877eaed74f20d4dd4c0f1592e))
+* **operations:** mesh a corner whose edges end off their vertex as one point ([#3130](https://github.com/andymai/brepkit/issues/3130)) ([0c1d1dc](https://github.com/andymai/brepkit/commit/0c1d1dc0f8fb105bb371f4dc22b78ccd14435fe2))
+
 ## [4.12.18](https://github.com/andymai/brepkit/compare/v4.12.17...v4.12.18) (2026-12-28)
 
 
