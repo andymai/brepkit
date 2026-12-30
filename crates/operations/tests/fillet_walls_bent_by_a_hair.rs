@@ -22,6 +22,9 @@ use brepkit_topology::explorer::{solid_edges, solid_faces};
 const HALF: f64 = 20.0;
 const HEIGHT: f64 = 8.0;
 const R: f64 = 1.0;
+/// Past this bend one section no longer lies on both rounds, and a band wide
+/// enough to mesh may stand between them.
+const SHARED: f64 = 2.5e-4;
 
 /// A bar whose front turns by `bend` at its middle, out (the part's corner
 /// there convex) or in, both of the front's top edges rounded.
@@ -72,11 +75,13 @@ fn check(bend: f64) {
             "{case}"
         );
         // One round per edge and nothing between them.
-        assert_eq!(
-            solid_faces(&topo, rounded).unwrap().len(),
-            faces + 2,
-            "{case}"
-        );
+        if bend.abs() <= SHARED {
+            assert_eq!(
+                solid_faces(&topo, rounded).unwrap().len(),
+                faces + 2,
+                "{case}"
+            );
+        }
         let taken = before - solid_volume(&topo, rounded, 0.01).unwrap();
         let expected = 2.0 * HALF * R * R * (1.0 - std::f64::consts::FRAC_PI_4);
         assert!(
@@ -96,6 +101,13 @@ fn rounds_along_walls_bent_out_by_a_hair_share_a_section() {
 #[test]
 fn rounds_along_walls_bent_in_by_a_hair_share_a_section() {
     for bend in [-2.3e-5, -2e-4] {
+        check(bend);
+    }
+}
+
+#[test]
+fn rounds_along_walls_bent_a_little_more_still_close() {
+    for bend in [2.9e-4, 1e-3, 1.3e-3, -2.9e-4, -1e-3, -1.3e-3] {
         check(bend);
     }
 }

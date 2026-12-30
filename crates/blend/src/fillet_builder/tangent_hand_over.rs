@@ -47,6 +47,9 @@ use super::{band_side, outward_plane, spine_ends_at};
 /// meet tangentially there.
 const TANGENT_COS: f64 = 1.0 - 1e-6;
 
+/// How far the section two exact cylinders are slid to may stand off them.
+const SECTION_OFF: f64 = 1e-8;
+
 /// The cosine of the largest kink between two walls the rounds along them
 /// hand over at when asked (`kink_degrees`): at a kink the rounds' common
 /// section takes its ball's centre along the walls' mean normal, the ball
@@ -480,8 +483,8 @@ fn hand_over(
     }
     // At a slight kink the rounds hand over only when asked to (a second
     // try, where the fillet is not made whole without it).
-    let kinked = match (foot(topo, wa, vertex)?, foot(topo, wb, vertex)?) {
-        (Some((_, _, na)), Some((_, _, nb))) => na.dot(nb) < 1.0 - 1e-6,
+    let (kinked, bend) = match (foot(topo, wa, vertex)?, foot(topo, wb, vertex)?) {
+        (Some((_, _, na)), Some((_, _, nb))) => (na.dot(nb) < 1.0 - 1e-6, (na - nb).length()),
         _ => return Ok(None),
     };
     if kinked && kink_degrees <= 0.0 {
@@ -532,10 +535,12 @@ fn hand_over(
     // the same way): each is cut back to it. Along tangent walls the
     // crossing lies between the ends, but where plane walls bend by a hair
     // both rounds stop short of it or both run past it: exact cylinders,
-    // which each move along their own axis to it.
+    // which each move along their own axis to it. The section leans half the
+    // bend off square to each, so it stands off them by `r bend^2 / 8`; where
+    // that is more than rounding the bend is wide enough to close as it is.
     let straight =
         |s: &Stripe| matches!(s.surface, FaceSurface::Cylinder(_)) && s.sections.len() == 2;
-    let slides = !kinked && straight(a) && straight(b);
+    let slides = !kinked && radius * bend * bend / 8.0 <= SECTION_OFF && straight(a) && straight(b);
     if (past_a > 0.0) == (past_b > 0.0) && !(kinked && past_a < 0.0) && !slides {
         return Ok(None);
     }
