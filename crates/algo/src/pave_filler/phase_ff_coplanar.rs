@@ -492,6 +492,9 @@ struct BoundaryEdge {
     cut: Vec<(Point2, f64, bool)>,
     /// The edge's curve and its ends in the edge's own order.
     own: (EdgeCurve, Point3, Point3),
+    /// How far the edge says it may lie off that curve, zero where it says
+    /// nothing.
+    held: f64,
 }
 
 impl BoundaryEdge {
@@ -806,6 +809,7 @@ fn face_region_2d(
                 paves: Vec::new(),
                 cut: Vec::new(),
                 own,
+                held: edge.tolerance().unwrap_or(0.0),
             });
         }
     }
@@ -1327,6 +1331,74 @@ fn seg_crossings(a: Point2, b: Point2, t: &BoundaryEdge, tol: f64, out: &mut Vec
     }
 }
 
+/// Whether a crossing at `p` of the chords of the B-spline edges `e` and `t`
+/// is one of the curves themselves: within a chord's reach of it, `e` runs
+/// from one side of `t` to the other, and not at an end or a pave of `e`,
+/// which is a cut already. `true` where either edge is no B-spline, or a
+/// projection fails.
+///
+/// Chords stand off their curves by their sag, so those of two edges along
+/// one path, or of one leaving the other tangent, cross where the edges do
+/// not.
+fn chords_cross_as_curves_do(
+    e: &BoundaryEdge,
+    t: &BoundaryEdge,
+    p: Point2,
+    frame: &PlaneFrame2D,
+    tol: f64,
+) -> bool {
+    use brepkit_math::nurbs::projection::project_point_to_curve;
+    const HALF: i32 = 12;
+    let (EdgeCurve::NurbsCurve(own), a, b) = &e.own else {
+        return true;
+    };
+    let EdgeCurve::NurbsCurve(theirs) = &t.own.0 else {
+        return true;
+    };
+    let (t0, t1) = e.own.0.domain_with_endpoints(*a, *b);
+    let (lo, hi) = (t0.min(t1), t0.max(t1));
+    let reach = 1.5 * (hi - lo) / POLY_SAMPLES as f64;
+    // How far to the left of `t` the point of `e` at `u` lies.
+    let side = |u: f64| -> Option<f64> {
+        let q = e.own.0.evaluate_with_endpoints(u, *a, *b);
+        let near = project_point_to_curve(theirs, q, 1e-3 * tol).ok()?;
+        let along = theirs.tangent(near.parameter).ok()?;
+        Some(along.cross(q - near.point).dot(frame.normal))
+    };
+    let Ok(at) = project_point_to_curve(own, frame.unproject(p), 1e-3 * tol) else {
+        return true;
+    };
+    let cuts: Vec<f64> = e
+        .cut
+        .iter()
+        .filter(|c| c.2)
+        .map(|c| c.1)
+        .chain([lo, hi])
+        .collect();
+    let mut last: Option<(f64, f64)> = None;
+    for k in -HALF..=HALF {
+        let u = (reach * f64::from(k) / f64::from(HALF) + at.parameter).clamp(lo, hi);
+        let Some(off) = side(u) else {
+            return true;
+        };
+        if off.abs() <= tol {
+            continue;
+        }
+        if let Some((from, was)) = last
+            && was * off < 0.0
+        {
+            let known = cuts.iter().any(|&c| {
+                c >= from.min(u) && c <= from.max(u) && side(c).is_some_and(|d| d.abs() <= tol)
+            });
+            if !known {
+                return true;
+            }
+        }
+        last = Some((u, off));
+    }
+    false
+}
+
 /// Along-arc offsets where the arc crosses the target edge.
 fn arc_crossings(arc: &Arc2, t: &BoundaryEdge, tol: f64, out: &mut Vec<f64>) {
     let ang_tol = tol / arc.radius;
@@ -1451,11 +1523,16 @@ fn circle_circle(c1: Point2, r1: f64, c2: Point2, r2: f64, tol: f64) -> Vec<Poin
     ]
 }
 
-/// Whether the point of `e`'s own B-spline nearest `chord_mid` lies on a
-/// B-spline edge of the partner's boundary, within that edge's span.
+/// Whether a run of `e`'s own B-spline, given by `points` along it, lies on
+/// the B-spline edges of the partner's boundary: each point's nearest on the
+/// curve lies on one of them, within that edge's span.
+///
+/// Two edges a file holds to a tolerance are one where they lie within the
+/// two tolerances of each other. Their curves can cross along the way, and
+/// the run between two such crossings divides neither face.
 fn runs_along_partner_spline(
     e: &BoundaryEdge,
-    chord_mid: Point3,
+    points: &[Point3],
     target: &Region2,
     tol: f64,
 ) -> bool {
@@ -1463,19 +1540,21 @@ fn runs_along_partner_spline(
     let EdgeCurve::NurbsCurve(own) = &e.own.0 else {
         return false;
     };
-    let Ok(on_own) = project_point_to_curve(own, chord_mid, 1e-3 * tol) else {
-        return false;
-    };
-    let p = on_own.point;
-    target.edges.iter().any(|t| {
-        let (EdgeCurve::NurbsCurve(theirs), a, b) = &t.own else {
+    points.iter().all(|&point| {
+        let Ok(on_own) = project_point_to_curve(own, point, 1e-3 * tol) else {
             return false;
         };
-        let (t0, t1) = t.own.0.domain_with_endpoints(*a, *b);
-        project_point_to_curve(theirs, p, 1e-3 * tol).is_ok_and(|found| {
-            (found.point - p).length() <= tol
-                && t0.min(t1) <= found.parameter
-                && found.parameter <= t0.max(t1)
+        let p = on_own.point;
+        target.edges.iter().any(|t| {
+            let (EdgeCurve::NurbsCurve(theirs), a, b) = &t.own else {
+                return false;
+            };
+            let (t0, t1) = t.own.0.domain_with_endpoints(*a, *b);
+            project_point_to_curve(theirs, p, 1e-3 * tol).is_ok_and(|found| {
+                (found.point - p).length() <= tol.max(e.held + t.held)
+                    && t0.min(t1) <= found.parameter
+                    && found.parameter <= t0.max(t1)
+            })
         })
     })
 }
@@ -1605,8 +1684,23 @@ fn clip_to_region(
                 let mut ss = Vec::new();
                 for (k, w) in poly.windows(2).enumerate() {
                     let mut local = Vec::new();
+                    let cut = |p: Point2| {
+                        [e.p2_start, e.p2_end]
+                            .into_iter()
+                            .chain(e.cut.iter().filter(|c| c.2).map(|c| c.0))
+                            .any(|q| (q - p).length() <= tol)
+                    };
                     for t in edges {
-                        seg_crossings(w[0], w[1], t, tol, &mut local);
+                        let mut met = Vec::new();
+                        seg_crossings(w[0], w[1], t, tol, &mut met);
+                        met.retain(|&x| {
+                            let p = Point2::new(
+                                (w[1].x() - w[0].x()).madd(x, w[0].x()),
+                                (w[1].y() - w[0].y()).madd(x, w[0].y()),
+                            );
+                            cut(p) || chords_cross_as_curves_do(e, t, p, frame, tol)
+                        });
+                        local.extend(met);
                     }
                     ss.extend(local.into_iter().map(|x| x + k as f64));
                 }
@@ -1636,6 +1730,13 @@ fn clip_to_region(
                     (q.x() - p.x()).hypot(q.y() - p.y())
                 };
                 ss.dedup_by(|x, y| dist(*x, *y) < tol);
+                // A crossing a hair before the edge's end took the end's
+                // place: the run to it is the run to the end, not a chord.
+                if let Some(last) = ss.last_mut()
+                    && dist(*last, nf) < tol
+                {
+                    *last = nf;
+                }
                 for w in ss.windows(2) {
                     let (sa, sb) = (w[0], w[1]);
                     if dist(sa, sb) < tol {
@@ -1666,7 +1767,13 @@ fn clip_to_region(
                     // no section: the two edges share it, and its chords,
                     // inside the partner where the curve bulges out, cut
                     // the faces into slivers along it.
-                    if runs_along_partner_spline(e, frame.unproject(mid), target, tol) {
+                    let along = [0.25, 0.5, 0.75].map(|f| {
+                        run.map_or_else(
+                            || frame.unproject(at((sb - sa).madd(f, sa))),
+                            |(ta, tb)| curve.evaluate_with_endpoints((tb - ta).madd(f, ta), *a, *b),
+                        )
+                    });
+                    if runs_along_partner_spline(e, &along, target, tol) {
                         continue;
                     }
                     if let Some((ta, tb)) = run
@@ -4216,6 +4323,252 @@ mod tests {
                     "corner {corner}"
                 );
             }
+        }
+    }
+
+    /// Two faces below one wavy cubic from (0, 0) to (10, 0), placed by
+    /// `pose`, the first down to y = -5 and the second to y = -3. The
+    /// second's curve has its inner poles `apart` up and down off the
+    /// first's, so the two cross at their middle. Each edge states the
+    /// tolerance `held`, and has a pave at its own parameter of `paves`.
+    /// Returns how many sections the pair gets along the wave.
+    fn sections_along_a_shared_wave(
+        pose: &brepkit_math::mat::Mat4,
+        apart: f64,
+        held: Option<f64>,
+        paves: [Option<f64>; 2],
+    ) -> usize {
+        use crate::ds::{Pave, PaveBlock};
+        let tol = Tolerance::default();
+        let frame = PlaneFrame2D::canonical(Vec3::new(0.0, 0.0, -1.0), 0.0);
+        let mut topo = Topology::new();
+        let mut arena = GfaArena::new();
+        let at = |x: f64, y: f64| pose.mul_point(Point3::new(x, y, 0.0));
+        let way = (at(1.0, 0.0) - at(0.0, 0.0))
+            .cross(at(0.0, 1.0) - at(0.0, 0.0))
+            .z();
+        let mut faces = Vec::new();
+        for (depth, off, pave) in [(-5.0, 0.0, paves[0]), (-3.0, apart, paves[1])] {
+            let curve = brepkit_math::nurbs::curve::NurbsCurve::new(
+                3,
+                vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+                vec![
+                    at(0.0, 0.0),
+                    at(3.0, 2.0 + off),
+                    at(7.0, -1.0 - off),
+                    at(10.0, 0.0),
+                ],
+                vec![1.0; 4],
+            )
+            .unwrap();
+            let curve = EdgeCurve::NurbsCurve(curve);
+            let corners = [at(0.0, 0.0), at(10.0, 0.0), at(10.0, depth), at(0.0, depth)]
+                .map(|q| topo.add_vertex(Vertex::new(q, 1e-7)));
+            let edges = [
+                curve.clone(),
+                EdgeCurve::Line,
+                EdgeCurve::Line,
+                EdgeCurve::Line,
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(k, c)| topo.add_edge(Edge::new(corners[k], corners[(k + 1) % 4], c)))
+            .collect::<Vec<_>>();
+            topo.edge_mut(edges[0]).unwrap().set_tolerance(held);
+            if let Some(t) = pave {
+                let on = curve.evaluate_with_endpoints(t, at(0.0, 0.0), at(10.0, 0.0));
+                let vertex = topo.add_vertex(Vertex::new(on, 1e-7));
+                let mut block = PaveBlock::new(
+                    edges[0],
+                    Pave::new(corners[0], 0.0),
+                    Pave::new(corners[1], 1.0),
+                );
+                block.extra_paves.push(Pave::new(vertex, t));
+                let block = arena.pave_blocks.alloc(block);
+                arena.edge_pave_blocks.insert(edges[0], vec![block]);
+            }
+            // Clockwise from +z about the face, whose normal is -z.
+            let outline: Vec<_> = if way > 0.0 {
+                edges.iter().map(|&e| OrientedEdge::new(e, true)).collect()
+            } else {
+                edges
+                    .iter()
+                    .rev()
+                    .map(|&e| OrientedEdge::new(e, false))
+                    .collect()
+            };
+            faces.push(face_down(&mut topo, outline, vec![]));
+        }
+        let regions: Vec<_> = faces
+            .iter()
+            .map(|&face| {
+                let mut region = face_region_2d(&topo, face, &frame, tol.linear).unwrap();
+                attach_paves(&mut region, &frame, &topo, &arena, tol.linear);
+                region
+            })
+            .collect();
+        process_coplanar_pair(
+            &mut topo,
+            &mut arena,
+            &mut Vec::new(),
+            (faces[0], &regions[0]),
+            (faces[1], &regions[1]),
+            &frame,
+            tol,
+        )
+        .unwrap();
+        // The second face's side at y = -3 is a section too, farther off.
+        let by_the_wave = |v| (topo.vertex(v).unwrap().point() - at(5.0, 0.0)).length() < 5.5;
+        arena
+            .curves
+            .iter()
+            .filter(|curve| {
+                let pb = arena.pave_blocks.get(curve.pave_blocks[0]).unwrap();
+                by_the_wave(pb.start.vertex) && by_the_wave(pb.end.vertex)
+            })
+            .count()
+    }
+
+    /// Two edges on one B-spline, each with a pave the other lacks: the
+    /// chords through the paves cross where the edges do not, and neither
+    /// edge is a section of the other's face.
+    #[test]
+    fn one_wave_with_paves_of_its_own_on_each_edge_gives_no_section() {
+        for pose in in_plane_poses() {
+            for paves in [
+                [Some(0.31), Some(0.64)],
+                [Some(0.31), None],
+                [Some(0.503), Some(0.497)],
+            ] {
+                assert_eq!(
+                    sections_along_a_shared_wave(&pose, 0.0, None, paves),
+                    0,
+                    "{pose:?}, paves {paves:?}"
+                );
+            }
+        }
+    }
+
+    /// One wave the length of the first face's top, and the second face
+    /// along it only to the point at `leaves`, where its outline turns up and
+    /// the wave runs on into it. Each edge has a pave the other lacks. The
+    /// one section along the wave runs from that point to the wave's end, on
+    /// the wave.
+    #[test]
+    fn a_wave_leaving_its_partner_s_edge_is_a_section_from_there_on() {
+        use crate::ds::{Pave, PaveBlock};
+        use brepkit_math::nurbs::curve::NurbsCurve;
+        let tol = Tolerance::default();
+        let frame = PlaneFrame2D::canonical(Vec3::new(0.0, 0.0, -1.0), 0.0);
+        let p = |x: f64, y: f64| Point3::new(x, y, 0.0);
+        let clamped = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+        let poles = [p(0.0, 0.0), p(3.0, 2.0), p(7.0, -1.0), p(10.0, 0.0)];
+        let wave = NurbsCurve::new(3, clamped.clone(), poles.to_vec(), vec![1.0; 4]).unwrap();
+        for leaves in [0.45, 0.55, 0.7, 0.8] {
+            for (one, two) in [(0.31, 0.6), (0.2, 0.33), (0.1, 0.9)] {
+                let what = format!("leaving at {leaves}, paves at {one} and {two}");
+                // The wave up to `leaves`, by de Casteljau.
+                let mix = |a: Point3, b: Point3| a + (b - a) * leaves;
+                let [a, b, c] = [0, 1, 2].map(|k| mix(poles[k], poles[k + 1]));
+                let (d, e) = (mix(a, b), mix(b, c));
+                let at = mix(d, e);
+                let part =
+                    NurbsCurve::new(3, clamped.clone(), vec![poles[0], a, d, at], vec![1.0; 4])
+                        .unwrap();
+                let mut topo = Topology::new();
+                let mut arena = GfaArena::new();
+                let mut face = |curve: &NurbsCurve, rest: &[Point3], paves: &[f64]| {
+                    let end = curve.evaluate(1.0);
+                    let corners: Vec<_> = [curve.evaluate(0.0), end]
+                        .iter()
+                        .chain(rest)
+                        .map(|&q| topo.add_vertex(Vertex::new(q, 1e-7)))
+                        .collect();
+                    let n = corners.len();
+                    let edges: Vec<_> = (0..n)
+                        .map(|k| {
+                            let shape = if k == 0 {
+                                EdgeCurve::NurbsCurve(curve.clone())
+                            } else {
+                                EdgeCurve::Line
+                            };
+                            topo.add_edge(Edge::new(corners[k], corners[(k + 1) % n], shape))
+                        })
+                        .collect();
+                    let mut block = PaveBlock::new(
+                        edges[0],
+                        Pave::new(corners[0], 0.0),
+                        Pave::new(corners[1], 1.0),
+                    );
+                    for &t in paves {
+                        let vertex = topo.add_vertex(Vertex::new(curve.evaluate(t), 1e-7));
+                        block.extra_paves.push(Pave::new(vertex, t));
+                    }
+                    let block = arena.pave_blocks.alloc(block);
+                    arena.edge_pave_blocks.insert(edges[0], vec![block]);
+                    let outline = edges.iter().map(|&e| OrientedEdge::new(e, true)).collect();
+                    face_down(&mut topo, outline, vec![])
+                };
+                let faces = [
+                    face(
+                        &wave,
+                        &[p(10.0, -5.0), p(0.0, -5.0)],
+                        &[one * leaves, leaves],
+                    ),
+                    face(
+                        &part,
+                        &[p(at.x(), 5.0), p(12.0, 5.0), p(12.0, -3.0), p(0.0, -3.0)],
+                        &[two],
+                    ),
+                ];
+                let regions = faces.map(|f| {
+                    let mut region = face_region_2d(&topo, f, &frame, tol.linear).unwrap();
+                    attach_paves(&mut region, &frame, &topo, &arena, tol.linear);
+                    region
+                });
+                process_coplanar_pair(
+                    &mut topo,
+                    &mut arena,
+                    &mut Vec::new(),
+                    (faces[0], &regions[0]),
+                    (faces[1], &regions[1]),
+                    &frame,
+                    tol,
+                )
+                .unwrap();
+                let end = |v| topo.vertex(v).unwrap().point();
+                // The other sections are the sides at y = -3 and x = 10.
+                let along: Vec<_> = arena
+                    .curves
+                    .iter()
+                    .map(|curve| arena.pave_blocks.get(curve.pave_blocks[0]).unwrap())
+                    .filter(|pb| {
+                        let (s, e) = (end(pb.start.vertex), end(pb.end.vertex));
+                        s.y().min(e.y()) > -2.5
+                    })
+                    .collect();
+                assert_eq!(along.len(), 1, "{what}");
+                let pb = along[0];
+                let curve = topo.edge(pb.original_edge).unwrap().curve();
+                assert!(matches!(curve, EdgeCurve::NurbsCurve(_)), "{what}");
+                let (s, e) = (end(pb.start.vertex), end(pb.end.vertex));
+                let near = |q: Point3, r: Point3| (q - r).length() < 1e-7;
+                assert!(
+                    (near(s, at) && near(e, poles[3])) || (near(e, at) && near(s, poles[3])),
+                    "{what}: {s:?} to {e:?}"
+                );
+            }
+        }
+    }
+
+    /// Two edges up to 1.7e-4 apart that cross on the way are one edge where
+    /// each says it is held to 1e-4, and two where they say nothing.
+    #[test]
+    fn two_waves_within_their_edges_tolerances_give_no_section() {
+        for pose in in_plane_poses() {
+            let count = |held| sections_along_a_shared_wave(&pose, 6e-4, held, [None, None]);
+            assert_eq!(count(Some(1e-4)), 0, "{pose:?}");
+            assert!(count(None) > 0, "{pose:?}");
         }
     }
 }
