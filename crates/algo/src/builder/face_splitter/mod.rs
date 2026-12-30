@@ -2261,14 +2261,17 @@ fn seam_crossings(s: &SectionEdge, surface: &FaceSurface, seam_u: f64, tol: f64)
         };
         Some(ellipse.map_or_else(|| from + wrap(u + shift - from), |u| u + shift))
     };
-    // Whether the section keeps to the seam from fraction `t` to its `end`.
+    // Whether the section keeps to the seam from fraction `t` to its `end`:
+    // it strays far less than it runs, as one crossing square to the seam a
+    // hair before its end does not.
     let runs_out_along = |t: f64, end: f64| {
+        let stray = (tol * 100.0).min(0.1 * (at(end) - at(t)).length());
         (1..=16).all(|i| {
             let p = at((end - t).madd(f64::from(i) / 16.0, t));
             surface.project_point(p).is_some_and(|(_, v)| {
                 surface
                     .evaluate(seam_u, v)
-                    .is_some_and(|q| (p - q).length() <= tol * 100.0)
+                    .is_some_and(|q| (p - q).length() <= stray)
             })
         })
     };
@@ -18901,7 +18904,8 @@ mod tests {
 
     /// A section ending on the seam, tangent to it, whose fit strays 5e-7
     /// across it on its last 0.002: it meets the seam at its end alone. One
-    /// that swings well across the seam before it ends there is split.
+    /// that swings well across the seam before it ends there is split, and so
+    /// is one that crosses it square 2e-6 before its end.
     #[test]
     fn a_section_ending_tangent_to_the_seam_is_not_split_beside_its_end() {
         use brepkit_math::nurbs::curve::NurbsCurve;
@@ -18937,6 +18941,10 @@ mod tests {
                 assert_eq!(split.len(), pieces, "from {start:?}: {split:?}");
             }
         }
+
+        let square = line_section(at(1.0, 0.0), at(-2e-6, 1e-7));
+        let split = split_sections_at_seam_meridian(&[square], &surface, 0.0, &[], 1e-7);
+        assert_eq!(split.len(), 2, "{split:?}");
     }
 
     /// A ball face round its north pole, below which its one rim of three
