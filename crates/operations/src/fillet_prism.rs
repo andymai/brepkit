@@ -78,6 +78,8 @@ struct Clip {
     point: Point3,
     lo: f64,
     hi: f64,
+    /// The stretch along the edge that the wall's face itself takes up.
+    wall: [f64; 2],
 }
 
 /// An earlier round's contact on a face: the face, a point of the line, its
@@ -232,10 +234,40 @@ fn meet(p: Point3, dp: Vec3, q: Point3, dq: Vec3, along: Vec3) -> Option<Point3>
 enum End {
     RunOut(Vec3, Point3),
     Wall(Vec3, Point3),
+    /// A curved face the material runs out to.
+    Curved(FaceId),
 }
 
-/// How the material ends past `vertex` along `out` (see [`End`]): a plane
-/// face at the vertex other than the edge's two faces.
+/// How far along `along` from `p` the line through it meets `face`'s
+/// surface, near `guess`; `None` where it does not cross it there.
+fn meets_surface(topo: &Topology, face: FaceId, p: Point3, along: Vec3, guess: f64) -> Option<f64> {
+    const STEPS: usize = 50;
+    let surface = topo.face(face).ok()?.surface();
+    let mut t = guess;
+    for _ in 0..STEPS {
+        let q = p + along * t;
+        let (u, v) = surface.project_point(q)?;
+        let n = surface.normal(u, v).normalize().ok()?;
+        let slope = n.dot(along);
+        if slope.abs() < 0.1 {
+            return None;
+        }
+        let foot = surface.evaluate(u, v)?;
+        let step = n.dot(foot - q) / slope;
+        t += step;
+        if step.abs() <= 1e-10 * (t - guess).abs().max(1.0) {
+            // The foot stands where the line crosses, not off a trimmed
+            // patch's side.
+            let q = p + along * t;
+            let (u, v) = surface.project_point(q)?;
+            return ((surface.evaluate(u, v)? - q).length() <= 1e-7).then_some(t);
+        }
+    }
+    None
+}
+
+/// How the material ends past `vertex` along `out` (see [`End`]): a face at
+/// the vertex other than the edge's two faces, a plane where there is one.
 fn end_plane(
     topo: &Topology,
     faces: &[FaceId],
@@ -245,6 +277,7 @@ fn end_plane(
 ) -> Result<Option<End>, crate::OperationsError> {
     let p = topo.vertex(vertex)?.point();
     let mut found = None;
+    let mut curved = Vec::new();
     for &face in faces {
         if sides.contains(&face) {
             continue;
@@ -252,12 +285,15 @@ fn end_plane(
         if !brepkit_topology::explorer::face_vertices(topo, face)?.contains(&vertex) {
             continue;
         }
-        let FaceSurface::Plane { .. } = topo.face(face)?.surface() else {
-            continue;
-        };
         let Some(n) = outward(topo, face, p) else {
             continue;
         };
+        if !topo.face(face)?.surface().is_planar() {
+            if n.dot(out) > 0.2 {
+                curved.push(face);
+            }
+            continue;
+        }
         // It faces on along the edge, so the material ends there; or it
         // faces back square to the edge, a wall the material runs on past.
         let end = if n.dot(out) > 0.2 {
@@ -271,6 +307,9 @@ fn end_plane(
             return Ok(None);
         }
         found = Some(end);
+    }
+    if let (None, &[face]) = (found, curved.as_slice()) {
+        found = Some(End::Curved(face));
     }
     Ok(found)
 }
@@ -520,6 +559,7 @@ fn prism(
     let mut along_at = [0.0; 2];
     let mut reach = [0.0_f64; 2];
     let mut stops = [false; 2];
+    let mut curved = [false; 2];
     // Whether each end lies square to the edge, and where along the edge the
     // section first comes to it.
     let mut square = [false; 2];
@@ -528,17 +568,28 @@ fn prism(
         let Some(end_kind) = end_plane(topo, faces, vertex, [f1, f2], dir)? else {
             return Ok(None);
         };
-        let (End::RunOut(n, q) | End::Wall(n, q)) = end_kind;
         // A wall the material runs on past, or an end face square to the
         // edge: the cut stops on its plane (run on, it would cut a step
         // just past the end).
-        square[k] = 1.0 - n.dot(along).abs() <= 1e-9;
+        square[k] = match end_kind {
+            End::RunOut(n, _) | End::Wall(n, _) => 1.0 - n.dot(along).abs() <= 1e-9,
+            End::Curved(_) => false,
+        };
+        curved[k] = matches!(end_kind, End::Curved(_));
         stops[k] = matches!(end_kind, End::Wall(..)) || square[k];
-        // Along the edge from `a` to the end plane through a point `p` of
+        // Along the edge from `a` to the end face through a point `p` of
         // the section.
         let hit = |p: Point3| -> Option<f64> {
-            let denom = n.dot(along);
-            (denom.abs() > 1e-9).then(|| n.dot(q - p) / denom)
+            match end_kind {
+                End::RunOut(n, q) | End::Wall(n, q) => {
+                    let denom = n.dot(along);
+                    (denom.abs() > 1e-9).then(|| n.dot(q - p) / denom)
+                }
+                End::Curved(face) => {
+                    let guess = if k == 0 { 0.0 } else { length };
+                    meets_surface(topo, face, p, along, guess)
+                }
+            }
         };
         let Some(t) = hit(centroid) else {
             return Ok(None);
@@ -564,13 +615,14 @@ fn prism(
         }
     }
     // A wall's part of the prism ends square to the edge. Where it reaches an
-    // end the material leaves aslant, it would stand out past the part there.
+    // end the material leaves aslant, it would stand out past the part there,
+    // unless the wall itself runs on past the end.
     for (k, inner) in short_of.into_iter().enumerate() {
         let reaches = |clip: &Clip| {
             if k == 0 {
-                clip.lo < inner
+                clip.lo < inner && clip.wall[0] > reach[0] - r
             } else {
-                clip.hi > inner
+                clip.hi > inner && clip.wall[1] < reach[1] + r
             }
         };
         if !square[k] && clips.iter().any(reaches) {
@@ -579,9 +631,16 @@ fn prism(
     }
     // Past an end the material runs out at, on by a margin; at a wall, to
     // its plane exactly.
-    let margin = 1e-2 * r;
-    let back = -reach[0] + if stops[0] { 0.0 } else { margin };
-    let run = reach[1] + if stops[1] { 0.0 } else { margin } + back;
+    // Past a curved end the prism runs well on: the round leaves its faces
+    // along the end's own borders, and an end cap just past where it crosses
+    // them would all but graze the crossing.
+    let margin = |k: usize| match (stops[k], curved[k]) {
+        (true, _) => 0.0,
+        (false, true) => 0.5 * r,
+        (false, false) => 1e-2 * r,
+    };
+    let back = -reach[0] + margin(0);
+    let run = reach[1] + margin(1) + back;
     if back < 0.0 || run <= 0.0 || length <= 0.0 {
         return Ok(None);
     }
@@ -900,10 +959,19 @@ fn walls_under_contact(
         if wall_normal.dot(a - s) <= 0.0 {
             continue;
         }
-        let farthest = brepkit_topology::explorer::face_vertices(topo, wall)?
+        let on_wall: Vec<Point3> = brepkit_topology::explorer::face_vertices(topo, wall)?
             .into_iter()
             .filter_map(|v| topo.vertex(v).ok().map(Vertex::point))
-            .map(|q| (q - s).dot(face_normal))
+            .collect();
+        let taken = on_wall
+            .iter()
+            .map(|&q| (q - a).dot(along))
+            .fold([f64::INFINITY, f64::NEG_INFINITY], |[lo, hi], t| {
+                [lo.min(t), hi.max(t)]
+            });
+        let farthest = on_wall
+            .iter()
+            .map(|&q| (q - s).dot(face_normal))
             .fold(0.0_f64, |m, d| if d.abs() > m.abs() { d } else { m });
         if farthest <= TOL {
             continue;
@@ -923,6 +991,7 @@ fn walls_under_contact(
             } else {
                 hi
             },
+            wall: taken,
         });
     }
     Ok(clips)
@@ -990,9 +1059,56 @@ fn wall_block(
     crate::extrude::extrude(topo, face, p.along, hi - lo)
 }
 
+/// `p` as a solid, stopping at each wall's plane over the wall's stretch;
+/// `None` where a wall's part cannot be cut off it exactly.
+fn tool(topo: &mut Topology, p: &Prism, r: f64) -> Result<Option<SolidId>, crate::OperationsError> {
+    let base = section_face(topo, p)?;
+    let mut tool = crate::extrude::extrude(topo, base, p.along, p.run)?;
+    for clip in &p.clips {
+        let block = wall_block(topo, p, clip, r)?;
+        match crate::boolean::boolean_with_options(
+            topo,
+            crate::boolean::BooleanOp::Cut,
+            tool,
+            block,
+            crate::boolean::BooleanOptions {
+                mesh_fallback: false,
+                ..crate::boolean::BooleanOptions::default()
+            },
+        ) {
+            Ok(outside) => tool = outside,
+            Err(e) => {
+                log::debug!("fillet by prisms: a wall's clip failed: {e}");
+                return Ok(None);
+            }
+        }
+    }
+    Ok(Some(tool))
+}
+
+/// What rounding the one edge `edge` of `solid` at `r` cuts away, or `None`
+/// where it is no edge [`fillet_by_prisms`] takes.
+///
+/// # Errors
+///
+/// Returns an error on a failed topology lookup.
+pub fn edge_tool(
+    topo: &mut Topology,
+    solid: SolidId,
+    edge: EdgeId,
+    r: f64,
+) -> Result<Option<SolidId>, crate::OperationsError> {
+    let faces = brepkit_topology::explorer::solid_faces(topo, solid)?;
+    let adjacency = brepkit_topology::adjacency::AdjacencyIndex::build_from_faces(topo, &faces)?;
+    match prism(topo, &faces, &adjacency, edge, r, &[])? {
+        Some(p) => tool(topo, &p, r),
+        None => Ok(None),
+    }
+}
+
 /// Rounds `edges` at `radius` by cutting away each one's prism (see the
 /// module docs). `None` unless every edge is a straight convex edge between
-/// planes and cylinders along it ending on plane faces, no three of them
+/// planes and cylinders along it ending on faces it runs out at, no three of them
 /// meeting at a corner, or when a cut fails or takes nothing off, the
 /// material taken off is more than the prisms hold or less than the largest,
 /// or the result is not valid or falls into more pieces than the part.
@@ -1054,25 +1170,9 @@ pub fn fillet_by_prisms(
     let mut result = solid;
     let mut left = before;
     for p in &prisms {
-        let base = section_face(topo, p)?;
-        let mut tool = crate::extrude::extrude(topo, base, p.along, p.run)?;
-        // The prism stops at each wall's plane, over the wall's stretch.
-        for clip in &p.clips {
-            let block = wall_block(topo, p, clip, radius)?;
-            match crate::boolean::boolean_with_options(
-                topo,
-                crate::boolean::BooleanOp::Cut,
-                tool,
-                block,
-                opts,
-            ) {
-                Ok(outside) => tool = outside,
-                Err(e) => {
-                    log::debug!("fillet by prisms: a wall's clip failed: {e}");
-                    return Ok(None);
-                }
-            }
-        }
+        let Some(tool) = tool(topo, p, radius)? else {
+            return Ok(None);
+        };
         match crate::boolean::boolean_with_options(
             topo,
             crate::boolean::BooleanOp::Cut,

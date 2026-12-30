@@ -273,7 +273,45 @@ fn fillet_some_way(
         Ok(None) => {}
         Err(e) => log::debug!("fillet rim by ring: {e}"),
     }
+    // The edges the walking engine rounds, by it, and the few it cannot by
+    // cutting each one's round from the result.
+    match crate::fillet_cut_refused::fillet_cutting_refused(topo, solid, edges, radius) {
+        Ok(Some(rounded)) => {
+            return Ok(BlendResult {
+                solid: rounded,
+                succeeded: edges.to_vec(),
+                failed: Vec::new(),
+                is_partial: false,
+            });
+        }
+        Ok(None) => {}
+        Err(e) => log::debug!("fillet cutting refused edges: {e}"),
+    }
     direct
+}
+
+/// `edges` of `solid` rounded together by the walking engine, where it
+/// rounds them all.
+pub(crate) fn rounded_directly(
+    topo: &mut Topology,
+    solid: SolidId,
+    edges: &[EdgeId],
+    radius: f64,
+) -> Option<SolidId> {
+    fillet_directly(topo, solid, edges, radius)
+        .ok()
+        .filter(|result| result.failed.is_empty())
+        .map(|result| result.solid)
+}
+
+/// Whether the walking engine rounds `edge` of `solid` on its own.
+pub(crate) fn rounds_directly(
+    topo: &mut Topology,
+    solid: SolidId,
+    edge: EdgeId,
+    radius: f64,
+) -> bool {
+    rounded_directly(topo, solid, &[edge], radius).is_some()
 }
 
 /// `edges` of `solid` rounded by the walking engine as they are.

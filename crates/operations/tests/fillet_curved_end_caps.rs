@@ -268,17 +268,21 @@ fn d_prism_with_hole(topo: &mut Topology, y: f64, z: f64) -> SolidId {
 }
 
 #[test]
-fn a_round_whose_notch_would_cross_a_hole_in_its_curved_cap_is_refused() {
+fn a_round_takes_off_a_blind_hole_that_lies_wholly_in_its_corner() {
     // The hole's mouth lies in the corner the round of the top edge takes
-    // off the arc wall: the notch would cut through the hole's wall.
+    // off the arc wall, and the hole ends inside that corner: the walked
+    // round's notch would cross it, and the cut leaves nothing of it.
     let mut topo = Topology::new();
-    let solid = d_prism_with_hole(&mut topo, 4.5, 5.6);
-    let edge = D.side_edge(&topo, solid, H);
-    let refused = match fillet_v2(&mut topo, solid, &[edge], 2.0) {
-        Err(_) => true,
-        Ok(result) => !result.failed.is_empty(),
-    };
-    assert!(refused, "the notch crosses the hole's mouth");
+    let bored = d_prism_with_hole(&mut topo, 4.5, 5.6);
+    let plain = D.prism(&mut topo);
+    let [left, whole] = [bored, plain].map(|solid| {
+        let edge = D.side_edge(&topo, solid, H);
+        let result = fillet_v2(&mut topo, solid, &[edge], 2.0).unwrap();
+        assert!(result.failed.is_empty(), "{:?}", result.failed);
+        assert!(validate_solid(&topo, result.solid).unwrap().is_valid());
+        solid_volume(&topo, result.solid, 1e-3).unwrap()
+    });
+    assert!((left - whole).abs() < 1e-5, "{left} for {whole}");
 }
 
 #[test]

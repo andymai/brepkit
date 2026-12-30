@@ -604,12 +604,12 @@ fn bored_vault(topo: &mut Topology, y: f64, z: f64, bore: f64, splines: bool) ->
 }
 
 #[test]
-fn a_bore_between_the_arc_and_its_chord_is_in_the_rounds_way() {
+fn a_bore_between_the_arc_and_its_chord_goes_with_the_corner() {
     bore_between_the_arc_and_its_chord(false);
 }
 
 #[test]
-fn a_bore_between_a_spline_arc_and_its_chord_is_in_the_rounds_way() {
+fn a_bore_between_a_spline_arc_and_its_chord_goes_with_the_corner() {
     bore_between_the_arc_and_its_chord(true);
 }
 
@@ -631,14 +631,19 @@ fn bore_between_the_arc_and_its_chord(splines: bool) {
         axis.0 + (chord.0 - axis.0) * middle,
         axis.1 + (chord.1 - axis.1) * middle,
     );
+    // The bore lies wholly in what the round takes off, so nothing of it is
+    // left: the solid is the unbored box's, rounded.
     let mut topo = Topology::new();
-    let (solid, edge) = bored_vault(&mut topo, y, z, sag / 4.0, splines);
-    let result = fillet_v2(&mut topo, solid, &[edge], r).and_then(all_blended);
-    let refusal = result.expect_err("a round over a bore in its end's way");
-    assert!(
-        refusal.to_string().contains("cross another boundary"),
-        "{refusal}"
-    );
+    let (bored, bored_edge) = bored_vault(&mut topo, y, z, sag / 4.0, splines);
+    let (whole, whole_edge) = vaulted_box(&mut topo, BOWED, Pick::Along { far: false });
+    let [left, expected] = [(bored, bored_edge), (whole, whole_edge)].map(|(solid, edge)| {
+        let result = fillet_v2(&mut topo, solid, &[edge], r).and_then(all_blended);
+        let rounded = result.unwrap();
+        assert!(validate_solid(&topo, rounded).unwrap().is_valid());
+        assert_eq!(solid_faces(&topo, rounded).unwrap().len(), 7);
+        solid_volume(&topo, rounded, 1e-3).unwrap()
+    });
+    assert!((left - expected).abs() < 1e-5, "{left} for {expected}");
 }
 
 #[test]
