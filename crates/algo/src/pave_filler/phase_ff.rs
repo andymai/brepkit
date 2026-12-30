@@ -1056,6 +1056,10 @@ pub fn perform(
                     )
                 };
 
+                if !is_closed && start_vid == end_vid && within_its_vertex(topo, start_vid, &raw)? {
+                    continue;
+                }
+
                 let edge = Edge::new(start_vid, end_vid, raw.curve.clone());
                 let edge_id = topo.add_edge(edge);
 
@@ -1130,6 +1134,28 @@ pub fn perform(
     }
 
     Ok(())
+}
+
+/// Whether an open section piece whose two ends took one vertex lies no
+/// farther from it than its ends do: a crumb left where a section runs off a
+/// face's edge, not a loop. A fitted section's end lies a fitting error off
+/// the edge it stops at, and the section goes on past the edge that far
+/// (1.2e-4 beyond a rim, both ends taking the rim's vertex). The piece bounds
+/// nothing, and kept it stays in the result as an edge run out and back.
+fn within_its_vertex(
+    topo: &Topology,
+    vertex: brepkit_topology::vertex::VertexId,
+    raw: &RawCurve,
+) -> Result<bool, AlgoError> {
+    const SAMPLES: u32 = 16;
+    let at = topo.vertex(vertex)?.point();
+    let ends = (raw.p_start - at).length().max((raw.p_end - at).length());
+    let (t0, t1) = raw.t_range;
+    Ok((1..SAMPLES).all(|k| {
+        let t = t0 + (t1 - t0) * f64::from(k) / f64::from(SAMPLES);
+        let p = raw.curve.evaluate_with_endpoints(t, raw.p_start, raw.p_end);
+        (p - at).length() <= ends * (1.0 + 1e-9)
+    }))
 }
 
 /// The vertex a section ends at: an operand vertex or a boundary vertex of
