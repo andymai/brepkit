@@ -114,7 +114,7 @@ pub fn fillet_over_recess(
 
 /// Whether `cut` is valid, one piece, and lighter than `solid` by no more
 /// than the rounds take off the `filled` part.
-fn is_whole(
+pub fn is_whole(
     topo: &mut Topology,
     solid: SolidId,
     filled: SolidId,
@@ -123,11 +123,11 @@ fn is_whole(
     radius: f64,
 ) -> Result<bool, OperationsError> {
     if !crate::validate::validate_solid(topo, cut)?.is_valid() {
-        log::debug!("fillet over a recess: the result is not valid");
+        log::debug!("fillet over a hole or recess: the result is not valid");
         return Ok(false);
     }
     if crate::compound_ops::solid_pieces(topo, cut)?.len() != 1 {
-        log::debug!("fillet over a recess: the result is in pieces");
+        log::debug!("fillet over a hole or recess: the result is in pieces");
         return Ok(false);
     }
     let volume = |s| crate::measure::solid_volume(topo, s, 1e-2 * radius);
@@ -135,7 +135,7 @@ fn is_whole(
     let taken = volume(solid)? - volume(cut)?;
     let most = whole - volume(rounded)?;
     if taken <= 0.0 || taken > most + 1e-4 * whole {
-        log::debug!("fillet over a recess: took off {taken}, at most {most} expected");
+        log::debug!("fillet over a hole or recess: took off {taken}, at most {most} expected");
         return Ok(false);
     }
     Ok(true)
@@ -219,7 +219,7 @@ fn recesses(
 }
 
 /// Where an oriented edge starts and ends.
-fn ends(topo: &Topology, oe: OrientedEdge) -> Result<(VertexId, VertexId), OperationsError> {
+pub fn ends(topo: &Topology, oe: OrientedEdge) -> Result<(VertexId, VertexId), OperationsError> {
     let edge = topo.edge(oe.edge())?;
     Ok(if oe.is_forward() {
         (edge.start(), edge.end())
@@ -229,7 +229,7 @@ fn ends(topo: &Topology, oe: OrientedEdge) -> Result<(VertexId, VertexId), Opera
 }
 
 /// Points along an edge, its ends among them.
-fn samples(topo: &Topology, edge: EdgeId) -> Result<Vec<Point3>, OperationsError> {
+pub fn samples(topo: &Topology, edge: EdgeId) -> Result<Vec<Point3>, OperationsError> {
     let edge = topo.edge(edge)?;
     let (p, q) = (
         topo.vertex(edge.start())?.point(),
@@ -756,7 +756,7 @@ fn normal_at(surface: &FaceSurface, p: Point3) -> Option<Vec3> {
 }
 
 /// A ring of edges, or the same ring the other way round.
-fn turned(ring: &[OrientedEdge], forward: bool) -> Vec<OrientedEdge> {
+pub fn turned(ring: &[OrientedEdge], forward: bool) -> Vec<OrientedEdge> {
     if forward {
         return ring.to_vec();
     }
@@ -767,7 +767,7 @@ fn turned(ring: &[OrientedEdge], forward: bool) -> Vec<OrientedEdge> {
 }
 
 /// Adds a face without holes.
-fn add_face(
+pub fn add_face(
     topo: &mut Topology,
     wire: Vec<OrientedEdge>,
     surface: FaceSurface,
@@ -780,7 +780,7 @@ fn add_face(
 }
 
 /// The edges in order round their one loop, or `None` where they make none.
-fn chained(
+pub fn chained(
     topo: &Topology,
     mut edges: Vec<OrientedEdge>,
 ) -> Result<Option<Vec<OrientedEdge>>, OperationsError> {

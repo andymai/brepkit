@@ -264,6 +264,20 @@ fn fillet_some_way(
         Ok(None) => {}
         Err(e) => log::debug!("fillet rim by ring: {e}"),
     }
+    // A hole with straight walls whose mouth reaches under the rounds: filled
+    // just under its mouth, the edges rounded, and the filling cut out again.
+    match crate::fillet_over_mouth::fillet_over_mouths(topo, solid, edges, radius) {
+        Ok(Some(rounded)) => {
+            return Ok(BlendResult {
+                solid: rounded,
+                succeeded: edges.to_vec(),
+                failed: Vec::new(),
+                is_partial: false,
+            });
+        }
+        Ok(None) => {}
+        Err(e) => log::debug!("fillet over mouths: {e}"),
+    }
     // A recess whose mouth reaches under the rounds: filled, the edges
     // rounded, and the recess cut out again.
     match crate::fillet_over_recess::fillet_over_recess(topo, solid, edges, radius) {
