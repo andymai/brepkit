@@ -2212,8 +2212,12 @@ fn split_sections_at_seam_meridian(
 
 /// The points, in order from its start, where section `s` crosses the seam
 /// meridian at `seam_u`: where its `u`, lifted along it, passes a copy of
-/// the seam's. A crossing within `10 tol` of an end is that end's own. A
-/// closed section stays whole, as the band and hole splitters read it.
+/// the seam's. A crossing within `10 tol` of an end is that end's own, and so
+/// is one the section keeps to the seam from, to within a fit's error
+/// (`100 tol`), all the way to that end: a section ending tangent to the seam
+/// (a round's, whose cylinder touches the plane the seam ends) may stray
+/// across it just before. A closed section stays whole, as the band and hole
+/// splitters read it.
 ///
 /// The `u` is lifted from samples along the span the section's pcurve
 /// traces ([`super::pcurve_compute::edge_point_at`]: the shorter arc between
@@ -2257,6 +2261,17 @@ fn seam_crossings(s: &SectionEdge, surface: &FaceSurface, seam_u: f64, tol: f64)
         };
         Some(ellipse.map_or_else(|| from + wrap(u + shift - from), |u| u + shift))
     };
+    // Whether the section keeps to the seam from fraction `t` to its `end`.
+    let runs_out_along = |t: f64, end: f64| {
+        (1..=16).all(|i| {
+            let p = at((end - t).madd(f64::from(i) / 16.0, t));
+            surface.project_point(p).is_some_and(|(_, v)| {
+                surface
+                    .evaluate(seam_u, v)
+                    .is_some_and(|q| (p - q).length() <= tol * 100.0)
+            })
+        })
+    };
     let mut found: Vec<Point3> = Vec::new();
     for k in 0..SAMPLES {
         let (a, b) = (offsets[k as usize], offsets[k as usize + 1]);
@@ -2278,12 +2293,19 @@ fn seam_crossings(s: &SectionEdge, surface: &FaceSurface, seam_u: f64, tol: f64)
                     t_hi = mid;
                 }
             }
-            let p = at(0.5 * (t_lo + t_hi));
+            let t = 0.5 * (t_lo + t_hi);
+            let p = at(t);
             let on_seam = surface
                 .project_point(p)
                 .is_some_and(|(u, _)| wrap(u - seam_u).abs() < 1e-6);
             let clear = |q: Point3| (p - q).length() > tol * 10.0;
-            if on_seam && clear(s.start) && clear(s.end) && found.last().is_none_or(|&q| clear(q)) {
+            if on_seam
+                && clear(s.start)
+                && clear(s.end)
+                && found.last().is_none_or(|&q| clear(q))
+                && !runs_out_along(t, 0.0)
+                && !runs_out_along(t, 1.0)
+            {
                 found.push(p);
             }
         }
@@ -18874,6 +18896,46 @@ mod tests {
                 "from {start:?}: split at {:?}",
                 split[0].end
             );
+        }
+    }
+
+    /// A section ending on the seam, tangent to it, whose fit strays 5e-7
+    /// across it on its last 0.002: it meets the seam at its end alone. One
+    /// that swings well across the seam before it ends there is split.
+    #[test]
+    fn a_section_ending_tangent_to_the_seam_is_not_split_beside_its_end() {
+        use brepkit_math::nurbs::curve::NurbsCurve;
+
+        let surface = FaceSurface::Cylinder(
+            brepkit_math::surfaces::CylindricalSurface::new(
+                Point3::new(0.0, 0.0, 0.0),
+                brepkit_math::vec::Vec3::new(0.0, 0.0, 1.0),
+                10.0,
+            )
+            .unwrap(),
+        );
+        let FaceSurface::Cylinder(cylinder) = &surface else {
+            unreachable!()
+        };
+        let at = |across: f64, z: f64| {
+            Point3::new(0.0, 0.0, z) + cylinder.x_axis() * 10.0 + cylinder.y_axis() * across
+        };
+        for (middle, pieces) in [(-5e-4, 1), (-0.2, 2)] {
+            let poles = vec![at(0.499, 0.0), at(middle, 0.5), at(0.0, 1.0)];
+            let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+            let curve = NurbsCurve::new(2, knots, poles.clone(), vec![1.0; 3]).unwrap();
+            let spline = EdgeCurve::NurbsCurve(curve);
+            for (curve, start, end) in [
+                (spline.clone(), poles[0], poles[2]),
+                (spline.reversed().unwrap(), poles[2], poles[0]),
+            ] {
+                let section = SectionEdge {
+                    curve_3d: curve,
+                    ..line_section(start, end)
+                };
+                let split = split_sections_at_seam_meridian(&[section], &surface, 0.0, &[], 1e-7);
+                assert_eq!(split.len(), pieces, "from {start:?}: {split:?}");
+            }
         }
     }
 
