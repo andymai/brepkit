@@ -41,7 +41,6 @@ pub fn read_step(input: &str, topo: &mut Topology) -> Result<Vec<SolidId>, IoErr
     let own_export = header.contains(super::EXPORT_DESCRIPTION);
     let legacy_bounds = own_export && !header.contains(super::ISO_FACE_BOUNDS);
     let mut builder = StepBuilder::new(topo, &entities, legacy_bounds);
-    builder.own_export = own_export;
     builder.legacy_cones = own_export && !header.contains(super::ISO_CONE_ANGLES);
     builder.unstated_senses = own_export
         && !entities
@@ -124,7 +123,6 @@ fn parse_entity_id(s: &str) -> Option<u64> {
 // ── Building ────────────────────────────────────────────────────────
 
 /// Reconstructs topology from parsed STEP entities.
-#[allow(clippy::struct_excessive_bools)]
 struct StepBuilder<'a> {
     topo: &'a mut Topology,
     entities: &'a HashMap<u64, StepEntity>,
@@ -132,11 +130,9 @@ struct StepBuilder<'a> {
     edge_cache: HashMap<u64, brepkit_topology::edge::EdgeId>,
     /// The vertex a face's vertex loop names, such as a cone's apex.
     vertex_loops: HashMap<brepkit_topology::face::FaceId, brepkit_topology::vertex::VertexId>,
-    /// A brepkit export. Those before 4.2.3 wrote an edge stored back along
-    /// its curve as running forward along it.
-    own_export: bool,
-    /// A brepkit export with no edge that says it runs against its curve:
-    /// one from before 4.2.3, or one that holds no such edge.
+    /// A brepkit export with no edge that says it runs against its curve.
+    /// Those before 4.2.3 wrote an edge stored back along its curve as running
+    /// forward along it; a later one holds no such edge.
     unstated_senses: bool,
     /// The loops that each edge is in, read when first asked for.
     edge_loops: std::cell::OnceCell<HashMap<u64, Vec<u64>>>,
@@ -180,7 +176,6 @@ impl<'a> StepBuilder<'a> {
             vertex_cache: HashMap::new(),
             edge_cache: HashMap::new(),
             vertex_loops: HashMap::new(),
-            own_export: false,
             unstated_senses: false,
             edge_loops: std::cell::OnceCell::new(),
             loop_splines: std::cell::RefCell::default(),
@@ -1813,7 +1808,7 @@ impl<'a> StepBuilder<'a> {
             } else {
                 // The kernel stores an edge back along a closed curve only as
                 // the shorter way round.
-                from <= to || (self.own_export && from - to <= 0.5 * (d1 - d0))
+                from <= to || (self.unstated_senses && from - to <= 0.5 * (d1 - d0))
             };
             if left_whole {
                 return Ok(if from > to {

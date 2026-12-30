@@ -968,10 +968,10 @@ fn an_old_export_s_edge_back_along_its_closed_curve_keeps_its_span() {
 }
 
 /// The same where the edge written back starts or ends where the curve
-/// closes. Its vertices leave two ways round, the longer of which its other
-/// edges run along. An export that states the senses is read as it states
-/// them, also where such an edge runs the longer way round. Vertices off the
-/// curve move the volume by less than their gap times the walls' area.
+/// closes. Its vertices leave two ways round, one of which its other edges
+/// run along. An export that states the senses is read as it states them,
+/// also where such an edge runs the longer way round. Vertices off the curve
+/// move the volume by less than their gap times the walls' area.
 #[test]
 fn an_export_s_edge_back_to_its_closed_curve_s_start_keeps_its_span() {
     let curve = outline(0.0);
@@ -999,6 +999,27 @@ fn an_export_s_edge_back_to_its_closed_curve_s_start_keeps_its_span() {
                 }
             }
         }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A brepkit export with one edge written against its curve states every
+/// sense: the edge on across the curve's start runs that way, also over more
+/// than half of the curve.
+#[test]
+fn an_export_that_states_its_senses_runs_an_edge_far_across_the_start() {
+    let curve = outline(0.0);
+    let truth = (outline_area() * HEIGHT, 1e-6, 0.37 * HEIGHT);
+    let mut wrong = Vec::new();
+    for cuts in [&[0.3, 0.45, 0.6][..], &[0.2, 0.3, 0.4], &[0.6, 0.8, 0.95]] {
+        let text = prism_along(&curve, &curve, cuts, |k| k != 0, 0.0);
+        let text = brepkit_export(&text, false);
+        wrong.extend(faults(
+            &format!("cut at {cuts:?}"),
+            &curve,
+            truth,
+            |topo, pose| part(topo, &text, pose),
+        ));
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
