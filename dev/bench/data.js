@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798624707802,
+  "lastUpdate": 1798625034375,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -85535,6 +85535,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 16648326,
             "range": "± 505730",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "553090bf47b72cdfe076d517b2d5843793cf238c",
+          "message": "fix(operations): stop a tangent chain where a convex edge turns concave (#3123)\n\n## What\n\n`query::tangent_chain` adds the edges that a round of the picked edges\nruns on along. It also ran on from a convex edge to a concave one where\nboth lie on one straight line between the same two planes. A round does\nnot carry on there: its ball is inside the material on one side and in\nthe open on the other. The extra edge then failed the whole fillet.\n\nThe chain now stops where the edge turns from convex to concave, or\nback. An edge whose bend cannot be read is treated as before.\n\n## Tests\n\n`tangent_chain_stops_where_a_convex_edge_turns_concave` cuts a block so\nthat one line is convex along half its length and concave along the\nother. Each half must stay alone, with the part as built, turned,\nmirrored, and both. It fails on `main`. The block's volume is checked\nagainst its known value first.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes `query::tangent_chain` so it stops where an edge turns from convex\nto concave along a straight line instead of continuing the chain. A\nround of a convex edge does not roll on into a concave one, so the extra\nedge previously made the whole fillet fail. The chain now stops at that\ntransition.\n\n- An edge's bend is read only where both of its faces agree. Where faces\nare wound against each other, as an old file's can be, the bend is\nunknown and the chain runs on as before.\n- An edge stored running down its curve's domain, as a boolean stores a\nsection it uses backward, is now read correctly; its tangent was\npreviously read along the curve instead of along the edge, which can\nmake a convex edge read as concave.\n\nTests cover as-built, turned, and mirrored parts plus both edge cases,\nand fail on `main`.\n\n<sup>Written for commit 2d5c52ea3ea2ce99b1c6356db438b1025f9d79c7.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3123?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-12-30T01:51:46-08:00",
+          "tree_id": "c1163260869be8b1c953124c8d89e2bfbdf48c48",
+          "url": "https://github.com/andymai/brepkit/commit/553090bf47b72cdfe076d517b2d5843793cf238c"
+        },
+        "date": 1798625021893,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1023302,
+            "range": "± 2335",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1086330,
+            "range": "± 2959",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 16750,
+            "range": "± 38",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 633415,
+            "range": "± 15104",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 23290356,
+            "range": "± 129368",
             "unit": "ns/iter"
           }
         ]
