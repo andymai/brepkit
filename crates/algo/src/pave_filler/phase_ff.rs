@@ -902,6 +902,10 @@ pub fn perform(
                 emit_exact_arc(topo, arena, fa, fb, raw, tol, &mut exact_arc_vertices);
             }
 
+            let piece_ends: Vec<Point3> = raw_curves
+                .iter()
+                .flat_map(|raw| [raw.p_start, raw.p_end])
+                .collect();
             for raw in raw_curves {
                 let mut raw = raw;
                 let mut skip_face = None;
@@ -1032,7 +1036,7 @@ pub fn perform(
                 }
 
                 if !is_closed {
-                    run_on_to_grazed_junctions(topo, arena, fa, fb, &mut raw);
+                    run_on_to_grazed_junctions(topo, arena, (fa, fb), &mut raw, &piece_ends, tol);
                 }
                 let marched = matches!(raw.curve, EdgeCurve::NurbsCurve(_));
                 let start_vid = match adopted_seam {
@@ -1562,13 +1566,16 @@ fn split_lens_off_boundary_edge(
 /// end is moved to the corner, along the section's own curve, when the
 /// corner lies on the curve's run past the end, no further than a quarter
 /// of the section's length, and the section's tangent there runs along the
-/// grazed edge.
+/// grazed edge. An end that another of the pair's sections ends at too, by
+/// `piece_ends` (every section's ends, this one's among them), is where one
+/// section was cut in two, and stays: the next piece runs on from it.
 fn run_on_to_grazed_junctions(
     topo: &Topology,
     arena: &GfaArena,
-    fa: FaceId,
-    fb: FaceId,
+    (fa, fb): (FaceId, FaceId),
     raw: &mut RawCurve,
+    piece_ends: &[Point3],
+    tol: Tolerance,
 ) {
     use brepkit_math::nurbs::projection::project_point_to_curve;
     // The sine of the angle within which the section runs along the edge.
@@ -1678,6 +1685,13 @@ fn run_on_to_grazed_junctions(
         // lies within a hair of it, the nearer the corner the closer (its
         // gap grows as the square of the run).
         let end = if t > t1 { raw.p_end } else { raw.p_start };
+        let ending_here = piece_ends
+            .iter()
+            .filter(|&&p| (p - end).length() <= tol.linear)
+            .count();
+        if ending_here > 1 {
+            continue;
+        }
         let grazes = grazed.into_iter().any(|e| {
             edge_points(e).is_some_and(|pts| {
                 edge_direction(&pts, q).is_some_and(|d| d.cross(along).length() <= ALONG)
@@ -16504,6 +16518,97 @@ mod tests {
                 && t - raw.t_range.0 > 0.0
                 && raw.t_range.1 - t > 0.0,
             "a half of the section at {t} has no length"
+        );
+    }
+
+    /// A section along y = x^2 / 1000 that grazes into the corner at the
+    /// origin, where a side of one face crosses a side of the other, the
+    /// trim having stopped it at x = 1. Its end there runs on to the corner,
+    /// but not where the section's next piece starts from it.
+    #[test]
+    fn a_grazing_end_runs_on_to_its_corner_unless_the_next_piece_starts_there() {
+        let mut topo = Topology::new();
+        let mut arena = GfaArena::new();
+        let tol = Tolerance::new();
+        let square = |topo: &mut Topology, corners: [(f64, f64); 4]| {
+            let vs =
+                corners.map(|(x, y)| topo.add_vertex(Vertex::new(Point3::new(x, y, 0.0), 1e-7)));
+            let edges = [0, 1, 2, 3]
+                .map(|k| topo.add_edge(Edge::new(vs[k], vs[(k + 1) % 4], EdgeCurve::Line)));
+            let wire = topo.add_wire(
+                brepkit_topology::wire::Wire::new(
+                    edges
+                        .iter()
+                        .map(|&e| brepkit_topology::wire::OrientedEdge::new(e, true))
+                        .collect(),
+                    true,
+                )
+                .unwrap(),
+            );
+            let plane = FaceSurface::Plane {
+                normal: Vec3::new(0.0, 0.0, 1.0),
+                d: 0.0,
+            };
+            let face = topo.add_face(brepkit_topology::face::Face::new(wire, vec![], plane));
+            (face, edges[0])
+        };
+        let (fa, along) = square(
+            &mut topo,
+            [(-5.0, 0.0), (15.0, 0.0), (15.0, 9.0), (-5.0, 9.0)],
+        );
+        let (fb, across) = square(
+            &mut topo,
+            [(0.0, 5.0), (0.0, -5.0), (15.0, -5.0), (15.0, 5.0)],
+        );
+        let corner = topo.add_vertex(Vertex::new(Point3::new(0.0, 0.0, 0.0), 1e-7));
+        arena.interference.ee.push(Interference::EE {
+            e1: along,
+            e2: across,
+            new_vertex: Some(corner),
+            common_pave_block: None,
+        });
+        let curve = brepkit_math::nurbs::curve::NurbsCurve::new(
+            2,
+            vec![0.0, 0.0, 0.0, 10.0, 10.0, 10.0],
+            vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(5.0, 0.0, 0.0),
+                Point3::new(10.0, 0.1, 0.0),
+            ],
+            vec![1.0; 3],
+        )
+        .unwrap();
+        let piece = |t0: f64, t1: f64| {
+            let (p_start, p_end) = (curve.evaluate(t0), curve.evaluate(t1));
+            RawCurve {
+                curve: EdgeCurve::NurbsCurve(curve.clone()),
+                bbox: Aabb3::from_points([p_start, p_end]),
+                t_range: (t0, t1),
+                p_start,
+                p_end,
+            }
+        };
+        let (short, rest) = (piece(1.0, 10.0), piece(0.0, 1.0));
+        let ends = |raws: &[&RawCurve]| -> Vec<Point3> {
+            raws.iter().flat_map(|r| [r.p_start, r.p_end]).collect()
+        };
+
+        let mut alone = short.clone();
+        run_on_to_grazed_junctions(&topo, &arena, (fa, fb), &mut alone, &ends(&[&short]), tol);
+        assert!(
+            alone.t_range.0.abs() < 1e-9,
+            "stopped at {:?}",
+            alone.t_range
+        );
+        assert!((alone.p_start - Point3::new(0.0, 0.0, 0.0)).length() < 1e-12);
+
+        let mut cut = short.clone();
+        let both = ends(&[&short, &rest]);
+        run_on_to_grazed_junctions(&topo, &arena, (fa, fb), &mut cut, &both, tol);
+        assert!(
+            (cut.t_range.0 - 1.0).abs() < 1e-12,
+            "the piece runs over the next one, to {:?}",
+            cut.t_range
         );
     }
 }
