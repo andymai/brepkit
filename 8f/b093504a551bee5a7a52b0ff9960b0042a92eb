@@ -1,0 +1,29 @@
+crates/io/src/step/reader.rs
+  s_41b62f23fdb57f::t_16a240e1ec164c 1789-1791,1793,1941,2907-2922,2935
+crates/io/tests/step_edge_round_closed_spline.rs
+  s_d24a3fa45459cf::t_d84aa00d8704bd 1006-1056
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8fb093504a551bee5a7a52b0ff9960b0042a92eb",
+  "prompts": {},
+  "sessions": {
+    "s_41b62f23fdb57f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "09e606c1-53dd-4a44-bc95-1ef463bb26e2",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_d24a3fa45459cf": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ff8132d1-c3da-4551-bd93-4e0bc531ddda",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
