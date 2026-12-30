@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798628262045,
+  "lastUpdate": 1798628704820,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -85643,6 +85643,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 23165059,
             "range": "± 75351",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a574d865fd9e8a60f2c7c98494c129aa5c4daa4b",
+          "message": "fix(blend): hand rounds over far along a shallow crease (#3133)\n\nTwo rounds along one face hand over at the ball resting on that face and\non the crease between their walls. A crease that leaves the face at a\nshallow angle holds that point many radii from the corner. The search\nfor it stopped at four radii, so the rounds ended on their own sections\nand the trimmed face's wire crossed itself. It now runs out to sixteen,\nat the same spacing.\n\n**Test:** a block whose top falls away by 1.5 degrees along a crease at\n10 degrees to the rounded edge, as built, turned and mirrored. The\nhand-over lies 5.8 radii out. The volume is compared with the closed\nform. Without the fix the fillet is refused.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes fillet blending hand-overs along shallow creases, which were being\nmissed and produced self-crossing trimmed face wires.\n\n- The hand-over search reached only four radii from the corner; a crease\nleaving the face at a shallow angle puts the hand-over further out, so\nthe search now reaches sixteen radii at the same spacing.\n- Adds a test with a block whose top falls away by 1.5 degrees along a\ncrease at 10 degrees to the rounded edge, run as built, turned, and\nmirrored, comparing the fillet's volume to a closed form.\n\n<sup>Written for commit 01be27c5f51e3cb920b77b190510bffedfa5742d.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3133?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-30T02:54:55-08:00",
+          "tree_id": "2a8b886f492332996a18ec9fcf9b72719537da7b",
+          "url": "https://github.com/andymai/brepkit/commit/a574d865fd9e8a60f2c7c98494c129aa5c4daa4b"
+        },
+        "date": 1798628692555,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 768785,
+            "range": "± 9665",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 810355,
+            "range": "± 5536",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 12405,
+            "range": "± 109",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 486679,
+            "range": "± 32300",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 17134106,
+            "range": "± 188903",
             "unit": "ns/iter"
           }
         ]
