@@ -92,6 +92,7 @@ pub fn exact_plane_section(
     normal: Vec3,
     d: f64,
 ) -> Result<Vec<PlaneSection>, MathError> {
+    let (normal, d) = unit_plane(normal, d)?;
     match surface {
         AnalyticSurface::Cylinder(cyl) if normal.dot(cyl.axis()).abs() < 1e-10 => {
             return plane_cylinder_rulings(cyl, normal, d);
@@ -303,6 +304,17 @@ fn plane_cone_apex_rulings(
         .collect()
 }
 
+/// The plane `dot(normal, p) = d` with a unit normal, as it comes where its
+/// normal is unit to rounding. A file's twelve digits leave a normal 1e-13
+/// off unit, and a section's axes built on it as far off.
+fn unit_plane(normal: Vec3, d: f64) -> Result<(Vec3, f64), MathError> {
+    let len = normal.length();
+    if (len - 1.0).abs() <= 4.0 * f64::EPSILON {
+        return Ok((normal, d));
+    }
+    Ok((normal.normalize()?, d / len))
+}
+
 /// Compute exact intersection curves between a plane and an analytic surface.
 ///
 /// Returns exact `Circle3D` or `Ellipse3D` where possible, falling back to
@@ -338,6 +350,7 @@ pub fn exact_plane_analytic_reaching(
     plane_d: f64,
     reach: f64,
 ) -> Result<Vec<ExactIntersectionCurve>, MathError> {
+    let (plane_normal, plane_d) = unit_plane(plane_normal, plane_d)?;
     match surface {
         AnalyticSurface::Cylinder(cyl) => exact_plane_cylinder(cyl, plane_normal, plane_d),
         AnalyticSurface::Sphere(sphere) => exact_plane_sphere(sphere, plane_normal, plane_d),
@@ -6282,6 +6295,39 @@ mod tests {
                 assert!(off_cone < 1e-8, "{shortfall}: off the cone by {off_cone}");
             }
         }
+    }
+
+    /// A file's twelve digits leave a normal 3.5e-13 off unit: a section's
+    /// axes come out unit all the same, and its points on both surfaces.
+    #[test]
+    fn a_plane_of_twelve_digits_gives_a_section_on_unit_axes() {
+        let normal = Vec3::new(-0.982_872_186_934, 0.0, 0.184_288_535_05);
+        assert!((normal.length() - 1.0).abs() > 1e-13);
+        let d = 11.0;
+        let z = Vec3::new(0.0, 0.0, 1.0);
+        let origin = Point3::new(1.0, 2.0, 3.0);
+        let cylinder = CylindricalSurface::new(origin, z, 2.0).unwrap();
+        let cone = ConicalSurface::new(origin, z, 1.5).unwrap();
+        for surface in [
+            AnalyticSurface::Cylinder(&cylinder),
+            AnalyticSurface::Cone(&cone),
+        ] {
+            let sections = exact_plane_section(surface, normal, d).unwrap();
+            for section in &sections {
+                let PlaneSection::Ellipse(ellipse) = section else {
+                    continue;
+                };
+                for axis in [ellipse.u_axis(), ellipse.v_axis(), ellipse.normal()] {
+                    assert!((axis.length() - 1.0).abs() <= 8.0 * f64::EPSILON);
+                }
+                for k in 0..8 {
+                    let p = ellipse.evaluate(f64::from(k));
+                    assert!((dot_np(normal, p) - d).abs() < 1e-11);
+                }
+            }
+        }
+        let cut = exact_plane_section(AnalyticSurface::Cylinder(&cylinder), normal, d).unwrap();
+        assert!(matches!(cut[..], [PlaneSection::Ellipse(_)]));
     }
 
     #[test]

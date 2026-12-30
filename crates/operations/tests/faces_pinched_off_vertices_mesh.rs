@@ -22,6 +22,7 @@ use brepkit_operations::tessellate::{
 use brepkit_operations::transform::transform_solid;
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{Edge, EdgeCurve};
+use brepkit_topology::explorer::solid_edges;
 use brepkit_topology::face::{Face, FaceId, FaceSurface};
 use brepkit_topology::shell::Shell;
 use brepkit_topology::solid::{Solid, SolidId};
@@ -38,9 +39,13 @@ fn exact_cut(topo: &mut Topology, solid: SolidId, tool: SolidId) -> SolidId {
 
 /// Turns (1) or mirrors (2, 3) both solids, or leaves them upright.
 fn posed(topo: &mut Topology, pose: usize, solids: [SolidId; 2]) -> [SolidId; 2] {
+    solids.map(|solid| posed_one(topo, pose, solid))
+}
+
+fn posed_one(topo: &mut Topology, pose: usize, solid: SolidId) -> SolidId {
     let at = Point3::new(0.3, 0.0, 0.0);
     let turn = Mat4::rotation_z(0.7) * Mat4::rotation_x(0.4) * Mat4::rotation_y(0.3);
-    solids.map(|solid| match pose {
+    match pose {
         0 => solid,
         1 => {
             transform_solid(topo, solid, &turn).unwrap();
@@ -48,7 +53,7 @@ fn posed(topo: &mut Topology, pose: usize, solids: [SolidId; 2]) -> [SolidId; 2]
         }
         2 => mirror(topo, solid, at, Vec3::new(1.0, 0.2, 0.1)).unwrap(),
         _ => mirror(topo, solid, at, Vec3::new(0.3, 0.9, 0.2)).unwrap(),
-    })
+    }
 }
 
 /// How many triangles run each mesh edge, up and down its vertex order.
@@ -556,6 +561,50 @@ fn a_hole_touching_a_rim_with_one_corner_stays_clear_with_another() {
                 "{what}: the mesh covers {covered}, the disc {want}"
             );
             assert!(mesh.indices.len() < 6000, "{what}: {}", mesh.indices.len());
+        }
+    }
+}
+
+/// A file's edge can end off its vertex, within the vertex's tolerance. The
+/// curve's end then lies beside the next edge's last chord, on the faces the
+/// two share, and it is that chord's own corner: the face is not pinched there.
+#[test]
+fn an_edge_that_ends_short_of_its_corner_beside_the_next_edge_meshes_closed() {
+    for short in [2e-5, 1e-3, 8e-3] {
+        for beside in [-4e-6, 0.0, 4e-6] {
+            for pose in 0..4 {
+                let mut topo = Topology::new();
+                let block = make_box(&mut topo, 20.0, 10.0, 5.0).unwrap();
+                // Both long edges of the wall y = 10 stop at y = 10 - short.
+                for edge in solid_edges(&topo, block).unwrap() {
+                    let data = topo.edge(edge).unwrap();
+                    let (start, end) = (data.start(), data.end());
+                    let [a, b] = [start, end].map(|v| topo.vertex(v).unwrap().point());
+                    if a.y().min(b.y()) < 9.0 || (a.x() - b.x()).abs() < 1.0 {
+                        continue;
+                    }
+                    let off = |p: Point3| {
+                        if p.x() < 1.0 {
+                            Point3::new(beside, p.y() - short, p.z())
+                        } else {
+                            p
+                        }
+                    };
+                    let line = NurbsCurve::new(
+                        1,
+                        vec![0.0, 0.0, 1.0, 1.0],
+                        vec![off(a), off(b)],
+                        vec![1.0; 2],
+                    );
+                    let edge = topo.edge_mut(edge).unwrap();
+                    edge.set_curve(EdgeCurve::NurbsCurve(line.unwrap()));
+                    let corner = if a.x() < 1.0 { start } else { end };
+                    topo.vertex_mut(corner).unwrap().set_tolerance(1.1 * short);
+                }
+                let block = posed_one(&mut topo, pose, block);
+                let case = format!("short {short}, beside {beside}, pose {pose}");
+                assert_meshes_hold(&topo, block, (1000.0, 1e-3), 0, &case);
+            }
         }
     }
 }

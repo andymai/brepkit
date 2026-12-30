@@ -487,7 +487,7 @@ impl<'a> StepBuilder<'a> {
         &self,
         face: brepkit_topology::face::FaceId,
     ) -> Result<Option<bool>, IoError> {
-        use std::f64::consts::TAU;
+        use std::f64::consts::{FRAC_PI_2, TAU};
         const SAMPLES: u32 = 16;
         let f = self.topo.face(face)?;
         let surface = f.surface();
@@ -496,6 +496,7 @@ impl<'a> StepBuilder<'a> {
             FaceSurface::Torus(_) => true,
             FaceSurface::Plane { .. } | FaceSurface::Nurbs(_) => return Ok(None),
         };
+        let ball = matches!(surface, FaceSurface::Sphere(_));
         let near = |x: f64, last: f64| x - TAU * ((x - last) / TAU).round();
         let mut path: Vec<(f64, f64)> = Vec::new();
         for oe in self.topo.wire(f.outer_wire())?.edges() {
@@ -510,6 +511,13 @@ impl<'a> StepBuilder<'a> {
                 let Some((u, v)) = surface.project_point(p) else {
                     return Ok(None);
                 };
+                // At a pole the outline passes from one copy of the seam to
+                // the other, a whole turn on, which the path does not show: a
+                // ball's outline round a hole on its seam and up and down to
+                // both poles closes about the hole, not about the ball.
+                if ball && FRAC_PI_2 - v.abs() < 1e-6 {
+                    return Ok(None);
+                }
                 path.push(match path.last() {
                     Some(&(lu, lv)) => (near(u, lu), if tube { near(v, lv) } else { v }),
                     None => (u, v),
