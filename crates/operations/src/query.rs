@@ -208,24 +208,30 @@ fn faces_run_on(
 }
 
 /// Whether an edge of two faces is convex (`true`) or concave (`false`);
-/// `None` where its faces are tangent along it or it cannot be read.
+/// `None` where its faces are tangent along it, it cannot be read, or the
+/// faces are wound against each other, as an old file's can be: read from
+/// the one face it is then convex, from the other concave.
 fn edge_bend(topo: &Topology, edge: EdgeId, faces: &HashSet<FaceId>) -> Option<bool> {
     use crate::feature_recognition::{ConcavityType, classify_concavity, compute_dihedral_angle};
     let &[a, b] = faces.iter().copied().collect::<Vec<_>>().as_slice() else {
         return None;
     };
-    let face = topo.face(a).ok()?;
-    let forward = std::iter::once(face.outer_wire())
-        .chain(face.inner_wires().iter().copied())
-        .filter_map(|wire| topo.wire(wire).ok())
-        .flat_map(brepkit_topology::wire::Wire::edges)
-        .find(|oe| oe.edge() == edge)?
-        .is_forward();
-    match classify_concavity(compute_dihedral_angle(topo, a, b, edge, forward).ok()?) {
-        ConcavityType::Convex => Some(true),
-        ConcavityType::Concave => Some(false),
-        ConcavityType::Tangent => None,
-    }
+    let read_from = |first: FaceId, second: FaceId| -> Option<bool> {
+        let face = topo.face(first).ok()?;
+        let forward = std::iter::once(face.outer_wire())
+            .chain(face.inner_wires().iter().copied())
+            .filter_map(|wire| topo.wire(wire).ok())
+            .flat_map(brepkit_topology::wire::Wire::edges)
+            .find(|oe| oe.edge() == edge)?
+            .is_forward();
+        let angle = compute_dihedral_angle(topo, first, second, edge, forward).ok()?;
+        match classify_concavity(angle) {
+            ConcavityType::Convex => Some(true),
+            ConcavityType::Concave => Some(false),
+            ConcavityType::Tangent => None,
+        }
+    };
+    read_from(a, b).filter(|&convex| read_from(b, a) == Some(convex))
 }
 
 /// The edges a round of `edges` runs along: each picked edge, and every
@@ -657,12 +663,9 @@ mod tests {
 
     use super::*;
 
-    /// A stadium plate (two lines and two half circles, extruded): a picked
-    /// top line runs on round the whole top outline, tangent at each join;
-    /// the vertical edges, where a flat side meets a round end smoothly, are
-    /// left out, and so is the bottom.
-    #[test]
-    fn tangent_chain_runs_round_a_stadium_outline() {
+    /// A stadium plate: two lines and two half circles in the plane z = 0,
+    /// extruded to `height`.
+    fn stadium(topo: &mut Topology, height: f64) -> SolidId {
         use brepkit_math::curves::Circle3D;
         use brepkit_math::vec::{Point3, Vec3};
         use brepkit_topology::edge::{Edge, EdgeCurve};
@@ -670,8 +673,7 @@ mod tests {
         use brepkit_topology::vertex::Vertex;
         use brepkit_topology::wire::{OrientedEdge, Wire};
 
-        let (length, radius, height) = (6.0, 2.0, 1.0);
-        let mut topo = Topology::new();
+        let (length, radius) = (6.0, 2.0);
         let z = Vec3::new(0.0, 0.0, 1.0);
         let corners = [
             (0.0, -radius),
@@ -695,7 +697,17 @@ mod tests {
             vec![],
             FaceSurface::Plane { normal: z, d: 0.0 },
         ));
-        let solid = crate::extrude::extrude(&mut topo, face, z, height).unwrap();
+        crate::extrude::extrude(topo, face, z, height).unwrap()
+    }
+
+    /// A picked top line of a stadium plate runs on round the whole top
+    /// outline, tangent at each join; the vertical edges, where a flat side
+    /// meets a round end smoothly, are left out, and so is the bottom.
+    #[test]
+    fn tangent_chain_runs_round_a_stadium_outline() {
+        let height = 1.0;
+        let mut topo = Topology::new();
+        let solid = stadium(&mut topo, height);
 
         let at_height = |edge: EdgeId, h: f64| {
             let edge = topo.edge(edge).unwrap();
@@ -778,6 +790,39 @@ mod tests {
         got.sort_unstable_by_key(|e| e.index());
         pieces.sort_unstable_by_key(|e| e.index());
         assert_eq!(got, pieces, "both pieces, and nothing else");
+    }
+
+    /// The plate's round walls flagged the wrong way round, as an old file's
+    /// are read: a rim edge there has no bend that both of its faces agree
+    /// on, and the chain runs on round the outline from each of its edges.
+    #[test]
+    fn tangent_chain_runs_on_past_faces_wound_against_each_other() {
+        let height = 1.0;
+        let mut topo = Topology::new();
+        let solid = stadium(&mut topo, height);
+        for face in brepkit_topology::explorer::solid_faces(&topo, solid).unwrap() {
+            let face = topo.face_mut(face).unwrap();
+            if matches!(face.surface(), FaceSurface::Cylinder(_)) {
+                face.set_reversed(!face.is_reversed());
+            }
+        }
+        let mut top: Vec<EdgeId> = solid_edges(&topo, solid)
+            .unwrap()
+            .into_iter()
+            .filter(|&e| {
+                let edge = topo.edge(e).unwrap();
+                [edge.start(), edge.end()]
+                    .iter()
+                    .all(|&v| (topo.vertex(v).unwrap().point().z() - height).abs() < 1e-9)
+            })
+            .collect();
+        top.sort_unstable_by_key(|e| e.index());
+        assert_eq!(top.len(), 4);
+        for &pick in &top {
+            let mut chain = tangent_chain(&topo, solid, &[pick], 1e-3).unwrap();
+            chain.sort_unstable_by_key(|e| e.index());
+            assert_eq!(chain, top, "from {pick:?}");
+        }
     }
 
     /// A straight line that is a convex edge along half of a part and a
