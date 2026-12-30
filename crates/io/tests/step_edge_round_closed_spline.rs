@@ -128,22 +128,22 @@ fn curve_record(s: &mut StepText, curve: &NurbsCurve) -> u64 {
 /// a vertex at each of the parameters `cuts` of `curve`, in
 /// their order round it. With `against`, every other edge of the outline is
 /// written from its end back to its start, against the curve. The vertices
-/// stand `gap` off the curve, by turns outside and inside it, and as far back
-/// along it. The file states an uncertainty of twice that.
+/// stand `gap` off the curve, by turns outside and inside it, and the file
+/// states an uncertainty of twice that.
 fn prism(curve: &NurbsCurve, wall: &NurbsCurve, cuts: &[f64], against: bool, gap: f64) -> String {
     let along = |k: usize| !against || k.is_multiple_of(2);
-    prism_along(curve, wall, cuts, along, gap, 0.0)
+    prism_along(curve, wall, cuts, along, [gap, 0.0], 0.0)
 }
 
-/// The same with the edges on from the cuts that `along` holds for written
-/// along the curve, and the others against it. Where `apart` is not 0, each
-/// edge has its own record of the curve, that much above the one before.
+/// The same, with the edges that `along` holds for written along the curve and
+/// the others against it, and each vertex `slide` back along it. Where `apart`
+/// is not 0, each edge has its own record of the curve, that much higher.
 fn prism_along(
     curve: &NurbsCurve,
     wall: &NurbsCurve,
     cuts: &[f64],
     along: impl Fn(usize) -> bool,
-    gap: f64,
+    [gap, slide]: [f64; 2],
     apart: f64,
 ) -> String {
     let mut s = StepText::new();
@@ -153,7 +153,7 @@ fn prism_along(
         .zip([gap, -gap].into_iter().cycle())
         .map(|(&t, off)| {
             let (p, along) = (curve.evaluate(t), curve.tangent(t).unwrap());
-            let at = p + (Vec3::new(along.y(), -along.x(), 0.0) * off - along * off.abs());
+            let at = p + (Vec3::new(along.y(), -along.x(), 0.0) * off - along * slide);
             [at.x(), at.y()]
         })
         .collect();
@@ -983,6 +983,8 @@ fn an_old_export_s_edge_back_along_its_closed_curve_keeps_its_span() {
 fn an_export_s_edge_back_to_its_closed_curve_s_start_keeps_its_span() {
     let curve = outline(0.0);
     let volume = outline_area() * HEIGHT;
+    let (near, far, slid) = ([5e-6, 0.0, 0.0], [2e-4, 0.0, 0.0], [2e-4, 2e-4, 0.0]);
+    let off = [[0.0; 3], near, far, slid, [0.0, 0.0, 1e-9]];
     let mut wrong = Vec::new();
     for cuts in [
         &[0.0, 0.3, 0.65][..],
@@ -991,14 +993,14 @@ fn an_export_s_edge_back_to_its_closed_curve_s_start_keeps_its_span() {
         &[0.0, 0.2, 0.5, 0.8],
     ] {
         for back in [&[0][..], &[1], &[cuts.len() - 1], &[0, cuts.len() - 1], &[]] {
-            for (gap, apart) in [(0.0, 0.0), (5e-6, 0.0), (2e-4, 0.0), (0.0, 1e-9)] {
+            for [gap, slide, apart] in off {
                 let along = |k: usize| !back.contains(&k);
-                let text = prism_along(&curve, &curve, cuts, along, gap, apart);
+                let text = prism_along(&curve, &curve, cuts, along, [gap, slide], apart);
                 let within = 1e-6 + gap * 400.0 / volume;
                 for old in [false, true] {
                     let text = brepkit_export(&text, old);
                     let name = format!(
-                        "cut at {cuts:?}, edges {back:?} written backward, {gap} off, \
+                        "cut at {cuts:?}, edges {back:?} written backward, {gap} off, {slide} back, \
                          records {apart} apart, old {old}"
                     );
                     let truth = (volume, within, 0.37 * HEIGHT);
@@ -1023,7 +1025,7 @@ fn an_old_export_s_long_side_between_close_knots_tells_the_way() {
     let curve = NurbsCurve::new(1, knots, points, vec![1.0; 4]).unwrap();
     let cuts = [0.0, 1e-7, 0.5];
     for back in [0, 2] {
-        let text = prism_along(&curve, &curve, &cuts, |k| k != back, 0.0, 0.0);
+        let text = prism_along(&curve, &curve, &cuts, |k| k != back, [0.0; 2], 0.0);
         let text = brepkit_export(&text, true);
         let read = |topo: &mut Topology, pose: &Mat4| part(topo, &text, pose);
         wrong.extend(faults(&format!("edge {back}"), &curve, truth, read));
@@ -1040,7 +1042,7 @@ fn an_export_that_states_its_senses_runs_an_edge_far_across_the_start() {
     let truth = (outline_area() * HEIGHT, 1e-6, 0.37 * HEIGHT);
     let mut wrong = Vec::new();
     for cuts in [&[0.3, 0.45, 0.6][..], &[0.2, 0.3, 0.4], &[0.6, 0.8, 0.95]] {
-        let text = prism_along(&curve, &curve, cuts, |k| k != 0, 0.0, 0.0);
+        let text = prism_along(&curve, &curve, cuts, |k| k != 0, [0.0; 2], 0.0);
         let text = brepkit_export(&text, false);
         let read = |topo: &mut Topology, pose: &Mat4| part(topo, &text, pose);
         wrong.extend(faults(&format!("{cuts:?}"), &curve, truth, read));
@@ -1053,7 +1055,7 @@ fn an_export_that_states_its_senses_runs_an_edge_far_across_the_start() {
 #[test]
 fn a_loop_that_cannot_be_read_does_not_stop_an_old_export() {
     let curve = outline(0.0);
-    let text = prism_along(&curve, &curve, &[0.0, 0.3, 0.65], |k| k != 0, 0.0, 0.0);
+    let text = prism_along(&curve, &curve, &[0.0, 0.3, 0.65], |k| k != 0, [0.0; 2], 0.0);
     let text = brepkit_export(&text, true);
     let edge = text
         .lines()
