@@ -237,8 +237,15 @@ fn a_switch_given_up_leaves_no_trace_in_the_next_round() {
             .collect();
         let mut builder = FilletBuilder::new(&mut topo, both);
         builder.add_edges(&edges, 10.0);
-        // Whole or refused: the point is what it leaves behind.
-        let _ = builder.build();
+        // A switch that is taken leaves a ball at the crease.
+        if let Ok(round) = builder.build() {
+            let balls = solid_faces(&topo, round.solid)
+                .unwrap()
+                .into_iter()
+                .filter(|&f| matches!(topo.face(f).unwrap().surface(), FaceSurface::Sphere(_)))
+                .count();
+            assert_eq!(balls, 0, "a switch is taken past the hole");
+        }
 
         let mut topo = Topology::new();
         let block = make_box(&mut topo, 10.0, 10.0, 10.0).unwrap();
