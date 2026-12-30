@@ -1786,11 +1786,11 @@ impl<'a> StepBuilder<'a> {
         if self.unstated_senses && start != end && from > d0 && to > d0 {
             let closes = |p: Point3, at: f64| stands_for_closure(&curve, p, at);
             let read = match (closes(p0, from), closes(p1, to)) {
-                (true, false) => (d0, to),
-                (false, true) => (from, d0),
-                _ => (from, to),
+                (true, false) => Some((d0, to)),
+                (false, true) => Some((from, d0)),
+                _ => None,
             };
-            if read != (from, to)
+            if let Some(read) = read
                 && self.runs_over_its_loop(ec_ref, &curve, read.0.max(read.1), read.0 > d0)
             {
                 (from, to) = read;
@@ -1938,11 +1938,7 @@ impl<'a> StepBuilder<'a> {
     ) -> Option<(f64, f64)> {
         use brepkit_math::nurbs::projection::project_point_to_curve;
         use brepkit_math::traits::ParametricCurve;
-        let same = edge.curve.control_points() == curve.control_points()
-            && edge.curve.degree() == curve.degree()
-            && edge.curve.knots() == curve.knots()
-            && edge.curve.weights() == curve.weights();
-        if !same {
+        if !same_curve(&edge.curve, curve) {
             return None;
         }
         let (d0, d1) = ParametricCurve::domain(curve);
@@ -2908,6 +2904,22 @@ struct SplineEdge {
     curve: brepkit_math::nurbs::NurbsCurve,
 }
 
+/// Whether two records give one curve, within the rounding of their numbers.
+fn same_curve(a: &brepkit_math::nurbs::NurbsCurve, b: &brepkit_math::nurbs::NurbsCurve) -> bool {
+    let tol = brepkit_math::tolerance::Tolerance::new();
+    let near = |a: &[f64], b: &[f64]| {
+        a.len() == b.len() && a.iter().zip(b).all(|(&a, &b)| tol.approx_eq(a, b))
+    };
+    let (p, q) = (a.control_points(), b.control_points());
+    a.degree() == b.degree()
+        && p.len() == q.len()
+        && p.iter()
+            .zip(q)
+            .all(|(&p, &q)| (p - q).length() <= tol.linear)
+        && near(a.knots(), b.knots())
+        && near(a.weights(), b.weights())
+}
+
 /// Whether a vertex at `p`, whose foot on a closed curve is at `at`, can stand
 /// for the point where the curve closes as well as for its foot.
 fn stands_for_closure(curve: &brepkit_math::nurbs::NurbsCurve, p: Point3, at: f64) -> bool {
@@ -2920,7 +2932,7 @@ fn stands_for_closure(curve: &brepkit_math::nurbs::NurbsCurve, p: Point3, at: f6
 /// be turned round.
 fn turned_round(curve: brepkit_math::nurbs::NurbsCurve) -> brepkit_math::nurbs::NurbsCurve {
     match EdgeCurve::NurbsCurve(curve.clone()).reversed() {
-        Ok(EdgeCurve::NurbsCurve(turned)) => turned,
+        Ok(EdgeCurve::NurbsCurve(turned)) if turned.is_well_formed() => turned,
         _ => curve,
     }
 }

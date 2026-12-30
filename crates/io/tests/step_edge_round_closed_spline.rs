@@ -1003,6 +1003,57 @@ fn an_export_s_edge_back_to_its_closed_curve_s_start_keeps_its_span() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// `text` with a copy of its curve for each edge on a B-spline, the poles of
+/// each copy some 1e-9 off those of the others.
+fn on_copies_of_its_curves(text: &str) -> String {
+    let record = |id: &str| {
+        let start = format!("{id}=");
+        text.lines().find_map(|line| line.strip_prefix(&start))
+    };
+    let (mut lines, mut next, mut off) = (Vec::new(), 800_000, 0.0);
+    for line in text.lines() {
+        let fields: Vec<&str> = line.split(',').collect();
+        let curve = Some(fields[0])
+            .filter(|start| start.contains("=EDGE_CURVE("))
+            .and_then(|_| record(fields[3]))
+            .filter(|curve| curve.starts_with("B_SPLINE_CURVE"));
+        let Some(curve) = curve else {
+            lines.push(line.to_string());
+            continue;
+        };
+        off += 1e-9;
+        let (from, to) = (curve.find("(#").unwrap() + 1, curve.find("),").unwrap());
+        let mut points = Vec::new();
+        for id in curve[from..to].split(',') {
+            let at = record(id).unwrap().split(['(', ')']).nth(2).unwrap();
+            let moved = |x: &str| format!("{:?}", x.parse::<f64>().unwrap() + off);
+            let at = at.split(',').map(moved).collect::<Vec<_>>().join(",");
+            points.push(format!("#{next}"));
+            lines.push(format!("#{next}=CARTESIAN_POINT('',({at}));"));
+            next += 1;
+        }
+        let (start, end) = (&curve[..from], &curve[to..]);
+        lines.push(format!("#{next}={start}{}{end}", points.join(",")));
+        lines.push(line.replace(fields[3], &format!("#{next}")));
+        next += 1;
+    }
+    lines.join("\n")
+}
+
+/// The edges of a loop lie on one curve also where each names a record of its
+/// own, with other last digits.
+#[test]
+fn an_old_export_with_a_curve_record_for_each_edge_keeps_its_spans() {
+    let curve = outline(0.0);
+    let text = prism_along(&curve, &curve, &[0.0, 0.3, 0.65], |k| k != 0, 0.0);
+    let text = on_copies_of_its_curves(&brepkit_export(&text, true));
+    let truth = (outline_area() * HEIGHT, 1e-6, 0.37 * HEIGHT);
+    let wrong = faults("copies", &curve, truth, |topo, pose| {
+        part(topo, &text, pose)
+    });
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// A brepkit export with one edge written against its curve states every
 /// sense: the edge on across the curve's start runs that way, also over more
 /// than half of the curve.
