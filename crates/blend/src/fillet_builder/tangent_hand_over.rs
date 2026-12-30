@@ -530,8 +530,13 @@ fn hand_over(
     // Rounds along walls meeting at a slight kink may both end past the
     // crossing (their section planes, square to spines climbing alike, lean
     // the same way): each is cut back to it. Along tangent walls the
-    // crossing lies between the ends.
-    if (past_a > 0.0) == (past_b > 0.0) && !(kinked && past_a < 0.0) {
+    // crossing lies between the ends, but where plane walls bend by a hair
+    // both rounds stop short of it or both run past it: exact cylinders,
+    // which each move along their own axis to it.
+    let straight =
+        |s: &Stripe| matches!(s.surface, FaceSurface::Cylinder(_)) && s.sections.len() == 2;
+    let slides = !kinked && straight(a) && straight(b);
+    if (past_a > 0.0) == (past_b > 0.0) && !(kinked && past_a < 0.0) && !slides {
         return Ok(None);
     }
     let section_for =
@@ -609,7 +614,7 @@ fn hand_over(
     };
     let mut out = Vec::with_capacity(2);
     for (s, e, wall, past) in [(a, &ea, wa, past_a), (b, &eb, wb, past_b)] {
-        if matches!(s.surface, FaceSurface::Cylinder(_)) && s.sections.len() == 2 {
+        if straight(s) {
             // A round between two planes: its end section moves along its
             // cylinder to the crossing, back or on alike.
             let Some((on_w, _, _)) = foot(topo, wall, q)? else {
