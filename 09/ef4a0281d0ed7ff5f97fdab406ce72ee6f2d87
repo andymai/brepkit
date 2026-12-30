@@ -1,0 +1,19 @@
+crates/operations/tests/fillet_contact_over_a_crease.rs
+  s_41b62f23fdb57f::t_9205e8e453b616 240-248
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "09ef4a0281d0ed7ff5f97fdab406ce72ee6f2d87",
+  "prompts": {},
+  "sessions": {
+    "s_41b62f23fdb57f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "09e606c1-53dd-4a44-bc95-1ef463bb26e2",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
