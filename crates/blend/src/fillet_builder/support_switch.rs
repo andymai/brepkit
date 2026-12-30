@@ -304,33 +304,37 @@ struct Junction {
     x_t: EdgeId,
 }
 
-thread_local! {
-    /// The junctions of the switches in force.
-    static JUNCTIONS: std::cell::RefCell<Vec<Junction>> =
-        const { std::cell::RefCell::new(Vec::new()) };
+/// What a build past the switches of support reads.
+#[derive(Debug, Default)]
+pub(super) struct Switches {
+    /// The junctions of the switches.
+    junctions: Vec<Junction>,
     /// The vertices where picked edges were cut at a switch: no corner is
     /// built there (the sphere and filler faces close the junction).
-    static SWITCH_VERTICES: std::cell::RefCell<Vec<brepkit_topology::vertex::VertexId>> =
-        const { std::cell::RefCell::new(Vec::new()) };
+    vertices: Vec<brepkit_topology::vertex::VertexId>,
     /// The pieces of picked edges past a switch, and the face their round
     /// rests on in place of the one the edge lies on: `(piece, from, to)`.
-    static OVERRIDES: std::cell::RefCell<Vec<(EdgeId, FaceId, FaceId)>> =
-        const { std::cell::RefCell::new(Vec::new()) };
+    overrides: Vec<(EdgeId, FaceId, FaceId)>,
+}
+
+thread_local! {
+    /// The switches in force, none but inside [`with_switches`].
+    static SWITCHES: std::cell::RefCell<Switches> = std::cell::RefCell::default();
 }
 
 /// The plan with the junctions at switch vertices taken out.
 pub(super) fn drop_switch_junctions(plan: &mut crate::fillet_plan::FilletPlan) {
-    SWITCH_VERTICES.with(|v| {
-        let v = v.borrow();
-        plan.junctions.retain(|j| !v.contains(&j.vertex));
+    SWITCHES.with(|s| {
+        let cut = &s.borrow().vertices;
+        plan.junctions.retain(|j| !cut.contains(&j.vertex));
     });
 }
 
 /// The faces a contour's round rests on, with a switched piece's support
 /// face put in.
 pub(super) fn override_sides(contour: &mut crate::fillet_plan::FilletContour) {
-    OVERRIDES.with(|o| {
-        for &(piece, from, to) in o.borrow().iter() {
+    SWITCHES.with(|s| {
+        for &(piece, from, to) in &s.borrow().overrides {
             if contour.edges.contains(&piece) {
                 if contour.side1 == from {
                     contour.side1 = to;
@@ -355,13 +359,7 @@ pub(super) fn split_at_switches(
     topo: &mut Topology,
     solid: brepkit_topology::solid::SolidId,
     edge_sets: &[(Vec<EdgeId>, std::sync::Arc<crate::radius_law::RadiusLaw>)],
-) -> Result<
-    Option<(
-        Vec<(Vec<EdgeId>, crate::radius_law::RadiusLaw)>,
-        Vec<(EdgeId, FaceId, FaceId)>,
-    )>,
-    BlendError,
-> {
+) -> Result<Option<(Vec<(Vec<EdgeId>, crate::radius_law::RadiusLaw)>, Switches)>, BlendError> {
     // Find the switches on a copy of the work, rolled back.
     let laws: Vec<(Vec<EdgeId>, crate::radius_law::RadiusLaw)> = edge_sets
         .iter()
@@ -404,8 +402,7 @@ pub(super) fn split_at_switches(
         return Ok(None);
     }
     let scope = crate::trimmer::SplitScope::of_solid(topo, solid)?;
-    let mut overrides = Vec::new();
-    let mut switch_vertices = Vec::new();
+    let mut switches = Switches::default();
     let mut sets: Vec<(Vec<EdgeId>, crate::radius_law::RadiusLaw)> = laws;
     for (edge, at, far, sw) in found {
         let p = topo.add_vertex(brepkit_topology::vertex::Vertex::new(at, 1e-7));
@@ -423,11 +420,12 @@ pub(super) fn split_at_switches(
         } else {
             (a.edge(), b.edge())
         };
-        let Some((s_b, g_b)) = imprint(topo, solid, &scope, &sw, p, keep, past)? else {
+        let Some((s_b, g_b, junction)) = imprint(topo, solid, &scope, &sw, p, keep, past)? else {
             return Ok(None);
         };
-        overrides.push((past, s_b, g_b));
-        switch_vertices.push(p);
+        switches.junctions.push(junction);
+        switches.overrides.push((past, s_b, g_b));
+        switches.vertices.push(p);
         for (edges, _) in &mut sets {
             if let Some(i) = edges.iter().position(|&e| e == edge) {
                 edges[i] = keep;
@@ -435,21 +433,20 @@ pub(super) fn split_at_switches(
             }
         }
     }
-    SWITCH_VERTICES.with(|v| *v.borrow_mut() = switch_vertices);
-    Ok(Some((sets, overrides)))
+    Ok(Some((sets, switches)))
 }
 
-/// Runs `build` with `overrides` in force.
-pub(super) fn with_overrides<T>(
-    overrides: Vec<(EdgeId, FaceId, FaceId)>,
-    build: impl FnOnce() -> T,
-) -> T {
-    OVERRIDES.with(|o| *o.borrow_mut() = overrides);
-    let out = build();
-    OVERRIDES.with(|o| o.borrow_mut().clear());
-    SWITCH_VERTICES.with(|v| v.borrow_mut().clear());
-    JUNCTIONS.with(|j| j.borrow_mut().clear());
-    out
+/// Runs `build` with `switches` in force.
+pub(super) fn with_switches<T>(switches: Switches, build: impl FnOnce() -> T) -> T {
+    /// Puts the switches in force before back, also where `build` unwinds.
+    struct Restore(Switches);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SWITCHES.with(|s| *s.borrow_mut() = std::mem::take(&mut self.0));
+        }
+    }
+    let _restore = Restore(SWITCHES.with(|s| s.replace(switches)));
+    build()
 }
 
 /// The vertex where `p` lies on `edge` (an end within `tol`), else the
@@ -584,8 +581,9 @@ fn nearest_on_line(topo: &Topology, edge: EdgeId, p: Point3) -> Result<Point3, B
 /// along that plane and the second round's end section (`X -> Pt -> F`).
 /// `p` is the vertex where the picked edge was cut, `keep` and `past` its
 /// pieces before and past the switch. Returns the piece of the face left
-/// past the switch (wholly taken off) and the piece of the face moved on to
-/// the second round rests on; `None` where the faces are not planes.
+/// past the switch (wholly taken off), the piece of the face moved on to
+/// the second round rests on, and what closes the junction; `None` where the
+/// faces are not planes.
 fn imprint(
     topo: &mut Topology,
     solid: brepkit_topology::solid::SolidId,
@@ -594,7 +592,7 @@ fn imprint(
     p: brepkit_topology::vertex::VertexId,
     keep: EdgeId,
     past: EdgeId,
-) -> Result<Option<(FaceId, FaceId)>, BlendError> {
+) -> Result<Option<(FaceId, FaceId, Junction)>, BlendError> {
     use super::outward_plane;
     let (Some((n_wall, _)), Some((_, _)), Some((n_to, _))) = (
         outward_plane(topo, sw.wall)?,
@@ -691,24 +689,19 @@ fn imprint(
     let Some((g_b, _g_a)) = split_face(topo, solid, sw.to, vx, vf, &[e3, e4], crease_past)? else {
         return Ok(None);
     };
-    JUNCTIONS.with(|j| {
-        j.borrow_mut().push(Junction {
-            at: topo
-                .vertex(p)
-                .map(brepkit_topology::vertex::Vertex::point)
-                .unwrap_or(sw.centre),
-            centre: sw.centre,
-            radius: (sw.on_wall - sw.centre).length(),
-            on_wall: sw.on_wall,
-            vs,
-            vt,
-            vx,
-            s_x: e2,
-            x_t: e3,
-        });
-    });
     log::debug!("support switch: cut at {x:?} and {far:?}");
-    Ok(Some((s_b, g_b)))
+    let junction = Junction {
+        at: topo.vertex(p)?.point(),
+        centre: sw.centre,
+        radius: (sw.on_wall - sw.centre).length(),
+        on_wall: sw.on_wall,
+        vs,
+        vt,
+        vx,
+        s_x: e2,
+        x_t: e3,
+    };
+    Ok(Some((s_b, g_b, junction)))
 }
 
 /// The edge among `faces`' wires running between points `a` and `b`.
@@ -773,7 +766,7 @@ pub(super) fn junction_faces(
 ) -> Result<Vec<FaceId>, BlendError> {
     use brepkit_topology::edge::{Edge, EdgeCurve};
     use brepkit_topology::face::{Face, FaceSurface};
-    let junctions = JUNCTIONS.with(|j| j.borrow().clone());
+    let junctions = SWITCHES.with(|s| s.borrow().junctions.clone());
     let mut out = Vec::new();
     for j in junctions {
         let ps = topo.vertex(j.vs)?.point();
@@ -875,7 +868,12 @@ pub(super) fn switched_stripe(
     let Some(&edge) = spine.edges().first() else {
         return Ok(None);
     };
-    if !OVERRIDES.with(|o| o.borrow().iter().any(|&(piece, _, _)| piece == edge)) {
+    if !SWITCHES.with(|s| {
+        s.borrow()
+            .overrides
+            .iter()
+            .any(|&(piece, ..)| piece == edge)
+    }) {
         return Ok(None);
     }
     let (Some((n1, _)), Some((n2, _))) = (
@@ -886,7 +884,7 @@ pub(super) fn switched_stripe(
     };
     let start = spine.evaluate(topo, 0.0)?;
     let end = spine.evaluate(topo, spine.length())?;
-    let junctions = JUNCTIONS.with(|j| j.borrow().clone());
+    let junctions = SWITCHES.with(|s| s.borrow().junctions.clone());
     let Some(j) = junctions
         .into_iter()
         .find(|j| (j.at - start).length().min((j.at - end).length()) <= 1e-6 * radius.max(1.0))

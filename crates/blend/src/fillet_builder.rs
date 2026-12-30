@@ -194,14 +194,14 @@ impl<'a> FilletBuilder<'a> {
         // cut where the ball switches faces, the piece past it resting on
         // the face beyond.
         let switched = topo.transaction(|topo| {
-            let Some((sets, overrides)) = support_switch::split_at_switches(topo, solid, &shared)
+            let Some((sets, switches)) = support_switch::split_at_switches(topo, solid, &shared)
                 .map_err(|error| {
-                log::debug!("support switch: {error}");
-            })?
+                    log::debug!("support switch: {error}");
+                })?
             else {
                 return Err(());
             };
-            let built = support_switch::with_overrides(overrides, || {
+            let built = support_switch::with_switches(switches, || {
                 build_in_place(topo, solid, sets, kink_hand_over)
             });
             let built = match built {

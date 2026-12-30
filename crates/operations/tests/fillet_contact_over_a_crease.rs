@@ -6,13 +6,15 @@
 //! the falling face, and the strip's tip is cut away.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use brepkit_blend::fillet_builder::FilletBuilder;
 use brepkit_math::mat::Mat4;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_operations::blend_ops::fillet_v2;
 use brepkit_operations::boolean::{BooleanOp, boolean};
 use brepkit_operations::classify::{PointClassification, classify_point};
+use brepkit_operations::copy::copy_solid;
 use brepkit_operations::measure::solid_volume;
-use brepkit_operations::primitives::make_box;
+use brepkit_operations::primitives::{make_box, make_cylinder};
 use brepkit_operations::tessellate::{is_watertight, tessellate_solid};
 use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
@@ -41,6 +43,11 @@ fn part(topo: &mut Topology, deg: f64) -> SolidId {
 }
 
 fn wall_top_edge(topo: &Topology, part: SolidId) -> EdgeId {
+    top_edge_at(topo, part, 0.0)
+}
+
+/// The edge along y at `x` in the plane z = 0.
+fn top_edge_at(topo: &Topology, part: SolidId, x: f64) -> EdgeId {
     let edges: Vec<EdgeId> = solid_edges(topo, part)
         .unwrap()
         .into_iter()
@@ -53,7 +60,7 @@ fn wall_top_edge(topo: &Topology, part: SolidId) -> EdgeId {
             matches!(edge.curve(), EdgeCurve::Line)
                 && [a, b]
                     .iter()
-                    .all(|p| p.x().abs() < 1e-9 && p.z().abs() < 1e-9)
+                    .all(|p| (p.x() - x).abs() < 1e-9 && p.z().abs() < 1e-9)
         })
         .collect();
     assert_eq!(edges.len(), 1, "the wall's top edge in one piece");
@@ -204,4 +211,54 @@ fn round_over_the_crease(pose: &str, matrix: &Mat4, stride: usize) -> f64 {
         &wrong[..wrong.len().min(5)]
     );
     after
+}
+
+/// Two such parts back to back, their wall edges 120 apart. A hole in one's
+/// strip keeps its round from switching faces, so the walking engine gives
+/// up both switches. Nothing of the other's switch stays behind: a corner of
+/// a block in a topology of its own, rounded next on the same thread, is
+/// whole.
+#[test]
+fn a_switch_given_up_leaves_no_trace_in_the_next_round() {
+    let mut topo = Topology::new();
+    let plain = part(&mut topo, 10.0);
+    let holed = part(&mut topo, 10.0);
+    let drill = make_cylinder(&mut topo, 2.0, 100.0).unwrap();
+    transform_solid(&mut topo, drill, &Mat4::translation(24.0, -44.0, -50.0)).unwrap();
+    let holed = boolean(&mut topo, BooleanOp::Cut, holed, drill).unwrap();
+    let across = Mat4::translation(120.0, 0.0, 0.0) * Mat4::rotation_z(std::f64::consts::PI);
+    for (near, far) in [(plain, holed), (holed, plain)] {
+        let [near, far] = [near, far].map(|half| copy_solid(&mut topo, half).unwrap());
+        transform_solid(&mut topo, far, &across).unwrap();
+        let both = boolean(&mut topo, BooleanOp::Fuse, near, far).unwrap();
+        let edges: Vec<EdgeId> = [0.0, 120.0]
+            .into_iter()
+            .map(|x| top_edge_at(&topo, both, x))
+            .collect();
+        let mut builder = FilletBuilder::new(&mut topo, both);
+        builder.add_edges(&edges, 10.0);
+        // Whole or refused: the point is what it leaves behind.
+        let _ = builder.build();
+
+        let mut topo = Topology::new();
+        let block = make_box(&mut topo, 10.0, 10.0, 10.0).unwrap();
+        let at_origin: Vec<EdgeId> = solid_edges(&topo, block)
+            .unwrap()
+            .into_iter()
+            .filter(|&e| {
+                let edge = topo.edge(e).unwrap();
+                [edge.start(), edge.end()].iter().any(|&v| {
+                    (topo.vertex(v).unwrap().point() - Point3::new(0.0, 0.0, 0.0)).length() < 1e-9
+                })
+            })
+            .collect();
+        assert_eq!(at_origin.len(), 3);
+        let rounded = fillet_v2(&mut topo, block, &at_origin, 1.0).unwrap();
+        assert!(rounded.failed.is_empty(), "{:?}", rounded.failed);
+        assert_eq!(solid_faces(&topo, rounded.solid).unwrap().len(), 10);
+        let left = solid_volume(&topo, rounded.solid, 1e-3).unwrap();
+        let pi = std::f64::consts::PI;
+        let want = 1000.0 - 27.0 * (1.0 - pi / 4.0) - (1.0 - pi / 6.0);
+        assert!((left - want).abs() < 1e-4, "{left}, not {want}");
+    }
 }
