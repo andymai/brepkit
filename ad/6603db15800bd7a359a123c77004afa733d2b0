@@ -1,0 +1,23 @@
+crates/operations/src/fillet_cut_refused.rs
+  s_41b62f23fdb57f::t_2287f3db8fa7e2 15,31-32,134,155-157,215-224,234-247
+crates/operations/src/fillet_prism.rs
+  s_41b62f23fdb57f::t_9c6017ca4d9432 26,66-67,563,602-607,674,1100-1164,1166-1167,1180-1185,1187
+crates/operations/tests/fillet_cut_refused_edges.rs
+  s_41b62f23fdb57f::t_8c35538ae6b1df 16,22-23,240-343
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ad6603db15800bd7a359a123c77004afa733d2b0",
+  "prompts": {},
+  "sessions": {
+    "s_41b62f23fdb57f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "09e606c1-53dd-4a44-bc95-1ef463bb26e2",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
