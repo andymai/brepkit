@@ -9847,7 +9847,12 @@ fn compute_stripe_for_spine(
             let on_faces = check_contacts_on_faces(topo, face1, face2, &result.stripe.sections)
                 .is_ok()
                 && (!spine.is_closed()
-                    || contacts_inside_plane_faces(topo, face1, face2, &result.stripe.sections)?);
+                    || contacts_inside_plane_faces(
+                        topo,
+                        face1,
+                        face2,
+                        &[&result.stripe.contact1, &result.stripe.contact2].map(along_contact),
+                    )?);
             let open_band = || -> Result<bool, BlendError> {
                 let Some(adjacency) = adjacency else {
                     return Ok(false);
@@ -10021,7 +10026,15 @@ fn compute_stripe_for_spine(
         Err(error) => Some(error),
         Ok(())
             if closed
-                && !contacts_inside_plane_faces(topo, face1, face2, &walk_result.sections)? =>
+                && !contacts_inside_plane_faces(
+                    topo,
+                    face1,
+                    face2,
+                    &[
+                        walk_result.sections.iter().map(|s| s.p1).collect(),
+                        walk_result.sections.iter().map(|s| s.p2).collect(),
+                    ],
+                )? =>
         {
             outline_only = true;
             Some(BlendError::PlanningFailure {
@@ -11107,18 +11120,28 @@ fn contacts_leave_into_faces(
     Ok(true)
 }
 
+/// Points all along a band's contact.
+fn along_contact(contact: &brepkit_math::nurbs::curve::NurbsCurve) -> Vec<Point3> {
+    const SAMPLES: u32 = 64;
+    let (t0, t1) = contact.domain();
+    (0..SAMPLES)
+        .map(|k| contact.evaluate((t1 - t0).madd(f64::from(k) / f64::from(SAMPLES), t0)))
+        .collect()
+}
+
 /// Whether every contact a band leaves on a plane face lies inside that
 /// face, read against its exact outline in its plane (a box holds a tilted
-/// ring's whole circle a little past its rim). A contact under the foot of a
-/// boss standing on the face counts as inside. `true` where an outline
+/// ring's whole circle a little past its rim). A contact that runs
+/// under the foot of a boss standing on the face counts as inside, but not
+/// one that lies under it all along. `true` where an outline
 /// cannot be read.
 fn contacts_inside_plane_faces(
     topo: &Topology,
     face1: FaceId,
     face2: FaceId,
-    sections: &[crate::section::CircSection],
+    contacts: &[Vec<Point3>; 2],
 ) -> Result<bool, BlendError> {
-    for (side, face_id) in [face1, face2].into_iter().enumerate() {
+    for (face_id, contact) in [face1, face2].into_iter().zip(contacts) {
         let FaceSurface::Plane { normal, d } = *topo.face(face_id)?.surface() else {
             continue;
         };
@@ -11140,10 +11163,13 @@ fn contacts_inside_plane_faces(
         else {
             continue;
         };
-        for section in sections {
-            let p = if side == 0 { section.p1 } else { section.p2 };
+        // A contact all under the boss does not cross its foot, and leaves
+        // no face beside it to run the boss's walls down past.
+        let mut beside = false;
+        for &p in contact {
             let q = brepkit_math::vec::Point2::new((p - origin).dot(x), (p - origin).dot(y));
             if region.contains_clear(q, 0.0) {
+                beside = true;
                 continue;
             }
             let mut under_boss = false;
@@ -11156,6 +11182,9 @@ fn contacts_inside_plane_faces(
             if !under_boss {
                 return Ok(false);
             }
+        }
+        if !beside {
+            return Ok(false);
         }
     }
     Ok(true)
