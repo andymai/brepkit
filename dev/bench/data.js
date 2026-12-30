@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798611031617,
+  "lastUpdate": 1798613827507,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -85319,6 +85319,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 28837317,
             "range": "± 155581",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "64be533ef267cc4140debc0648863aa6b440038a",
+          "message": "fix(algo): box a spindle torus band with its bulge (#3117)\n\n## What\n\nA face on a torus whose tube is wider than its ring (a horn or spindle\ntorus) is now boxed with its bulge, as a ring torus's face already is.\n\n## Why\n\n`compute_face_bbox` boxed such a face by its edges alone, because\n`torus_patch_box` returned `None` for it. A band of the torus bulges\npast the circles that bound it. With the axis along one of the world's,\nthe box of the outer circle still covers the bulge. Turned, it does not,\nand a section with the face stopped at the box, partway along.\n\nThat is what #3049's ring cut meets when the part is turned. A rim arc\nof radius 10 rounded at 7 sweeps a ring with a face on a torus of ring\nradius 3 and tube radius 7. Turned by 0.6 about z, the bore's section\nwith that face came back in two pieces with a gap between them. The\nring's cut then fell back, and the fillet was refused.\n\n## How\n\n`torus_patch_box` reads a horn or spindle torus's face as it reads a\nring's when all of its edges end on the near sheet, where points project\nto their own angles. Where an edge ends on the far sheet, past the axis,\nit still returns `None`, and the face takes the whole torus's box.\n\n## Tests\n\n-\n`pave_filler::phase_ff::tests::a_spindle_torus_band_keeps_its_bulge_and_a_tight_box`:\na quarter band about a slanted axis lies in its box, and the box is\nsmaller than the whole torus's.\n- `crates/io/tests/fillet_rim_arc_turned.rs`: #3049's part turned about\nz by 0.6 and -0.9, turned about two axes and moved, and mirrored and\nturned. Each must give 14 faces, valid and watertight, at the volume of\nthe unturned round. All three tests fail on `main` without this change.\n- `cargo test -p brepkit-algo -p brepkit-operations -p brepkit-io`: 4792\npassed, 0 failed, 25 ignored.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes bounding-box computation for horn and spindle torus faces so their\nbulge is included.\n\n`torus_patch_box` previously returned `None` for any torus with tube\nradius ≥ ring radius, so a face on such a torus was boxed by its\nboundary edges alone. A band of a horn or spindle torus bulges past\nthose edges unless its axis aligns with a world axis; once turned, a\nsection with the face stopped at the box. This caused #3049's rim fillet\nto be refused when the part was rotated about z by 0.6.\n\nNow a horn or spindle torus face is boxed like a ring torus face when\nall its edges end on the near sheet, where points project to their own\nangles. If any edge ends on the far sheet, the face falls back to the\nwhole torus's box.\n\n**Tests**\n- Checks a quarter spindle torus band about a slanted axis stays in its\nbox, which is tighter than the whole torus's.\n- Covers #3049's part turned about z, turned about two axes and moved,\nand mirrored and turned; each must fillet to 14 valid, watertight faces\nat the unturned volume.\n\n<sup>Written for commit bb9bd3b34f4678a4b2ed9b3d3fb1642e450bb1f8.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3117?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T22:48:18-08:00",
+          "tree_id": "c2679a991ee5bc8fe1f598e76cce4ab84af4786c",
+          "url": "https://github.com/andymai/brepkit/commit/64be533ef267cc4140debc0648863aa6b440038a"
+        },
+        "date": 1798613813151,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1281302,
+            "range": "± 10231",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1358741,
+            "range": "± 15312",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 19020,
+            "range": "± 205",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 816420,
+            "range": "± 5685",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 26967637,
+            "range": "± 91051",
             "unit": "ns/iter"
           }
         ]
