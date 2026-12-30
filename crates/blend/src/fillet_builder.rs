@@ -35,6 +35,7 @@ use crate::walker::{Walker, WalkerConfig, approximate_blend_surface, interpolate
 use crate::{BlendError, BlendResult};
 
 mod concave_first;
+mod foot_run_down;
 mod junction_carry;
 mod one_sphere;
 mod support_switch;
@@ -2149,6 +2150,7 @@ impl<'a> FilletBuilder<'a> {
         let result_faces = extend_caps_over_runouts(topo, result_faces, &input_edges)?;
         let result_faces =
             wall_run_up::run_walls_up_over_runouts(topo, result_faces, &input_edges)?;
+        let result_faces = foot_run_down::run_feet_down(topo, result_faces, &input_edges)?;
         let new_shell = match Shell::new(result_faces) {
             Ok(shell) => shell,
             Err(error) => {

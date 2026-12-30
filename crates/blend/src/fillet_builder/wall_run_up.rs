@@ -97,7 +97,7 @@ fn uses_of(
 }
 
 /// The one use of `edge` among `faces` but `skip`'s.
-fn one_use(
+pub(super) fn one_use(
     topo: &Topology,
     faces: &[FaceId],
     skip: FaceId,
@@ -129,7 +129,7 @@ fn surface_offset(surface: &FaceSurface, point: Point3) -> Option<f64> {
 /// weighted alike, a straight line at any degree) is rebuilt of degree one
 /// that way and run on `reach` times its span each way, its parameters
 /// unchanged where it was. `None` for any other wall.
-fn run_on_surface(surface: &FaceSurface, reach: f64) -> Option<FaceSurface> {
+pub(super) fn run_on_surface(surface: &FaceSurface, reach: f64) -> Option<FaceSurface> {
     let FaceSurface::Nurbs(nurbs) = surface else {
         return Some(surface.clone());
     };
@@ -406,7 +406,10 @@ fn nurbs_run_on_v_end(surface: &NurbsSurface, by: f64) -> Option<NurbsSurface> {
 }
 
 /// An edge's curve between its stored ends, and those ends' points.
-fn edge_curve(topo: &Topology, edge: &Edge) -> Result<(EdgeCurve, Point3, Point3), BlendError> {
+pub(super) fn edge_curve(
+    topo: &Topology,
+    edge: &Edge,
+) -> Result<(EdgeCurve, Point3, Point3), BlendError> {
     Ok((
         edge.curve().clone(),
         topo.vertex(edge.start())?.point(),
@@ -417,7 +420,7 @@ fn edge_curve(topo: &Topology, edge: &Edge) -> Result<(EdgeCurve, Point3, Point3
 /// The edge's piece from the point at parameter `t` to its `keep_end`
 /// (its stored end when true, else its start), from `split` (a vertex at
 /// that point), in the edge's stored direction.
-fn edge_piece(
+pub(super) fn edge_piece(
     topo: &mut Topology,
     edge_id: EdgeId,
     t: f64,
@@ -449,7 +452,7 @@ fn path(topo: &Topology, steps: &[(EdgeId, VertexId)]) -> Result<Vec<OrientedEdg
 }
 
 /// The path reversed: its edges in the other order, each the other way.
-fn reversed(path: &[OrientedEdge]) -> Vec<OrientedEdge> {
+pub(super) fn reversed(path: &[OrientedEdge]) -> Vec<OrientedEdge> {
     path.iter()
         .rev()
         .map(|oe| OrientedEdge::new(oe.edge(), !oe.is_forward()))
@@ -502,7 +505,7 @@ fn crossing(
 
 /// The parameter of `curve` (between `t0` and `t1`, from `a` to `b`)
 /// nearest `point`, and the gap there.
-fn nearest_param(
+pub(super) fn nearest_param(
     (curve, a, b): (&EdgeCurve, Point3, Point3),
     (t0, t1): (f64, f64),
     point: Point3,
@@ -531,7 +534,7 @@ fn nearest_param(
 /// Where the line from `from` along `up` meets the band: by a scan out to
 /// `reach` and bisection on the point's offset from the band. `None` where
 /// it does not within `reach`, or meets it farther than `tol` off.
-fn line_meets_band(
+pub(super) fn line_meets_band(
     band: &FaceSurface,
     from: Point3,
     up: Vec3,
@@ -716,7 +719,7 @@ fn corner_cut(
 
 /// Where the band crosses `edge`, first from its end `from`: the edge's
 /// parameter and the point, `None` where it does not cross it.
-fn band_crossing_on_edge(
+pub(super) fn band_crossing_on_edge(
     topo: &Topology,
     band: &FaceSurface,
     edge_id: EdgeId,
@@ -762,17 +765,14 @@ fn band_crossing_on_edge(
     }
     let t = f64::midpoint(lo, hi);
     let point = curve.evaluate_with_endpoints(t, a, b);
-    let on = band
-        .project_point(point)
-        .and_then(|(u, v)| band.evaluate(u, v))
-        .is_some_and(|q| (q - point).length() <= tol);
+    let on = surface_offset(band, point).is_some_and(|off| off.abs() <= tol);
     Ok(on.then_some((t, point)))
 }
 
 /// The band's intersection with a wall from `a` to `b`: for a fitted band
 /// its rows followed to the wall, for a torus its parallels, for a
 /// cylinder its rulings.
-fn band_meets_wall(
+pub(super) fn band_meets_wall(
     band: &FaceSurface,
     wall: &FaceSurface,
     a: Point3,

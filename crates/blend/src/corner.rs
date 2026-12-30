@@ -798,7 +798,7 @@ fn surface_distance(surface: &FaceSurface, point: Point3) -> Option<f64> {
 /// laid on both stripes' surfaces `first` and `second`, their count doubled
 /// until the cubic lies on both between them, read at the quarters between
 /// each two points within [`CREASE_FIT`]. `None` where it never does.
-fn fitted_crease(
+pub fn fitted_crease(
     sample: impl Fn(usize) -> Option<Vec<Point3>>,
     first: &FaceSurface,
     second: &FaceSurface,

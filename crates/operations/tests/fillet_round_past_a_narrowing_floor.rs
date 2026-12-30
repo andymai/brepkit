@@ -223,10 +223,31 @@ fn a_round_that_would_cut_into_a_wall_aslant_to_its_edge_is_refused() {
     }
 }
 
-/// A boss on the bottom stands half over the round. The round runs under its
-/// foot and takes nothing off the boss.
+/// What a round of radius `r` along a face's edge would take from under a
+/// round boss of radius 1, its axis `from_side` in from the edge.
+fn under_the_boss(from_side: f64, r: f64) -> f64 {
+    // The corner's section taken off over a strip, by the distance from the
+    // round's contact.
+    let taken = |w: f64| r * w - f64::midpoint(w * (r * r - w * w).sqrt(), r * r * (w / r).asin());
+    let count = 20_000;
+    let step = std::f64::consts::PI / f64::from(count);
+    (0..count)
+        .map(|k| {
+            let half = ((f64::from(k) + 0.5) * step).sin();
+            let (near, far) = (from_side - half, (from_side + half).min(r));
+            if near < far {
+                (taken(r - near) - taken(r - far)) * half * step
+            } else {
+                0.0
+            }
+        })
+        .sum()
+}
+
+/// A boss on the bottom stands half over the round. The round takes nothing
+/// off the boss, nor from under its foot: its wall runs on down to the band.
 #[test]
-fn a_boss_half_over_the_round_stays_whole() {
+fn a_boss_half_over_the_round_stands_on_it() {
     let r = 4.0;
     for from_side in [3.5, 4.0, 4.5] {
         let mut topo = Topology::new();
@@ -241,7 +262,7 @@ fn a_boss_half_over_the_round_stays_whole() {
         let result = fillet_v2(&mut topo, part, &[edge], r).unwrap();
         assert!(result.failed.is_empty(), "{:?}", result.failed);
         assert!(validate_solid(&topo, result.solid).unwrap().is_valid());
-        let taken = LENGTH * (1.0 - FRAC_PI_4) * r * r;
+        let taken = LENGTH * (1.0 - FRAC_PI_4) * r * r - under_the_boss(from_side, r);
         let after = solid_volume(&topo, result.solid, 1e-3).unwrap();
         assert!(
             (before - after - taken).abs() < 1e-9 * before,
