@@ -4,10 +4,13 @@
 //! less than the round's radius: the round's contact with the top runs into
 //! the mouth. The mouth is a hole in one level top, or straddles a crease
 //! running back from the edge, the top falling away to one side of it: then
-//! both pieces of the edge are rounded, and hand over inside the mouth.
+//! both pieces of the edge are rounded, and hand over inside the mouth. The
+//! pocket's edges are lines, or the same lines as B-splines, as a loft
+//! writes them.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use brepkit_math::mat::Mat4;
+use brepkit_math::nurbs::curve::NurbsCurve;
 use brepkit_math::nurbs::surface::NurbsSurface;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_operations::blend_ops::fillet_v2;
@@ -21,7 +24,7 @@ use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
 use brepkit_topology::builder::make_planar_face;
-use brepkit_topology::edge::EdgeId;
+use brepkit_topology::edge::{EdgeCurve, EdgeId};
 use brepkit_topology::explorer::{solid_edges, solid_faces};
 use brepkit_topology::face::FaceSurface;
 use brepkit_topology::solid::SolidId;
@@ -49,9 +52,18 @@ fn cut(topo: &mut Topology, a: SolidId, b: SolidId) -> SolidId {
     boolean_with_options(topo, BooleanOp::Cut, a, b, exact).unwrap()
 }
 
-/// The block with its pocket, whose sides are planes or the same sides as
-/// B-spline patches.
-fn part(topo: &mut Topology, creased: bool, splines: bool) -> SolidId {
+/// How the pocket's sides and edges are written.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Sides {
+    Planes,
+    /// B-spline patches between lines.
+    Patches,
+    /// B-spline patches between straight B-splines.
+    PatchesAndEdges,
+}
+
+/// The block with its pocket.
+fn part(topo: &mut Topology, creased: bool, sides: Sides) -> SolidId {
     let mut block = make_box(topo, LENGTH, DEPTH, HEIGHT).unwrap();
     if creased {
         let above = make_box(topo, 1000.0, 500.0, 200.0).unwrap();
@@ -70,7 +82,7 @@ fn part(topo: &mut Topology, creased: bool, splines: bool) -> SolidId {
     };
     let sections = [section(HEIGHT - POCKET), section(HEIGHT + 6.0)];
     let tool = loft(topo, &sections).unwrap();
-    if splines {
+    if sides != Sides::Planes {
         for face in solid_faces(topo, tool).unwrap() {
             let data = topo.face(face).unwrap();
             let normal = data.effective_plane_normal().unwrap();
@@ -103,9 +115,37 @@ fn part(topo: &mut Topology, creased: bool, splines: bool) -> SolidId {
                 .unwrap()
                 .set_surface(FaceSurface::Nurbs(patch));
         }
-        assert!(validate_solid(topo, tool).unwrap().is_valid());
     }
-    cut(topo, block, tool)
+    assert!(validate_solid(topo, tool).unwrap().is_valid());
+    let part = cut(topo, block, tool);
+    if sides == Sides::PatchesAndEdges {
+        // The pocket's edges running down from its mouth, each a B-spline
+        // that runs on past both ends of its edge.
+        let corners: Vec<(EdgeId, Point3, Point3)> = solid_edges(topo, part)
+            .unwrap()
+            .into_iter()
+            .map(|edge| {
+                let e = topo.edge(edge).unwrap();
+                let [a, b] = [e.start(), e.end()].map(|v| topo.vertex(v).unwrap().point());
+                (edge, a, b)
+            })
+            .filter(|&(_, a, b)| {
+                let run = b - a;
+                (run.z().abs() - POCKET).abs() < 1.5 && run.x().abs() > 1.0
+            })
+            .collect();
+        assert_eq!(corners.len(), 4);
+        for (edge, a, b) in corners {
+            let at = |k: i32| a + (b - a) * (f64::from(k) / 3.0);
+            let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+            let line = NurbsCurve::new(3, knots, [-1, 1, 2, 4].map(at).to_vec(), vec![1.0; 4]);
+            topo.edge_mut(edge)
+                .unwrap()
+                .set_curve(EdgeCurve::NurbsCurve(line.unwrap()));
+        }
+        assert!(validate_solid(topo, part).unwrap().is_valid());
+    }
+    part
 }
 
 /// The front's top edge, in one piece or two, on the part as built or mirrored in `x`.
@@ -150,11 +190,11 @@ fn taken_off(creased: bool) -> f64 {
     sum * step.0 * step.1
 }
 
-fn check(creased: bool, splines: bool) {
+fn check(creased: bool, sides: Sides) {
     for pose in ["as built", "turned", "mirrored"] {
-        let case = format!("creased {creased}, splines {splines}, {pose}");
+        let case = format!("creased {creased}, {sides:?}, {pose}");
         let mut topo = Topology::new();
-        let mut solid = part(&mut topo, creased, splines);
+        let mut solid = part(&mut topo, creased, sides);
         if pose == "mirrored" {
             let (at, normal) = (Point3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0));
             solid = mirror(&mut topo, solid, at, normal).unwrap();
@@ -187,20 +227,30 @@ fn check(creased: bool, splines: bool) {
 
 #[test]
 fn a_pocket_in_one_face() {
-    check(false, false);
+    check(false, Sides::Planes);
 }
 
 #[test]
 fn a_pocket_across_a_crease() {
-    check(true, false);
+    check(true, Sides::Planes);
 }
 
 #[test]
 fn a_pocket_with_spline_sides() {
-    check(false, true);
+    check(false, Sides::Patches);
 }
 
 #[test]
 fn a_pocket_with_spline_sides_across_a_crease() {
-    check(true, true);
+    check(true, Sides::Patches);
+}
+
+#[test]
+fn a_pocket_with_straight_spline_edges() {
+    check(false, Sides::PatchesAndEdges);
+}
+
+#[test]
+fn a_pocket_with_straight_spline_edges_across_a_crease() {
+    check(true, Sides::PatchesAndEdges);
 }

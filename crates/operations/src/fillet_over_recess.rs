@@ -251,6 +251,23 @@ fn off_line(p: Point3, a: Point3, b: Point3) -> f64 {
         .map_or(f64::INFINITY, |along| (p - a).cross(along).length())
 }
 
+/// Whether an edge's curve lies on the line through its ends `a` and `b`. A
+/// loft writes a straight edge as a B-spline, which runs on past the ends
+/// where the edge was cut shorter.
+fn on_line(curve: &EdgeCurve, a: Point3, b: Point3) -> bool {
+    match curve {
+        EdgeCurve::Line => true,
+        EdgeCurve::NurbsCurve(curve) => {
+            curve.weights().iter().all(|&w| w > 0.0)
+                && curve
+                    .control_points()
+                    .iter()
+                    .all(|&p| off_line(p, a, b) <= APART)
+        }
+        EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_) => false,
+    }
+}
+
 /// How far `p` lies from a surface.
 fn off_surface(surface: &FaceSurface, p: Point3) -> f64 {
     match surface {
@@ -517,12 +534,12 @@ fn tool(
     let mut far: HashMap<EdgeId, (VertexId, Point3)> = HashMap::new();
     for side in &sides {
         for (oe, is_down) in [(side.down, true), (side.up, false)] {
-            if !matches!(topo.edge(oe.edge())?.curve(), EdgeCurve::Line) {
-                return Ok(None);
-            }
             let (from, to) = ends(topo, oe)?;
             let (rim_end, foot) = if is_down { (from, to) } else { (to, from) };
             let (p, q) = (topo.vertex(foot)?.point(), topo.vertex(rim_end)?.point());
+            if !on_line(topo.edge(oe.edge())?.curve(), p, q) {
+                return Ok(None);
+            }
             let rise = up(q) - up(p);
             if rise <= 1e-3 * (q - p).length() {
                 return Ok(None);
