@@ -7239,6 +7239,14 @@ fn compute_face_bbox(topo: &Topology, face_id: FaceId, tol: Tolerance) -> Result
             points.extend([b.min, b.max]);
             continue;
         }
+        // Nor does a B-spline arc's: its pieces' control nets hold it.
+        if matches!(edge.curve(), EdgeCurve::NurbsCurve(_))
+            && let Some(pieces) =
+                super::phase_ef::curve_piece_boxes(edge.curve(), start_pos, end_pos, t0, t1)
+        {
+            points.extend(pieces.iter().flat_map(|b| [b.min, b.max]));
+            continue;
+        }
         let n: usize = 8;
         for i in 0..=n {
             let t = t0 + (t1 - t0) * (i as f64 / n as f64);
