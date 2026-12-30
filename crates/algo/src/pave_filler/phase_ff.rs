@@ -9897,6 +9897,43 @@ fn closed_circle_crosses_face_boundaries(
 /// only the non-plane face's crossings are used — those surfaces keep
 /// full closed section circles for the periodic band splitter, and
 /// their seam-line hit must not combine with plane-boundary hits.
+/// `pieces + 1` even samples of `0..=1`, with one more wherever `gap` turns
+/// between them past zero by more than `clear`: a long edge can cross a small
+/// circle and come back within one piece, the gap keeping its sign at both of
+/// the piece's ends.
+fn samples_with_dips(gap: &impl Fn(f64) -> f64, pieces: u32, clear: f64) -> Vec<f64> {
+    let even: Vec<f64> = (0..=pieces)
+        .map(|k| f64::from(k) / f64::from(pieces))
+        .collect();
+    let gaps: Vec<f64> = even.iter().map(|&f| gap(f)).collect();
+    let mut samples = even.clone();
+    for (k, &g) in gaps.iter().enumerate() {
+        let (before, after) = (k.saturating_sub(1), (k + 1).min(gaps.len() - 1));
+        // The gap is least about here, on one side of zero.
+        if [gaps[before], gaps[after]]
+            .iter()
+            .any(|n| n * g <= 0.0 || n.abs() < g.abs())
+        {
+            continue;
+        }
+        let (mut lo, mut hi) = (even[before], even[after]);
+        for _ in 0..80 {
+            let third = (hi - lo) / 3.0;
+            if gap(lo + third) * g.signum() < gap(hi - third) * g.signum() {
+                hi -= third;
+            } else {
+                lo += third;
+            }
+        }
+        let turn = f64::midpoint(lo, hi);
+        if gap(turn) * g.signum() < -clear {
+            samples.push(turn);
+        }
+    }
+    samples.sort_by(f64::total_cmp);
+    samples
+}
+
 /// Whether a closed section circle leaves a plane face: crosses a LINE
 /// boundary edge at a point interior to that edge (not at a shared endpoint),
 /// or runs off the face elsewhere.
@@ -9940,11 +9977,9 @@ fn circle_exits_plane_boundary(
                 let (t0, t1) = curve.domain_with_endpoints(sp, ep);
                 let at = |f: f64| curve.evaluate_with_endpoints((t1 - t0).madd(f, t0), sp, ep);
                 let off = |f: f64| (at(f) - circle.center()).length() - circle.radius();
-                for k in 0..PIECES {
-                    let (mut lo, mut hi) = (
-                        f64::from(k) / f64::from(PIECES),
-                        f64::from(k + 1) / f64::from(PIECES),
-                    );
+                let samples = samples_with_dips(&off, PIECES, tol.linear * 10.0);
+                for w in samples.windows(2) {
+                    let (mut lo, mut hi) = (w[0], w[1]);
                     let (mut f_lo, f_hi) = (off(lo), off(hi));
                     if f_lo * f_hi >= 0.0 {
                         continue;
@@ -10216,11 +10251,9 @@ fn circle_face_hits(
                 if in_plane && off_circle(mid) > tol.linear * 10.0 {
                     let clear = tol.linear * 10.0;
                     let gap = |f: f64| (at(f) - circle.center()).length() - circle.radius();
-                    for k in 0..PIECES {
-                        let (mut lo, mut hi) = (
-                            f64::from(k) / f64::from(PIECES),
-                            f64::from(k + 1) / f64::from(PIECES),
-                        );
+                    let samples = samples_with_dips(&gap, PIECES, clear);
+                    for w in samples.windows(2) {
+                        let (mut lo, mut hi) = (w[0], w[1]);
                         let (mut g_lo, g_hi) = (gap(lo), gap(hi));
                         if g_lo * g_hi >= 0.0 || g_lo.abs() <= clear || g_hi.abs() <= clear {
                             continue;
@@ -16360,5 +16393,18 @@ mod tests {
                 && raw.t_range.1 - t > 0.0,
             "a half of the section at {t} has no length"
         );
+    }
+
+    /// A gap that dips past zero and back between two samples gets a sample
+    /// at its turn; one that only reaches zero there does not.
+    #[test]
+    fn a_dip_between_two_samples_is_sampled_at_its_turn() {
+        let dip = |least: f64| move |f: f64| (f - 0.4937).powi(2) + least;
+        let found = samples_with_dips(&dip(-1e-5), 64, 1e-6);
+        assert_eq!(found.len(), 66);
+        assert!(found.iter().any(|f| (f - 0.4937).abs() < 1e-6));
+        let other_side = |f: f64| -dip(-1e-5)(f);
+        assert_eq!(samples_with_dips(&other_side, 64, 1e-6).len(), 66);
+        assert_eq!(samples_with_dips(&dip(0.0), 64, 1e-6).len(), 65);
     }
 }
