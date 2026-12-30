@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798614228110,
+  "lastUpdate": 1798617508976,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -85427,6 +85427,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 17011170,
             "range": "± 113099",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "265643962+brepkit[bot]@users.noreply.github.com",
+            "name": "brepkit[bot]",
+            "username": "brepkit[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "daf2f1cd95c20fad7526bf6cfb8d4a146ee2405f",
+          "message": "chore(main): release 4.12.19 (#3131)\n\n:robot: I have created a release *beep* *boop*\n---\n\n\n##\n[4.12.19](https://github.com/andymai/brepkit/compare/v4.12.18...v4.12.19)\n(2026-12-30)\n\n\n### Bug Fixes\n\n* **algo:** box a spindle torus band with its bulge\n([#3117](https://github.com/andymai/brepkit/issues/3117))\n([64be533](https://github.com/andymai/brepkit/commit/64be533ef267cc4140debc0648863aa6b440038a))\n* **algo:** drop a section's crumb past the edge it ends on\n([#3126](https://github.com/andymai/brepkit/issues/3126))\n([8dd25a7](https://github.com/andymai/brepkit/commit/8dd25a75b643454fdea8247854534fc6fc3feafc))\n* **algo:** run a section grazing into a corner of its faces on to it\n([#3115](https://github.com/andymai/brepkit/issues/3115))\n([74a9eb8](https://github.com/andymai/brepkit/commit/74a9eb8366c1b0805a6d16b1c60dbac0053a554a))\n* **io:** leave a ball's outline through its poles to its neighbours\n([#3128](https://github.com/andymai/brepkit/issues/3128))\n([341b5cb](https://github.com/andymai/brepkit/commit/341b5cba41a2f03a938390e20a03da84b2d1582c))\n* **math:** cut a plane whose normal is off unit on unit axes\n([#3124](https://github.com/andymai/brepkit/issues/3124))\n([2a054e0](https://github.com/andymai/brepkit/commit/2a054e0fe17fbed877eaed74f20d4dd4c0f1592e))\n* **operations:** mesh a corner whose edges end off their vertex as one\npoint ([#3130](https://github.com/andymai/brepkit/issues/3130))\n([0c1d1dc](https://github.com/andymai/brepkit/commit/0c1d1dc0f8fb105bb371f4dc22b78ccd14435fe2))\n\n---\nThis PR was generated with [Release\nPlease](https://github.com/googleapis/release-please). See\n[documentation](https://github.com/googleapis/release-please#release-please).\n\nCo-authored-by: brepkit[bot] <265643962+brepkit[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-30T07:49:32Z",
+          "tree_id": "97ff1fccfb48a2bdec80f55ac91db696c54775d0",
+          "url": "https://github.com/andymai/brepkit/commit/daf2f1cd95c20fad7526bf6cfb8d4a146ee2405f"
+        },
+        "date": 1798617490935,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1276625,
+            "range": "± 3960",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1346770,
+            "range": "± 15615",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 19908,
+            "range": "± 119",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 794755,
+            "range": "± 2296",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 28747668,
+            "range": "± 66085",
             "unit": "ns/iter"
           }
         ]
