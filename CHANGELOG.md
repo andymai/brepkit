@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.12.21](https://github.com/andymai/brepkit/compare/v4.12.20...v4.12.21) (2026-12-30)
+
+
+### Bug Fixes
+
+* **io:** read an old export's edge back to its closed curve's start ([#3142](https://github.com/andymai/brepkit/issues/3142)) ([670ccd3](https://github.com/andymai/brepkit/commit/670ccd3bf2be8c1ed2d2f9dd8bfcf1802bd2d972))
+
 ## [4.12.20](https://github.com/andymai/brepkit/compare/v4.12.19...v4.12.20) (2026-12-30)
 
 
