@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798613827507,
+  "lastUpdate": 1798614228110,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -85373,6 +85373,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 26967637,
             "range": "± 91051",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0c1d1dc0f8fb105bb371f4dc22b78ccd14435fe2",
+          "message": "fix(operations): mesh a corner whose edges end off their vertex as one point (#3130)\n\n## What\n\nA solid read from a file can mesh folded over itself, or open, at a\ncorner whose edges do not end exactly on their shared vertex. The solid\nitself is valid. The new test shows it on a 20 x 10 x 5 box with two\nedges that stop between 2e-5 and 8e-3 short of their corners.\n\nWith this change, each of these boxes meshes closed at its volume of\n1000.\n\n## Why it failed\n\nA file's curve can end off its vertex by the tolerance that the vertex\nrecords. `sample_edge` moves such an end on to the vertex only within a\nlimit that shrinks with the deflection. A circle sampled again to match\na face's grid keeps its ends on the circle.\n\nThe corner then has two mesh points, a few microns apart. For a plane\nface, one of them lies beside the last chord of the next edge.\n`share_points_on_chords` reads that as a hole or a notch that touches\nthe chord, and gives the chord a vertex there. That vertex stands\nbetween the corner's two points, and the closing weld joins it to one of\nthem. At a fine deflection, the weld does not join the two points at\nall, and the mesh stays open.\n\n## The fix\n\nBefore the edge samples are shared between faces, each edge's first and\nlast samples go on to the vertices it starts and ends at, where they lie\nwithin the vertex's own tolerance. The edges that meet at a corner then\nshare one mesh point there. A closed circle keeps its samples, because\nthey start in its frame and not at its vertex.\n\n## How verified\n\nThe new test in `faces_pinched_off_vertices_mesh.rs` meshes the box at\nthree deflections, upright, turned and mirrored twice. The edges end\n2e-5, 1e-3 or 8e-3 short of the corner, and up to 4e-6 to either side of\nthe next edge. It checks that each mesh edge is used once in each\ndirection, and it checks the volume. Without the fix it fails: some of\nthe boxes mesh folded or open.\n\nThe math, algo, operations, blend, io, check, heal and offset tests on\nthis branch: 6269 passed, 0 failed, 27 ignored.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes meshing so a solid with edges that end slightly off their shared\nvertex no longer folds over itself or stays open at that corner.\n\nThe corner previously had two mesh points a few microns apart, which the\nclosing weld couldn't always join. Now each edge's first and last\nsamples are moved onto the vertices they start and end at when they lie\nwithin the vertex's tolerance, so edges meeting at a corner share one\nmesh point. Closed circles keep their samples because they start in\ntheir frame, not at their vertex. Adds a test that meshes a box with\nedges ending up to 8e-3 short of their corners at three deflections and\nfour poses, checking each mesh edge's usage and the volume.\n\n<sup>Written for commit 817ddd8c29068798a1f169a0d01207ffb9217a33.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3130?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T22:48:47-08:00",
+          "tree_id": "53a6a013a649236c1fa5303cea87b37f2f40ac2f",
+          "url": "https://github.com/andymai/brepkit/commit/0c1d1dc0f8fb105bb371f4dc22b78ccd14435fe2"
+        },
+        "date": 1798614215319,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 762991,
+            "range": "± 15552",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 814547,
+            "range": "± 2190",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 12038,
+            "range": "± 40",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 490931,
+            "range": "± 3346",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 17011170,
+            "range": "± 113099",
             "unit": "ns/iter"
           }
         ]
