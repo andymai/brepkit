@@ -7714,17 +7714,10 @@ fn torus_run_on(
     };
     let plane = outward_plane(topo, *cap)?;
     let cap_surface = topo.face(*cap)?.surface();
-    // The cap's two edges at the corner: straight on a plane, any curve on
-    // a curved cap.
+    // The cap's two edges at the corner: any curve, on a plane too (a cone
+    // wall ends on one along a hyperbola).
     let corner_edges = cap_corner_edges(topo, *cap, junction.vertex)?;
-    if corner_edges.len() != 2
-        || (plane.is_some()
-            && corner_edges.iter().any(|&edge| {
-                !topo
-                    .edge(edge)
-                    .is_ok_and(|e| matches!(e.curve(), EdgeCurve::Line))
-            }))
-    {
+    if corner_edges.len() != 2 {
         return Ok(None);
     }
     let vertex = topo.vertex(junction.vertex)?.point();
