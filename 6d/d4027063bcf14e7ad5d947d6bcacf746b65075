@@ -1,0 +1,14 @@
+crates/algo/src/builder/pcurve_compute.rs
+  h_b755e1950659f4 341-343,357,360-371,373,378-441,2324-2438
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6dd4027063bcf14e7ad5d947d6bcacf746b65075",
+  "prompts": {},
+  "humans": {
+    "h_b755e1950659f4": {
+      "author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
