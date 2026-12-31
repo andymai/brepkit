@@ -101,6 +101,12 @@ pub fn compute_pcurve_on_surface(
     {
         return unproved(pcurve, "wall ellipse");
     }
+    if straight.is_none()
+        && let (FaceSurface::Nurbs(_), EdgeCurve::NurbsCurve(_)) = (surface, curve_3d)
+    {
+        let fit = spline_edge_fit(curve_3d, (start, end), surface, (uv_pts, pts_3d));
+        return unproved(fit, "fit");
+    }
     pcurve_through_uv_samples(uv_pts, &pts_3d, start, end, surface, straight)
 }
 
@@ -327,6 +333,114 @@ fn pcurve_through_uv_samples(
     unproved(fit_nurbs2d_at_chords_3d(&uv_pts, pts_3d), "fit")
 }
 
+/// Most samples of a B-spline edge's fit on a B-spline surface.
+const MOST_SPLINE_SAMPLES: usize = 256;
+
+/// The fit through a B-spline edge's samples on a B-spline surface
+/// ([`fit_nurbs2d_at_chords_3d`]), sampled twice as closely until its image
+/// keeps to the edge sideways halfway between the samples too, or else the
+/// one of them that keeps closest: at a closed surface's seam, one sample
+/// more can land a period away.
+///
+/// A long edge of many spans swings between a fixed number of samples: a
+/// section 2.6 m long over a round left its first sample 0.3 on the wrong
+/// side of the face's own edge, which leaves that vertex at 4 degrees to it,
+/// so the walk read the section as running out of the face and split
+/// nothing off.
+fn spline_edge_fit(
+    curve: &EdgeCurve,
+    (start, end): (Point3, Point3),
+    surface: &FaceSurface,
+    (mut uv, mut pts): (Vec<Point2>, Vec<Point3>),
+) -> Curve2D {
+    let at = edge_point_at(curve, start, end);
+    let mut kept: Option<EdgeFit> = None;
+    loop {
+        let n = pts.len() - 1;
+        let mut fit = EdgeFit::through(&uv, &pts);
+        let mut off = fit.farthest_aside(n, &at, surface);
+        // The fit before is read halfway between these samples as well:
+        // between its own it can miss every wave of the edge.
+        if let Some(before) = kept {
+            let aside = before.farthest_aside(n, &at, surface);
+            if aside <= off {
+                (fit, off) = (before, aside);
+            }
+        }
+        if 2 * n > MOST_SPLINE_SAMPLES || off <= (1e-6 * fit.run()).max(1e-5) {
+            return fit.image;
+        }
+        kept = Some(fit);
+        (pts, uv) = sample_edge_evenly(curve, start, end, surface, 2 * n);
+    }
+}
+
+/// A fit through samples of an edge even in its parameter.
+struct EdgeFit {
+    image: Curve2D,
+    /// The length along the samples' chords in 3D to each of them: over the
+    /// whole of it, the fit's parameter there.
+    lengths: Vec<f64>,
+}
+
+impl EdgeFit {
+    fn through(uv: &[Point2], pts: &[Point3]) -> Self {
+        let mut lengths = vec![0.0];
+        let mut run = 0.0;
+        for w in pts.windows(2) {
+            run += (w[1] - w[0]).length();
+            lengths.push(run);
+        }
+        Self {
+            image: fit_nurbs2d_at_chords_3d(uv, pts),
+            lengths,
+        }
+    }
+
+    fn run(&self) -> f64 {
+        self.lengths.last().copied().unwrap_or(0.0)
+    }
+
+    /// The fit's point for the edge's at the fraction `f` of its parameters.
+    fn at(&self, f: f64) -> Point2 {
+        let last = self.lengths.len() - 2;
+        let sample = f * (last + 1) as f64;
+        let k = (sample as usize).min(last);
+        let (from, to) = (self.lengths[k], self.lengths[k + 1]);
+        let length = (to - from).madd(sample - k as f64, from);
+        self.image.evaluate(length / self.run())
+    }
+
+    /// How far beside the edge the fit's image on `surface` lies in each of
+    /// `n` even stretches of the edge, at its middle and at a second mark
+    /// whose place changes from stretch to stretch: an edge's waves can fall
+    /// on every middle as they do on every sample. Infinite where that is not
+    /// a number. Only the distance in the surface square to the edge counts:
+    /// one along the edge is the fit's own pace, and one off the surface is
+    /// the edge's.
+    fn farthest_aside(&self, n: usize, at: &impl Fn(f64) -> Point3, surface: &FaceSurface) -> f64 {
+        if self.run() <= 0.0 {
+            return 0.0;
+        }
+        let share = |k: f64| k / n as f64;
+        let mut most = 0.0;
+        for k in 0..n {
+            let k = k as f64;
+            let uneven = 0.5f64.madd((k * std::f64::consts::SQRT_2).fract(), 0.25);
+            for mark in [k + 0.5, k + uneven] {
+                let along = at(share(mark + 0.25)) - at(share(mark - 0.25));
+                let uv = self.at(share(mark));
+                if let Some(q) = surface.evaluate(uv.x(), uv.y())
+                    && let Ok(aside) = surface.normal(uv.x(), uv.y()).cross(along).normalize()
+                {
+                    most = max_or_nan(most, (q - at(share(mark))).dot(aside).abs());
+                }
+            }
+        }
+        if most.is_nan() { f64::INFINITY } else { most }
+    }
+}
+
 /// A NURBS through UV samples, each at the length along the edge's chords
 /// in 3D to its 3D sample.
 ///
@@ -454,7 +568,17 @@ fn sample_edge_on_surface(
     end: Point3,
     surface: &FaceSurface,
 ) -> (Vec<Point3>, Vec<Point2>) {
-    let n = PCURVE_SAMPLES;
+    sample_edge_evenly(curve_3d, start, end, surface, PCURVE_SAMPLES)
+}
+
+/// [`sample_edge_on_surface`] at `n` even steps.
+fn sample_edge_evenly(
+    curve_3d: &EdgeCurve,
+    start: Point3,
+    end: Point3,
+    surface: &FaceSurface,
+    n: usize,
+) -> (Vec<Point3>, Vec<Point2>) {
     let mut pts_3d = Vec::with_capacity(n + 1);
     // A cone's closed rim runs a full turn from its vertex, wherever the
     // circle's own frame puts parameter 0, so its UV samples start where the
@@ -2195,6 +2319,168 @@ mod tests {
         assert!((p_start.y() - expected_start.y()).abs() < 1e-10);
         assert!((p_end.x() - expected_end.x()).abs() < 1e-10);
         assert!((p_end.y() - expected_end.y()).abs() < 1e-10);
+    }
+
+    /// A wavy edge up a cylinder that stops a hair short of the seam: with
+    /// more samples one lands across the seam, and the pcurve through it
+    /// sweeps back over the whole wall.
+    #[test]
+    fn a_wavy_edge_that_ends_beside_a_seam_keeps_its_closest_pcurve() {
+        use brepkit_math::nurbs::fitting::interpolate;
+        use brepkit_math::nurbs::projection::project_point_to_curve;
+        use brepkit_math::nurbs::surface::NurbsSurface;
+        const R: f64 = 2.0;
+        let half = std::f64::consts::FRAC_1_SQRT_2;
+        let round = [
+            (1.0, 0.0),
+            (1.0, 1.0),
+            (0.0, 1.0),
+            (-1.0, 1.0),
+            (-1.0, 0.0),
+            (-1.0, -1.0),
+            (0.0, -1.0),
+            (1.0, -1.0),
+            (1.0, 0.0),
+        ];
+        let wall = NurbsSurface::new(
+            2,
+            1,
+            vec![
+                0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0,
+            ],
+            vec![0.0, 0.0, 1.0, 1.0],
+            round
+                .map(|(x, y)| [0.0, 5.0].map(|z| Point3::new(R * x, R * y, z)).to_vec())
+                .to_vec(),
+            (0..9)
+                .map(|k| vec![if k % 2 == 0 { 1.0 } else { half }; 2])
+                .collect(),
+        )
+        .unwrap();
+        let points: Vec<Point3> = (0..=40)
+            .map(|k| {
+                let t = f64::from(k) / 40.0;
+                let v = 0.5 + 0.08 * (8.0 * std::f64::consts::TAU * t).sin();
+                wall.evaluate(0.5 + (0.5 - 1e-5) * t, v)
+            })
+            .collect();
+        let curve = interpolate(&points, 3).unwrap();
+        let surface = FaceSurface::Nurbs(wall);
+        let pcurve = compute_pcurve_on_surface(
+            &EdgeCurve::NurbsCurve(curve.clone()),
+            points[0],
+            points[40],
+            &surface,
+            &[],
+            None,
+        );
+        let worst = (0..=1000)
+            .map(|k| {
+                let uv = pcurve.evaluate(f64::from(k) / 1000.0);
+                let p = surface.evaluate(uv.x(), uv.y()).unwrap();
+                project_point_to_curve(&curve, p, 1e-9).unwrap().distance
+            })
+            .fold(0.0, f64::max);
+        assert!(worst < 0.5, "{worst} off the edge");
+    }
+
+    /// An edge whose waves fall on the first samples and on the middles
+    /// between them alike lies on their fit at each of these, and a whole wave
+    /// off it elsewhere.
+    #[test]
+    fn a_wavy_edge_is_read_between_the_samples_of_every_fit() {
+        use brepkit_math::nurbs::fitting::interpolate;
+        use brepkit_math::nurbs::projection::project_point_to_curve;
+        use brepkit_math::nurbs::surface::NurbsSurface;
+        let net = [(-110.0, 6.05), (0.0, -6.05), (110.0, 6.05)]
+            .map(|(x, z)| [-30.0, 30.0].map(|y| Point3::new(x, y, z)).to_vec())
+            .to_vec();
+        let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        let sheet = NurbsSurface::new(
+            2,
+            1,
+            knots,
+            vec![0.0, 0.0, 1.0, 1.0],
+            net,
+            vec![vec![1.0; 2]; 3],
+        )
+        .unwrap();
+        let surface = FaceSurface::Nurbs(sheet);
+        for waves in [31, 32, 33] {
+            let n = 16 * waves;
+            let points: Vec<Point3> = (0..=n)
+                .map(|k| {
+                    let f = f64::from(k) / f64::from(n);
+                    let x = 200.0 * f - 100.0;
+                    let y = 0.5 * (std::f64::consts::TAU * f64::from(waves) * f).sin();
+                    Point3::new(x, y, 5.0 * (x / 100.0).powi(2))
+                })
+                .collect();
+            let curve = interpolate(&points, 3).unwrap();
+            let pcurve = compute_pcurve_on_surface(
+                &EdgeCurve::NurbsCurve(curve.clone()),
+                points[0],
+                points[points.len() - 1],
+                &surface,
+                &[],
+                None,
+            );
+            let worst = (0..=1000)
+                .map(|k| {
+                    let uv = pcurve.evaluate(f64::from(k) / 1000.0);
+                    let p = surface.evaluate(uv.x(), uv.y()).unwrap();
+                    project_point_to_curve(&curve, p, 1e-9).unwrap().distance
+                })
+                .fold(0.0, f64::max);
+            assert!(worst < 0.1, "{waves} waves: {worst} off the edge");
+        }
+    }
+
+    /// A long edge of many bends on a B-spline sheet, z = 100 (x / 1000)^2,
+    /// keeps its pcurve beside it all along. Through 17 samples it swung 5
+    /// to the side between them.
+    #[test]
+    fn a_long_spline_edge_keeps_its_pcurve_beside_it() {
+        use brepkit_math::nurbs::fitting::interpolate;
+        use brepkit_math::nurbs::projection::project_point_to_curve;
+        use brepkit_math::nurbs::surface::NurbsSurface;
+        let net = [(-1000.0, 100.0), (0.0, -100.0), (1000.0, 100.0)]
+            .map(|(x, z)| [-300.0, 300.0].map(|y| Point3::new(x, y, z)).to_vec())
+            .to_vec();
+        let sheet = NurbsSurface::new(
+            2,
+            1,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![0.0, 0.0, 1.0, 1.0],
+            net,
+            vec![vec![1.0; 2]; 3],
+        )
+        .unwrap();
+        let points: Vec<Point3> = (0..=200)
+            .map(|k| {
+                let x = 9.0 * f64::from(k) - 900.0;
+                let y = 40.0 * (x / 60.0).sin();
+                Point3::new(x, y, 100.0 * (x / 1000.0).powi(2))
+            })
+            .collect();
+        let curve = interpolate(&points, 3).unwrap();
+        let surface = FaceSurface::Nurbs(sheet);
+        let pcurve = compute_pcurve_on_surface(
+            &EdgeCurve::NurbsCurve(curve.clone()),
+            points[0],
+            points[200],
+            &surface,
+            &[],
+            None,
+        );
+        let worst = (0..=1000)
+            .map(|k| {
+                let uv = pcurve.evaluate(f64::from(k) / 1000.0);
+                let p = surface.evaluate(uv.x(), uv.y()).unwrap();
+                project_point_to_curve(&curve, p, 1e-9).unwrap().distance
+            })
+            .fold(0.0, f64::max);
+        assert!(worst < 0.01, "{worst} off the edge");
     }
 
     #[test]

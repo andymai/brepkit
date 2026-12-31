@@ -68,6 +68,9 @@ pub struct SplitScope {
     wires: Vec<WireId>,
     first_new_face: usize,
     first_new_wire: usize,
+    /// The first vertex the blend can have made; none where the scope is the
+    /// whole topology.
+    first_new_vertex: Option<usize>,
 }
 
 impl SplitScope {
@@ -102,7 +105,14 @@ impl SplitScope {
             wires,
             first_new_face: topo.num_faces(),
             first_new_wire: topo.num_wires(),
+            first_new_vertex: Some(topo.num_vertices()),
         })
+    }
+
+    /// Whether `vertex` was made after the scope was taken.
+    fn made(&self, vertex: VertexId) -> bool {
+        self.first_new_vertex
+            .is_some_and(|first| vertex.index() >= first)
     }
 
     /// The wires in scope, in id order.
@@ -2046,18 +2056,69 @@ fn mapped_uv_allowance(
     Ok(MAPPED_UV_TOL + farthest)
 }
 
+/// The contact ends minted on the face beyond an edge that `face_id` shares
+/// with it smoothly, which the split there brought into this face's wire.
+/// Two rounds running on from one such wall to the next end on that edge a
+/// hair apart. Over a sharp edge they do not: two rounds of nearly one radius
+/// end there at two depths.
+fn contact_ends_on_smooth_edges(
+    topo: &Topology,
+    scope: &SplitScope,
+    face_id: FaceId,
+    face_edges: &std::collections::HashSet<EdgeId>,
+) -> Result<std::collections::HashSet<VertexId>, BlendError> {
+    /// The sine of the angle two walls may turn by at a smooth edge.
+    const SMOOTH: f64 = 1e-4;
+    let normal =
+        |face: FaceId, point: Point3| -> Result<Option<brepkit_math::vec::Vec3>, BlendError> {
+            let surface = topo.face(face)?.surface();
+            if let FaceSurface::Plane { normal, .. } = surface {
+                return Ok(Some(*normal));
+            }
+            Ok(surface
+                .project_point(point)
+                .map(|(u, v)| surface.normal(u, v)))
+        };
+    let mut ends = std::collections::HashSet::new();
+    for &edge_id in face_edges {
+        let edge = topo.edge(edge_id)?;
+        let made = [edge.start(), edge.end()]
+            .into_iter()
+            .filter(|&vertex| scope.made(vertex));
+        for vertex in made {
+            let point = topo.vertex(vertex)?.point();
+            let Some(here) = normal(face_id, point)? else {
+                continue;
+            };
+            for beyond in topo.faces_of_edge(edge_id) {
+                if beyond != face_id
+                    && let Some(there) = normal(beyond, point)?
+                    && here.cross(there).length() <= SMOOTH
+                {
+                    ends.insert(vertex);
+                }
+            }
+        }
+    }
+    Ok(ends)
+}
+
 fn mapped_vertex_for_point(
     topo: &mut Topology,
+    smooth_ends: &std::collections::HashSet<VertexId>,
     known: &mut Vec<(Point3, VertexId)>,
     new_vertices: &mut Vec<VertexId>,
     point: Point3,
 ) -> VertexId {
     // The face's own vertices match at `VERTEX_TOL` only: a round just short
     // of its limit ends its contacts that close to a corner it does not
-    // reach. Contact ends minted on this face match each other more loosely.
+    // reach. Contact ends minted on this face match each other more loosely,
+    // and so do those of `smooth_ends`.
     if let Some((_, vertex)) = known.iter().find(|(candidate, vertex)| {
         let distance = (*candidate - point).length();
-        distance <= VERTEX_TOL || distance <= CONTACT_END_TOL && new_vertices.contains(vertex)
+        distance <= VERTEX_TOL
+            || distance <= CONTACT_END_TOL
+                && (new_vertices.contains(vertex) || smooth_ends.contains(vertex))
     }) {
         return *vertex;
     }
@@ -2705,6 +2766,7 @@ fn rebuild_mapped_parametric_face(
             }
         }
     }
+    let smooth_ends = contact_ends_on_smooth_edges(topo, scope, face_id, &face_edges)?;
     let source_vertices = known_vertices.clone();
     let original_vertices: std::collections::HashSet<VertexId> =
         known_vertices.iter().map(|&(_, vertex)| vertex).collect();
@@ -2822,13 +2884,24 @@ fn rebuild_mapped_parametric_face(
         if closed && (start - end).length() > 1e-4 {
             return Err(BlendError::TrimmingFailure { face: face_id });
         }
-        let start_vertex =
-            mapped_vertex_for_point(topo, &mut known_vertices, &mut new_vertices, start);
+        let start_vertex = mapped_vertex_for_point(
+            topo,
+            &smooth_ends,
+            &mut known_vertices,
+            &mut new_vertices,
+            start,
+        );
         let end_vertex = if closed {
             closed_vertices.insert(start_vertex);
             start_vertex
         } else {
-            mapped_vertex_for_point(topo, &mut known_vertices, &mut new_vertices, end)
+            mapped_vertex_for_point(
+                topo,
+                &smooth_ends,
+                &mut known_vertices,
+                &mut new_vertices,
+                end,
+            )
         };
         let curve = restriction.curve.clone().unwrap_or(EdgeCurve::Line);
         contact_edges.push(topo.add_edge(Edge::new(start_vertex, end_vertex, curve)));
@@ -2857,9 +2930,28 @@ fn rebuild_mapped_parametric_face(
             let Some((point, t)) = contact_crosses_own_seam(topo, &wire_ids, contact_edge)? else {
                 continue;
             };
-            let seam_vertex =
-                mapped_vertex_for_point(topo, &mut known_vertices, &mut new_vertices, point);
+            let seam_vertex = mapped_vertex_for_point(
+                topo,
+                &smooth_ends,
+                &mut known_vertices,
+                &mut new_vertices,
+                point,
+            );
             let contact = topo.edge(contact_edge)?.clone();
+            // The vertex lies on the seam, and a fitted contact passes beside
+            // it: the vertex takes the gap to the contact as its tolerance.
+            let gap = {
+                let (cs, ce) = (
+                    topo.vertex(contact.start())?.point(),
+                    topo.vertex(contact.end())?.point(),
+                );
+                let on_contact = contact.curve().evaluate_with_endpoints(t, cs, ce);
+                (topo.vertex(seam_vertex)?.point() - on_contact).length()
+            };
+            if gap > topo.vertex(seam_vertex)?.tolerance() {
+                topo.vertex_mut(seam_vertex)?
+                    .set_tolerance(gap + VERTEX_TOL);
+            }
             let (start_vertex, end_vertex) = (contact.start(), contact.end());
             let closed = start_vertex == end_vertex;
             if seam_vertex == start_vertex
@@ -5739,6 +5831,7 @@ mod tests {
             wires: vec![topo.face(face_id).unwrap().outer_wire()],
             first_new_face: topo.num_faces(),
             first_new_wire: topo.num_wires(),
+            first_new_vertex: None,
         };
 
         let contact_3d = vec![Point3::new(0.5, 0.0, 0.0), Point3::new(0.5, 1.0, 0.0)];

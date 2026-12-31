@@ -19,7 +19,7 @@ use super::chaining::{Section, build_curves_from_chains, chain_traced_segments};
 use super::curve_surface::intersect_curve_surface;
 use super::surface_marching::{
     constrain_param, constrain_state, march_with_branches, near_existing_segment,
-    surface_newton_step,
+    on_existing_trace, surface_newton_step,
 };
 use super::{IntersectionCurve, IntersectionPoint, MAX_NEWTON_ITER, MAX_QUEUE_SIZE, MAX_SEGMENTS};
 
@@ -377,6 +377,51 @@ fn sections_of(
     // spawn additional traces from those branches. Segment-distance
     // dedup avoids redundant marching on already-traced curves.
     let dedup_dist = march_step * 0.5;
+    let foot = |s: &NurbsSurface, p: Point3, uv: (f64, f64)| {
+        project_point_to_surface_from(s, p, uv, tolerance)
+            .or_else(|_| project_point_to_surface(s, p, tolerance))
+            .ok()
+    };
+    let off = |p: Point3, near: &IntersectionPoint| {
+        let a = foot(surface1, p, near.param1)?;
+        let b = foot(surface2, p, near.param2)?;
+        Some(a.distance.max(b.distance))
+    };
+    // Newton aims a tenth inside the tolerance and its fallback accepts ten
+    // times its aim, so no point the fit adds strays past the tolerance.
+    let settle = |p: Point3, near: &IntersectionPoint| {
+        let a = foot(surface1, p, near.param1)?;
+        let b = foot(surface2, p, near.param2)?;
+        refine_ssi_point(surface1, surface2, a.u, a.v, b.u, b.v, tolerance * 0.1)
+    };
+    // Between two points of a trace: a cubic along the section's tangents at
+    // both, settled on the surfaces. The settled point stays close to the
+    // cubic, or it is on some other branch.
+    let tangent = |p: &IntersectionPoint, along: Vec3| {
+        let n1 = surface1.normal(p.param1.0, p.param1.1).ok()?;
+        let n2 = surface2.normal(p.param2.0, p.param2.1).ok()?;
+        let t = n1.cross(n2).normalize().ok()?;
+        Some(if t.dot(along) < 0.0 { -t } else { t })
+    };
+    let between = |a: &IntersectionPoint, b: &IntersectionPoint, f: f64| {
+        let ab = b.point - a.point;
+        let chord = ab.length();
+        let bend_a = tangent(a, ab)? * chord - ab;
+        let bend_b = tangent(b, ab)? * chord - ab;
+        let g = 1.0 - f;
+        let on_chord = a.point + ab * f;
+        let guess = on_chord + bend_a * (f * g * g) - bend_b * (f * f * g);
+        let mix = |p: (f64, f64), q: (f64, f64)| (g.madd(p.0, f * q.0), g.madd(p.1, f * q.1));
+        let near = IntersectionPoint {
+            point: guess,
+            param1: mix(a.param1, b.param1),
+            param2: mix(a.param2, b.param2),
+        };
+        let q = settle(guess, &near)?.point;
+        let bulge = (guess - on_chord).length();
+        ((q - guess).length() <= 0.25f64.madd(bulge, dedup_dist)).then_some(q)
+    };
+
     let mut traced_segments: Vec<Vec<IntersectionPoint>> = Vec::new();
     let mut work_queue: VecDeque<IntersectionPoint> = seeds.into();
 
@@ -389,7 +434,7 @@ fn sections_of(
         // traced polyline *segment*, not just individual points. This
         // prevents false positives when a seed is near the middle of a
         // traced curve but could reach a different branch.
-        if near_existing_segment(&traced_segments, &seed, dedup_dist) {
+        if on_existing_trace(&traced_segments, &seed, dedup_dist, &between) {
             continue;
         }
 
@@ -429,28 +474,16 @@ fn sections_of(
         .flat_map(|seg| seg.windows(2))
         .map(|w| (w[1].point - w[0].point).length())
         .fold(0.0_f64, f64::max);
-    let mut chains = chain_traced_segments(traced_segments, dedup_dist, dedup_dist + longest_step);
+    let mut chains = chain_traced_segments(
+        traced_segments,
+        dedup_dist,
+        dedup_dist + longest_step,
+        &between,
+    );
     chains.extend(bridges);
     if chains.is_empty() {
         return Ok(Vec::new());
     }
-    let foot = |s: &NurbsSurface, p: Point3, uv: (f64, f64)| {
-        project_point_to_surface_from(s, p, uv, tolerance)
-            .or_else(|_| project_point_to_surface(s, p, tolerance))
-            .ok()
-    };
-    let off = |p: Point3, near: &IntersectionPoint| {
-        let a = foot(surface1, p, near.param1)?;
-        let b = foot(surface2, p, near.param2)?;
-        Some(a.distance.max(b.distance))
-    };
-    // Newton aims a tenth inside the tolerance and its fallback accepts ten
-    // times its aim, so no point the fit adds strays past the tolerance.
-    let settle = |p: Point3, near: &IntersectionPoint| {
-        let a = foot(surface1, p, near.param1)?;
-        let b = foot(surface2, p, near.param2)?;
-        refine_ssi_point(surface1, surface2, a.u, a.v, b.u, b.v, tolerance * 0.1)
-    };
     build_curves_from_chains(
         &chains,
         tolerance,
