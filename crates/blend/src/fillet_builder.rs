@@ -427,7 +427,13 @@ impl<'a> FilletBuilder<'a> {
             }
         }
         if let Some(plan) = plan.as_ref() {
-            tangent_hand_over::hand_over_at_tangent_walls(topo, plan, &mut stripe_results, 0.0)?;
+            tangent_hand_over::hand_over_at_tangent_walls(
+                topo,
+                plan,
+                &mut stripe_results,
+                0.0,
+                false,
+            )?;
         }
         if stripe_results.is_empty() {
             return Ok(BlendResult {
@@ -481,16 +487,15 @@ impl<'a> FilletBuilder<'a> {
         } else {
             HashSet::new()
         };
-        // At a slight kink the rounds hand over after the corners are set
-        // back, so the set-back cuts the rounds as walked.
-        if self.kink_hand_over > 0.0
-            && let Some(plan) = plan.as_ref()
-        {
+        // At a slight kink, or a bend of a hair, the rounds hand over after
+        // the corners are set back, so the set-back cuts the rounds as made.
+        if let Some(plan) = plan.as_ref() {
             tangent_hand_over::hand_over_at_tangent_walls(
                 topo,
                 plan,
                 &mut stripe_results,
                 self.kink_hand_over,
+                true,
             )?;
         }
         pivot_crossing_rounds(topo, &mut stripe_results, &pick_order)?;
