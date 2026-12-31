@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798711250571,
+  "lastUpdate": 1798711756994,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -86561,6 +86561,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 23111994,
             "range": "± 128939",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0a00c8db2793f62539486c2281863eb30064d070",
+          "message": "fix(blend): end a walked round past its cap's corner edge (#3152)\n\n## What was wrong\n\nA round along a B-spline side was refused when the end face changes a\nlittle way down, so the edge at the round's end is shorter than the\nround is high. The round's contact ran past that edge's far end and off\nthe end face, and the result was refused (\"wire crosses itself\").\n\n## The fix\n\n`end_past_corner.rs` finds the side face's next edge past the short one,\nand ends the contact there. That edge bounds either the same end face or\na second one. The round's end is then two curves, one on each end face,\nand the edge between the two is cut back to them, or run on to them\nwhere the faces are walls the round runs into.\n\nIt acts only where just these faces meet at the short edge's far end.\nAnything else goes to the existing paths.\n\n## Tests\n\n`fillet_end_past_its_corner_edge.rs`: a plate with a B-spline side whose\nend face leans one way over the top 1 and another below it, turning in\nand turning out, with a radius of 3. The volume taken off is within 1e-3\nof an integral over slices along the height. Each runs as built, turned\nand mirrored, and is checked to be valid and watertight. Both fail\nwithout the fix.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes a walked round along a B-spline side that was refused when the end\nface changes partway down, leaving the corner edge shorter than the\nround is high. The round's contact now ends on the side face's next edge\npast that short edge, splitting the round's end onto one or two end\nfaces and cutting or extending the edge between them. This only applies\nwhere just these faces meet at the short edge's far end; other cases\nkeep the existing behavior.\n\n**Changes**\n- Adds `fillet_builder/end_past_corner.rs` to find the next edge and\nrework the round's end, including the case where the second end face is\nthe same cap.\n- Adds `end_past_its_corner_edge.rs` covering turning-in and turning-out\nend faces, each run as built, turned, and mirrored, with volume and\nwatertightness checks; both fail without the fix.\n\n<sup>Written for commit 1829f807ad270441e6d27e62263017bd31052ce9.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3152?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-12-31T01:58:58-08:00",
+          "tree_id": "68d1aefb73a8793763d3de3523dd5770e39909b8",
+          "url": "https://github.com/andymai/brepkit/commit/0a00c8db2793f62539486c2281863eb30064d070"
+        },
+        "date": 1798711743274,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1273420,
+            "range": "± 3317",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1358529,
+            "range": "± 12253",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 18774,
+            "range": "± 309",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 826694,
+            "range": "± 4979",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 27270738,
+            "range": "± 112108",
             "unit": "ns/iter"
           }
         ]
