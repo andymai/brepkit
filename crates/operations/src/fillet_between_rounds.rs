@@ -26,6 +26,7 @@
 use std::collections::HashSet;
 use std::f64::consts::PI;
 
+use brepkit_check::validate::face_wires::check_face_wire_crossings;
 use brepkit_math::curves::Circle3D;
 use brepkit_math::madd::Madd;
 use brepkit_math::nurbs::curve::NurbsCurve;
@@ -941,6 +942,15 @@ pub fn fillet_between_rounds(
     let report = crate::validate::validate_solid(topo, copy)?;
     if !report.is_valid() {
         return Err(OperationsError::NonManifoldResult);
+    }
+    // The validation reads the wires of plane faces alone. A notch in the
+    // wall that the round comes down over shows in the wall's own outline.
+    for face in brepkit_topology::explorer::solid_faces(topo, copy)? {
+        if let Some(crossing) = check_face_wire_crossings(topo, face, 1e-6)?.first() {
+            return Err(OperationsError::InvalidInput {
+                reason: format!("rounding a rim between rounds: {}", crossing.description),
+            });
+        }
     }
     let taken = before - crate::measure::solid_volume(topo, copy, deflection)?;
     if !(0.6 * expected..1.2 * expected).contains(&taken) {

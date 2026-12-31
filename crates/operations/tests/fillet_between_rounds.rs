@@ -14,6 +14,7 @@ use brepkit_operations::boolean::{BooleanOp, boolean};
 use brepkit_operations::extrude::extrude;
 use brepkit_operations::measure::solid_volume;
 use brepkit_operations::mirror::mirror;
+use brepkit_operations::primitives::make_box;
 use brepkit_operations::tessellate::{is_watertight, tessellate_solid};
 use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
@@ -319,4 +320,22 @@ fn a_rim_shorter_than_half_a_turn() {
 #[test]
 fn a_rim_twice_as_wide_as_its_neighbours() {
     check(-4.0, 1.0, 2.0);
+}
+
+/// A slot up through the bar, across the middle of its wall, that ends `under`
+/// the top. The round comes down over its end where that is less than `R`.
+#[test]
+fn a_rim_over_a_slot_in_its_wall_makes_no_solid_across_the_slot() {
+    const R: f64 = 1.5;
+    for (under, clear) in [(1.1, false), (1.4, false), (2.5, true)] {
+        let outline = Outline::new(4.0, 0.5);
+        let mut topo = Topology::new();
+        let bar = outline.bar(&mut topo);
+        let slot = make_box(&mut topo, 3.0, 2.0, HEIGHT + 1.0 - under).unwrap();
+        transform_solid(&mut topo, slot, &Mat4::translation(-11.0, -1.0, -1.0)).unwrap();
+        let solid = boolean(&mut topo, BooleanOp::Cut, bar, slot).unwrap();
+        let edges = picks(&topo, solid, &outline);
+        let rounded = fillet_v2(&mut topo, solid, &edges, R).is_ok_and(|r| r.failed.is_empty());
+        assert_eq!(rounded, clear, "the slot ends {under} under the top");
+    }
 }
