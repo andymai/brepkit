@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798714159009,
+  "lastUpdate": 1798716083154,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -86777,6 +86777,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 16979030,
             "range": "± 274933",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "265643962+brepkit[bot]@users.noreply.github.com",
+            "name": "brepkit[bot]",
+            "username": "brepkit[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6024e331f47f943e7a57b1ada08a92cf55105453",
+          "message": "chore(main): release 4.12.27 (#3167)\n\n:robot: I have created a release *beep* *boop*\n---\n\n\n##\n[4.12.27](https://github.com/andymai/brepkit/compare/v4.12.26...v4.12.27)\n(2026-12-31)\n\n\n### Bug Fixes\n\n* **algo:** keep a long spline edge's pcurve beside it\n([#3154](https://github.com/andymai/brepkit/issues/3154))\n([24f2dca](https://github.com/andymai/brepkit/commit/24f2dca347c439f0e9b604845f35b76c287ec0d7))\n* **blend:** end a cone wall's round on a flat wall beside it\n([#3159](https://github.com/andymai/brepkit/issues/3159))\n([f290671](https://github.com/andymai/brepkit/commit/f290671e9b4675ab3e28e363c1f1317db0dda86d))\n* **blend:** end a walked round past its cap's corner edge\n([#3152](https://github.com/andymai/brepkit/issues/3152))\n([0a00c8d](https://github.com/andymai/brepkit/commit/0a00c8db2793f62539486c2281863eb30064d070))\n* **blend:** round rims past low walls and round bends tighter than the\nball ([#3150](https://github.com/andymai/brepkit/issues/3150))\n([ea8f11a](https://github.com/andymai/brepkit/commit/ea8f11a38c9d9b6f0145e5a8845f414ed75f47ca))\n* **blend:** round the corners of a rim that was rounded tighter\n([#3149](https://github.com/andymai/brepkit/issues/3149))\n([8969b5f](https://github.com/andymai/brepkit/commit/8969b5fa1958dcd07de4055bb061ce32388a51d3))\n\n---\nThis PR was generated with [Release\nPlease](https://github.com/googleapis/release-please). See\n[documentation](https://github.com/googleapis/release-please#release-please).\n\nCo-authored-by: brepkit[bot] <265643962+brepkit[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-31T11:15:30Z",
+          "tree_id": "871e5c682c3c1e1fdda6f1d84fa9f97a44254065",
+          "url": "https://github.com/andymai/brepkit/commit/6024e331f47f943e7a57b1ada08a92cf55105453"
+        },
+        "date": 1798716076471,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1242444,
+            "range": "± 23195",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1326790,
+            "range": "± 83081",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 20113,
+            "range": "± 76",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 783179,
+            "range": "± 3201",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 28561930,
+            "range": "± 75709",
             "unit": "ns/iter"
           }
         ]
