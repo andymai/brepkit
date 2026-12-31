@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798704155056,
+  "lastUpdate": 1798704416191,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -86183,6 +86183,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 22696583,
             "range": "± 78487",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c40517df385e416e2891c21f99bc0a101e317c37",
+          "message": "fix(topology): read a short piece of a curve whose vertices stand off it (#3156)\n\nA STEP file can keep an edge that is a very short piece of a longer\nB-spline curve, with vertices that stand off the curve by more than the\nedge's tolerance (the file's own vertex tolerance covers the gap). One\nsuch edge was 0.07 long on a curve about 10 long, its vertices 1.2e-4\nand 2.2e-3 off it.\n\n`EdgeCurve::domain_with_endpoints` takes a piece's ends at the vertices'\nprojections only within 1e-4 of the curve. Past that it returned the\nwhole domain, so this edge ran 3.8 and 5.6 past its two vertices. The\nvalidity check then reported \"its curve misses its start vertex\" on the\ninput, and on the result of every later operation, including a fillet at\nthe far side of the part.\n\n## The change\n\nOn an open curve, both ends now also read at their projections when all\nof these hold:\n- the edge is under 1 long;\n- the vertices lie within a twentieth of the edge's length of the curve,\nand within 1e-2;\n- the whole curve, run either way, misses one of the vertices by more\nthan a hundred times that distance, and by more than the edge's length;\n- the span between the projections is as long as the edge, to a tenth.\n\nAnything else reads as before. The limit on length matters: a boolean's\nown pieces of a traced intersection, 2 to 50 long, can stand as far off,\nand reading those so made a fuse of two B-spline bodies fall back to a\nmesh.\n\n## Test\n\n`a_short_piece_with_both_vertices_off_the_curve_reads_as_the_piece` in\n`crates/topology/src/edge.rs` takes a piece of a cubic with its ends\nmoved off by those distances, in both directions, as it is, turned and\nmoved, and mirrored. It also checks that a piece whose vertices stand a\nthird of its length off still reads whole, and so does a longer piece.\nIt fails without the change.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-12-31T00:01:36-08:00",
+          "tree_id": "c758dde819732957d86f8413cbce3c29756b0fbb",
+          "url": "https://github.com/andymai/brepkit/commit/c40517df385e416e2891c21f99bc0a101e317c37"
+        },
+        "date": 1798704402170,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 751895,
+            "range": "± 39970",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 797284,
+            "range": "± 25040",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 11914,
+            "range": "± 457",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 487294,
+            "range": "± 30133",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 17198573,
+            "range": "± 161420",
             "unit": "ns/iter"
           }
         ]
