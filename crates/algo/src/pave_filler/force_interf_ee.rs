@@ -543,6 +543,7 @@ pub fn spans_lie_on_one_curve(
             let Some((piece, gap)) = b_spline_between(curve, from, to) else {
                 return Ok(None);
             };
+            let piece = standard_weights(piece);
             let (d0, d1) = piece.domain();
             let (a, b) = (piece.evaluate(d0), piece.evaluate(d1));
             return Ok(Some((EdgeCurve::NurbsCurve(piece), (d0, d1), a, b, gap)));
@@ -607,6 +608,46 @@ pub fn spans_lie_on_one_curve(
         (&j.0, j.2, j.3),
         room,
     ))
+}
+
+/// A rational curve of one span in its standard form: its end weights one,
+/// over the parameters `[0, 1]`.
+///
+/// Weights `w_i` divided by `c^i` trace the same points at another speed (the
+/// parameter runs through a map of the span onto itself), so two pieces cut
+/// from one conic at different places, or from two conics stored over
+/// different lengths, come to the same control points, weights and knots here
+/// where they are one arc. Any other curve comes back as it is.
+fn standard_weights(
+    curve: brepkit_math::nurbs::curve::NurbsCurve,
+) -> brepkit_math::nurbs::curve::NurbsCurve {
+    let p = curve.degree();
+    let weights = curve.weights();
+    if !curve.is_rational() || weights.len() != p + 1 || weights.iter().any(|&w| w <= 0.0) {
+        return curve;
+    }
+    let (Some(&first), Some(&last), Ok(degree)) =
+        (weights.first(), weights.last(), i32::try_from(p))
+    else {
+        return curve;
+    };
+    let step = (last / first).powf(1.0 / f64::from(degree));
+    let mut scale = first;
+    let even = weights
+        .iter()
+        .map(|&w| {
+            let weight = w / scale;
+            scale *= step;
+            weight
+        })
+        .collect();
+    brepkit_math::nurbs::curve::NurbsCurve::new(
+        p,
+        [vec![0.0; p + 1], vec![1.0; p + 1]].concat(),
+        curve.control_points().to_vec(),
+        even,
+    )
+    .unwrap_or(curve)
 }
 
 /// B-spline `curve` cut to `[from, to]`, or `curve` itself where that is its

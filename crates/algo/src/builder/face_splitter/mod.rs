@@ -9794,14 +9794,24 @@ fn split_face_2d_chart(
                 .flatten()
                 .any(|e| point_on_oriented_edge(e, p, tol.linear * 100.0))
         };
+        // A boundary edge that bends in UV (where a round's cylinder meets a
+        // cone) can run further from its samples than the UV test allows.
+        let on_outline = |s: &SectionEdge, p: Point3| {
+            (s.start - s.end).length() >= tol.linear
+                && boundary_edges
+                    .iter()
+                    .any(|e| point_on_oriented_edge(e, p, tol.linear * 100.0))
+        };
         let endpoints_internal = whole_ring
             || sections.iter().all(|s| {
                 let start_on_boundary =
                     is_point_on_boundary_uv(s.start, &surface, &boundary_edges, uv_tol)
-                        || on_hole(s.start);
+                        || on_hole(s.start)
+                        || on_outline(s, s.start);
                 let end_on_boundary =
                     is_point_on_boundary_uv(s.end, &surface, &boundary_edges, uv_tol)
-                        || on_hole(s.end);
+                        || on_hole(s.end)
+                        || on_outline(s, s.end);
                 (!start_on_boundary && !end_on_boundary) || touches_only(s)
             });
         // Winding veto: on a u-periodic lateral, a section chain that winds
@@ -10109,18 +10119,35 @@ fn split_face_2d_chart(
     // ending on such an edge (the slice cut across) dangled where the plane
     // beside it was split. A free-form edge keeps its calibrated path (a
     // loft's spline walls split at their paves went non-manifold, as the
-    // image expansion's circle-likeness gate records).
+    // image expansion's circle-likeness gate records). On an analytic wall
+    // it breaks too at a vertex where one of the face's own sections ends: a
+    // cone's edge along an earlier round, fitted there, met by the contact of
+    // the next round.
+    let exact_wall = matches!(
+        surface,
+        FaceSurface::Cylinder(_)
+            | FaceSurface::Cone(_)
+            | FaceSurface::Sphere(_)
+            | FaceSurface::Torus(_)
+    );
+    let section_ends_at = |p: Point3| {
+        sections
+            .iter()
+            .any(|s| (s.start - p).length() <= tol.linear || (s.end - p).length() <= tol.linear)
+    };
     let mut paves: Vec<Point3> = Vec::new();
     if !is_plane && let Ok(outer) = topo.wire(face.outer_wire()) {
         for oe in outer.edges() {
             let Ok(edge) = topo.edge(oe.edge()) else {
                 continue;
             };
-            if edge.start() == edge.end()
-                || !matches!(edge.curve(), EdgeCurve::NurbsCurve(n) if n.degree() == 2)
-            {
+            let EdgeCurve::NurbsCurve(curve) = edge.curve() else {
+                continue;
+            };
+            if edge.start() == edge.end() || curve.degree() != 2 && !exact_wall {
                 continue;
             }
+            let conic = curve.degree() == 2;
             let Some(imgs) = edge_images.get(&oe.edge()).filter(|imgs| imgs.len() > 1) else {
                 continue;
             };
@@ -10128,8 +10155,11 @@ fn split_face_2d_chart(
                 if let Ok(piece) = topo.edge(img)
                     && let (Ok(a), Ok(b)) = (topo.vertex(piece.start()), topo.vertex(piece.end()))
                 {
-                    paves.push(a.point());
-                    paves.push(b.point());
+                    paves.extend(
+                        [a.point(), b.point()]
+                            .into_iter()
+                            .filter(|&p| conic || section_ends_at(p)),
+                    );
                 }
             }
         }

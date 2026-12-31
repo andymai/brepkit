@@ -89,7 +89,18 @@ fn block_paves(topo: &Topology, arena: &GfaArena, pb: &crate::ds::PaveBlock) -> 
             a.parameter.total_cmp(&b.parameter)
         }
     });
-    extra_paves.dedup_by(|a, b| same_pave(topo, arena, *a, *b));
+    let standoff = spline_standoff(topo, arena, pb.original_edge);
+    extra_paves.dedup_by(|a, b| {
+        let same = same_pave(topo, arena, *a, *b);
+        if same && let Some(off) = &standoff {
+            // The group keeps its first vertex, at the parameter among its
+            // own that lies nearest to that vertex along the curve.
+            if off(b.vertex, a.parameter) < off(b.vertex, b.parameter) {
+                b.parameter = a.parameter;
+            }
+        }
+        same
+    });
     let interior: Vec<Pave> = extra_paves
         .iter()
         .copied()
@@ -103,6 +114,28 @@ fn block_paves(topo: &Topology, arena: &GfaArena, pb: &crate::ds::PaveBlock) -> 
         paves: extra_paves,
         interior,
     }
+}
+
+/// How far the point of a B-spline edge at a parameter lies from a vertex;
+/// `None` for any other edge.
+///
+/// A crossing of the edge found by an edge-edge or an edge-face search can
+/// stand 1e-6 along a spline from the vertex it names, where a vertex
+/// projected on the edge stands within rounding. A block cut at the first is
+/// longer or shorter than the same span of another edge, and the two are
+/// then not read as one.
+fn spline_standoff<'a>(
+    topo: &'a Topology,
+    arena: &'a GfaArena,
+    edge: brepkit_topology::edge::EdgeId,
+) -> Option<impl Fn(VertexId, f64) -> f64 + 'a> {
+    let brepkit_topology::edge::EdgeCurve::NurbsCurve(curve) = topo.edge(edge).ok()?.curve() else {
+        return None;
+    };
+    Some(move |vertex: VertexId, t: f64| {
+        topo.vertex(arena.resolve_vertex(vertex))
+            .map_or(f64::INFINITY, |v| (curve.evaluate(t) - v.point()).length())
+    })
 }
 
 /// The vertices a block's pieces end at once MakeBlocks splits it: its two

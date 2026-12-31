@@ -42,6 +42,7 @@ use brepkit_math::vec::Point3;
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{Edge, EdgeCurve, EdgeId};
 use brepkit_topology::face::{Face, FaceId, FaceSurface};
+use brepkit_topology::planar::wire_region_2d;
 use brepkit_topology::vertex::Vertex;
 use brepkit_topology::wire::{OrientedEdge, Wire};
 
@@ -646,6 +647,13 @@ pub fn fill_images_faces<S: BuildHasher, S2: BuildHasher>(
             } else {
                 None
             }
+        };
+
+        let split_results = match &parent_frame {
+            Some(frame) => {
+                without_pieces_past_the_outline(topo, face_id, split_results, frame, tol.linear)
+            }
+            None => split_results,
         };
 
         // Each SplitSubFace represents a geometric sub-region.
@@ -2772,6 +2780,8 @@ fn build_section_edges(
         .unwrap_or_default();
 
     let mut sections = Vec::new();
+    // Those of `sections` left of a curve partly along the face's own edges.
+    let mut leftover_runs: Vec<usize> = Vec::new();
     // The common blocks this face takes from its curve sections: a block two
     // sections share is one edge, taken once.
     let mut taken: std::collections::HashSet<crate::ds::CommonBlockId> =
@@ -2830,6 +2840,7 @@ fn build_section_edges(
                     SectionRuns::Pieces(runs) => {
                         taken.extend(blocks);
                         for (curve_3d, start, end) in runs {
+                            leftover_runs.push(sections.len());
                             let pcurve = super::pcurve_compute::compute_pcurve_on_surface(
                                 &curve_3d,
                                 start,
@@ -3333,6 +3344,8 @@ fn build_section_edges(
             }
         }
     }
+
+    let mut sections = drop_runs_dividing_nothing(topo, face_id, sections, &leftover_runs, tol);
 
     // Deduplicate: remove section edges that are subsets of longer
     // collinear edges. This happens when both the FF phase and the
@@ -10737,9 +10750,25 @@ fn drop_sections_dividing_nothing(
     sections: Vec<SectionEdge>,
     tol: f64,
 ) -> Vec<SectionEdge> {
+    let divides = sections_dividing(topo, face_id, &sections, tol);
+    sections
+        .into_iter()
+        .zip(divides)
+        .filter_map(|(section, divides)| divides.then_some(section))
+        .collect()
+}
+
+/// For each of `sections`, whether it lies on a cycle of the face's boundary
+/// and the sections taken together ([`drop_sections_dividing_nothing`]).
+fn sections_dividing(
+    topo: &Topology,
+    face_id: FaceId,
+    sections: &[SectionEdge],
+    tol: f64,
+) -> Vec<bool> {
     const CURVE_STEPS: u32 = 32;
     let Ok(face) = topo.face(face_id) else {
-        return sections;
+        return vec![true; sections.len()];
     };
     let band = tol * 1000.0;
     let wires: Vec<brepkit_topology::wire::WireId> = std::iter::once(face.outer_wire())
@@ -10814,18 +10843,55 @@ fn drop_sections_dividing_nothing(
         }
     }
     let bridge = super::face_splitter::bridge_edges(&pieces);
-    let divides: Vec<bool> = (0..sections.len())
+    (0..sections.len())
         .map(|i| {
             owner
                 .iter()
                 .zip(&bridge)
                 .any(|(&piece_of, &is_bridge)| piece_of == i && !is_bridge)
         })
-        .collect();
+        .collect()
+}
+
+/// `sections` without those of `runs` that divide nothing on a curved face:
+/// the pieces left of a section whose other pieces are the face's own
+/// boundary edges. A tool's flat end lying in a part's flat side meets the
+/// wall beside it all along the wall's own edge and on past it: one piece
+/// leaves the face where the edge ends, and another follows the next edge
+/// and stops along it. The first is on no cycle of the boundary and the
+/// sections, and the second lies on the boundary at every point read.
+fn drop_runs_dividing_nothing(
+    topo: &Topology,
+    face_id: FaceId,
+    sections: Vec<SectionEdge>,
+    runs: &[usize],
+    tol: f64,
+) -> Vec<SectionEdge> {
+    const SAMPLES: u32 = 9;
+    let Ok(face) = topo.face(face_id) else {
+        return sections;
+    };
+    if runs.is_empty() || matches!(face.surface(), FaceSurface::Plane { .. }) {
+        return sections;
+    }
+    let along = |s: &SectionEdge| {
+        let (t0, t1) = s.curve_3d.domain_with_endpoints(s.start, s.end);
+        (1..SAMPLES).all(|k| {
+            let t = (t1 - t0).madd(f64::from(k) / f64::from(SAMPLES), t0);
+            let p = s.curve_3d.evaluate_with_endpoints(t, s.start, s.end);
+            std::iter::once(face.outer_wire())
+                .chain(face.inner_wires().iter().copied())
+                .any(|wire| point_on_wire(topo, wire, p, tol * 100.0))
+        })
+    };
+    let divides = sections_dividing(topo, face_id, &sections, tol);
     sections
         .into_iter()
         .zip(divides)
-        .filter_map(|(section, divides)| divides.then_some(section))
+        .enumerate()
+        .filter_map(|(i, (section, divides))| {
+            (!runs.contains(&i) || (divides && !along(&section))).then_some(section)
+        })
         .collect()
 }
 
@@ -11304,6 +11370,48 @@ mod side_point_tests {
             assert!(((x - Point3::new(0.0, 0.0, 0.0)).length() - 2.0).abs() < 1e-9);
         }
     }
+}
+
+/// The pieces of the plane face `face_id` that lie on it, those past its
+/// outline left out.
+///
+/// Sections of a tool that reaches past the face's edge can enclose an area
+/// beside it, the edge run backwards (an arc's round that ends on a wall
+/// lower than the round reaches, its section and the arc's own wall meeting
+/// under the wall's foot). Such a piece is none of the face's. Kept, it
+/// stands on the other solid's face there and cancels it.
+fn without_pieces_past_the_outline(
+    topo: &Topology,
+    face_id: FaceId,
+    pieces: Vec<SplitSubFace>,
+    frame: &super::plane_frame::PlaneFrame,
+    linear: f64,
+) -> Vec<SplitSubFace> {
+    if pieces.len() < 2 {
+        return pieces;
+    }
+    let (origin, x, y) = (frame.origin(), frame.u_axis(), frame.v_axis());
+    let Some(region) = topo
+        .face(face_id)
+        .ok()
+        .and_then(|face| wire_region_2d(topo, face.outer_wire(), origin, x, y, linear).ok())
+        .flatten()
+    else {
+        return pieces;
+    };
+    let past = |piece: &SplitSubFace| {
+        super::face_splitter::interior_point_3d(piece, Some(frame), linear)
+            .is_some_and(|p| region.side(frame.project(p), 100.0 * linear) == Some(false))
+    };
+    let off: Vec<bool> = pieces.iter().map(past).collect();
+    if off.iter().all(|&off| off) {
+        return pieces;
+    }
+    pieces
+        .into_iter()
+        .zip(off)
+        .filter_map(|(piece, off)| (!off).then_some(piece))
+        .collect()
 }
 
 /// Splits each piece whose outer wire runs a ring round a closed face as a

@@ -681,8 +681,8 @@ pub(super) fn grow_to_hold(topo: &mut Topology, arena: &GfaArena, v: VertexId, d
 ///
 /// A grazing crossing's solved position is only accurate to
 /// `sqrt(2 * r * residual)`, so the exact junction vertex can sit microns
-/// outside the linear tolerance. This scans every pave-block endpoint within
-/// `radius` and returns the nearest candidate that passes `accept` (the
+/// outside the linear tolerance. This scans every pave on an edge (its ends,
+/// and the crossings found on it so far) within `radius` and returns the nearest candidate that passes `accept` (the
 /// caller checks genuine curve/surface incidence, which is what makes the
 /// widened radius safe). If the accepted candidates span more than one
 /// distinct position (beyond `tol_linear` of each other), the contact is
@@ -703,7 +703,11 @@ pub(super) fn find_nearby_pave_vertex_widened(
     for pbs in arena.edge_pave_blocks.values() {
         for &pb_id in pbs {
             if let Some(pb) = arena.pave_blocks.get(pb_id) {
-                for vid in [pb.start.vertex, pb.end.vertex] {
+                let ends = [pb.start.vertex, pb.end.vertex];
+                for vid in ends
+                    .into_iter()
+                    .chain(pb.extra_paves.iter().map(|pave| pave.vertex))
+                {
                     let resolved = arena.resolve_vertex(vid);
                     if let Ok(v) = topo.vertex(resolved) {
                         let d = (v.point() - point).length();

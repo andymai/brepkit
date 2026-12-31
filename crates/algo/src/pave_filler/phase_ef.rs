@@ -945,8 +945,7 @@ fn check_edge_face_pairs(
             // within the angle-scaled window when that vertex genuinely lies
             // on BOTH the crossed surface and this edge's curve — the
             // incidence checks are what make the widened radius safe. The
-            // pave parameter is recomputed for Line edges (exact foot);
-            // other curve types keep the tight path.
+            // pave sits at the vertex's foot on the curve.
             let snaps: Vec<Option<(brepkit_topology::vertex::VertexId, f64)>> = crossings
                 .iter()
                 .zip(&endpoint_windows)
@@ -956,40 +955,32 @@ fn check_edge_face_pairs(
                     {
                         return None;
                     }
-                    let _ = t;
-                    super::helpers::find_nearby_pave_vertex_widened(
+                    let (lo, hi) = (t0.min(t1), t0.max(t1));
+                    let beside = 1e-3 * (hi - lo);
+                    let samples = [(t - beside).max(lo), t, (t + beside).min(hi)]
+                        .map(|t| (t, curve.evaluate_with_endpoints(t, start_pos, end_pos)));
+                    let ends = (start_pos, end_pos);
+                    let foot = |p: Point3| {
+                        super::helpers::foot_on_curve(p, &curve, ends, (t0, t1), &samples)
+                    };
+                    let vid = super::helpers::find_nearby_pave_vertex_widened(
                         topo,
                         arena,
                         pt,
                         snap_window,
                         tol.linear,
-                        // The candidate itself must lie on the crossed surface
-                        // AND inside the face's boundary region — the solved
-                        // point passed containment, but the vertex sits up to
-                        // the window away from it.
+                        // The candidate itself must lie on the edge's curve,
+                        // on the crossed surface AND inside the face's
+                        // boundary region — the solved point passed
+                        // containment, but the vertex sits up to the window
+                        // away from it.
                         |p| {
                             distance_to_surface(p, surface) <= tol.linear
+                                && foot(p).1 <= tol.linear
                                 && containments[face_idx].accepts(p)
                         },
-                    )
-                    .and_then(|vid| {
-                        let vp = topo.vertex(vid).ok()?.point();
-                        let brepkit_topology::edge::EdgeCurve::Line = &curve else {
-                            return None;
-                        };
-                        let d = end_pos - start_pos;
-                        let len_sq = d.length_squared();
-                        if len_sq < tol.linear * tol.linear {
-                            return None;
-                        }
-                        let s = ((vp - start_pos).dot(d) / len_sq).clamp(0.0, 1.0);
-                        let t_new = (t1 - t0).madd(s, t0);
-                        let on_curve = (curve.evaluate_with_endpoints(t_new, start_pos, end_pos)
-                            - vp)
-                            .length()
-                            <= tol.linear;
-                        on_curve.then_some((vid, t_new))
-                    })
+                    )?;
+                    Some((vid, foot(topo.vertex(vid).ok()?.point()).0))
                 })
                 .collect();
 

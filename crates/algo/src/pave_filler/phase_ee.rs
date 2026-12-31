@@ -122,16 +122,17 @@ pub(super) fn check_edge_edge_pairs(
 
 /// The end of one of two edges that lies on the other (phase VE put it
 /// there, or both end at it) nearest to their crossing at `point`, within
-/// [`WELD_BAND`], where the edges run together from that end to the crossing:
-/// two edges that part between the two cross twice. The vertex's tolerance
-/// grows to hold the ball a vertex at `point` would have: phase FF computes
-/// the crossing again, a rounding off.
+/// ten times [`WELD_BAND`], where the edges run together from that end to the
+/// crossing: two edges that part between the two cross twice. The vertex's
+/// tolerance grows to hold the ball a vertex at `point` would have: phase FF
+/// computes the crossing again, a rounding off.
 ///
 /// An end off the other edge by less than the tolerance is farther than that
 /// from the crossing itself where the edges cross at a small angle: two great
 /// circles of a ball at 5 degrees, 1.5e-8 apart at the end of one, cross
 /// 1.6e-7 from it. A vertex of its own there left both edges a piece with no
-/// length.
+/// length. Edges tangent at that end stay together farther: a rounding of
+/// their curves puts the crossing 1e-5 along them.
 fn end_on_both(
     topo: &mut Topology,
     arena: &GfaArena,
@@ -177,7 +178,7 @@ fn end_on_both(
         .chain(ends_b.map(|v| (v, ea, ends_a)))
     {
         let d = (topo.vertex(v)?.point() - point).length();
-        if d <= best.map_or(WELD_BAND, |(nearest, _)| nearest)
+        if d <= best.map_or(10.0 * WELD_BAND, |(nearest, _)| nearest)
             && (others.contains(&v) || laid_on(v, on))
             && run_together(v)?
         {
