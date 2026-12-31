@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798712167067,
+  "lastUpdate": 1798713918976,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -86669,6 +86669,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 19369469,
             "range": "± 65910",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f290671e9b4675ab3e28e363c1f1317db0dda86d",
+          "message": "fix(blend): end a cone wall's round on a flat wall beside it (#3159)\n\n## What was wrong\n\nA round along an arc between a flat top and a cone standing square to it\n(a tapered bore cut into a block's side) was refused where the arc ends\non a flat wall: \"the fillet leaves an invalid solid: face 17: wire 17\ncrosses itself\".\n\nThe round is an exact torus. `torus_run_on` carries its end on, or back,\nto the plane of the wall. It did so only where the wall's two edges at\nthe corner were lines, and a cone meets a plane along a hyperbola. The\nround then stopped square to its arc, and one contact ended outside the\npart.\n\n## The change\n\nThe condition on the two edges is gone. Each contact is already checked\nto land on one of the corner's edges, whatever its curve, as it is for a\ncurved wall.\n\n## Tests\n\n`fillet_cone_arc_to_flat_walls.rs` rounds the mouth of a bore tapered by\n11 and by 25 degrees, cut into two sides of a block. The volume taken\noff is within 1e-3 of an integral over the distance from the bore's\naxis. Each runs as built, turned and mirrored, and is checked to be\nvalid and watertight, with one new face. Both fail without the change.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes two related failures when a round along a cone wall ends on a flat\nwall beside it. Previously `torus_run_on` only carried the round onto\nthe wall's plane when the wall's edges at the corner were straight\nlines; a cone meets a plane along a hyperbola, so the round stopped\nsquare to its arc with a contact outside the part and was refused. The\nedge-curve check is removed, since each contact is already verified to\nland on one of the corner's edges whatever its curve. Also, a round\nwhose one end runs on to a curved cap edge but whose other end misses\nits cap now leaves that end as it was and the fillet is refused as\nbefore, instead of producing a valid solid that kept a sliver past the\ncorner.\n\n**Tests**\n- `fillet_cone_arc_to_flat_walls.rs` rounds the mouth of a bore tapered\nby 11° and 25°, cut into two sides of a block, and checks volume\nremoved, validity, watertightness, and face count across as-built,\nturned, and mirrored orientations. The bore tests fail without the first\nfix.\n- A new test checks the missed-cap case: the fillet is refused, or\nremoves the expected volume if accepted.\n\n<sup>Written for commit 750f462dcf186c0b4bf264cd3d672e638669db73.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3159?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-12-31T02:40:53-08:00",
+          "tree_id": "8ac21951228d5821aa3f11c3b86191da174d7132",
+          "url": "https://github.com/andymai/brepkit/commit/f290671e9b4675ab3e28e363c1f1317db0dda86d"
+        },
+        "date": 1798713911381,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 900041,
+            "range": "± 21193",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 993061,
+            "range": "± 19735",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 14232,
+            "range": "± 265",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 574178,
+            "range": "± 7706",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 20824392,
+            "range": "± 46900",
             "unit": "ns/iter"
           }
         ]
