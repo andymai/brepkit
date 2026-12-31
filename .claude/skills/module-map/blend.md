@@ -13,6 +13,7 @@ Paths are under `crates/blend/src/`.
 | Newton-Raphson walking engine | `walker.rs` |
 | Analytic fast paths (plane-plane, plane-cyl, etc.) | `analytic.rs` |
 | Fillet builder (orchestration) | `fillet_builder.rs` |
+| A leg's foot on a curved wall crossing a round's contact: the leg runs on to the band | `fillet_builder/foot_across_outline.rs` |
 | Closed B-spline rim whose curve meets itself at an angle, cut in two halves before it is rounded | `kinked_rim.rs` |
 | Closed rim whose outline bends tighter than the round's radius, rounded past its tips and folded off along a crease | `tight_tip.rs` |
 | Rim of a plane cap on a cylinder wall lower than the radius near the rim's ends, rounded by balls that roll over the concave edge the wall ends on | `rim_roll_over.rs` |
