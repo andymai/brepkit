@@ -1,0 +1,25 @@
+crates/blend/src/fillet_builder/foot_run_down.rs
+  s_4af2163ce81f7c::t_2fe8858fa72327 677-678,681-686,935,943,953-968
+crates/blend/src/trimmer.rs
+  s_4af2163ce81f7c::t_8904e74f95d6a4 3687-3712,4053-4064
+crates/operations/tests/fillet_rim_under_a_boss_foot.rs
+  s_4af2163ce81f7c::t_28395c791976b1 18,227-262
+crates/operations/tests/fillet_under_a_boss_foot.rs
+  s_4af2163ce81f7c::t_b5fdd12c2421ec 15,238-284
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a2ee8047fe7baf980c77c937a7d56f644445c475",
+  "prompts": {},
+  "sessions": {
+    "s_4af2163ce81f7c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7b1b2dd4-1870-4aa9-9917-8c4a24d4e4c8",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
