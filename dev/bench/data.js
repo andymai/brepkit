@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798718627839,
+  "lastUpdate": 1798720420653,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -86993,6 +86993,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 27744646,
             "range": "± 43948",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hi@andymai.com",
+            "name": "Andy Aragon",
+            "username": "andymai"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a1d039c60e3aeee87e4852c40b33e8a89d9ac1b5",
+          "message": "fix(check): read points beside a rim against its real edges (#3168)\n\n## What\n\n`classify_point` can put a point on the wrong side of a solid. This\nhappens in two cases:\n\n- **Beside a B-spline edge (#3079).** On `main`, a point 0.01 below the\nbase of a prism reads as inside it. A point inside can also read as\noutside.\n- **On an import whose edges do not share vertices (#3087).** A STEP\nfile can give each edge its own vertices. They lie at the same places as\nthose of the edges beside it.\n\nWith this change, the points in both issues read right.\n\nCloses #3079\nCloses #3087\n\n## Why it failed\n\nThe classifier sends a ray from the point and counts the faces that the\nray crosses. For each face, it must decide whether the ray's hit lies\ninside the outline.\n\n- It drew each curved edge as a row of chords. A hit between a B-spline\nedge and its chord got the wrong side, so the count was wrong by one.\nFor a flat face with only lines and arcs, `main` reads the edges\nthemselves.\n- `wire_polygon` walks a wire edge by edge. Where two edges share no\nvertex, it compared the next edge with the last point that it stored.\nFor a line, that is the point where the line starts, so the walk could\ntake the next edge backward.\n\n## The fix\n\n- **Flat faces:** `plane_face_holds` reads a hit near a B-spline edge\nagainst the exact region of the face (`PlanarRegion` in\n`crates/topology/src/planar.rs`). A hit farther away reads on the\nchords, which is faster and gives the same side.\n- **Walls:** the new `crates/check/src/outline.rs` keeps the edge and\nthe parameters of each chord. Where a hit lies close to a chord, it cuts\nthat chord up along the edge until the hit is clear of the gap.\n- **Corners:** a file can end two edges on two vertices that lie a\nlittle apart. The exact region now closes such a gap with a short\nsegment, so that a ray cannot leave through it. Each wire closes on its\nown. A search among the open ends joins each one to the nearest. That\nsearch is slow on a long wire, so a wire of more than 8 edges first gets\none pass from edge to edge. The pass counts only if it joins the same\nends.\n- **The walk:** `wire_chords` replaces the loop in `wire_polygon`. It\ncontinues from the end of the edge before.\n- **Curved faces:** `FaceRayCache` keeps the loops of a cylinder, cone\nor torus face from one ray to the next.\n\n`face_region_2d` and `wire_region_2d` close the gaps too. Booleans,\nblends and two validators use them. Sphere faces still read on 32\nchords.\n\nA face still reads wrong where one of its edges runs over the start of\nits closed B-spline curve. That is #3084, which this change does not\ntouch. On such faces, some points get worse and others get better.\n\n## How verified\n\nOn `main`, all 7 tests in the first two files fail. With this change,\nthey pass.\n\n`classify_beside_a_spline_rim.rs` runs each test upright, turned and\nmirrored:\n\n- 1200 points, 0.00001 to 0.1 off the B-spline edge of a flat face, and\nas many round a hole a quarter as large.\n- The point from #3079, below and above the base of its prism.\n- Points 0.001 and 0.01 off the rim where a plane cuts a solid. The\ntable gives the wrong points on `main`.\n\n| Cut solid | Points | Upright | Turned | Mirrored |\n|---|---|---|---|---|\n| cone | 1185 | 7 | 0 | 1 |\n| ring | 422 | 76 | 101 | 17 |\n| prism on a B-spline outline | 2267 | 215 | 186 | 133 |\n\n`classify_an_import_with_vertices_apart.rs` reads the cylinder with a\nchannel from #3087, with vertices of its own for each edge. On `main`,\n72 points of the upright solid read wrong for the channel of radius 2,\nand 211 for the channel of radius 4.\n\n`classify_across_a_gap_in_a_rim.rs` reads a prism from a STEP file with\ngaps of 5e-7 and 1e-5 at the corners of its rim. It passes on `main`\ntoo, and guards the exact region. Three unit tests cover the gaps one\nwire at a time, and each fails when its part of the change is taken out.\n\nThe unit tests of `check`, `math` and `topology` pass (1206 tests).\n\n## Speed\n\nThe time for one point, in microseconds, on one thread. The plate has\nround slots and comes from a STEP file. The other parts read 20,000 even\npoints in a box round each part.\n\n| Part | `main` | This change |\n|---|---|---|\n| plate, 256 slots, 15 decimals | 111 | 161 |\n| plate, 256 slots, 6 decimals | 111 | 251 |\n| cylinder | 3.7 | 3.1 |\n| cylinder with a cross hole | 20.3 | 13.9 |\n| torus with a hole | 10.4 | 9.0 |\n| box with rounded edges | 11.0 | 5.1 |",
+          "timestamp": "2026-12-31T04:28:04-08:00",
+          "tree_id": "5eb668683d52fee8ef4a3e5681a1d6b41280c946",
+          "url": "https://github.com/andymai/brepkit/commit/a1d039c60e3aeee87e4852c40b33e8a89d9ac1b5"
+        },
+        "date": 1798720407988,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1273727,
+            "range": "± 7791",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1331890,
+            "range": "± 11082",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 18109,
+            "range": "± 9",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 811916,
+            "range": "± 5592",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 26640710,
+            "range": "± 46216",
             "unit": "ns/iter"
           }
         ]
