@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798716409489,
+  "lastUpdate": 1798716733700,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -86885,6 +86885,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 28842849,
             "range": "± 115441",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b17224c220ec83e64dbc1f64be8bd1279f4519e0",
+          "message": "feat(operations): round an edge a recess's or hole's mouth reaches under (#3136)\n\nA hole, pocket or dish whose mouth comes nearer an edge than the edge's\nround is wide cuts the round's contact with the face it opens in. No\nengine could end a round there, and the fillet was refused.\n\nThe part is the same part with the hole filled, less the hole. So the\nhole is filled, the edges are rounded on the filled part, and the hole\nis cut out again. There are two ways to fill, sharing the same helpers,\nso they come together, one commit each:\n\n**A recess** (`fillet_over_recess.rs`) is filled whole.\n\n- Filling drops the recess's faces and closes the faces round its mouth.\nThe mouth may be a hole in one face, or straddle the straight edge\nbetween two, which then runs on across it.\n- The tool is the recess's own floor and sides, each carried on past the\nmouth (a plane as it is, a B-spline as the polynomials of its last span)\nand then straight up. The mouth is then an ordinary crossing of surfaces\nrather than an edge of one lying in another.\n\n**A hole with straight walls** (`fillet_over_mouth.rs`: planes and\ncylinders all running one way, upright or slanted, blind or through) is\nfilled only in a slice just under its mouth. The slice is cut out again\nby the walls' own surfaces, so what the hole does further down does not\nmatter.\n\nBoth are tried last, only where the fillet otherwise fails. Both are\nrefused unless the cut is exact and the result is valid, one piece, and\nlighter by no more than the rounds take off the filled part.\n\n**Tests**, each run as built, turned and mirrored, the volume compared\nwith an integral of the shape:\n\n- `fillet_over_recess.rs`: a pocket with sloping sides, 6 from an edge\nrounded at 10, with plane and with B-spline sides, in one level top and\nacross a crease. All four fail without the change. The same pocket with\nits straight side edges written as B-splines that run on past their ends\n(as a loft writes them) is tested too; the tool took lines alone. A unit\ntest checks that a B-spline run on past its end keeps its shape.\n- `fillet_over_mouth.rs`: a slanted slot, and two slanted holes cut by a\nrod with a flat, one just past the rod's axis. Both rod tests fail\nwithout the change; the slot is a guard.\n\nTouches the same part of `blend_ops.rs` as #3122; whichever lands second\nneeds a small merge there, which I am glad to do.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-12-31T03:26:14-08:00",
+          "tree_id": "5da6710009407a31b82205444eb889464d8545ab",
+          "url": "https://github.com/andymai/brepkit/commit/b17224c220ec83e64dbc1f64be8bd1279f4519e0"
+        },
+        "date": 1798716720466,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1263894,
+            "range": "± 2986",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1336919,
+            "range": "± 4763",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 19643,
+            "range": "± 68",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 790667,
+            "range": "± 14580",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 28641749,
+            "range": "± 67270",
             "unit": "ns/iter"
           }
         ]
