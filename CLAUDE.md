@@ -42,27 +42,29 @@ crate, from task to file. Rows for new, moved or split files go there, not here.
 
 ## Ripple-Effect Checklists
 
-### Adding an `EdgeCurve` variant, or adding a `FaceSurface` variant
+### Adding an `EdgeCurve` variant
 
-- `EdgeCurve` (`topology/src/edge.rs`): `Line`, `NurbsCurve`, `Circle`, `Ellipse`.
-- `FaceSurface` (`topology/src/face.rs`): `Plane`, `Nurbs`, `Cylinder`, `Cone`, `Sphere`,
-  `Torus`.
+Defined in `topology/src/edge.rs`: `Line`, `NurbsCurve`, `Circle`, `Ellipse`. List every
+direct-match file with `rg -l 'EdgeCurve::' crates/*/src/`, then follow "Either enum".
+
+### Adding a `FaceSurface` variant
+
+Defined in `topology/src/face.rs`: `Plane`, `Nurbs`, `Cylinder`, `Cone`, `Sphere`, `Torus`.
+List every direct-match file with `rg -l 'FaceSurface::' crates/*/src/`, then follow
+"Either enum".
+
+### Either enum
 
 The compiler flags only the exhaustive matches. Many production matches have a `_ =>` arm,
 and `if let` and `matches!` never fail to compile, so those sites take a new variant
-silently. Go through every direct-match file:
+silently: go through every file in the list. Start with `operations/src/tessellate/`,
+`operations/src/boolean/`, `transform.rs`, `copy.rs`, `section.rs`, `fill_face.rs`,
+`distance.rs`, `measure/edge_length.rs`, `feature_recognition.rs`, `offset_face.rs`, the
+STEP and IGES readers and writers, and `wasm/src/bindings/{query,batch,nurbs}.rs`.
 
-```bash
-rg -l 'EdgeCurve::' crates/*/src/
-rg -l 'FaceSurface::' crates/*/src/
-```
-
-Start with `operations/src/tessellate/`, `operations/src/boolean/`, `transform.rs`,
-`copy.rs`, `section.rs`, `fill_face.rs`, `distance.rs`, `measure/edge_length.rs`,
-`feature_recognition.rs`, `offset_face.rs`, the STEP and IGES readers and writers, and
-`wasm/src/bindings/{query,batch,nurbs}.rs`. Call sites that use the delegate methods on
-the enums (`evaluate`, `type_tag`, `as_analytic`, ...) need no change. The full procedure,
-the delegates, and the extra steps for an analytic surface: `layer-boundaries` skill,
+Call sites that use the delegate methods on the enums (`evaluate`, `type_tag`,
+`as_analytic`, ...) need no change. The full procedure, the delegates, and the extra steps
+for an analytic surface: `layer-boundaries` skill,
 [reference.md](.claude/skills/layer-boundaries/reference.md).
 
 Do not add a new `_ =>` arm on either enum in production code: write the variants out.
