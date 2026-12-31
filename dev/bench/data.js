@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798697953081,
+  "lastUpdate": 1798698174203,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -85967,6 +85967,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 28686538,
             "range": "± 310850",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "de278d7df1262c7724ea94d9112213eed5e68d9b",
+          "message": "fix(blend): end rounds that run on past a smooth edge at one vertex (#3158)\n\nTwo rounds of one smooth edge can meet where both walls change. An\nexample is a diamond bar that runs straight and then round a bend: the\nedge's two planes run on as two cones. When the edge is tangent there\nonly to a file's digits, the two rounds end their contacts the radius\ntimes the kink apart, about 2e-7 at r = 5.\n\nContact ends made on one face already share a vertex within 1e-6. Here\nthe ends lie on two faces, on the edge those faces share. The first\nface's trim splits that edge, so its vertex is already in the second\nface's wire, but the second face matched it only within 1e-7 and made\nits own. The rounds' end sections were then not shared, and a face of no\nwidth closed the gap between them. On B-spline walls, the edges of that\nface, 2e-7 long, also failed the validity check.\n\n## The change\n\n`SplitScope` now records the first vertex the blend can have made. Where\nthe edge shared by the two faces is smooth, a contact's end matches such\na vertex on it within 1e-6, as it does one made on its own face.\n\nTwo things still match at 1e-7 only:\n\n- The input's own vertices. A round just short of its limit ends that\nclose to a corner it does not reach.\n- Ends on a sharp edge. Two rounds whose radii differ by a hair end\nthere at two depths.\n`rounds_of_nearly_one_radius_meet_along_their_crease` covers this.\n\n## Test\n\n`rounds_with_other_walls_on_each_side_end_at_one_vertex` in\n`crates/operations/tests/fillet_tangent_kink.rs` rounds the outer edge\nof the bent bar at r = 1 and 5. The kink is 0 and 4e-8 either way, and\nthe bar is as built, turned, and mirrored. It checks the face count,\nvalidity, a watertight mesh, and the volume taken off against its closed\nform. Without the change it fails with 13 faces for 12.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes rounds that run on past a smooth edge so their contact ends meet\nat one vertex.\n\nOld behavior: where two rounds meet past a smooth edge with both walls\nchanging (planes run on as cones), the ends landed on two faces about a\nkink times the radius apart (~2e-7). The trim made two end sections and\nclosed the gap with a zero-width face, breaking shapeion validity\nchecks.\n\nNew behavior: `SplitScope` records the first vertex the blend could have\nmade, and a contact's end on the far side of a smooth shared edge\nmatches such a vertex within 1e-6, the same tolerance ends made on the\nface itself already used. Input vertices and ends on sharp edges still\nmatch at 1e-7 only, as before.\n\nAdds a test that rounds the outer edge of a bent diamond bar at r = 1\nand 5, with a kink of 0 or ±4e-8 and three poses. It checks the face\ncount, validity, a watertight mesh, and the removed volume against the\nclosed form; without the change it fails with 13 faces for 12.\n\n<sup>Written for commit e2c5fb64fe789c5a27f07936f8bbb3d5541d7beb.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3158?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-30T22:14:24-08:00",
+          "tree_id": "8dcd2ed674c82f0e4965880e1dbaf9e7becbc82e",
+          "url": "https://github.com/andymai/brepkit/commit/de278d7df1262c7724ea94d9112213eed5e68d9b"
+        },
+        "date": 1798698165665,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 714366,
+            "range": "± 3871",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 764111,
+            "range": "± 28195",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 11626,
+            "range": "± 58",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 462055,
+            "range": "± 1725",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 16236306,
+            "range": "± 52688",
             "unit": "ns/iter"
           }
         ]
