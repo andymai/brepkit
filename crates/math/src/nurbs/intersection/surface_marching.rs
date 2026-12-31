@@ -505,7 +505,7 @@ fn perturbation_tangent(
 /// — the two must move together.
 const NONPERIODIC_CLAMP_MARGIN: f64 = 0.001;
 
-/// The share of the widest parameter span a long march's steps may grow to.
+/// The share of a parameter's span a long march's steps may grow to along it.
 const LONG_STEP: f64 = 1.0 / 400.0;
 
 /// How many times the budget of steps a march over a wide span has.
@@ -514,12 +514,18 @@ const LONG_BUDGET: usize = 4;
 /// How many steps a long march takes between doublings of its longest step.
 const STEPS_PER_DOUBLING: usize = 10;
 
-/// The widest parameter span of the two surfaces.
-fn widest_span(s1: &NurbsSurface, s2: &NurbsSurface) -> f64 {
-    [s1.domain_u(), s1.domain_v(), s2.domain_u(), s2.domain_v()]
-        .iter()
-        .map(|(min, max)| max - min)
-        .fold(0.0, f64::max)
+/// The spans of the two surfaces' parameters.
+fn spans(s1: &NurbsSurface, s2: &NurbsSurface) -> [f64; 4] {
+    [s1.domain_u(), s1.domain_v(), s2.domain_u(), s2.domain_v()].map(|(min, max)| max - min)
+}
+
+/// Whether a march in steps from `step_size` on would spend its budget part
+/// of the way along the widest of the two surfaces' parameters, so that its
+/// steps grow.
+pub(super) fn marches_far(s1: &NurbsSurface, s2: &NurbsSurface, step_size: f64) -> bool {
+    #[allow(clippy::cast_precision_loss)]
+    let half_way = 4.0 * step_size * (MAX_MARCH_STEPS / 2) as f64;
+    spans(s1, s2).into_iter().fold(0.0, f64::max) > half_way
 }
 
 /// Constrain a parameter value to the domain, wrapping if periodic or
@@ -637,14 +643,19 @@ fn march_direction(
     // The step is a length in the surfaces' parameters. On a surface whose
     // parameters run to hundreds the budget of steps would end the march part
     // of the way along, and a section read every 0.4 mm of metres is slow to
-    // use. So there the longest step grows, up to a share of the widest span,
-    // and the budget is larger. A step's chord must still sag from the curve
-    // by less than half a step, the distance a seed or a retrace is known at.
-    let span = widest_span(s1, s2);
-    #[allow(clippy::cast_precision_loss)]
-    let wide = span > short_h * (max_steps / 2) as f64;
-    let (max_steps, long_h) = if wide {
-        (max_steps * LONG_BUDGET, short_h.max(span * LONG_STEP))
+    // use. So there the longest step grows, along each parameter up to a share
+    // of its own span (a wall's height may run to hundreds and its length
+    // over 1), and the budget is larger. A step that grew must still turn
+    // little, and its chord sag from the curve by less than half a step, the
+    // distance a seed or a retrace is known at: one that does not may have cut
+    // off a bend, and is taken again from where it started.
+    let far = marches_far(s1, s2, step_size);
+    let longest = spans(s1, s2).map(|span| short_h.max(span * LONG_STEP));
+    let (max_steps, long_h) = if far {
+        (
+            max_steps * LONG_BUDGET,
+            longest.into_iter().fold(0.0, f64::max),
+        )
     } else {
         (max_steps, short_h)
     };
@@ -695,6 +706,16 @@ fn march_direction(
             };
 
             let (y4, y5) = result;
+
+            if h > short_h {
+                let over = (0..4)
+                    .map(|i| (y4[i] - y[i]).abs() / longest[i])
+                    .fold(0.0, f64::max);
+                if over > 1.01 {
+                    h = (h / over).max(short_h);
+                    continue;
+                }
+            }
 
             // Compute error estimate.
             let err = ((y5[0] - y4[0]).powi(2)
@@ -767,6 +788,7 @@ fn march_direction(
             if let (Some(prev_t), Some(cur_t)) = (prev_tangent, cur_tangent) {
                 let cos_angle = prev_t.dot(cur_t).clamp(-1.0, 1.0);
                 let angle = cos_angle.acos();
+                let sag = (refined.point - current.point).length() * angle / 8.0;
 
                 if cos_angle < 0.0 {
                     // Turning point detected: tangent reversed direction.
@@ -798,6 +820,9 @@ fn march_direction(
                         break;
                     }
                     continue;
+                } else if accepted_h > short_h && (angle > max_angle || sag > step_size / 2.0) {
+                    h = (accepted_h * 0.5).max(short_h);
+                    continue;
                 } else if angle > max_angle && h > h_min {
                     // High curvature -- reduce step size for next iteration.
                     h = (h * 0.5).max(h_min);
@@ -807,7 +832,6 @@ fn march_direction(
                 }
                 // Otherwise keep current step size.
                 if max_h > short_h {
-                    let sag = (refined.point - current.point).length() * angle / 8.0;
                     if sag > step_size / 4.0 {
                         h = h.min((accepted_h * 0.5).max(short_h));
                     } else if sag > step_size / 16.0 {
@@ -851,10 +875,17 @@ fn march_direction(
                 // winds the loop again until its step budget runs out. The
                 // step's chord sags from the curve by under 2% of its length
                 // (the tangent turns at most 10 degrees a step), so a chord
-                // passing within 5% of its length of the seed crossed it.
+                // passing within 5% of its length of the seed crossed it. A
+                // step that grew sags by less than half a step, and the other
+                // side of a narrow loop can lie nearer than 5% of its length.
                 let step_len = (refined.point - current.point).length();
+                let reach = if accepted_h > short_h {
+                    (0.05 * step_len).min(0.5 * step_size)
+                } else {
+                    0.05 * step_len
+                };
                 let passes_seed = point_to_segment_dist(seed.point, current.point, refined.point)
-                    < (0.05 * step_len).max(tolerance * 100.0);
+                    < reach.max(tolerance * 100.0);
 
                 if near_seed || near_first_seg || passes_seed {
                     // Close the loop by adding the seed point.
