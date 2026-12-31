@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.12.23](https://github.com/andymai/brepkit/compare/v4.12.22...v4.12.23) (2026-12-31)
+
+
+### Bug Fixes
+
+* **blend:** end two rounds on the plane of a short step between them ([#3143](https://github.com/andymai/brepkit/issues/3143)) ([c54008e](https://github.com/andymai/brepkit/commit/c54008e86ec95d34c4a5282abcc1c5a6082b09bd))
+
 ## [4.12.22](https://github.com/andymai/brepkit/compare/v4.12.21...v4.12.22) (2026-12-31)
 
 
