@@ -12,7 +12,7 @@ use brepkit_operations::boolean::{BooleanOp, BooleanOptions, boolean_with_option
 use brepkit_operations::extrude::extrude;
 use brepkit_operations::measure::solid_volume;
 use brepkit_operations::mirror::mirror;
-use brepkit_operations::primitives::make_cylinder;
+use brepkit_operations::primitives::{make_box, make_cone, make_cylinder};
 use brepkit_operations::tessellate::{is_watertight, tessellate_solid};
 use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
@@ -234,4 +234,51 @@ fn a_boss_reaches_down_to_the_rounds_of_two_walls() {
     check(Boss::Round, 1e-3);
     check(Boss::Oval, 1e-3);
     check(Boss::Square, 1e-3);
+}
+
+#[test]
+fn a_foot_that_touches_the_contact_leaves_the_round_as_it_is() {
+    // The drafted boss reaches the round's contact at one point, and hangs
+    // over nothing: there is no wall to run down.
+    for (reach, r) in [(1.5, 2.0), (3.0, 0.5), (2.0, 0.5)] {
+        for past in [0.0, 1e-9, -1e-9, 1e-7] {
+            let case = format!("reach {reach}, r {r}, past {past}");
+            let mut topo = Topology::new();
+            let block = make_box(&mut topo, LENGTH, DEPTH, HEIGHT).unwrap();
+            let boss = make_cone(&mut topo, reach, 0.7 * reach, 7.0).unwrap();
+            let place = Mat4::translation(MIDDLE.0, r + reach + past, HEIGHT);
+            transform_solid(&mut topo, boss, &place).unwrap();
+            let options = BooleanOptions {
+                mesh_fallback: false,
+                ..BooleanOptions::default()
+            };
+            let solid =
+                boolean_with_options(&mut topo, BooleanOp::Fuse, block, boss, options).unwrap();
+            let edges: Vec<_> = solid_edges(&topo, solid)
+                .unwrap()
+                .into_iter()
+                .filter(|&e| {
+                    let edge = topo.edge(e).unwrap();
+                    [edge.start(), edge.end()].iter().all(|&v| {
+                        let p = topo.vertex(v).unwrap().point();
+                        p.y() < 0.1 && (p.z() - HEIGHT).abs() < 1e-6
+                    })
+                })
+                .collect();
+            assert_eq!(edges.len(), 1, "{case}");
+            let before = solid_volume(&topo, solid, 0.01).unwrap();
+            let result = fillet_v2(&mut topo, solid, &edges, r).expect(&case);
+            assert!(result.failed.is_empty(), "{case}: {:?}", result.failed);
+            let report = validate_solid(&topo, result.solid).unwrap();
+            assert!(report.is_valid(), "{case}: {:?}", report.issues);
+            let mesh = tessellate_solid(&topo, result.solid, 0.05).unwrap();
+            assert!(is_watertight(&mesh), "{case}");
+            let taken = before - solid_volume(&topo, result.solid, 0.01).unwrap();
+            let expected = LENGTH * r * r * (1.0 - std::f64::consts::FRAC_PI_4);
+            assert!(
+                (taken - expected).abs() < 1e-6 * expected,
+                "{case}: took off {taken}, expected {expected}"
+            );
+        }
+    }
 }

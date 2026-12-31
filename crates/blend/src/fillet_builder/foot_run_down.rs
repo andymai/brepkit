@@ -674,8 +674,15 @@ fn plan(
         stops.push((t1, end(foot_edge.end())));
         for pair in stops.windows(2) {
             let ((ta, from), (tb, to)) = (pair[0], pair[1]);
-            if inside(&ring, flat(at(f64::midpoint(ta, tb)))) {
+            let middle = at(f64::midpoint(ta, tb));
+            if inside(&ring, flat(middle)) {
                 continue;
+            }
+            // The foot only touches the contact there, as far as the two are
+            // read.
+            let long = (at(tb) - middle).length().max((middle - at(ta)).length());
+            if long <= near || !clear_of(topo, &contacts, middle, near)? {
+                return Ok(None);
             }
             let Some(wall) = one_use(topo, faces, face, oe.edge())? else {
                 return Ok(None);
@@ -925,7 +932,7 @@ fn plan(
             return Ok(None);
         }
     }
-    // A vertex on a contact is a crossing where the foot hangs over on one
+    // A point on a contact is a crossing where the foot hangs over on one
     // side of it alone; the foot only touches the contact at another.
     let passes = |k: usize| {
         let ends = runs.iter().flat_map(|run: &Run| run.ends);
@@ -933,7 +940,7 @@ fn plan(
             .count()
             == 1
     };
-    if (0..crossings.len()).any(|k| crossings[k].vertex.is_some() && !passes(k)) {
+    if !(0..crossings.len()).all(passes) {
         return Ok(None);
     }
     Ok(Some(Plan {
@@ -941,6 +948,22 @@ fn plan(
         corners,
         runs,
     }))
+}
+
+/// Whether `p` lies farther than `tol` from each of the contacts.
+fn clear_of(
+    topo: &Topology,
+    contacts: &[(EdgeId, (FaceId, WireId))],
+    p: Point3,
+    tol: f64,
+) -> Result<bool, BlendError> {
+    for &(contact, _) in contacts {
+        let (curve, a, b) = edge_curve(topo, topo.edge(contact)?)?;
+        if nearest_param((&curve, a, b), span(&curve, a, b), p).1 <= tol {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// The edge next to `edge` in `wire` at its end `vertex` (its stored end where

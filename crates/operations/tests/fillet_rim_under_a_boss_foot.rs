@@ -15,7 +15,7 @@ use brepkit_operations::boolean::{BooleanOp, BooleanOptions, boolean_with_option
 use brepkit_operations::extrude::extrude;
 use brepkit_operations::measure::solid_volume;
 use brepkit_operations::mirror::mirror;
-use brepkit_operations::primitives::{make_box, make_cylinder};
+use brepkit_operations::primitives::{make_box, make_cone, make_cylinder};
 use brepkit_operations::tessellate::{is_watertight, tessellate_solid};
 use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
@@ -223,4 +223,40 @@ fn a_rim_s_round_over_a_slot_in_the_end_is_not_a_wrong_solid() {
         (taken - expected).abs() < 1e-3 * expected,
         "took off {taken}, expected {expected}"
     );
+}
+
+#[test]
+fn a_foot_that_touches_the_contact_of_a_rim_makes_no_open_mesh() {
+    // A drafted boss, its foot inside the contact but for one point.
+    let r = 5.0;
+    for reach in [1.0, 2.0] {
+        for past in [0.0, 1e-9, 1e-7, 1e-6, 1e-5, 1e-4] {
+            for seam in SEAMS {
+                let case = format!("reach {reach}, past {past}, seam {seam}");
+                let mut topo = Topology::new();
+                let rod = make_cylinder(&mut topo, ROD, HEIGHT).unwrap();
+                transform_solid(&mut topo, rod, &Mat4::rotation_z(seam)).unwrap();
+                let boss = make_cone(&mut topo, reach, 0.7 * reach, ABOVE).unwrap();
+                let place = Mat4::translation(0.0, past - (ROD - r - reach), HEIGHT);
+                transform_solid(&mut topo, boss, &place).unwrap();
+                let options = BooleanOptions {
+                    mesh_fallback: false,
+                    ..BooleanOptions::default()
+                };
+                let solid =
+                    boolean_with_options(&mut topo, BooleanOp::Fuse, rod, boss, options).unwrap();
+                let edge = rim(&topo, solid, Point3::new(0.0, 0.0, HEIGHT));
+                let Ok(result) = fillet_v2(&mut topo, solid, &[edge], r) else {
+                    continue;
+                };
+                if !result.failed.is_empty() {
+                    continue;
+                }
+                let report = validate_solid(&topo, result.solid).unwrap();
+                assert!(report.is_valid(), "{case}: {:?}", report.issues);
+                let mesh = tessellate_solid(&topo, result.solid, 0.05).unwrap();
+                assert!(is_watertight(&mesh), "{case}");
+            }
+        }
+    }
 }

@@ -3684,6 +3684,32 @@ struct ClosedOutline {
     rounds: std::collections::HashSet<EdgeId>,
 }
 
+/// Whether a B-spline face other than `face` runs all round on a closed edge of
+/// `hole`.
+fn has_closed_spline_wall(topo: &Topology, face: FaceId, hole: WireId) -> Result<bool, BlendError> {
+    for oe in topo.wire(hole)?.edges() {
+        let edge = topo.edge(oe.edge())?;
+        if edge.start() != edge.end() {
+            continue;
+        }
+        for beside in topo.faces_of_edge(oe.edge()) {
+            if beside != face && matches!(topo.face(beside)?.surface(), FaceSurface::Nurbs(_)) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Whether `p` lies farther than `margin` from the closed polyline.
+fn clear_of_polyline(p: Flat, line: &FlatPolyline, margin: f64) -> bool {
+    let next = line.points.iter().cycle().skip(1);
+    line.points
+        .iter()
+        .zip(next)
+        .all(|(&a, &b)| flat_length(p, flat_closest_on_segment(p, a, b)) > margin)
+}
+
 /// Whether `p` lies inside the closed polygon `outline` (even-odd).
 fn inside_flat(p: Flat, outline: &[Flat]) -> bool {
     let mut odd = false;
@@ -4024,10 +4050,18 @@ fn check_holes_clear_of_closed_contacts(
                 continue;
             }
             // A boss's foot the contact crosses: the boss's walls run on down
-            // to the band once the solid is whole.
-            let within = |&point: &Flat| inside_flat(point, &outline.line.points);
-            if line.points.iter().any(within)
-                && !line.points.iter().all(within)
+            // to the band once the solid is whole. One that the contact only
+            // touches has no wall to run down, and a B-spline wall closed round
+            // the boss can mesh open where the band round a whole rim cuts it.
+            let margin = line.sag + outline.line.sag + CONTACT_END_TOL;
+            let crossed = [true, false].into_iter().all(|within| {
+                line.points.iter().any(|&point| {
+                    inside_flat(point, &outline.line.points) == within
+                        && clear_of_polyline(point, &outline.line, margin)
+                })
+            });
+            if crossed
+                && !has_closed_spline_wall(topo, face_id, hole)?
                 && crate::builder_utils::is_boss_foot(topo, face_id, hole)?
             {
                 continue;
