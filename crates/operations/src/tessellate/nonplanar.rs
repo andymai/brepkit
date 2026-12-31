@@ -3070,8 +3070,17 @@ fn cdt_in_surface_frame(
         // A wall's step is an arc: its rulings read no `u` at a cone's tip.
         // A seam that runs up to the tip stays with that placement, which
         // opens the tip into the row between the seam's two copies.
-        let to_the_tip = matches!(face_data.surface(), FaceSurface::Cone(cone)
-            if boundary_3d.iter().any(|b| (b.0 - cone.apex()).length() < 1e-9));
+        // The tip is its vertex, off the cone's apex by up to its tolerance.
+        let mut to_the_tip = false;
+        if let FaceSurface::Cone(cone) = face_data.surface() {
+            for oe in wire.edges() {
+                let e = topo.edge(oe.edge())?;
+                for v in [e.start(), e.end()] {
+                    let v = topo.vertex(v)?;
+                    to_the_tip |= (v.point() - cone.apex()).length() <= v.tolerance();
+                }
+            }
+        }
         let may_turn = |edge: EdgeId| match face_data.surface() {
             FaceSurface::Torus(_) => true,
             FaceSurface::Cylinder(_) | FaceSurface::Cone(_) => {

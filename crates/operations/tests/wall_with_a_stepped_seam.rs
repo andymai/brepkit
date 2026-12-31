@@ -13,6 +13,7 @@ use brepkit_operations::tessellate::{TriangleMesh, is_watertight, tessellate_sol
 use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{Edge, EdgeCurve};
+use brepkit_topology::explorer::solid_vertices;
 use brepkit_topology::face::{Face, FaceSurface};
 use brepkit_topology::shell::Shell;
 use brepkit_topology::solid::{Solid, SolidId};
@@ -98,15 +99,21 @@ fn mesh_volume(mesh: &TriangleMesh) -> f64 {
 }
 
 /// A cone that runs to a point: its mesh came out empty, which reads as
-/// watertight.
+/// watertight. The tip's vertex may lie off the apex, within its tolerance.
 #[test]
 fn a_pointed_cone_whose_seam_steps_round_it_has_a_mesh() {
     let expected = std::f64::consts::PI * HEIGHT / 3.0 * FOOT * FOOT;
     for (from, to) in [(0.0, 0.3), (0.4, 0.7), (0.0, 1.0), (0.0, 0.01)] {
-        for deflection in [0.5, 0.15] {
-            let case = format!("seam from {from} to {to}, deflection {deflection}");
+        for (deflection, off) in [(0.5, 0.0), (0.15, 0.0), (0.15, 2e-9), (0.15, 9e-8)] {
+            let case = format!("seam from {from} to {to}, deflection {deflection}, tip {off} off");
             let mut topo = Topology::new();
             let solid = rod(&mut topo, 0.0, from, to);
+            for v in solid_vertices(&topo, solid).unwrap() {
+                let tip = topo.vertex_mut(v).unwrap();
+                if tip.point().z() > HEIGHT - 1e-6 {
+                    tip.set_point(Point3::new(off, 0.0, HEIGHT));
+                }
+            }
             let mesh = tessellate_solid(&topo, solid, deflection).unwrap();
             let volume = mesh_volume(&mesh);
             assert!(
