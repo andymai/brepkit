@@ -30,6 +30,7 @@ use brepkit_topology::wire::{OrientedEdge, Wire, WireId};
 
 use super::wall_run_up::{edge_curve, one_use, surface_offset};
 use crate::BlendError;
+use crate::builder_utils::into_face_along_edge;
 
 /// How far the intersection may lie off the leg, over the length of the
 /// stretch: the band holds its own faces no closer.
@@ -443,6 +444,25 @@ fn piece(
     Ok(topo.add_edge(Edge::new(start, end, curve)))
 }
 
+/// `edges` with `new` in the place of `old`, as [`put_in`] takes them.
+fn in_place_of(edges: &[OrientedEdge], old: EdgeId, new: &[(EdgeId, bool)]) -> Vec<OrientedEdge> {
+    let mut changed = Vec::with_capacity(edges.len() + new.len());
+    for oe in edges {
+        if oe.edge() != old {
+            changed.push(*oe);
+        } else if oe.is_forward() {
+            changed.extend(new.iter().map(|&(e, with)| OrientedEdge::new(e, with)));
+        } else {
+            changed.extend(
+                new.iter()
+                    .rev()
+                    .map(|&(e, with)| OrientedEdge::new(e, !with)),
+            );
+        }
+    }
+    changed
+}
+
 /// Puts edges in the place of `old` in the wires of `faces`, given in the
 /// order they run along it, each with whether it runs its way.
 fn put_in(
@@ -459,20 +479,7 @@ fn put_in(
             if edges.iter().all(|oe| oe.edge() != old) {
                 continue;
             }
-            let mut changed = Vec::with_capacity(edges.len() + new.len());
-            for oe in edges {
-                if oe.edge() != old {
-                    changed.push(*oe);
-                } else if oe.is_forward() {
-                    changed.extend(new.iter().map(|&(e, with)| OrientedEdge::new(e, with)));
-                } else {
-                    changed.extend(
-                        new.iter()
-                            .rev()
-                            .map(|&(e, with)| OrientedEdge::new(e, !with)),
-                    );
-                }
-            }
+            let changed = in_place_of(edges, old, new);
             let changed = topo.add_wire(Wire::new(changed, true)?);
             let data = topo.face_mut(face)?;
             if wire == outer {
@@ -516,9 +523,10 @@ fn cut_stretch(
         let Some((band, _)) = one_use(topo, faces, face, contact)? else {
             continue;
         };
-        let FaceSurface::Nurbs(sheet) = topo.face(band)?.surface() else {
+        let FaceSurface::Nurbs(sheet) = topo.face(band)?.surface().clone() else {
             continue;
         };
+        let sheet = &sheet;
         let line = Read::new(topo, contact)?;
         // The band's own side, not one of its end sections.
         let (u0, u1) = sheet.domain_u();
@@ -575,7 +583,7 @@ fn cut_stretch(
                 if topo.face(face)?.surface().is_planar() {
                     continue;
                 }
-                let part = from.part;
+                let (part, leg) = (from.part, foot.leg);
                 let foot = (foot.edges[part], &sole[part].0);
                 let share = if sole[part].1 {
                     from.foot
@@ -585,12 +593,16 @@ fn cut_stretch(
                 let side = split_side_off(
                     topo,
                     faces,
-                    face,
+                    (face, leg),
                     (contact, &line, from.contact),
                     (foot.0, foot.1, share),
                     feet,
                 )?;
-                return side.map(|side| Some(Cut::Side(side))).ok_or_else(refuse);
+                match side {
+                    Side::Bared(side) => return Ok(Some(Cut::Side(side))),
+                    Side::OverAir => return Err(refuse()),
+                    Side::Apart => continue,
+                }
             };
             let leg = foot.leg;
             let own = |met: Met| {
@@ -658,39 +670,71 @@ fn cut_stretch(
     Ok(None)
 }
 
+/// What [`split_side_off`] made of a foot that crosses a contact once.
+enum Side {
+    Bared(FaceId),
+    /// The leg does not stand out of the wall there: a slot opens in it, or
+    /// it ends.
+    OverAir,
+    /// The outline does not go round the other way between the two.
+    Apart,
+}
+
+/// Whether `leg` runs out of `wall` at the share `at` of the way along their
+/// edge `foot`: its material then lies outside the wall beyond the foot.
+fn stands_out(
+    topo: &Topology,
+    wall: FaceId,
+    leg: FaceId,
+    foot: EdgeId,
+    at: f64,
+) -> Result<bool, BlendError> {
+    let Some(into) = into_face_along_edge(topo, leg, foot, at)? else {
+        return Ok(false);
+    };
+    let point = Read::new(topo, foot)?.at(at);
+    let wall = topo.face(wall)?;
+    let (u, v) = wall.surface().project_point(point).unwrap_or((0.0, 0.0));
+    let normal = wall.surface().normal(u, v);
+    let out = if wall.is_reversed() { -normal } else { normal };
+    Ok(into.dot(out) > 1e-6)
+}
+
 /// Cuts a contact and a foot where they cross once, and splits the wall's
 /// outline there in two. Where the smaller loop goes round the other way, it
-/// becomes a face of its own, turned about: the leg's side. Nothing where
-/// the two are not on one wire, or the loops go round alike. Each edge comes
-/// with its reading and the share of the way along it of the crossing.
+/// becomes a face of its own, turned about: the leg's side. The faces stay as
+/// they were where the two are not on one wire, or the loops go round alike.
+/// Each edge comes with its reading and the share of the way along it of the
+/// crossing.
 fn split_side_off(
     topo: &mut Topology,
     faces: &[FaceId],
-    face: FaceId,
+    (face, leg): (FaceId, FaceId),
     (contact, line, along): (EdgeId, &Read, f64),
     (foot, read, share): (OrientedEdge, &Read, f64),
     feet: &mut HashSet<EdgeId>,
-) -> Result<Option<FaceId>, BlendError> {
+) -> Result<Side, BlendError> {
     let (a, b) = (read.at(share), line.at(along));
     let slack = 1e-7 + 0.5 * (b - a).length();
     let met = topo.add_vertex(Vertex::new(a + (b - a) * 0.5, slack));
+    let mut cuts = Vec::with_capacity(2);
     for (edge, read, share) in [(foot.edge(), read, share), (contact, line, along)] {
         let pieces = [
             piece(topo, edge, read, None, Some((share, met)))?,
             piece(topo, edge, read, Some((share, met)), None)?,
         ];
-        put_in(topo, faces, edge, &pieces.map(|e| (e, true)))?;
-        if edge != contact {
-            feet.extend(pieces);
-        }
+        cuts.push((edge, pieces));
     }
     let data = topo.face(face)?;
     let (surface, reversed) = (data.surface().clone(), data.is_reversed());
     let wires: Vec<WireId> = std::iter::once(data.outer_wire())
         .chain(data.inner_wires().iter().copied())
         .collect();
-    for wire in wires {
+    for (place, wire) in wires.into_iter().enumerate() {
         let mut edges = topo.wire(wire)?.edges().to_vec();
+        for (old, new) in &cuts {
+            edges = in_place_of(&edges, *old, &new.map(|e| (e, true)));
+        }
         let mut at = Vec::new();
         for (k, oe) in edges.iter().enumerate() {
             if oe.oriented_start(topo.edge(oe.edge())?) == met {
@@ -706,11 +750,14 @@ fn split_side_off(
             drawn(topo, &surface, &edges)?,
             drawn(topo, &surface, &rest)?,
         ) else {
-            return Ok(None);
+            return Ok(Side::Apart);
         };
         let (one, other) = (doubled_area(&one), doubled_area(&other));
         if one * other >= 0.0 {
-            return Ok(None);
+            return Ok(Side::Apart);
+        }
+        if !stands_out(topo, face, leg, foot.edge(), share)? {
+            return Ok(Side::OverAir);
         }
         let (side, wall) = if one.abs() < other.abs() {
             (edges, rest)
@@ -728,24 +775,26 @@ fn split_side_off(
             topo.add_wire(Wire::new(side, true)?),
             topo.add_wire(Wire::new(wall, true)?),
         );
-        let data = topo.face_mut(face)?;
-        if wire == data.outer_wire() {
-            data.set_outer_wire(wall);
-        } else {
-            for slot in data.inner_wires_mut() {
-                if *slot == wire {
-                    *slot = wall;
-                }
+        for (old, new) in cuts {
+            put_in(topo, faces, old, &new.map(|e| (e, true)))?;
+            if old != contact {
+                feet.extend(new);
             }
         }
+        let data = topo.face_mut(face)?;
+        if place == 0 {
+            data.set_outer_wire(wall);
+        } else if let Some(slot) = data.inner_wires_mut().get_mut(place - 1) {
+            *slot = wall;
+        }
         log::debug!("face {}: a leg's side bared beside its foot", face.index());
-        return Ok(Some(topo.add_face(if reversed {
+        return Ok(Side::Bared(topo.add_face(if reversed {
             Face::new(side, Vec::new(), surface)
         } else {
             Face::new_reversed(side, Vec::new(), surface)
         })));
     }
-    Ok(None)
+    Ok(Side::Apart)
 }
 
 /// The loops of `wires` once each stretch's contact and foot are left out:
@@ -910,8 +959,8 @@ fn inside(ring: &[(f64, f64)], p: (f64, f64)) -> bool {
 ///
 /// # Errors
 ///
-/// Refuses a leg that neither runs on to the band under it nor has a side of
-/// its own bared beside it: the wall's outline crosses itself there.
+/// Refuses a leg that does not run on to the band under it, and a wall that
+/// ends or opens in a slot over it: the wall's outline crosses itself there.
 pub(super) fn run_legs_on(
     topo: &mut Topology,
     faces: Vec<FaceId>,

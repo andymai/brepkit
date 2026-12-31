@@ -189,6 +189,11 @@ struct Leg {
 /// The plate, from `x = 0` on.
 fn half_plate(topo: &mut Topology) -> SolidId {
     let whole = plate(topo);
+    from_zero_on(topo, whole)
+}
+
+/// What a prism holds from `x = 0` on.
+fn from_zero_on(topo: &mut Topology, whole: SolidId) -> SolidId {
     let corners = [(0.0, -1.0), (0.0, 13.0), (30.0, 13.0), (30.0, -1.0)]
         .map(|(x, z)| Point3::new(x, -10.0, z));
     let kept = prism(topo, &corners, None, Vec3::new(0.0, 40.0, 0.0));
@@ -299,4 +304,53 @@ fn a_block_under_the_join_of_two_walls_has_its_own_side_bared() {
     // the fuse leaves in two, is joined.
     let expected = taken_off(3.0, |_| vec![(0.0, 20.0)]);
     check(build, 3.0, 3, expected);
+}
+
+/// The plate with its side bulging outwards, from `x = 0` to 20, and a slot
+/// cut into that side from `x = 0` to `to`, from `z = 3` up to `top`.
+fn slotted(topo: &mut Topology, to: f64, top: f64) -> SolidId {
+    let corners = [(-5.0, 0.0), (20.0, 0.0), (20.0, 15.0), (-5.0, 15.0)];
+    let corners = corners.map(|(x, y)| Point3::new(x, y, 0.0));
+    let up = Vec3::new(0.0, 0.0, H);
+    let whole = prism(topo, &corners, Some(Point3::new(8.0, -3.0, 0.0)), up);
+    let part = from_zero_on(topo, whole);
+    let slot = [(0.0, 3.0), (to, 3.0), (to, top), (0.0, top)];
+    let slot = slot.map(|(x, z)| Point3::new(x, -8.0, z));
+    let slot = prism(topo, &slot, None, Vec3::new(0.0, 13.0, 0.0));
+    boolean(topo, BooleanOp::Cut, part, slot).unwrap()
+}
+
+#[test]
+fn a_slot_over_the_contact_bares_no_side() {
+    // The wall ends at the slot over the contact. No material stands beside
+    // it there, so no face can close the round's band along the slot.
+    for top in [11.98, 11.8, 11.5] {
+        let mut topo = Topology::new();
+        let solid = slotted(&mut topo, 6.0, top);
+        let picks = top_edges(&topo, solid);
+        assert_eq!(picks.len(), 1);
+        let before = solid_faces(&topo, solid).unwrap().len();
+        let Ok(result) = fillet_v2(&mut topo, solid, &picks, 1.0) else {
+            continue;
+        };
+        assert!(
+            !result.failed.is_empty(),
+            "slot up to {top}: {} faces of {before}, though the band hangs over the slot",
+            solid_faces(&topo, result.solid).unwrap().len()
+        );
+    }
+}
+
+#[test]
+fn a_slot_that_ends_at_the_contact_leaves_the_round() {
+    let mut topo = Topology::new();
+    let solid = slotted(&mut topo, 20.0, 11.0001);
+    let picks = top_edges(&topo, solid);
+    let result = fillet_v2(&mut topo, solid, &picks, 1.0).unwrap();
+    assert!(!picks.is_empty() && result.failed.is_empty());
+    let report = validate_solid(&topo, result.solid).unwrap();
+    assert!(report.is_valid(), "{:?}", report.issues);
+    assert!(is_watertight(
+        &tessellate_solid(&topo, result.solid, 0.05).unwrap()
+    ));
 }
