@@ -1,5 +1,31 @@
 # Changelog
 
+## [4.12.24](https://github.com/andymai/brepkit/compare/v4.12.23...v4.12.24) (2026-12-31)
+
+
+### Bug Fixes
+
+* **topology:** read a short piece of a curve whose vertices stand off it ([#3156](https://github.com/andymai/brepkit/issues/3156)) ([c40517d](https://github.com/andymai/brepkit/commit/c40517df385e416e2891c21f99bc0a101e317c37))
+
+## [4.12.23](https://github.com/andymai/brepkit/compare/v4.12.22...v4.12.23) (2026-12-31)
+
+
+### Bug Fixes
+
+* **blend:** end two rounds on the plane of a short step between them ([#3143](https://github.com/andymai/brepkit/issues/3143)) ([c54008e](https://github.com/andymai/brepkit/commit/c54008e86ec95d34c4a5282abcc1c5a6082b09bd))
+
+## [4.12.22](https://github.com/andymai/brepkit/compare/v4.12.21...v4.12.22) (2026-12-31)
+
+
+### Bug Fixes
+
+* **algo:** trace a wall's own arc over just more than half a turn ([#3135](https://github.com/andymai/brepkit/issues/3135)) ([73af74d](https://github.com/andymai/brepkit/commit/73af74d036a6546c7d4f9a81bcfc5c9ffd68eb71))
+* **blend:** a ball past the edge of a patch does not touch it ([#3155](https://github.com/andymai/brepkit/issues/3155)) ([9ddce57](https://github.com/andymai/brepkit/commit/9ddce578f627ad1faf051682209cc62dbfd4df21))
+* **blend:** a contact cut on its wall's seam ends within its vertex ([#3157](https://github.com/andymai/brepkit/issues/3157)) ([96c68aa](https://github.com/andymai/brepkit/commit/96c68aa9bbba0bf78c6dfba55841719082665ccb))
+* **blend:** end rounds that run on past a smooth edge at one vertex ([#3158](https://github.com/andymai/brepkit/issues/3158)) ([de278d7](https://github.com/andymai/brepkit/commit/de278d7df1262c7724ea94d9112213eed5e68d9b))
+* **math:** drop a section's re-trace along a twisting curve ([#3153](https://github.com/andymai/brepkit/issues/3153)) ([09f0b21](https://github.com/andymai/brepkit/commit/09f0b21c2e473997c2c331064ca952c4aa85fbda))
+* **tessellate:** count a repeated knot once where a span is cut unread ([#3147](https://github.com/andymai/brepkit/issues/3147)) ([32cdee5](https://github.com/andymai/brepkit/commit/32cdee54343fc7f47d86e781450256a5b0465b84))
+
 ## [4.12.21](https://github.com/andymai/brepkit/compare/v4.12.20...v4.12.21) (2026-12-30)
 
 

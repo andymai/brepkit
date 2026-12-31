@@ -198,6 +198,10 @@ impl EdgeCurve {
         // How far a file's vertex may stand off its edge's curve and still
         // bound a piece of it: a file's edge tolerance.
         const FILE_EPS: f64 = 1e-4;
+        // A piece of a much longer curve this short can have both its vertices
+        // further off than that, by as much as the second.
+        const SHORT_PIECE: f64 = 1.0;
+        const SHORT_PIECE_EPS: f64 = 1e-2;
         // Two ends at one angle bound the whole curve, unless the sweep between
         // them, on a curve this wide, is what sets them apart. Far from the
         // origin, their coordinates' own rounding can look like such a sweep.
@@ -300,6 +304,26 @@ impl EdgeCurve {
                         && pa.distance < FILE_EPS
                         && pb.distance < FILE_EPS
                         && dt.abs() > 1e-6 * (d1 - d0)
+                    {
+                        return (pa.parameter, pb.parameter);
+                    }
+                    // A short piece of a longer curve can have both its
+                    // vertices further off than that (2e-3 on a piece 0.07
+                    // long, whose file gives the vertices the tolerance). It
+                    // still reads at their projections where they lie within
+                    // a twentieth of the edge's length of the curve, and the
+                    // whole curve, run either way, misses one of them by a
+                    // hundred times as far. A longer piece whose vertices
+                    // both stand off is no file's edge but one a boolean is
+                    // still splitting, which reads as it always has.
+                    let off = pa.distance.max(pb.distance);
+                    if curve_open
+                        && chord < SHORT_PIECE
+                        && off < (0.05 * chord).min(SHORT_PIECE_EPS)
+                        && runs_on > 100.0 * off
+                        && runs_on > chord
+                        && dt.abs() > 1e-6 * (d1 - d0)
+                        && ((pb.point - pa.point).length() - chord).abs() < 0.1 * chord
                     {
                         return (pa.parameter, pb.parameter);
                     }
@@ -967,6 +991,62 @@ mod tests {
             let b = Point3::new(0.001_99 * s, 0.0, 4e-5 * s);
             assert_eq!(curve.domain_with_endpoints(a, b), (0.0, 1.0), "scale {s}");
             assert_eq!(curve.domain_with_endpoints(b, a), (0.0, 1.0), "scale {s}");
+        }
+    }
+
+    /// A file keeps a piece 0.07 long of a curve 10 long, its vertices up to
+    /// 2e-3 off the curve, their own tolerance in the file. Read whole, the
+    /// edge ran millimetres past both of them.
+    #[test]
+    fn a_short_piece_with_both_vertices_off_the_curve_reads_as_the_piece() {
+        // A gentle cubic arc, about 10 long, turned and mirrored.
+        let poles = [
+            [0.0, 0.0, 0.0],
+            [3.0, 1.0, 0.2],
+            [7.0, 1.0, -0.2],
+            [10.0, 0.0, 0.0],
+        ];
+        let poses: [fn([f64; 3]) -> Point3; 3] = [
+            |p| Point3::new(p[0], p[1], p[2]),
+            |p| {
+                let (s, c) = 0.7_f64.sin_cos();
+                Point3::new(p[0] * c - p[1] * s - 80.0, p[0] * s + p[1] * c, p[2] + 40.0)
+            },
+            |p| Point3::new(-p[2], p[0], p[1]),
+        ];
+        for (k, pose) in poses.iter().enumerate() {
+            let nurbs = brepkit_math::nurbs::curve::NurbsCurve::new(
+                3,
+                vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+                poles.iter().map(|&p| pose(p)).collect(),
+                vec![1.0; 4],
+            )
+            .unwrap();
+            let curve = EdgeCurve::NurbsCurve(nurbs.clone());
+            let (t0, t1) = (0.4, 0.407);
+            // Off the curve square to it.
+            let off = |t: f64, by: f64| {
+                let along = nurbs.derivatives(t, 1)[1];
+                let side = along
+                    .cross(Vec3::new(0.3, 0.4, 0.5))
+                    .normalize()
+                    .unwrap_or(Vec3::new(0.0, 0.0, 1.0));
+                nurbs.evaluate(t) + side * by
+            };
+            let (a, b) = (off(t0, 1.2e-4), off(t1, 2.2e-3));
+            for (start, end, want) in [(a, b, (t0, t1)), (b, a, (t1, t0))] {
+                let got = curve.domain_with_endpoints(start, end);
+                assert!(
+                    (got.0 - want.0).abs() < 1e-5 && (got.1 - want.1).abs() < 1e-5,
+                    "pose {k}: read {got:?} for {want:?}"
+                );
+            }
+            // As far off as a third of its own length, it is no such piece.
+            let far = curve.domain_with_endpoints(off(t0, 0.024), off(t1, 0.024));
+            assert_eq!(far, (0.0, 1.0), "pose {k}");
+            // Nor is a longer one: a boolean's own pieces stand off so.
+            let long = curve.domain_with_endpoints(off(t0, 4e-4), off(0.6, 2.2e-3));
+            assert_eq!(long, (0.0, 1.0), "pose {k}");
         }
     }
 

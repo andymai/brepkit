@@ -6,7 +6,7 @@ use crate::nurbs::curve::NurbsCurve;
 use crate::nurbs::fitting::{chord_length_params, interpolate};
 use crate::vec::{Point3, Vec3};
 
-use super::surface_marching::near_existing_segment;
+use super::surface_marching::{Between, on_existing_trace};
 use super::{IntersectionCurve, IntersectionPoint};
 
 /// Assemble the marcher's traced segments into ordered chains.
@@ -17,18 +17,20 @@ use super::{IntersectionCurve, IntersectionPoint};
 /// once widened its nearest-neighbour walk no longer follows the curve. The
 /// points of a later segment within `near` of an earlier one (a seed just
 /// past that segment's end re-tracing it) are dropped, splitting it where
-/// they fall; chains whose ends meet within `join` are then concatenated.
+/// they fall, `between` telling where the section runs between two points of
+/// a segment; chains whose ends meet within `join` are then concatenated.
 pub(super) fn chain_traced_segments(
     segments: Vec<Vec<IntersectionPoint>>,
     near: f64,
     join: f64,
+    between: Between,
 ) -> Vec<Vec<IntersectionPoint>> {
     let mut chains: Vec<Vec<IntersectionPoint>> = Vec::new();
     for segment in segments {
         let mut runs = Vec::new();
         let mut run: Vec<IntersectionPoint> = Vec::new();
         for p in segment {
-            if near_existing_segment(&chains, &p, near) {
+            if on_existing_trace(&chains, &p, near, between) {
                 if run.len() >= 2 {
                     runs.push(std::mem::take(&mut run));
                 } else {
