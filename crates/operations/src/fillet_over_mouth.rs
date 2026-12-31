@@ -23,7 +23,9 @@ use brepkit_topology::wire::{OrientedEdge, Wire, WireId};
 
 use crate::OperationsError;
 use crate::classify::PointClassification;
-use crate::fillet_over_recess::{add_face, chained, cut_out, ends, is_whole, samples, turned};
+use crate::fillet_over_recess::{
+    add_face, chained, cut_out, ends, is_whole, points_along, samples, turned,
+};
 
 /// More mouths than this are not filled together.
 const MOST_MOUTHS: usize = 8;
@@ -38,6 +40,9 @@ const SLICE: f64 = 0.5;
 /// How far down the slice the rounds may come: the hole is open under its
 /// floor, and a round that came through it would stand in the hole.
 const DEEPEST: f64 = 0.9;
+
+/// Spans an edge is read in to find its nearest point to another.
+const FINE: u32 = 64;
 
 /// A mouth: the hole's wire in its plane face, that plane's outward normal,
 /// the way its walls run down into the part, and how deep the slice is.
@@ -85,7 +90,7 @@ pub fn fillet_over_mouths(
         log::debug!("fillet over mouths: the filled part does not round");
         return Ok(None);
     };
-    if !stays_in_slices(topo, rounded, &mouths)? {
+    if !stays_in_slices(topo, rounded, &mouths, edges)? {
         log::debug!("fillet over mouths: a round comes down to a slice's floor");
         return Ok(None);
     }
@@ -95,17 +100,30 @@ pub fn fillet_over_mouths(
     Ok(is_whole(topo, solid, filled, rounded, result, radius)?.then_some(result))
 }
 
-/// Whether the rounds on the filled part stay clear of the floors of the
-/// mouths' slices: `rounded` still holds the slice's walls near their feet.
+/// Whether the rounds of `edges` on the filled part stay clear of the floors
+/// of the mouths' slices: `rounded` still holds the slice's walls near their
+/// feet. A round comes down deepest where the wall is nearest its edge.
 fn stays_in_slices(
     topo: &Topology,
     rounded: SolidId,
     mouths: &[Mouth],
+    edges: &[EdgeId],
 ) -> Result<bool, OperationsError> {
+    let chains = edges
+        .iter()
+        .map(|&edge| points_along(topo, edge, FINE))
+        .collect::<Result<Vec<_>, _>>()?;
     for mouth in mouths {
+        let by = mouth.down * (DEEPEST * mouth.deep);
         for oe in topo.wire(mouth.wire)?.edges() {
-            for p in samples(topo, oe.edge())? {
-                let low = p + mouth.down * (DEEPEST * mouth.deep);
+            let mut feet: Vec<Point3> = samples(topo, oe.edge())?
+                .into_iter()
+                .map(|p| p + by)
+                .collect();
+            for chain in &chains {
+                feet.push(nearest_foot(topo, oe.edge(), by, chain)?);
+            }
+            for low in feet {
                 let class = crate::classify::classify_point(topo, rounded, low, 0.0, 1e-7)?;
                 if class != PointClassification::Inside {
                     return Ok(false);
@@ -114,6 +132,42 @@ fn stays_in_slices(
         }
     }
     Ok(true)
+}
+
+/// The point of `edge` moved `by` that lies nearest a chain of points.
+fn nearest_foot(
+    topo: &Topology,
+    edge: EdgeId,
+    by: Vec3,
+    chain: &[Point3],
+) -> Result<Point3, OperationsError> {
+    let edge = topo.edge(edge)?;
+    let (p, q) = (
+        topo.vertex(edge.start())?.point(),
+        topo.vertex(edge.end())?.point(),
+    );
+    let (t0, t1) = edge.curve().domain_with_endpoints(p, q);
+    let at = |t: f64| edge.curve().evaluate_with_endpoints(t, p, q) + by;
+    let off = |t: f64| off_chain(at(t), chain);
+    let step = (t1 - t0) / f64::from(FINE);
+    let mut nearest = (f64::INFINITY, t0);
+    for k in 0..=FINE {
+        let t = t0 + step * f64::from(k);
+        let far = off(t);
+        if far < nearest.0 {
+            nearest = (far, t);
+        }
+    }
+    let (mut low, mut high) = ((nearest.1 - step).max(t0), (nearest.1 + step).min(t1));
+    for _ in 0..40 {
+        let third = (high - low) / 3.0;
+        if off(low + third) < off(high - third) {
+            high -= third;
+        } else {
+            low += third;
+        }
+    }
+    Ok(at(f64::midpoint(low, high)))
 }
 
 /// The holes with straight walls in the plane faces beside `edges`, with a

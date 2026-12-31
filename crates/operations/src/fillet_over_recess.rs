@@ -20,6 +20,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use brepkit_math::madd::Madd;
 use brepkit_math::nurbs::curve::NurbsCurve;
 use brepkit_math::nurbs::surface::NurbsSurface;
 use brepkit_math::traits::ParametricSurface;
@@ -51,8 +52,13 @@ const APART: f64 = 1e-6;
 /// side's edge along it may read: an edge is on its surface to a file's digits.
 const ON_EDGE: f64 = 1e-4;
 
-/// How far the part cut back out of its filling may be off its volume.
-const SAME: f64 = 1e-6;
+/// How far the part cut back out of its filling may be off its volume, as a
+/// share of the filling. What a tool takes besides can be little beside a
+/// large part.
+const SAME: f64 = 1e-4;
+
+/// The rounding of a part's volume, as a share of it.
+const ROUNDING: f64 = 1e-9;
 
 /// Points an edge is read at.
 const SAMPLES: u32 = 8;
@@ -131,7 +137,8 @@ pub fn cut_out(
     let [again, cut] = cuts;
     let volume = |s| crate::measure::solid_volume(topo, s, 1e-2 * radius);
     let (was, now) = (volume(solid)?, volume(again)?);
-    if (was - now).abs() > SAME * was {
+    let filling = (volume(filled)? - was).abs();
+    if (was - now).abs() > SAME.madd(filling, ROUNDING * was) {
         log::debug!(
             "fillet over a hole or recess: the tools take {} too much",
             was - now
@@ -259,15 +266,24 @@ pub fn ends(topo: &Topology, oe: OrientedEdge) -> Result<(VertexId, VertexId), O
 
 /// Points along an edge, its ends among them.
 pub fn samples(topo: &Topology, edge: EdgeId) -> Result<Vec<Point3>, OperationsError> {
+    points_along(topo, edge, SAMPLES)
+}
+
+/// The ends of `spans` even spans of an edge's parameter.
+pub fn points_along(
+    topo: &Topology,
+    edge: EdgeId,
+    spans: u32,
+) -> Result<Vec<Point3>, OperationsError> {
     let edge = topo.edge(edge)?;
     let (p, q) = (
         topo.vertex(edge.start())?.point(),
         topo.vertex(edge.end())?.point(),
     );
     let (t0, t1) = edge.curve().domain_with_endpoints(p, q);
-    Ok((0..=SAMPLES)
+    Ok((0..=spans)
         .map(|k| {
-            let t = t0 + (t1 - t0) * f64::from(k) / f64::from(SAMPLES);
+            let t = t0 + (t1 - t0) * f64::from(k) / f64::from(spans);
             edge.curve().evaluate_with_endpoints(t, p, q)
         })
         .collect())

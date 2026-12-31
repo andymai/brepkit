@@ -177,25 +177,46 @@ fn a_slanted_rod_cut_just_past_its_axis() {
     check(Hole::Flatted { past: 0.03 });
 }
 
-/// Rounds the front top edge of a block with a straight bore of radius `BORE`
-/// at `(LENGTH / 2, away)`, `deep` under its top, at `radius`. With `gap`, a
-/// jaw of the same part stands that high over the top. The rounds may be
+/// A block with a straight bore beside its front top edge.
+#[derive(Clone, Copy, Debug)]
+struct Bored {
+    /// Along the edge, away from it, and up to it.
+    size: [f64; 3],
+    bore: f64,
+    /// From the edge to the bore's axis.
+    away: f64,
+    deep: f64,
+    /// Where the bore's seam stands, in degrees from the edge's direction.
+    seam: f64,
+    /// How high over the top a jaw of the same part stands.
+    gap: Option<f64>,
+}
+
+/// Rounds the front top edge of `block` at `radius`. The rounds may be
 /// refused; a solid must be the right one.
-fn refused_or_right(away: f64, deep: f64, radius: f64, gap: Option<f64>) {
-    const BORE: f64 = 3.0;
-    let case = format!("{away} from the edge, {deep} deep, radius {radius}, jaw over {gap:?}");
+fn refused_or_right(block: Bored, radius: f64) {
+    let case = format!("{block:?}, radius {radius}");
+    let Bored {
+        size: [length, depth, height],
+        bore: across,
+        away,
+        deep,
+        seam,
+        gap,
+    } = block;
     let mut topo = Topology::new();
-    let tall = HEIGHT + gap.map_or(0.0, |gap| gap + 10.0);
-    let mut solid = make_box(&mut topo, LENGTH, DEPTH, tall).unwrap();
+    let tall = height + gap.map_or(0.0, |gap| gap + 10.0);
+    let mut solid = make_box(&mut topo, length, depth, tall).unwrap();
     if let Some(gap) = gap {
-        let open = make_box(&mut topo, LENGTH + 10.0, DEPTH - 10.0, gap).unwrap();
-        let place = Mat4::translation(-5.0, -5.0, HEIGHT);
+        let open = make_box(&mut topo, length + 10.0, depth - 10.0, gap).unwrap();
+        let place = Mat4::translation(-5.0, -5.0, height);
         transform_solid(&mut topo, open, &place).unwrap();
         solid = exact(&mut topo, BooleanOp::Cut, solid, open);
     }
     let over = gap.unwrap_or(4.0) / 2.0;
-    let bore = make_cylinder(&mut topo, BORE, deep + over).unwrap();
-    let place = Mat4::translation(LENGTH / 2.0, away, HEIGHT - deep);
+    let bore = make_cylinder(&mut topo, across, deep + over).unwrap();
+    let place =
+        Mat4::translation(length / 2.0, away, height - deep) * Mat4::rotation_z(seam.to_radians());
     transform_solid(&mut topo, bore, &place).unwrap();
     solid = exact(&mut topo, BooleanOp::Cut, solid, bore);
     let edges: Vec<_> = solid_edges(&topo, solid)
@@ -205,7 +226,7 @@ fn refused_or_right(away: f64, deep: f64, radius: f64, gap: Option<f64>) {
             let edge = topo.edge(e).unwrap();
             [edge.start(), edge.end()].iter().all(|&v| {
                 let p = topo.vertex(v).unwrap().point();
-                p.y().abs() < 1e-6 && (p.z() - HEIGHT).abs() < 1e-6
+                p.y().abs() < 1e-6 && (p.z() - height).abs() < 1e-6
             })
         })
         .collect();
@@ -223,11 +244,11 @@ fn refused_or_right(away: f64, deep: f64, radius: f64, gap: Option<f64>) {
     let mut expected = 0.0;
     for i in 0..fine {
         let y = (f64::from(i) + 0.5) * step;
-        let chord = 2.0 * (BORE * BORE - (y - away).powi(2)).max(0.0).sqrt();
+        let chord = 2.0 * (across * across - (y - away).powi(2)).max(0.0).sqrt();
         for j in 0..fine {
             let under = (f64::from(j) + 0.5) * step;
             if (radius - y).hypot(radius - under) > radius {
-                expected += (LENGTH - if under < deep { chord } else { 0.0 }) * step * step;
+                expected += (length - if under < deep { chord } else { 0.0 }) * step * step;
             }
         }
     }
@@ -241,15 +262,59 @@ fn refused_or_right(away: f64, deep: f64, radius: f64, gap: Option<f64>) {
 /// the hole under it.
 #[test]
 fn a_round_deeper_than_the_slice_makes_no_wrong_solid() {
+    let small = Bored {
+        size: [LENGTH, DEPTH, HEIGHT],
+        bore: 3.0,
+        away: 4.0,
+        deep: 5.0,
+        seam: 0.0,
+        gap: None,
+    };
     for deep in [5.0, 6.0, 8.0, 10.0, 20.0] {
-        refused_or_right(4.0, deep, 10.0, None);
+        refused_or_right(Bored { deep, ..small }, 10.0);
+    }
+    // The rim's nearest point to the edge lies between the points that an
+    // even reading of it from its seam takes.
+    let wide = Bored {
+        size: [200.0, 150.0, 40.0],
+        bore: 20.0,
+        ..small
+    };
+    for (away, deep) in [(22.0, 7.0), (21.0, 9.0), (23.0, 5.4)] {
+        for seam in [0.0, 15.0, 22.5] {
+            let block = Bored {
+                away,
+                deep,
+                seam,
+                ..wide
+            };
+            refused_or_right(block, 10.0);
+        }
     }
 }
 
 /// The tool that cuts the slice out again reaches the jaw over the mouth.
 #[test]
 fn a_part_that_stands_over_the_mouth_keeps_its_jaw() {
-    for gap in [2.0, 6.0, 9.0, 12.0] {
-        refused_or_right(5.0, 20.0, 6.0, Some(gap));
+    let small = Bored {
+        size: [LENGTH, DEPTH, HEIGHT],
+        bore: 3.0,
+        away: 5.0,
+        deep: 20.0,
+        seam: 0.0,
+        gap: None,
+    };
+    for gap in [2.0, 6.0, 9.0, 12.0].map(Some) {
+        refused_or_right(Bored { gap, ..small }, 6.0);
     }
+    // What the tool takes out of the jaw is little beside a wide part.
+    let wide = Bored {
+        size: [1000.0, 1000.0, 40.0],
+        bore: 1.5,
+        away: 2.5,
+        deep: 10.0,
+        gap: Some(4.0),
+        ..small
+    };
+    refused_or_right(wide, 3.0);
 }
