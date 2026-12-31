@@ -209,7 +209,15 @@ fn ball(topo: &Topology, ring: &Ring, radius: f64) -> Result<Option<Ball>, Opera
     let side = (ring.held - ring.rim).signum();
     let foot = |angle: f64, centre: (f64, f64)| {
         let c = ring.frame.at(angle, centre);
-        let (u, v) = wall.project_point(c)?;
+        let (u, mut v) = wall.project_point(c)?;
+        // A cone reads a point off it at the point's own height, not at the
+        // nearest point.
+        if let FaceSurface::Cone(cone) = wall {
+            let from = c - cone.apex();
+            let up = from.dot(cone.axis());
+            let (sin, cos) = cone.half_angle().sin_cos();
+            v = up.madd(sin, (from - cone.axis() * up).length() * cos);
+        }
         let foot = wall.evaluate(u, v)?;
         Some(((foot - c).length(), ring.frame.read(foot)))
     };
@@ -262,8 +270,8 @@ fn ball(topo: &Topology, ring: &Ring, radius: f64) -> Result<Option<Ball>, Opera
 }
 
 /// Whether what the round takes off is the part's own material all round: a
-/// bore in its way, or a face beside the ring that runs in under it, is
-/// outside it.
+/// bore or a cavity in its way, or a face beside the ring that runs in under
+/// it, is outside it.
 fn is_all_material(
     topo: &Topology,
     solid: SolidId,
@@ -306,31 +314,58 @@ fn is_all_material(
             }
         }
     }
-    // Between the angles, by the edges of every other face.
-    let holds = |(rho, depth): (f64, f64)| {
-        let slack = 1e-4 * radius;
-        // On the ring's side of the arc, between the ring and the contact,
-        // and past the chord from the corner to the contact.
-        (rho - ball.centre.0).hypot(depth - ball.centre.1) > radius + slack
-            && depth > slack
-            && depth < ball.contact.1 - slack
-            && {
-                let (cx, cy) = (ball.contact.0 - corner.0, ball.contact.1 - corner.1);
-                let across = |x: f64, y: f64| cx.madd(y - corner.1, -(cy * (x - corner.0)));
-                across(rho, depth) * across(ring.held, 0.0) > 0.0
-            }
-            && (rho - ring.held) * (ring.rim - ring.held).signum() > slack
+    // Between the angles, by every other face.
+    let deflection = 1e-3 * radius;
+    let slack = 2.0 * deflection;
+    let (cx, cy) = (ball.contact.0 - corner.0, ball.contact.1 - corner.1);
+    let across = |x: f64, y: f64| cx.madd(y - corner.1, -(cy * (x - corner.0))) / cx.hypot(cy);
+    let side = across(ring.held, 0.0).signum();
+    // How far a point must move at least to come in between the ring, the arc
+    // and the chord from the corner to the contact.
+    let off = |p: Point3| {
+        let (rho, depth) = ring.frame.read(p);
+        [
+            radius - (rho - ball.centre.0).hypot(depth - ball.centre.1),
+            -depth,
+            depth - ball.contact.1,
+            -side * across(rho, depth),
+            (ring.held - rho) * (ring.rim - ring.held).signum(),
+        ]
+        .into_iter()
+        .fold(f64::NEG_INFINITY, f64::max)
+            + slack
     };
     for face in solid_faces(topo, solid)? {
         if face == ring.cap || face == ring.wall {
             continue;
         }
-        for edge in brepkit_topology::explorer::face_edges(topo, face)? {
-            for p in along(topo, edge)? {
-                if holds(ring.frame.read(p)) {
-                    return Ok(false);
-                }
+        let mesh = crate::tessellate::tessellate(topo, face, deflection)?;
+        let mut left: Vec<[Point3; 3]> = mesh
+            .indices
+            .chunks_exact(3)
+            .map(|t| [0, 1, 2].map(|k| mesh.positions[t[k] as usize]))
+            .collect();
+        while let Some([a, b, c]) = left.pop() {
+            let middle = a + ((b - a) + (c - a)) * (1.0 / 3.0);
+            let reach = [a, b, c].map(|p| (p - middle).length());
+            let reach = reach.into_iter().fold(0.0, f64::max);
+            let off = off(middle);
+            if off <= 0.0 {
+                return Ok(false);
             }
+            if off > reach || reach < 0.01 * radius {
+                continue;
+            }
+            let long = [(a, b), (b, c), (c, a)].map(|(p, q)| (q - p).length());
+            let (a, b, c) = if long[0] >= long[1] && long[0] >= long[2] {
+                (a, b, c)
+            } else if long[1] >= long[2] {
+                (b, c, a)
+            } else {
+                (c, a, b)
+            };
+            let half = a + (b - a) * 0.5;
+            left.extend([[a, half, c], [half, b, c]]);
         }
     }
     Ok(true)

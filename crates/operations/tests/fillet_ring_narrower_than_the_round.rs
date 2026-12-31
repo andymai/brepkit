@@ -9,7 +9,7 @@ use brepkit_math::vec::{Point3, Vec3};
 use brepkit_operations::blend_ops::fillet_v2;
 use brepkit_operations::boolean::{BooleanOp, boolean};
 use brepkit_operations::measure::solid_volume;
-use brepkit_operations::primitives::{make_box, make_cylinder};
+use brepkit_operations::primitives::{make_box, make_cylinder, make_sphere, make_torus};
 use brepkit_operations::revolve::revolve;
 use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
@@ -210,6 +210,88 @@ fn a_flared_spline_bore_s_rim() {
     let contact = gap(ball).1;
     let removed = washers(contact.1, ball, |d| 2.0f64.mul_add((d / 20.0).powi(2), 7.0));
     check(build, (7.0, 20.0), 5.0, removed);
+}
+
+/// A bore that widens as it goes down, or narrows, `rho = 7 + slope depth`:
+/// the ball rests square on the cone.
+#[test]
+fn a_tapered_bore_s_rim() {
+    for slope in [0.3_f64, 0.05, -0.1] {
+        let build = |topo: &mut Topology| {
+            let profile = [
+                (7.0, 20.0),
+                (20.0f64.mul_add(slope, 7.0), 0.0),
+                (10.0, 0.0),
+                (10.0, 20.0),
+            ];
+            let profile = if slope < 0.15 {
+                profile
+            } else {
+                [(7.0, 20.0), (9.4, 12.0), (10.0, 12.0), (10.0, 20.0)]
+            };
+            let corners = profile
+                .map(|(rho, z)| topo.add_vertex(Vertex::new(Point3::new(rho, 0.0, z), 1e-7)));
+            let edges = (0..4)
+                .map(|k| {
+                    let edge = Edge::new(corners[k], corners[(k + 1) % 4], EdgeCurve::Line);
+                    OrientedEdge::new(topo.add_edge(edge), true)
+                })
+                .collect();
+            let wire = topo.add_wire(Wire::new(edges, true).unwrap());
+            let face = make_planar_face_from_wire(topo, wire).unwrap();
+            let (at, axis) = (Point3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0));
+            let part = revolve(topo, face, at, axis, std::f64::consts::TAU).unwrap();
+            beside_a_block(topo, part)
+        };
+        // The centre lies 5 off the bore's line, on the circle of 5 round the
+        // ring's outer rim: `5 sin s - 5 slope cos s = 5 sec - 3`.
+        let sec = slope.hypot(1.0);
+        let swing = slope.atan() + ((5.0 * sec - 3.0) / (5.0 * sec)).asin();
+        let ball = (5.0f64.mul_add(swing.sin(), 10.0), 5.0 * swing.cos());
+        let depth = ball.1 + 5.0 * slope / sec;
+        let removed = washers(depth, ball, |d| slope.mul_add(d, 7.0));
+        check(build, (7.0, 20.0), 5.0, removed);
+    }
+}
+
+/// A hole drilled along a chord of the ring, and cavities that no face of the
+/// part shows, each reach past the round by less than their own radius:
+/// refused, wherever they lie round the axis.
+#[test]
+fn a_ring_with_a_hidden_hole_in_its_round_is_refused() {
+    let drill = |topo: &mut Topology| {
+        let drill = make_cylinder(topo, 0.5, 40.0).unwrap();
+        let along =
+            Mat4::translation(-8.427, 20.0, 18.58) * Mat4::rotation_x(std::f64::consts::FRAC_PI_2);
+        transform_solid(topo, drill, &along).unwrap();
+        drill
+    };
+    let torus = |topo: &mut Topology| {
+        let torus = make_torus(topo, 7.69, 0.5, 32).unwrap();
+        moved(topo, torus, 0.0, 0.0, 17.42)
+    };
+    let ball = |topo: &mut Topology| {
+        let ball = make_sphere(topo, 0.45, 32).unwrap();
+        let (sin, cos) = 2.0_f64.sin_cos();
+        moved(topo, ball, 7.641 * cos, 7.641 * sin, 17.436)
+    };
+    let tools = [
+        ("drill", drill as fn(&mut Topology) -> SolidId),
+        ("torus", torus),
+        ("ball", ball),
+    ];
+    for (name, tool) in tools {
+        let mut topo = Topology::new();
+        let part = sleeve(&mut topo);
+        let tool = tool(&mut topo);
+        let part = boolean(&mut topo, BooleanOp::Cut, part, tool).unwrap();
+        let edge = rim(&topo, part, 7.0, 20.0);
+        let refused = fillet_v2(&mut topo, part, &[edge], 5.0);
+        assert!(
+            refused.is_err() || !refused.unwrap().failed.is_empty(),
+            "{name}: rounded into the hole"
+        );
+    }
 }
 
 /// A hole drilled across under the ring opens into the round: refused.
