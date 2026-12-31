@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798645953139,
+  "lastUpdate": 1798697953081,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -85913,6 +85913,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 17195951,
             "range": "± 820463",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "73af74d036a6546c7d4f9a81bcfc5c9ffd68eb71",
+          "message": "fix(algo): trace a wall's own arc over just more than half a turn (#3135)\n\nA slanted cut round a rod or cone that keeps just over half of it bounds\nthe wall with ellipse arcs a little longer than half a turn. The wall's\npcurves for its own boundary arcs took the shorter way round, over the\nside of the rod that is not there. A piece of the wall was then sampled\ninside its neighbour, kept or dropped wrongly, and the boolean fell back\nto a mesh.\n\nA wall's own circle and ellipse arcs now run their stored span, as arcs\non planes and balls already do.\n\n**Tests:** a unit test lays out the wall of a rod cut a hair past its\naxis between two slanted planes and checks that both arcs stay on the\nside of the rod that is there. It is walked both ways round, and fails\nwithout the change. `wall_arc_past_half_turn.rs` is a guard: a leaning\nhalf rod sunk in a block's rounded edge, cut, fused and intersected, as\nbuilt, turned and mirrored, with volumes against the closed form. It\npasses without the change too, because its arcs are divided before they\nreach this code.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes curved wall arcs over a rod or cone so they trace their stored\nspan instead of the shorter way round, preventing booleans from falling\nback to a mesh.\n\nPreviously, slanted cuts keeping just over half of a rod bounded the\nwall with ellipse arcs longer than half a turn, but their pcurves took\nthe shorter route over the side of the rod that was cut away. That\nsampled wall pieces inside the neighbour and broke cuts, fuses, and\nintersections.\n\n- Wall arcs on cylinders and cones are now parameterized like those on\nplanes and spheres.\n- Adds a unit test walking a rod's two over-half-turn arcs both ways\nround, which fails without the change.\n- Adds `wall_arc_past_half_turn.rs`, an integration guard exercising a\nleaning half rod sunk in a rounded block edge across cut, fuse, and\nintersect, as built, turned, and mirrored.\n\n<sup>Written for commit 7b10faf040b99f744b2aa6bb8843f9af719c2020.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3135?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-12-30T22:14:04-08:00",
+          "tree_id": "8d59918a92fc2a71afa5439af52495ec0b613c78",
+          "url": "https://github.com/andymai/brepkit/commit/73af74d036a6546c7d4f9a81bcfc5c9ffd68eb71"
+        },
+        "date": 1798697941984,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1266300,
+            "range": "± 3394",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1337695,
+            "range": "± 3870",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 19630,
+            "range": "± 20",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 792616,
+            "range": "± 2605",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 28686538,
+            "range": "± 310850",
             "unit": "ns/iter"
           }
         ]
