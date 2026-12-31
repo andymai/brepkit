@@ -3312,6 +3312,33 @@ fn restrict_curves_to_faces(
     // fallback, #1570). Genuine windowing cases carry a handful of curves
     // (the circleinsert corner: 2 per pair).
     let window_open_curves = raw_curves.len() <= 12;
+    // OPEN section of a NURBS patch across a plane face whose boundary holds
+    // curves (a disc's rim): `trim_open_curve_to_plane_face_lines` trims
+    // against straight edges only, and the patch's own splitter never trims
+    // it, so it would cross the patch whole, far past the plane face, and the
+    // sections round the plane face never close on the patch. Its in-both
+    // windows are emitted, long or short, whose ends land on the plane face's
+    // rim.
+    let rimmed_by_curves = |f: FaceId, surf: &FaceSurface| {
+        matches!(surf, FaceSurface::Plane { .. })
+            && topo.face(f).is_ok_and(|face| {
+                std::iter::once(face.outer_wire())
+                    .chain(face.inner_wires().iter().copied())
+                    .filter_map(|w| topo.wire(w).ok())
+                    .flat_map(|w| {
+                        w.edges()
+                            .iter()
+                            .map(brepkit_topology::wire::OrientedEdge::edge)
+                    })
+                    .filter_map(|e| topo.edge(e).ok())
+                    .any(|e| !edge_curve_is_straight(e.curve()))
+            })
+    };
+    let across_curved_rim = |raw: &RawCurve| {
+        matches!(raw.curve, EdgeCurve::NurbsCurve(_))
+            && ((matches!(surf_a, FaceSurface::Nurbs(_)) && rimmed_by_curves(fb, surf_b))
+                || (matches!(surf_b, FaceSurface::Nurbs(_)) && rimmed_by_curves(fa, surf_a)))
+    };
     let mut out = Vec::with_capacity(raw_curves.len());
     for raw in raw_curves {
         // Lines are clipped downstream by `clip_line_to_face`; only the
@@ -3540,8 +3567,9 @@ fn restrict_curves_to_faces(
                 && !matches!(raw.curve, EdgeCurve::Circle(_))
                 && (closed
                     || (window_open_curves
-                        && !matches!(surf_a, FaceSurface::Plane { .. })
-                        && !matches!(surf_b, FaceSurface::Plane { .. })))
+                        && (across_curved_rim(&raw)
+                            || !matches!(surf_a, FaceSurface::Plane { .. })
+                                && !matches!(surf_b, FaceSurface::Plane { .. }))))
             {
                 emit_curve_windows(
                     topo, fa, fb, &raw, ext_a, ext_b, &inb_fine, n_fine, closed, tol, junctions,
@@ -3600,35 +3628,7 @@ fn restrict_curves_to_faces(
             );
             continue;
         }
-        // OPEN section of a NURBS patch across a plane face whose boundary
-        // holds curves (a disc's rim): `trim_open_curve_to_plane_face_lines`
-        // trims against straight edges only, and the patch's own splitter
-        // never trims it, so it would cross the patch whole, far past the
-        // plane face, and the sections round the plane face never close on
-        // the patch. Emit its in-both windows, whose ends land on the plane
-        // face's rim.
-        let rimmed_by_curves = |f: FaceId, surf: &FaceSurface| {
-            matches!(surf, FaceSurface::Plane { .. })
-                && topo.face(f).is_ok_and(|face| {
-                    std::iter::once(face.outer_wire())
-                        .chain(face.inner_wires().iter().copied())
-                        .filter_map(|w| topo.wire(w).ok())
-                        .flat_map(|w| {
-                            w.edges()
-                                .iter()
-                                .map(brepkit_topology::wire::OrientedEdge::edge)
-                        })
-                        .filter_map(|e| topo.edge(e).ok())
-                        .any(|e| !edge_curve_is_straight(e.curve()))
-                })
-        };
-        if !closed
-            && window_open_curves
-            && b1 - b0 < N
-            && matches!(raw.curve, EdgeCurve::NurbsCurve(_))
-            && ((matches!(surf_a, FaceSurface::Nurbs(_)) && rimmed_by_curves(fb, surf_b))
-                || (matches!(surf_b, FaceSurface::Nurbs(_)) && rimmed_by_curves(fa, surf_a)))
-        {
+        if !closed && window_open_curves && b1 - b0 < N && across_curved_rim(&raw) {
             emit_curve_windows(
                 topo, fa, fb, &raw, ext_a, ext_b, &inb, N, closed, tol, junctions, &mut out,
             );

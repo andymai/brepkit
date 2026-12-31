@@ -1183,10 +1183,16 @@ fn nurbs_splits(
         // A closed edge's own vertex splits nothing off it. Found by its
         // samples on a spline whose parameter runs unevenly, it can read at a
         // middle parameter, and mint a piece that ends where it starts and
-        // reads as the whole loop. An open edge keeps these splits: on a
-        // section a micron long its own ends read at middle parameters too,
-        // and its arrangement depends on the pieces.
-        if (edge.start_3d - edge.end_3d).length() <= tol && (sp - edge.start_3d).length() <= tol {
+        // reads as the whole loop. Nor does an open edge's own end, where
+        // its curve runs on past it by less than the weld: the stub between
+        // the two is no longer than that. A section a micron long keeps
+        // these splits: both its ends read at middle parameters, and its
+        // arrangement depends on the pieces.
+        let chord = (edge.start_3d - edge.end_3d).length();
+        let from_end = (sp - edge.start_3d)
+            .length()
+            .min((sp - edge.end_3d).length());
+        if from_end <= tol && (chord <= tol || chord > 10.0 * fine_band) {
             continue;
         }
         // Nearest sample, then ternary-refine the distance over the two

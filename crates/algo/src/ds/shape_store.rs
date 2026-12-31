@@ -720,12 +720,16 @@ fn raise_vertices_to_proved_reach(
 /// to their own tolerances; this reads each one's own. An edge whose bound
 /// against any of its faces is not proved keeps its tolerance.
 ///
+/// An edge ending at one of `loose_ends` ([`super::GfaArena::loose_ends`])
+/// off its curve by no more than the distance there takes its own distance.
+///
 /// # Errors
 ///
 /// Returns [`AlgoError`] if a topology lookup fails.
 pub fn prove_edge_tolerances(
     topo: &mut Topology,
     solid: SolidId,
+    loose_ends: &[(Point3, f64)],
     tol: brepkit_math::tolerance::Tolerance,
 ) -> Result<(), AlgoError> {
     use brepkit_topology::edge::EdgeCurve;
@@ -753,6 +757,19 @@ pub fn prove_edge_tolerances(
         );
         let (t0, t1) = edge.curve().domain_with_endpoints(sp, ep);
         let held = tol.linear.max(edge.tolerance().unwrap_or(0.0));
+        let off_end = [(sp, t0), (ep, t1)]
+            .into_iter()
+            .filter_map(|(at, t)| {
+                let off = (curve.evaluate(t) - at).length();
+                loose_ends
+                    .iter()
+                    .any(|&(end, gap)| (end - at).length() <= tol.linear && off <= gap + tol.linear)
+                    .then_some(off)
+            })
+            .fold(0.0, f64::max);
+        if off_end > held {
+            proved.push((edge_id, off_end));
+        }
         let mut worst = Some(0.0_f64);
         for &face in &faces {
             worst = match (
@@ -781,7 +798,10 @@ pub fn prove_edge_tolerances(
         }
     }
     for (edge_id, worst) in proved {
-        topo.edge_mut(edge_id)?.set_tolerance(Some(worst));
+        let edge = topo.edge_mut(edge_id)?;
+        if worst > edge.tolerance().unwrap_or(0.0) {
+            edge.set_tolerance(Some(worst));
+        }
     }
     Ok(())
 }
@@ -1116,6 +1136,7 @@ mod tests {
                 prove_edge_tolerances(
                     &mut topo,
                     solid,
+                    &[],
                     brepkit_math::tolerance::Tolerance::default(),
                 )
                 .unwrap();

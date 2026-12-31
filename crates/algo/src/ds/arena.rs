@@ -67,6 +67,10 @@ pub struct GfaArena {
     /// keeps such an edge in its pieces, or the two would weld into one
     /// edge on four faces.
     pub co_endpoint_middles: BTreeSet<VertexId>,
+    /// Where B-spline sections end off their curves, at vertices a loose
+    /// boundary edge has a pave at, each with the distance: the result's
+    /// edges are built afresh from the sections' pieces and take it there.
+    pub loose_ends: Vec<(brepkit_math::vec::Point3, f64)>,
 }
 
 impl GfaArena {
@@ -89,6 +93,7 @@ impl GfaArena {
             curve_skip_faces: BTreeMap::new(),
             section_blocks_off_face: BTreeSet::new(),
             co_endpoint_middles: BTreeSet::new(),
+            loose_ends: Vec::new(),
         }
     }
 

@@ -294,6 +294,69 @@ pub(super) fn dist_to_surface(
     }
 }
 
+/// Whether a leaf runs beside one of the face's own boundary edges, between
+/// two neighbouring paves of it, within that edge's tolerance (up to the
+/// junction band) all along. A tool's edge that crosses a loose edge at its
+/// two paves and runs out over the face's side between them is there the
+/// same edge: it splits nothing off the face.
+fn shadows_loose_boundary(
+    topo: &Topology,
+    arena: &GfaArena,
+    face_id: brepkit_topology::face::FaceId,
+    leaf: &crate::ds::PaveBlock,
+) -> bool {
+    use brepkit_topology::edge::EdgeCurve;
+    let ends = |pb: &crate::ds::PaveBlock| {
+        let (a, b) = (
+            arena.resolve_vertex(pb.start.vertex),
+            arena.resolve_vertex(pb.end.vertex),
+        );
+        (a.min(b), a.max(b))
+    };
+    let own = ends(leaf);
+    if own.0 == own.1 {
+        return false;
+    }
+    let Ok(edge) = topo.edge(leaf.original_edge) else {
+        return false;
+    };
+    let (Ok(sv), Ok(ev)) = (topo.vertex(edge.start()), topo.vertex(edge.end())) else {
+        return false;
+    };
+    let (t0, t1) = leaf.parameter_range();
+    let samples = [0.125_f64, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875].map(|f| {
+        edge.curve()
+            .evaluate_with_endpoints(f.madd(t1 - t0, t0), sv.point(), ev.point())
+    });
+    let Ok(boundary) = brepkit_topology::explorer::face_edges(topo, face_id) else {
+        return false;
+    };
+    boundary
+        .into_iter()
+        .filter(|&eid| eid != leaf.original_edge)
+        .any(|eid| {
+            let Ok(side) = topo.edge(eid) else {
+                return false;
+            };
+            let (EdgeCurve::NurbsCurve(curve), Some(loose)) = (side.curve(), side.tolerance())
+            else {
+                return false;
+            };
+            loose <= crate::ds::shape_store::MAX_WIDEN
+                && arena
+                    .collect_leaf_pave_blocks(
+                        arena.edge_pave_blocks.get(&eid).map_or(&[], Vec::as_slice),
+                    )
+                    .into_iter()
+                    .filter_map(|id| arena.pave_blocks.get(id))
+                    .any(|pb| ends(pb) == own)
+                && samples.iter().all(|&p| {
+                    brepkit_math::nurbs::projection::project_point_to_curve(curve, p, 1e-9)
+                        .is_ok_and(|hit| hit.distance <= loose)
+                })
+        })
+}
+
 /// How far an edge's whole curve strays from `surface`: a line between the
 /// edge's ends, a circle or an ellipse over its whole turn. A cone is read
 /// with both its nappes, so a ruling that runs on through the apex stays on
@@ -548,6 +611,9 @@ fn fill_ef_in(topo: &Topology, arena: &mut GfaArena) {
                     else {
                         return false;
                     };
+                    if shadows_loose_boundary(topo, arena, face_id, pb) {
+                        return false;
+                    }
                     let (osp, oep) = (sv.point(), ev.point());
                     let (Ok(psv), Ok(pev)) =
                         (topo.vertex(pb.start.vertex), topo.vertex(pb.end.vertex))
@@ -648,6 +714,9 @@ fn fill_ef_in(topo: &Topology, arena: &mut GfaArena) {
                     // the absolute ceiling too: a cylinder's rim arc that
                     // crosses another cylinder at its two ends (a pipe's end
                     // circle across a post) stands 18% of its chord off it.
+                    // So does one on a B-spline face: a tool's edge bulging
+                    // past a wall it meets at its two ends stands 14% of its
+                    // chord off it.
                     let quadric = matches!(
                         surface,
                         FaceSurface::Cylinder(_)
@@ -665,7 +734,7 @@ fn fill_ef_in(topo: &Topology, arena: &mut GfaArena) {
                         || conic_on_quadric
                     {
                         (IN_FACE_MAX_DEVIATION_RATIO * chord).min(crate::ds::shape_store::MAX_WIDEN)
-                    } else if straight || quadric {
+                    } else if straight || !matches!(surface, FaceSurface::Plane { .. }) {
                         (IN_FACE_MAX_DEVIATION_RATIO * chord).min(IN_FACE_MAX_DEVIATION_ABS)
                     } else {
                         IN_FACE_MAX_DEVIATION_RATIO * chord

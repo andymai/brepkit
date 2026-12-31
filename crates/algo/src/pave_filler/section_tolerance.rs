@@ -50,6 +50,88 @@ pub fn perform(topo: &mut Topology, tol: Tolerance, arena: &mut GfaArena) -> Res
     settle_on_vertices(topo, tol, arena)
 }
 
+/// The widest tolerance among the edges bounding `face_id` that have a pave
+/// at `vertex`, up to the junction band. `None` where none has.
+pub fn boundary_pave_reach(
+    topo: &Topology,
+    arena: &GfaArena,
+    face_id: brepkit_topology::face::FaceId,
+    vertex: brepkit_topology::vertex::VertexId,
+) -> Option<f64> {
+    let vertex = arena.resolve_vertex(vertex);
+    let paved = |eid: brepkit_topology::edge::EdgeId| {
+        let blocks = arena.edge_pave_blocks.get(&eid).into_iter().flatten();
+        blocks
+            .filter_map(|&pb| arena.pave_blocks.get(pb))
+            .any(|pb| {
+                [pb.start.vertex, pb.end.vertex]
+                    .into_iter()
+                    .chain(pb.extra_paves.iter().map(|pave| pave.vertex))
+                    .any(|v| arena.resolve_vertex(v) == vertex)
+            })
+    };
+    brepkit_topology::explorer::face_edges(topo, face_id)
+        .ok()?
+        .into_iter()
+        .filter(|&eid| paved(eid))
+        .filter_map(|eid| topo.edge(eid).ok()?.tolerance())
+        .filter(|&reach| reach <= crate::ds::shape_store::MAX_WIDEN)
+        .max_by(f64::total_cmp)
+}
+
+/// Gives each B-spline section edge ending at a vertex that a loose boundary
+/// edge of its faces has a pave at the distance its curve passes that vertex
+/// at, where the boundary edge's tolerance and the section's own cover it.
+///
+/// A crossing within a file edge's recorded tolerance is the vertex the other
+/// solid's edges already end at. The section ends there with them, off its own
+/// curve by the difference. Runs once sections are linked with boundary edges:
+/// the distance is one at the edge's end, no bound along its length.
+///
+/// # Errors
+///
+/// Returns [`AlgoError`] if a topology lookup fails.
+pub fn hold_to_loose_vertices(
+    topo: &mut Topology,
+    tol: Tolerance,
+    arena: &mut GfaArena,
+) -> Result<(), AlgoError> {
+    let mut held = Vec::new();
+    let mut ends = Vec::new();
+    for section in &arena.curves {
+        let EdgeCurve::NurbsCurve(curve) = &section.curve else {
+            continue;
+        };
+        for leaf in arena.collect_leaf_pave_blocks(&section.pave_blocks) {
+            let Some(pb) = arena.pave_blocks.get(leaf) else {
+                continue;
+            };
+            let own = topo.edge(pb.original_edge)?.tolerance().unwrap_or(0.0);
+            for pave in [&pb.start, &pb.end] {
+                let vertex = arena.resolve_vertex(pave.vertex);
+                let at = topo.vertex(vertex)?.point();
+                let gap = (curve.evaluate(pave.parameter) - at).length();
+                let reach = [section.face_a, section.face_b]
+                    .into_iter()
+                    .filter_map(|face| boundary_pave_reach(topo, arena, face, vertex))
+                    .max_by(f64::total_cmp);
+                if gap > own.max(tol.linear) && reach.is_some_and(|reach| gap <= reach + own) {
+                    held.push((pb.original_edge, gap));
+                    ends.push((at, gap));
+                }
+            }
+        }
+    }
+    arena.loose_ends.extend(ends);
+    for (edge, gap) in held {
+        let edge = topo.edge_mut(edge)?;
+        if gap > edge.tolerance().unwrap_or(0.0) {
+            edge.set_tolerance(Some(gap));
+        }
+    }
+    Ok(())
+}
+
 /// The greater of a B-spline section's proved bounds off its two faces'
 /// surfaces over its range, where both are proved. `None` for any other
 /// section and where a bound is not proved.
