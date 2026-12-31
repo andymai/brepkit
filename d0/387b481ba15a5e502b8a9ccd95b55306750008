@@ -1,0 +1,23 @@
+crates/operations/src/fillet_over_mouth.rs
+  s_4af2163ce81f7c::t_7261ac0a1b6ad0 25-26,38-41,88-90,92-94,98-118
+crates/operations/src/fillet_over_recess.rs
+  s_4af2163ce81f7c::t_9cadd8ba798e10 54-56,94-95,104-143
+crates/operations/tests/fillet_over_mouth.rs
+  s_4af2163ce81f7c::t_eeef789a2d9d0a 179-255
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d0387b481ba15a5e502b8a9ccd95b55306750008",
+  "prompts": {},
+  "sessions": {
+    "s_4af2163ce81f7c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7b1b2dd4-1870-4aa9-9917-8c4a24d4e4c8",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
