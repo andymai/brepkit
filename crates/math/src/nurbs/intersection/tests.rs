@@ -3776,3 +3776,65 @@ fn a_long_twisting_section_comes_back_once() {
         assert_eq!(curves.len(), 1, "pose {pose}: {} curves", curves.len());
     }
 }
+
+/// A curve that enters the clamp margin beside one side of a patch, runs
+/// along it without reaching it, and leaves through the next side ends on
+/// that side. The march stalled where it entered the margin, up to a tenth
+/// of the curve short.
+#[test]
+fn a_curve_beside_a_side_runs_out_through_the_next() {
+    // Two sheets over `x` in `[0, 10]`, each bowed by the same parabola in
+    // `x`. The second stands over the first by
+    // `5 (v - 1 + OVER + slope w + bend w^2)`, `v = y / 10` and
+    // `w = 1 - x / 10`: they meet where that is zero.
+    const OVER: f64 = 2e-4;
+    let sheet = |ys: [f64; 2], over: [[f64; 2]; 3]| {
+        let row = |x: f64, bow: f64, z: [f64; 2]| {
+            vec![
+                Point3::new(x, ys[0], bow + z[0]),
+                Point3::new(x, ys[1], bow + z[1]),
+            ]
+        };
+        NurbsSurface::new(
+            2,
+            1,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![
+                row(0.0, 0.0, over[0]),
+                row(5.0, 1.0, over[1]),
+                row(10.0, 0.0, over[2]),
+            ],
+            vec![vec![1.0; 2]; 3],
+        )
+        .unwrap()
+    };
+    let lower = sheet([-5.0, 15.0], [[0.0; 2]; 3]);
+    for (slope, bend) in [(0.01, 0.0), (0.01, 0.3), (0.03, 0.05), (0.1, 0.0)] {
+        let over = [slope + bend, slope / 2.0, 0.0].map(|c| {
+            let z = |v: f64| 5.0 * (v - 1.0 + OVER + c);
+            [z(0.0), z(1.0)]
+        });
+        let upper = sheet([0.0, 10.0], over);
+        let y_at = |x: f64| {
+            let w = 1.0 - x / 10.0;
+            10.0 * (1.0 - OVER - slope * w - bend * w * w)
+        };
+        for (a, b) in [(&lower, &upper), (&upper, &lower)] {
+            let name = format!("slope {slope}, bend {bend}");
+            let curves = intersect_nurbs_nurbs(a, b, 32, 0.01).unwrap();
+            assert_eq!(curves.len(), 1, "{name}");
+            let points = &curves[0].points;
+            let mut ends = [points[0].point.x(), points[points.len() - 1].point.x()];
+            ends.sort_by(f64::total_cmp);
+            assert!(
+                ends[0].abs() < 1e-5 && (ends[1] - 10.0).abs() < 1e-5,
+                "{name}: runs over x = {ends:?}"
+            );
+            for p in points {
+                let off = p.point.y() - y_at(p.point.x());
+                assert!(off.abs() < 1e-5, "{name}: {off} off at {:?}", p.point);
+            }
+        }
+    }
+}
