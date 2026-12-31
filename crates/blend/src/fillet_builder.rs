@@ -5,7 +5,7 @@
 //! planar face pairs (v1).
 
 use brepkit_math::madd::Madd;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use brepkit_math::aabb::Aabb3;
 use brepkit_math::curves::Circle3D;
@@ -3643,6 +3643,63 @@ fn runs_along(
     Ok(Some((dot > 0.0) == forward))
 }
 
+/// Joins the vertices of `ring` that the blend made at one point: two rounds
+/// each end their contact there, on walls that share no edge as far down.
+fn join_made_ends(
+    topo: &mut Topology,
+    faces: &[FaceId],
+    ring: &[OrientedEdge],
+    input_edges: &HashSet<EdgeId>,
+) -> Result<(), BlendError> {
+    const ONE_POINT: f64 = 1e-7;
+    let mut made: Vec<VertexId> = Vec::new();
+    let mut given = HashSet::new();
+    for oe in ring {
+        let edge = topo.edge(oe.edge())?;
+        for vertex in [edge.start(), edge.end()] {
+            if input_edges.contains(&oe.edge()) {
+                given.insert(vertex);
+            } else if !made.contains(&vertex) {
+                made.push(vertex);
+            }
+        }
+    }
+    made.retain(|vertex| !given.contains(vertex));
+    let mut joined: HashMap<VertexId, VertexId> = HashMap::new();
+    for (k, &vertex) in made.iter().enumerate() {
+        let point = topo.vertex(vertex)?.point();
+        for &kept in &made[..k] {
+            if !joined.contains_key(&kept)
+                && (topo.vertex(kept)?.point() - point).length() <= ONE_POINT
+            {
+                joined.insert(vertex, kept);
+                break;
+            }
+        }
+    }
+    if joined.is_empty() {
+        return Ok(());
+    }
+    let mut edges = HashSet::new();
+    for &face in faces {
+        let face = topo.face(face)?;
+        for wire in std::iter::once(face.outer_wire()).chain(face.inner_wires().iter().copied()) {
+            edges.extend(topo.wire(wire)?.edges().iter().map(OrientedEdge::edge));
+        }
+    }
+    for id in edges {
+        let edge = topo.edge(id)?;
+        let (start, end) = (edge.start(), edge.end());
+        if let Some(&kept) = joined.get(&start) {
+            topo.edge_mut(id)?.set_start(kept);
+        }
+        if let Some(&kept) = joined.get(&end) {
+            topo.edge_mut(id)?.set_end(kept);
+        }
+    }
+    Ok(())
+}
+
 /// A face whose wire only runs out and back along itself, enclosing
 /// nothing: where two crossing rounds meet along a contact on a wall that
 /// also ends on split edges, the wall is left running up an end edge, back
@@ -3652,7 +3709,7 @@ fn runs_along(
 /// other's place in its other face; every edge left must have a chain of
 /// pieces lying on it running back from its end to its start, which take
 /// its place in its other face; there must be at least one pair. Every edge
-/// involved has exactly one use outside this face. `true` where the
+/// involved has exactly one use outside this face, or is run both ways in it. `true` where the
 /// face was dropped so.
 #[allow(clippy::too_many_lines)]
 fn drop_folded_sliver(
@@ -3670,6 +3727,9 @@ fn drop_folded_sliver(
     let mut ring: Vec<OrientedEdge> = topo.wire(face.outer_wire())?.edges().to_vec();
     if ring.len() < 3 {
         return Ok(false);
+    }
+    if (0..ring.len()).any(|i| ring[..i].iter().any(|oe| oe.edge() == ring[i].edge())) {
+        join_made_ends(topo, faces, &ring, input_edges)?;
     }
     // The one wire outside this face using each edge.
     let other_use = |topo: &Topology, edge: EdgeId| -> Result<Option<WireId>, BlendError> {
@@ -3741,6 +3801,18 @@ fn drop_folded_sliver(
             }
         }
         break;
+    }
+    // An edge run out and back in this face alone goes with it: two rounds
+    // that meet smoothly end over an edge shorter than they reach down.
+    while !pairs.is_empty()
+        && let Some((i, j)) = (0..ring.len())
+            .flat_map(|i| (i + 1..ring.len()).map(move |j| (i, j)))
+            .find(|&(i, j)| {
+                ring[i].edge() == ring[j].edge() && ring[i].is_forward() != ring[j].is_forward()
+            })
+    {
+        ring.remove(j);
+        ring.remove(i);
     }
     // A strip between two contacts lying on each other: without such a
     // pair, a face of an edge and pieces near it may be a thin face of the

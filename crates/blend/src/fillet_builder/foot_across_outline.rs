@@ -8,6 +8,12 @@
 //! The leg goes on in to the band there, and the two end on their
 //! intersection; the wall keeps what lies outside the leg, in two pieces
 //! where the foot had joined them.
+//!
+//! A foot that crosses the contact once ends over the band: the wall runs on
+//! past it, lower than the round reaches. Between the foot and the contact
+//! the outline then goes round the other way. That part is the leg's own
+//! side, bared where the round took the wall away: a face of its own, turned
+//! about.
 
 use std::collections::HashSet;
 
@@ -47,6 +53,14 @@ struct Stretch {
     leg: FaceId,
     /// Their intersection, from the contact's start to its end.
     curve: NurbsCurve,
+}
+
+/// What [`cut_stretch`] found.
+enum Cut {
+    Stretch(Stretch),
+    /// The leg's side bared beside a foot that ends over the band, split off
+    /// the wall already.
+    Side(FaceId),
 }
 
 /// The distance from `point` to `surface`.
@@ -485,7 +499,7 @@ fn cut_stretch(
     face: FaceId,
     input_edges: &HashSet<EdgeId>,
     feet: &mut HashSet<EdgeId>,
-) -> Result<Option<Stretch>, BlendError> {
+) -> Result<Option<Cut>, BlendError> {
     let data = topo.face(face)?;
     let mut contacts = Vec::new();
     for wire in std::iter::once(data.outer_wire()).chain(data.inner_wires().iter().copied()) {
@@ -561,7 +575,22 @@ fn cut_stretch(
                 if topo.face(face)?.surface().is_planar() {
                     continue;
                 }
-                return Err(refuse());
+                let part = from.part;
+                let foot = (foot.edges[part], &sole[part].0);
+                let share = if sole[part].1 {
+                    from.foot
+                } else {
+                    1.0 - from.foot
+                };
+                let side = split_side_off(
+                    topo,
+                    faces,
+                    face,
+                    (contact, &line, from.contact),
+                    (foot.0, foot.1, share),
+                    feet,
+                )?;
+                return side.map(|side| Some(Cut::Side(side))).ok_or_else(refuse);
             };
             let leg = foot.leg;
             let own = |met: Met| {
@@ -616,15 +645,105 @@ fn cut_stretch(
                 piece(topo, contact, &line, Some(t), None)?,
             ];
             put_in(topo, faces, contact, &contacts.map(|e| (e, true)))?;
-            return Ok(Some(Stretch {
+            return Ok(Some(Cut::Stretch(Stretch {
                 contact: contacts[1],
                 along: with == sole[from.part].1,
                 foot: under,
                 band,
                 leg,
                 curve,
-            }));
+            })));
         }
+    }
+    Ok(None)
+}
+
+/// Cuts a contact and a foot where they cross once, and splits the wall's
+/// outline there in two. Where the smaller loop goes round the other way, it
+/// becomes a face of its own, turned about: the leg's side. Nothing where
+/// the two are not on one wire, or the loops go round alike. Each edge comes
+/// with its reading and the share of the way along it of the crossing.
+fn split_side_off(
+    topo: &mut Topology,
+    faces: &[FaceId],
+    face: FaceId,
+    (contact, line, along): (EdgeId, &Read, f64),
+    (foot, read, share): (OrientedEdge, &Read, f64),
+    feet: &mut HashSet<EdgeId>,
+) -> Result<Option<FaceId>, BlendError> {
+    let (a, b) = (read.at(share), line.at(along));
+    let slack = 1e-7 + 0.5 * (b - a).length();
+    let met = topo.add_vertex(Vertex::new(a + (b - a) * 0.5, slack));
+    for (edge, read, share) in [(foot.edge(), read, share), (contact, line, along)] {
+        let pieces = [
+            piece(topo, edge, read, None, Some((share, met)))?,
+            piece(topo, edge, read, Some((share, met)), None)?,
+        ];
+        put_in(topo, faces, edge, &pieces.map(|e| (e, true)))?;
+        if edge != contact {
+            feet.extend(pieces);
+        }
+    }
+    let data = topo.face(face)?;
+    let (surface, reversed) = (data.surface().clone(), data.is_reversed());
+    let wires: Vec<WireId> = std::iter::once(data.outer_wire())
+        .chain(data.inner_wires().iter().copied())
+        .collect();
+    for wire in wires {
+        let mut edges = topo.wire(wire)?.edges().to_vec();
+        let mut at = Vec::new();
+        for (k, oe) in edges.iter().enumerate() {
+            if oe.oriented_start(topo.edge(oe.edge())?) == met {
+                at.push(k);
+            }
+        }
+        let &[first, second] = at.as_slice() else {
+            continue;
+        };
+        edges.rotate_left(first);
+        let rest = edges.split_off(second - first);
+        let (Some(one), Some(other)) = (
+            drawn(topo, &surface, &edges)?,
+            drawn(topo, &surface, &rest)?,
+        ) else {
+            return Ok(None);
+        };
+        let (one, other) = (doubled_area(&one), doubled_area(&other));
+        if one * other >= 0.0 {
+            return Ok(None);
+        }
+        let (side, wall) = if one.abs() < other.abs() {
+            (edges, rest)
+        } else {
+            (rest, edges)
+        };
+        // Turned about, the face runs its edges the other way, and so uses
+        // each in the sense that the wall did.
+        let side = side
+            .iter()
+            .rev()
+            .map(|oe| OrientedEdge::new(oe.edge(), !oe.is_forward()))
+            .collect();
+        let (side, wall) = (
+            topo.add_wire(Wire::new(side, true)?),
+            topo.add_wire(Wire::new(wall, true)?),
+        );
+        let data = topo.face_mut(face)?;
+        if wire == data.outer_wire() {
+            data.set_outer_wire(wall);
+        } else {
+            for slot in data.inner_wires_mut() {
+                if *slot == wire {
+                    *slot = wall;
+                }
+            }
+        }
+        log::debug!("face {}: a leg's side bared beside its foot", face.index());
+        return Ok(Some(topo.add_face(if reversed {
+            Face::new(side, Vec::new(), surface)
+        } else {
+            Face::new_reversed(side, Vec::new(), surface)
+        })));
     }
     Ok(None)
 }
@@ -791,8 +910,8 @@ fn inside(ring: &[(f64, f64)], p: (f64, f64)) -> bool {
 ///
 /// # Errors
 ///
-/// Refuses a leg that does not run on to the band under it: the wall's
-/// outline crosses itself there.
+/// Refuses a leg that neither runs on to the band under it nor has a side of
+/// its own bared beside it: the wall's outline crosses itself there.
 pub(super) fn run_legs_on(
     topo: &mut Topology,
     faces: Vec<FaceId>,
@@ -803,8 +922,14 @@ pub(super) fn run_legs_on(
     let mut feet = input_edges.clone();
     for face in faces {
         let mut found = Vec::new();
-        while let Some(stretch) = cut_stretch(topo, &current, face, input_edges, &mut feet)? {
-            found.push(stretch);
+        while let Some(cut) = cut_stretch(topo, &current, face, input_edges, &mut feet)? {
+            match cut {
+                Cut::Stretch(stretch) => found.push(stretch),
+                Cut::Side(side) => {
+                    current.push(side);
+                    result.push(side);
+                }
+            }
         }
         if found.is_empty() {
             result.push(face);

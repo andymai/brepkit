@@ -6,6 +6,10 @@
 //! The leg runs on to the round instead, and the two end on their
 //! intersection: what the round takes off, less what lies inside the leg.
 //!
+//! A block under the smooth join of two walls crosses the contact once on
+//! each, its top lower than the round's edge and higher than the contact. The
+//! round runs on over it, and bares the block's own side there.
+//!
 //! The volume taken off is integrated over slices along the height.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -17,7 +21,7 @@ use brepkit_operations::boolean::{BooleanOp, boolean};
 use brepkit_operations::extrude::extrude;
 use brepkit_operations::measure::solid_volume;
 use brepkit_operations::mirror::mirror;
-use brepkit_operations::primitives::make_cylinder;
+use brepkit_operations::primitives::{make_box, make_cylinder};
 use brepkit_operations::tessellate::{is_watertight, tessellate_solid};
 use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
@@ -73,18 +77,16 @@ fn plate(topo: &mut Topology) -> SolidId {
     prism(topo, &corners, Some(control), Vec3::new(0.0, 0.0, H))
 }
 
-/// The top edge along the B-spline side.
-fn top_edge(topo: &Topology, solid: SolidId) -> EdgeId {
+/// The top edges along the B-spline side: one for each of its walls.
+fn top_edges(topo: &Topology, solid: SolidId) -> Vec<EdgeId> {
     let on_top = |v| (topo.vertex(v).unwrap().point().z() - H).abs() < 1e-6;
-    let mut found = solid_edges(topo, solid).unwrap().into_iter().filter(|&id| {
+    let found = solid_edges(topo, solid).unwrap().into_iter().filter(|&id| {
         let edge = topo.edge(id).unwrap();
         matches!(edge.curve(), EdgeCurve::NurbsCurve(_))
             && on_top(edge.start())
             && on_top(edge.end())
     });
-    let edge = found.next().expect("the top edge");
-    assert!(found.next().is_none());
-    edge
+    found.collect()
 }
 
 /// What the round of `r` takes off: at depth `t` under the top, the strip
@@ -137,12 +139,11 @@ fn check(build: impl Fn(&mut Topology) -> SolidId, r: f64, more: usize, expected
     for pose in ["as built", "turned", "mirrored"] {
         let mut topo = Topology::new();
         let mut solid = build(&mut topo);
-        let edge = top_edge(&topo, solid);
-        let index = solid_edges(&topo, solid)
-            .unwrap()
+        let all = solid_edges(&topo, solid).unwrap();
+        let picks: Vec<usize> = top_edges(&topo, solid)
             .iter()
-            .position(|&e| e == edge)
-            .unwrap();
+            .map(|pick| all.iter().position(|e| e == pick).unwrap())
+            .collect();
         if pose == "turned" {
             let turn = Mat4::rotation_x(0.7) * Mat4::rotation_z(1.1);
             transform_solid(&mut topo, solid, &turn).unwrap();
@@ -150,11 +151,16 @@ fn check(build: impl Fn(&mut Topology) -> SolidId, r: f64, more: usize, expected
             let (at, normal) = (Point3::new(1.0, 2.0, 3.0), Vec3::new(1.0, 0.0, 0.0));
             solid = mirror(&mut topo, solid, at, normal).unwrap();
         }
-        let edge = solid_edges(&topo, solid).unwrap()[index];
+        let all = solid_edges(&topo, solid).unwrap();
+        let picks: Vec<_> = picks.iter().map(|&k| all[k]).collect();
         let faces = solid_faces(&topo, solid).unwrap().len() + more;
         let before = solid_volume(&topo, solid, 0.01).unwrap();
-        let result = fillet_v2(&mut topo, solid, &[edge], r).unwrap();
-        assert!(result.failed.is_empty(), "{pose}: {:?}", result.failed);
+        let result = fillet_v2(&mut topo, solid, &picks, r).unwrap();
+        assert!(
+            !picks.is_empty() && result.failed.is_empty(),
+            "{pose}: {:?}",
+            result.failed
+        );
         let report = validate_solid(&topo, result.solid).unwrap();
         assert!(report.is_valid(), "{pose}: {:?}", report.issues);
         assert!(is_watertight(
@@ -257,4 +263,40 @@ fn a_rod_standing_on_the_side() {
         boolean(topo, BooleanOp::Fuse, part, rod).unwrap()
     };
     check(build, r, 1, expected);
+}
+
+/// The plate with its B-spline side in two walls, joined smoothly where the
+/// curve's parameter is 0.4 (`x` = 5.24).
+fn two_wall_plate(topo: &mut Topology) -> SolidId {
+    let at = |(x, y): (f64, f64)| Point3::new(x, y, 0.0);
+    let mix = |a: (f64, f64), b: (f64, f64)| (a.0 * 0.6 + b.0 * 0.4, a.1 * 0.6 + b.1 * 0.4);
+    let [p, k, q] = SIDE;
+    let (one, two) = (mix(p, k), mix(k, q));
+    let join = mix(one, two);
+    let up = Vec3::new(0.0, 0.0, H);
+    let left = [p, join, (join.0, 15.0), (-5.0, 15.0)].map(at);
+    let left = prism(topo, &left, Some(at(one)), up);
+    let right = [join, q, (20.0, 15.0), (join.0, 15.0)].map(at);
+    let right = prism(topo, &right, Some(at(two)), up);
+    let whole = boolean(topo, BooleanOp::Fuse, left, right).unwrap();
+    let corners = [(0.0, -1.0), (0.0, 13.0), (30.0, 13.0), (30.0, -1.0)]
+        .map(|(x, z)| Point3::new(x, -10.0, z));
+    let kept = prism(topo, &corners, None, Vec3::new(0.0, 40.0, 0.0));
+    boolean(topo, BooleanOp::Intersect, whole, kept).unwrap()
+}
+
+#[test]
+fn a_block_under_the_join_of_two_walls_has_its_own_side_bared() {
+    // Its top is 1.5 under the plate's, and the contact 3: on each wall the
+    // foot crosses the contact once, and ends on the join over the band.
+    let build = |topo: &mut Topology| {
+        let part = two_wall_plate(topo);
+        let block = make_box(topo, 7.0, 10.0, 7.5).unwrap();
+        transform_solid(topo, block, &Mat4::translation(5.0, -8.0, 3.0)).unwrap();
+        boolean(topo, BooleanOp::Fuse, part, block).unwrap()
+    };
+    // Two rounds and the block's side in two; the plate's flat top, which
+    // the fuse leaves in two, is joined.
+    let expected = taken_off(3.0, |_| vec![(0.0, 20.0)]);
+    check(build, 3.0, 3, expected);
 }
