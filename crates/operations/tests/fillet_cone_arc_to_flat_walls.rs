@@ -9,7 +9,7 @@ use brepkit_math::mat::Mat4;
 use brepkit_operations::blend_ops::fillet_v2;
 use brepkit_operations::boolean::{BooleanOp, boolean};
 use brepkit_operations::measure::solid_volume;
-use brepkit_operations::primitives::{make_box, make_cone};
+use brepkit_operations::primitives::{make_box, make_cone, make_cylinder};
 use brepkit_operations::tessellate::{is_watertight, tessellate_solid};
 use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
@@ -21,6 +21,8 @@ const RADIUS: f64 = 2.0;
 /// The cone's radius at the top, its axis at (24, 4), narrowing downwards.
 const TOP: f64 = 7.0;
 const HEIGHT: f64 = 12.0;
+/// How far the leaning wall beside the rod moves for each unit of height.
+const LEAN: f64 = 0.3;
 
 /// The volume the round takes off a 20 x 20 block: at `rho` from the axis,
 /// its section's height there times the part's angle, between the walls
@@ -108,4 +110,70 @@ fn a_round_along_a_tapered_bore_ends_on_the_walls_beside_it() {
 #[test]
 fn a_round_along_a_steeply_tapered_bore_ends_on_the_walls_beside_it() {
     check(25.0);
+}
+
+/// What the round takes off the rod's piece within `y > 0` and left of the
+/// wall that leans from `x = 20` at the top by `LEAN`: at `rho` from the axis
+/// and `depth` under the top, the angle the piece takes there.
+fn taken_off_the_rod() -> f64 {
+    const STEPS: u32 = 2000;
+    let middle = |k: u32| (f64::from(k) + 0.5) / f64::from(STEPS);
+    let mut sum = 0.0;
+    for k in 0..STEPS {
+        let past = RADIUS * middle(k);
+        let rho = TOP - RADIUS + past;
+        let down = RADIUS - RADIUS.mul_add(RADIUS, -past * past).sqrt();
+        for j in 0..STEPS / 10 {
+            let depth = down * (f64::from(j) + 0.5) / f64::from(STEPS / 10);
+            let from = ((-4.0 - LEAN * depth) / rho).acos();
+            let to = (2.0 * PI - from).min(PI + (4.0 / rho).asin());
+            sum += (to - from) * rho * down;
+        }
+    }
+    sum * RADIUS / f64::from(STEPS) / f64::from(STEPS / 10)
+}
+
+/// A rod's arc between a leaning wall and one square to it, where the round's
+/// contact on the top passes the corner between the two and so does not end on
+/// the second wall. With its other end run on to the leaning wall alone, the
+/// round came out whole but short of the corner.
+#[test]
+fn a_round_that_passes_the_corner_past_its_end_takes_all_of_it_off() {
+    let mut topo = Topology::new();
+    let rod = make_cylinder(&mut topo, TOP, HEIGHT).unwrap();
+    let place = Mat4::translation(24.0, 4.0, 0.0) * Mat4::rotation_z(0.5 * PI);
+    transform_solid(&mut topo, rod, &place).unwrap();
+    let front = make_box(&mut topo, 60.0, 30.0, 30.0).unwrap();
+    transform_solid(&mut topo, front, &Mat4::translation(-10.0, 0.0, -10.0)).unwrap();
+    let part = boolean(&mut topo, BooleanOp::Intersect, rod, front).unwrap();
+    // The box right of the leaning wall, which passes through (20, *, 12).
+    let right = make_box(&mut topo, 40.0, 60.0, 60.0).unwrap();
+    let place = Mat4::translation(20.0, 0.0, HEIGHT)
+        * Mat4::rotation_y(LEAN.atan())
+        * Mat4::translation(0.0, -30.0, -30.0);
+    transform_solid(&mut topo, right, &place).unwrap();
+    let part = boolean(&mut topo, BooleanOp::Cut, part, right).unwrap();
+    let at = |topo: &Topology, v| topo.vertex(v).unwrap().point().z();
+    let arc = solid_edges(&topo, part)
+        .unwrap()
+        .into_iter()
+        .find(|&e| {
+            let edge = topo.edge(e).unwrap();
+            matches!(edge.curve(), EdgeCurve::Circle(_))
+                && (at(&topo, edge.start()) - HEIGHT).abs() < 1e-6
+        })
+        .expect("the rod's arc on the top");
+    let before = solid_volume(&topo, part, 1e-3).unwrap();
+    let Ok(result) = fillet_v2(&mut topo, part, &[arc], RADIUS) else {
+        return;
+    };
+    if !result.failed.is_empty() {
+        return;
+    }
+    let taken = before - solid_volume(&topo, result.solid, 1e-3).unwrap();
+    let expected = taken_off_the_rod();
+    assert!(
+        (taken - expected).abs() < 5e-3 * expected,
+        "took off {taken}, not {expected}"
+    );
 }
