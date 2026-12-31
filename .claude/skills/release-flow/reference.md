@@ -30,6 +30,29 @@ File: `~/Git/brepkit/.github/workflows/publish.yml` ("Release & Publish").
   tags are plain `vX.Y.Z`. It also bumps `crates/wasm/Cargo.toml` via
   `extra-files`.
 
+## Crates on crates.io, and adding a crate
+
+All crates share one version, inherited from `[workspace.package] version` and bumped by
+release-please. `./scripts/check-versions.sh` checks it, and CI runs it with
+`cargo publish --workspace --dry-run`.
+
+Adding a crate means:
+
+- `version.workspace = true` plus the other inherited metadata keys, as in a sibling
+  crate's `Cargo.toml`.
+- A `README.md` in the crate and `readme = "README.md"`. Each published crate has its own.
+- Its name in `scripts/publish-crates.sh`, in dependency order.
+- If another crate depends on it: an entry in `[workspace.dependencies]` **with a
+  version**, and a matching jsonpath in `release-please-config.json`. `brepkit-render` and
+  `brepkit-wasm` have neither, because no crate depends on them.
+
+A brand-new crate name must be published manually once
+(`CARGO_REGISTRY_TOKEN=<token> ./scripts/publish-crates.sh`) before crates.io will accept
+a trusted-publisher config for it. Releases after that are automatic.
+
+Per-crate API stability and the semver policy live in `STABILITY.md`. The `SemVer Check`
+CI job is advisory and deliberately not part of `CI Pass`.
+
 ## Type-sync internals (brepjs)
 
 Script: `~/Git/brepjs/scripts/sync-brepkit-types.ts`, run via

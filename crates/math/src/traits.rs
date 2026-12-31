@@ -5,7 +5,7 @@
 
 use crate::curves::{Circle3D, Ellipse3D};
 use crate::nurbs::curve::NurbsCurve;
-use crate::nurbs::projection::project_point_to_surface;
+use crate::nurbs::projection::nearest_found;
 use crate::nurbs::surface::NurbsSurface;
 use crate::surfaces::{ConicalSurface, CylindricalSurface, SphericalSurface, ToroidalSurface};
 use crate::vec::{Point3, Vec3};
@@ -213,7 +213,8 @@ impl ParametricSurface for NurbsSurface {
     fn project_point(&self, point: Point3) -> (f64, f64) {
         self.projected(point, || {
             // Use default linear tolerance (1e-7) for the Newton projection.
-            if let Ok(proj) = project_point_to_surface(self, point, 1e-7) {
+            // A point whose proof does not settle is still the nearest found.
+            if let Ok((proj, _)) = nearest_found(self, point, 1e-7) {
                 (proj.u, proj.v)
             } else {
                 // Fallback: return domain midpoint if Newton fails.

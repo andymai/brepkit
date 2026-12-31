@@ -125,7 +125,17 @@ pub fn try_analytic_fillet(
     face2: FaceId,
 ) -> Result<Option<StripeResult>, BlendError> {
     match (surf1, surf2) {
-        (FaceSurface::Plane { normal: n1, d: _d1 }, FaceSurface::Plane { normal: n2, d: _d2 }) => {
+        (FaceSurface::Plane { normal: n1, d: d1 }, FaceSurface::Plane { normal: n2, d: d2 }) => {
+            // The cylinder runs along the edge, which has to be where the
+            // planes meet: a round resting on a face the edge does not lie
+            // on (past a switch of support over a crease) is walked.
+            for s in [0.0, spine.length()] {
+                let p = spine.evaluate(topo, s)?;
+                let p = Vec3::new(p.x(), p.y(), p.z());
+                if (n1.dot(p) - d1).abs().max((n2.dot(p) - d2).abs()) > 1e-2 * radius {
+                    return Ok(None);
+                }
+            }
             let result = plane_plane_fillet(spine, topo, *n1, *n2, radius, face1, face2)?;
             Ok(Some(result))
         }
@@ -585,6 +595,76 @@ fn plane_plane_fillet(
         sections: vec![section_start, section_end],
     };
 
+    Ok(StripeResult {
+        stripe,
+        new_edges: Vec::new(),
+    })
+}
+
+/// A round between two planes as the cylinder through the ball centres
+/// `c_start` and `c_end` (at the spine's start and end), each ball touching
+/// both planes; `n1` and `n2` are the planes' outward normals. For a round
+/// whose spine is not where the planes meet (it rests past a switch of
+/// support on a face its edge does not lie on).
+///
+/// # Errors
+///
+/// Geometry.
+#[allow(clippy::too_many_arguments)]
+pub fn plane_plane_fillet_between(
+    spine: &Spine,
+    n1: Vec3,
+    n2: Vec3,
+    c_start: Point3,
+    c_end: Point3,
+    radius: f64,
+    face1: FaceId,
+    face2: FaceId,
+) -> Result<StripeResult, BlendError> {
+    let axis = (c_end - c_start).normalize()?;
+    let cylinder = CylindricalSurface::new(c_start, axis, radius)?;
+    let (c1_start, c1_end) = (c_start + n1 * radius, c_end + n1 * radius);
+    let (c2_start, c2_end) = (c_start + n2 * radius, c_end + n2 * radius);
+    let pcurve = |n: Vec3, a: Point3, b: Point3| -> Result<Curve2D, BlendError> {
+        let adapter = crate::builder_utils::PlaneAdapter::from_normal_and_d(-n, 0.0);
+        let (u0, v0) = adapter.project_point(a);
+        let (u1, v1) = adapter.project_point(b);
+        Ok(Curve2D::Line(Line2D::new(
+            brepkit_math::vec::Point2::new(u0, v0),
+            brepkit_math::vec::Vec2::new(u1 - u0, v1 - v0),
+        )?))
+    };
+    let stripe = Stripe {
+        spine: spine.clone(),
+        surface: FaceSurface::Cylinder(cylinder),
+        pcurve1: pcurve(n1, c1_start, c1_end)?,
+        pcurve2: pcurve(n2, c2_start, c2_end)?,
+        contact1: nurbs_line(c1_start, c1_end)?,
+        contact2: nurbs_line(c2_start, c2_end)?,
+        face1,
+        face2,
+        beyond: Default::default(),
+        sections: vec![
+            CircSection {
+                p1: c1_start,
+                p2: c2_start,
+                center: c_start,
+                radius,
+                uv1: (0.0, 0.0),
+                uv2: (0.0, 0.0),
+                t: 0.0,
+            },
+            CircSection {
+                p1: c1_end,
+                p2: c2_end,
+                center: c_end,
+                radius,
+                uv1: (1.0, 0.0),
+                uv2: (1.0, 0.0),
+                t: 1.0,
+            },
+        ],
+    };
     Ok(StripeResult {
         stripe,
         new_edges: Vec::new(),

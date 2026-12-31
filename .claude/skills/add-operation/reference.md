@@ -71,7 +71,7 @@ cargo test -p brepkit-operations
 ./scripts/check-boundaries.sh
 ```
 
-Pre-push runs the full test suite and cargo-deny; do not skip hooks.
+Pre-push runs nothing: CI runs the full test suite and cargo-deny. Do not skip hooks.
 
 ## Periodic edge copies (extrude/revolve/loft/sweep class)
 

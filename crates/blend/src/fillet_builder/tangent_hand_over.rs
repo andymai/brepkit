@@ -47,6 +47,9 @@ use super::{band_side, outward_plane, spine_ends_at};
 /// meet tangentially there.
 const TANGENT_COS: f64 = 1.0 - 1e-6;
 
+/// How far the section two exact cylinders are slid to may stand off them.
+const SECTION_OFF: f64 = 1e-8;
+
 /// The cosine of the largest kink between two walls the rounds along them
 /// hand over at when asked (`kink_degrees`): at a kink the rounds' common
 /// section takes its ball's centre along the walls' mean normal, the ball
@@ -60,8 +63,12 @@ fn kink_cos(kink_degrees: f64) -> f64 {
     }
 }
 
+/// How many radii out along the edge the crossing is looked for: walls
+/// leaving it at a shallow angle cross the ball's path far from the corner.
+const REACH_RADII: f64 = 16.0;
+
 /// The steps the search for the crossing takes out along the edge.
-const MARCH_STEPS: usize = 64;
+const MARCH_STEPS: usize = 256;
 
 /// A point on a face's surface, its parameters there and the face's
 /// outward unit normal.
@@ -77,7 +84,11 @@ type Uv = (f64, f64);
 
 /// A face's outward unit normal at the foot of `p` on its surface, the foot
 /// and its parameters.
-fn foot(topo: &Topology, face_id: FaceId, p: Point3) -> Result<Option<Foot>, BlendError> {
+pub(super) fn foot(
+    topo: &Topology,
+    face_id: FaceId,
+    p: Point3,
+) -> Result<Option<Foot>, BlendError> {
     let face = topo.face(face_id)?;
     let surface = face.surface();
     // A plane has no parameters of its own (see `plane_side_uv`).
@@ -143,7 +154,7 @@ fn tangent_edge(
 /// The section of radius `radius` whose ball rests on `f` and on the edge
 /// `edge` (tangent to the wall `wall` there), its centre on the side
 /// `side_wall` of the wall's outward normal and `side_f` of `f`'s; searched
-/// along the edge out from `vertex` to four radii. Returns the contact on
+/// along the edge out from `vertex` to [`REACH_RADII`]. Returns the contact on
 /// the edge, the centre, the contact on `f` and its parameters.
 #[allow(clippy::too_many_arguments)]
 fn ball_on_edge(
@@ -193,7 +204,7 @@ fn ball_on_edge(
     };
     // March out along the edge to the first change of sign.
     let length = (at(to) - at(from)).length().max(1e-12);
-    let reach = (4.0 * radius / length).min(1.0);
+    let reach = (REACH_RADII * radius / length).min(1.0);
     let Some(first) = ball(from)? else {
         return Ok(None);
     };
@@ -358,11 +369,16 @@ fn rebuilt(
 /// Move the common end of each two rounds meeting smoothly at a corner whose
 /// walls are tangent along its third edge to the section through the
 /// walls' crossing (see the module docs). Returns how many corners moved.
+///
+/// Two rounds that end alike along walls bent by a hair move only once the
+/// corners are set back (`set_back`): the section they come to share leans
+/// off square, and a round cut back at its other end is read as square.
 pub(super) fn hand_over_at_tangent_walls(
     topo: &Topology,
     plan: &FilletPlan,
     stripe_results: &mut [StripeResult],
     kink_degrees: f64,
+    set_back: bool,
 ) -> Result<usize, BlendError> {
     let mut moved = 0;
     for junction in &plan.junctions {
@@ -394,6 +410,7 @@ pub(super) fn hand_over_at_tangent_walls(
             &stripe_results[i].stripe,
             &stripe_results[j].stripe,
             kink_degrees,
+            set_back,
         )? {
             log::debug!(
                 "junction {:?}: rounds hand over where their walls meet tangentially",
@@ -451,6 +468,7 @@ fn hand_over(
     a: &Stripe,
     b: &Stripe,
     kink_degrees: f64,
+    set_back: bool,
 ) -> Result<Option<[Stripe; 2]>, BlendError> {
     let limit = kink_cos(kink_degrees);
     let Some((f, wa, wb)) = shared_and_walls(a, b) else {
@@ -472,8 +490,8 @@ fn hand_over(
     }
     // At a slight kink the rounds hand over only when asked to (a second
     // try, where the fillet is not made whole without it).
-    let kinked = match (foot(topo, wa, vertex)?, foot(topo, wb, vertex)?) {
-        (Some((_, _, na)), Some((_, _, nb))) => na.dot(nb) < 1.0 - 1e-6,
+    let (kinked, bend) = match (foot(topo, wa, vertex)?, foot(topo, wb, vertex)?) {
+        (Some((_, _, na)), Some((_, _, nb))) => (na.dot(nb) < 1.0 - 1e-6, (na - nb).length()),
         _ => return Ok(None),
     };
     if kinked && kink_degrees <= 0.0 {
@@ -522,8 +540,19 @@ fn hand_over(
     // Rounds along walls meeting at a slight kink may both end past the
     // crossing (their section planes, square to spines climbing alike, lean
     // the same way): each is cut back to it. Along tangent walls the
-    // crossing lies between the ends.
-    if (past_a > 0.0) == (past_b > 0.0) && !(kinked && past_a < 0.0) {
+    // crossing lies between the ends, but where plane walls bend by a hair
+    // both rounds stop short of it or both run past it: exact cylinders,
+    // which each move along their own axis to it. The section leans half the
+    // bend off square to each, so it stands off them by `r bend^2 / 8`; where
+    // that is more than rounding the bend is wide enough to close as it is.
+    let straight =
+        |s: &Stripe| matches!(s.surface, FaceSurface::Cylinder(_)) && s.sections.len() == 2;
+    let slides = set_back
+        && !kinked
+        && radius * bend * bend / 8.0 <= SECTION_OFF
+        && straight(a)
+        && straight(b);
+    if (past_a > 0.0) == (past_b > 0.0) && !(kinked && past_a < 0.0) && !slides {
         return Ok(None);
     }
     let section_for =
@@ -601,7 +630,7 @@ fn hand_over(
     };
     let mut out = Vec::with_capacity(2);
     for (s, e, wall, past) in [(a, &ea, wa, past_a), (b, &eb, wb, past_b)] {
-        if matches!(s.surface, FaceSurface::Cylinder(_)) && s.sections.len() == 2 {
+        if straight(s) {
             // A round between two planes: its end section moves along its
             // cylinder to the crossing, back or on alike.
             let Some((on_w, _, _)) = foot(topo, wall, q)? else {

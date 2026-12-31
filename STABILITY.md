@@ -51,7 +51,7 @@ downstream matcher.
 If you match on these enums, prefer the delegate methods on each type rather
 than matching variants directly. Code that goes through a delegate keeps
 compiling when a variant is added. The delegates are defined in
-`crates/math/src/traits.rs`; the ripple-effect checklists in
+`crates/topology/src/edge.rs` and `crates/topology/src/face.rs`; the ripple-effect checklists in
 [CLAUDE.md](./CLAUDE.md#ripple-effect-checklists) explain the pattern and how to
 enumerate the current match sites.
 

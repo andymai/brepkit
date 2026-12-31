@@ -41,8 +41,11 @@ pub fn read_step(input: &str, topo: &mut Topology) -> Result<Vec<SolidId>, IoErr
     let own_export = header.contains(super::EXPORT_DESCRIPTION);
     let legacy_bounds = own_export && !header.contains(super::ISO_FACE_BOUNDS);
     let mut builder = StepBuilder::new(topo, &entities, legacy_bounds);
-    builder.own_export = own_export;
     builder.legacy_cones = own_export && !header.contains(super::ISO_CONE_ANGLES);
+    builder.unstated_senses = own_export
+        && !entities
+            .values()
+            .any(|e| e.entity_type == "EDGE_CURVE" && runs_against(&e.attrs));
     builder.build_all_solids()
 }
 
@@ -127,9 +130,14 @@ struct StepBuilder<'a> {
     edge_cache: HashMap<u64, brepkit_topology::edge::EdgeId>,
     /// The vertex a face's vertex loop names, such as a cone's apex.
     vertex_loops: HashMap<brepkit_topology::face::FaceId, brepkit_topology::vertex::VertexId>,
-    /// A brepkit export. Those before 4.2.3 wrote an edge stored back along
-    /// its curve as running forward along it.
-    own_export: bool,
+    /// A brepkit export with no edge that says it runs against its curve.
+    /// Those before 4.2.3 wrote an edge stored back along its curve as running
+    /// forward along it; a later one holds no such edge.
+    unstated_senses: bool,
+    /// The loops that each edge is in, read when first asked for.
+    edge_loops: std::cell::OnceCell<HashMap<u64, Vec<u64>>>,
+    /// The B-spline edges of each loop asked for.
+    loop_splines: std::cell::RefCell<HashMap<u64, std::rc::Rc<Vec<SplineEdge>>>>,
     /// An earlier brepkit export: its bounds already run about the surface's
     /// normal.
     legacy_bounds: bool,
@@ -168,7 +176,9 @@ impl<'a> StepBuilder<'a> {
             vertex_cache: HashMap::new(),
             edge_cache: HashMap::new(),
             vertex_loops: HashMap::new(),
-            own_export: false,
+            unstated_senses: false,
+            edge_loops: std::cell::OnceCell::new(),
+            loop_splines: std::cell::RefCell::default(),
             legacy_bounds,
             legacy_cones: false,
             unit: 1.0,
@@ -487,7 +497,7 @@ impl<'a> StepBuilder<'a> {
         &self,
         face: brepkit_topology::face::FaceId,
     ) -> Result<Option<bool>, IoError> {
-        use std::f64::consts::TAU;
+        use std::f64::consts::{FRAC_PI_2, TAU};
         const SAMPLES: u32 = 16;
         let f = self.topo.face(face)?;
         let surface = f.surface();
@@ -496,6 +506,7 @@ impl<'a> StepBuilder<'a> {
             FaceSurface::Torus(_) => true,
             FaceSurface::Plane { .. } | FaceSurface::Nurbs(_) => return Ok(None),
         };
+        let ball = matches!(surface, FaceSurface::Sphere(_));
         let near = |x: f64, last: f64| x - TAU * ((x - last) / TAU).round();
         let mut path: Vec<(f64, f64)> = Vec::new();
         for oe in self.topo.wire(f.outer_wire())?.edges() {
@@ -510,6 +521,13 @@ impl<'a> StepBuilder<'a> {
                 let Some((u, v)) = surface.project_point(p) else {
                     return Ok(None);
                 };
+                // At a pole the outline passes from one copy of the seam to
+                // the other, a whole turn on, which the path does not show: a
+                // ball's outline round a hole on its seam and up and down to
+                // both poles closes about the hole, not about the ball.
+                if ball && FRAC_PI_2 - v.abs() < 1e-6 {
+                    return Ok(None);
+                }
                 path.push(match path.last() {
                     Some(&(lu, lv)) => (near(u, lu), if tube { near(v, lv) } else { v }),
                     None => (u, v),
@@ -1646,8 +1664,7 @@ impl<'a> StepBuilder<'a> {
             // `same_sense = .F.` runs the edge from its start vertex to its
             // end against the curve's own direction; every consumer reads an
             // edge's curve as running start to end.
-            let tail = attrs.trim_end_matches(')').trim();
-            if tail.ends_with(".F.") || tail.ends_with(".FALSE.") {
+            if runs_against(&attrs) {
                 curve = curve.reversed().map_err(|e| IoError::ParseError {
                     reason: format!("EDGE_CURVE #{ec_ref}: {e}"),
                 })?;
@@ -1656,14 +1673,14 @@ impl<'a> StepBuilder<'a> {
         };
         let curve = match curve {
             EdgeCurve::NurbsCurve(n) => {
-                let n = self
-                    .cut_from_closure(n, start_vp, end_vp)
-                    .map_err(|e| match e {
-                        IoError::ParseError { reason } => IoError::ParseError {
-                            reason: format!("EDGE_CURVE #{ec_ref}: {reason}"),
-                        },
-                        other => other,
-                    })?;
+                let n =
+                    self.cut_from_closure(ec_ref, n, start_vp, end_vp)
+                        .map_err(|e| match e {
+                            IoError::ParseError { reason } => IoError::ParseError {
+                                reason: format!("EDGE_CURVE #{ec_ref}: {reason}"),
+                            },
+                            other => other,
+                        })?;
                 EdgeCurve::NurbsCurve(self.trimmed_to_vertices_off_it(n, start_vp, end_vp)?)
             }
             other => other,
@@ -1692,9 +1709,12 @@ impl<'a> StepBuilder<'a> {
     /// the closure read as running back over the rest of the curve. A closed
     /// edge runs once round from its vertex, so its curve is started there. A
     /// curve that is not closed, or that the edge runs along between its ends,
-    /// is left as it is.
+    /// is left as it is. An old brepkit export leaves out that an edge runs
+    /// against its curve: an edge up to the closure, or on from it, that would
+    /// run over another edge of its loop runs the other way round.
     fn cut_from_closure(
         &self,
+        ec_ref: u64,
         curve: brepkit_math::nurbs::NurbsCurve,
         start: brepkit_topology::vertex::VertexId,
         end: brepkit_topology::vertex::VertexId,
@@ -1757,9 +1777,26 @@ impl<'a> StepBuilder<'a> {
                 .unwrap_or(hit.parameter);
             (hit.distance <= reach).then_some(if at > d0 && at < d1 { at } else { d0 })
         };
-        let (Some(from), Some(to)) = (foot(p0), foot(p1)) else {
+        let (Some(mut from), Some(mut to)) = (foot(p0), foot(p1)) else {
             return Ok(curve);
         };
+        // Beside the closure, a stated sense gives one run for either reading
+        // of a vertex off the curve. Without it, only the closure tells that
+        // the edge has two ways to take.
+        if self.unstated_senses && start != end && from > d0 && to > d0 {
+            let closes = |p: Point3, at: f64| stands_for_closure(&curve, p, at);
+            let read = match (closes(p0, from), closes(p1, to)) {
+                (true, false) => Some((d0, to)),
+                (false, true) => Some((from, d0)),
+                _ => None,
+            };
+            if let Some(read) = read
+                && let at = read.0.max(read.1)
+                && self.runs_back(ec_ref, &curve, at, read.0 > d0).is_some()
+            {
+                (from, to) = read;
+            }
+        }
         let (clear_start, clear_end) = (from > d0, to > d0);
         if !clear_start && !clear_end {
             return Ok(curve);
@@ -1768,12 +1805,15 @@ impl<'a> StepBuilder<'a> {
             let left_whole = if start == end {
                 // Its vertex off the curve can stand for the closure as well
                 // as for the foot beside it.
-                off_closure(p0) <= 2.0 * (p0 - curve.evaluate(from)).length()
+                stands_for_closure(&curve, p0, from)
             } else {
                 // The kernel stores an edge back along a closed curve only as
                 // the shorter way round.
-                from <= to || (self.own_export && from - to <= 0.5 * (d1 - d0))
+                from <= to || (self.unstated_senses && from - to <= 0.5 * (d1 - d0))
             };
+            if left_whole && from > to {
+                return Ok(turned_round(curve));
+            }
             if left_whole {
                 return Ok(curve);
             }
@@ -1783,16 +1823,138 @@ impl<'a> StepBuilder<'a> {
         }
         // Ending at the closure: the run from the other vertex on to the
         // curve's end. Starting there: from the curve's start to it.
-        Ok(match curve_split(&curve, from.max(to)) {
-            Ok((before, after)) => {
-                if clear_start {
-                    after
-                } else {
-                    before
+        let at = from.max(to);
+        let Ok((before, after)) = curve_split(&curve, at) else {
+            return Ok(curve);
+        };
+        let back = self.runs_back(ec_ref, &curve, at, clear_start) == Some(true);
+        let piece = if clear_start == back { before } else { after };
+        Ok(if back { turned_round(piece) } else { piece })
+    }
+
+    /// Whether the edge `ec_ref` of a file whose senses are not stated, which
+    /// runs from `at` to its closed curve's end (`to_the_end`), or from the
+    /// curve's start to `at`, runs the other way round: it would run over
+    /// another edge of its loop on one of the two ways, and takes the other.
+    /// `None` where its loop does not tell. An edge of the loop that cannot be
+    /// read tells nothing, and is no error here.
+    fn runs_back(
+        &self,
+        ec_ref: u64,
+        curve: &brepkit_math::nurbs::NurbsCurve,
+        at: f64,
+        to_the_end: bool,
+    ) -> Option<bool> {
+        if !self.unstated_senses {
+            return None;
+        }
+        let near = 2.0 * brepkit_math::tolerance::Tolerance::new().linear;
+        let place = place_of(curve);
+        let (mut over, mut over_other) = (false, false);
+        for &loop_ref in self.loops_of(ec_ref) {
+            let splines = self.splines_of_loop(loop_ref);
+            let first = splines.partition_point(|s| place_of(&s.curve) < place - near);
+            let same_place = |s: &&SplineEdge| place_of(&s.curve) <= place + near;
+            for beside in splines[first..].iter().take_while(same_place) {
+                if beside.edge == ec_ref {
+                    continue;
+                }
+                let Some((lo, hi)) = self.run_along(beside, curve) else {
+                    continue;
+                };
+                let run = |a: f64, b: f64| is_a_run(curve, a, b, self.weld_band());
+                let (before, after) = (run(lo, at.min(hi)), run(at.max(lo), hi));
+                over |= if to_the_end { after } else { before };
+                over_other |= if to_the_end { before } else { after };
+            }
+        }
+        (over != over_other).then_some(over)
+    }
+
+    /// The loops that the edge `ec_ref` is in, each once.
+    fn loops_of(&self, ec_ref: u64) -> &[u64] {
+        let loops = self.edge_loops.get_or_init(|| {
+            let mut loops: HashMap<u64, Vec<u64>> = HashMap::new();
+            for (&loop_ref, entity) in self.entities {
+                if entity.entity_type == "EDGE_LOOP" {
+                    for edge in self.edges_of_loop(loop_ref) {
+                        loops.entry(edge).or_default().push(loop_ref);
+                    }
                 }
             }
-            Err(_) => curve,
-        })
+            loops
+        });
+        loops.get(&ec_ref).map_or(&[], Vec::as_slice)
+    }
+
+    /// The edges of a loop that can be read, each once.
+    fn edges_of_loop(&self, loop_ref: u64) -> std::collections::BTreeSet<u64> {
+        let uses = self
+            .get_entity(loop_ref)
+            .map(|entity| parse_list_refs(&entity.attrs))
+            .unwrap_or_default();
+        uses.into_iter()
+            .filter_map(|use_ref| parse_refs(&self.get_entity(use_ref).ok()?.attrs).pop())
+            .collect()
+    }
+
+    /// The B-spline edges of a loop that can be read, each once, by their places.
+    fn splines_of_loop(&self, loop_ref: u64) -> std::rc::Rc<Vec<SplineEdge>> {
+        if let Some(found) = self.loop_splines.borrow().get(&loop_ref) {
+            return found.clone();
+        }
+        let spline = |edge: u64| {
+            let refs = parse_refs(&self.get_entity(edge).ok()?.attrs);
+            let &[start, end, curve] = refs.as_slice() else {
+                return None;
+            };
+            let EdgeCurve::NurbsCurve(curve) = self.build_curve_geometry(curve).ok()? else {
+                return None;
+            };
+            Some(SplineEdge {
+                edge,
+                vertices: [start, end],
+                curve,
+            })
+        };
+        let edges = self.edges_of_loop(loop_ref).into_iter();
+        let mut found: Vec<_> = edges.filter_map(spline).collect();
+        found.sort_by(|a, b| place_of(&a.curve).total_cmp(&place_of(&b.curve)));
+        let found = std::rc::Rc::new(found);
+        self.loop_splines
+            .borrow_mut()
+            .insert(loop_ref, found.clone());
+        found
+    }
+
+    /// The parameters that an edge runs between on `curve`, which is closed.
+    /// `None` where the edge has another curve, or a vertex that does not tell
+    /// which way it runs: one where the curve closes, or both such that it
+    /// runs back the longer way.
+    fn run_along(
+        &self,
+        edge: &SplineEdge,
+        curve: &brepkit_math::nurbs::NurbsCurve,
+    ) -> Option<(f64, f64)> {
+        use brepkit_math::nurbs::projection::project_point_to_curve;
+        use brepkit_math::traits::ParametricCurve;
+        if !same_curve(&edge.curve, curve) {
+            return None;
+        }
+        let (d0, d1) = ParametricCurve::domain(curve);
+        let run = |a: f64, b: f64| is_a_run(curve, a, b, self.weld_band());
+        let mut at = [0.0; 2];
+        for (at, vertex) in at.iter_mut().zip(edge.vertices) {
+            let &point = parse_refs(&self.get_entity(vertex).ok()?.attrs).first()?;
+            let point = self.build_cartesian_point(point).ok()?;
+            *at = project_point_to_curve(curve, point, 1e-12).ok()?.parameter;
+            if !run(d0, *at) || !run(*at, d1) || stands_for_closure(curve, point, *at) {
+                return None;
+            }
+        }
+        let [from, to] = at;
+        let back_the_longer_way = from - to > 0.5 * (d1 - d0);
+        (!back_the_longer_way).then(|| (from.min(to), from.max(to)))
     }
 
     /// The band an edge's vertices weld to its curve in, 1e-5 mm, in the
@@ -2734,6 +2896,74 @@ impl<'a> StepBuilder<'a> {
 }
 
 // ── Attribute parsing helpers ───────────────────────────────────────
+
+/// An `EDGE_CURVE` on a B-spline curve, as its record gives it.
+struct SplineEdge {
+    edge: u64,
+    vertices: [u64; 2],
+    curve: brepkit_math::nurbs::NurbsCurve,
+}
+
+/// How far along one oblique direction a curve starts: curves that are the
+/// same have the same place, and few others in a loop do.
+fn place_of(curve: &brepkit_math::nurbs::NurbsCurve) -> f64 {
+    let start = curve.control_points()[0];
+    0.4373 * start.x() + 0.5641 * start.y() + 0.7004 * start.z()
+}
+
+/// Whether `curve` from `a` on to `b` is more than rounding: a part of its
+/// domain, or farther than `band`, as a long side between two close knots is.
+fn is_a_run(curve: &brepkit_math::nurbs::NurbsCurve, a: f64, b: f64, band: f64) -> bool {
+    let (d0, d1) = brepkit_math::traits::ParametricCurve::domain(curve);
+    let off = |t: f64| (curve.evaluate(t) - curve.evaluate(a)).length();
+    b - a > 1e-6 * (d1 - d0) || (a < b && off(b).max(off(0.5 * (a + b))) > band)
+}
+
+/// Whether two records give one curve, within the rounding of their numbers.
+fn same_curve(a: &brepkit_math::nurbs::NurbsCurve, b: &brepkit_math::nurbs::NurbsCurve) -> bool {
+    let near = |a: f64, b: f64, scale: f64| (a - b).abs() <= 1e-9 * scale;
+    let (d0, d1) = brepkit_math::traits::ParametricCurve::domain(b);
+    let (p, q) = (a.control_points(), b.control_points());
+    let (mut knots, mut weights) = (
+        a.knots().iter().zip(b.knots()),
+        a.weights().iter().zip(b.weights()),
+    );
+    let linear = brepkit_math::tolerance::Tolerance::new().linear;
+    a.degree() == b.degree()
+        && p.len() == q.len()
+        && p.iter().zip(q).all(|(&p, &q)| (p - q).length() <= linear)
+        && knots.all(|(&a, &b)| near(a, b, d1 - d0))
+        && weights.all(|(&a, &b)| near(a, b, b.abs()))
+}
+
+/// Whether a vertex at `p`, whose foot on a closed curve is at `at`, can stand
+/// for the point where the curve closes as well as for its foot.
+fn stands_for_closure(curve: &brepkit_math::nurbs::NurbsCurve, p: Point3, at: f64) -> bool {
+    let (d0, d1) = brepkit_math::traits::ParametricCurve::domain(curve);
+    let off = |t: f64| (p - curve.evaluate(t)).length();
+    off(d0).min(off(d1)) <= 2.0 * off(at)
+}
+
+/// `curve` run from its end to its start, or as it is where its knots cannot
+/// be turned round.
+fn turned_round(curve: brepkit_math::nurbs::NurbsCurve) -> brepkit_math::nurbs::NurbsCurve {
+    match EdgeCurve::NurbsCurve(curve.clone()).reversed() {
+        Ok(EdgeCurve::NurbsCurve(turned)) if turned.is_well_formed() => turned,
+        Ok(
+            EdgeCurve::NurbsCurve(_)
+            | EdgeCurve::Line
+            | EdgeCurve::Circle(_)
+            | EdgeCurve::Ellipse(_),
+        )
+        | Err(_) => curve,
+    }
+}
+
+/// Whether an `EDGE_CURVE` runs against its curve (`same_sense = .F.`).
+fn runs_against(attrs: &str) -> bool {
+    let tail = attrs.trim_end_matches(')').trim();
+    tail.ends_with(".F.") || tail.ends_with(".FALSE.")
+}
 
 /// Extract all `#NNN` references from an attribute string.
 pub(super) fn parse_refs(attrs: &str) -> Vec<u64> {

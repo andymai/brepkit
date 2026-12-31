@@ -1147,6 +1147,39 @@ fn take_touch_on_arc(
     points.insert((before + 1).min(points.len()), touch);
 }
 
+/// Puts each edge's first and last samples on the vertices it starts and ends
+/// at, where they lie within the vertex's own tolerance.
+///
+/// The edges that meet at a vertex must share one mesh point there. A file's
+/// curve can end off its vertex by the tolerance the vertex records, further
+/// than [`sample_edge`] moves an end at a fine deflection, and the passes that
+/// sample circles again leave their ends on the circle. The corner then had two
+/// points, a crack the closing weld joined only at some deflections.
+fn put_ends_on_vertices(
+    topo: &Topology,
+    edge_points: &mut DetHashMap<usize, Vec<Point3>>,
+) -> Result<(), crate::OperationsError> {
+    for (&index, points) in edge_points.iter_mut() {
+        let Some(edge) = topo.edge_id_from_index(index) else {
+            continue;
+        };
+        let edge = topo.edge(edge)?;
+        // A closed circle's samples start in its frame, not at its vertex.
+        let nurbs = matches!(edge.curve(), EdgeCurve::NurbsCurve(_));
+        if points.len() < 2 || (edge.is_closed() && !nurbs) {
+            continue;
+        }
+        let last = points.len() - 1;
+        for (at, vertex) in [(0, edge.start()), (last, edge.end())] {
+            let vertex = topo.vertex(vertex)?;
+            if (points[at] - vertex.point()).length() <= vertex.tolerance() {
+                points[at] = vertex.point();
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Drops each edge's inner samples that lie nearer than `reach` to one of
 /// its own end vertices, where no other edge has a sample at that point.
 ///
@@ -1587,6 +1620,7 @@ pub(super) fn tessellate_solid_core(
     let mut point_to_global = PointPool::with_capacity_and_hasher(2 * samples, WordState);
     let mut edge_global_indices: DetHashMap<usize, Vec<u32>> = DetHashMap::default();
 
+    put_ends_on_vertices(topo, &mut edge_points)?;
     let mut sampled_edges: Vec<usize> = edge_points.keys().copied().collect();
     sampled_edges.sort_unstable();
     for edge_idx in sampled_edges {
