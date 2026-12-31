@@ -6843,6 +6843,10 @@ fn run_stripes_to_tilted_caps(
         }
     }
     let mut caps = TiltedCaps::new();
+    // The torus rounds' ends run on to a curved edge of a flat cap, each with
+    // its stripe as it was, and the rounds an end of which misses its cap.
+    let mut bent_ends = Vec::new();
+    let mut missed: HashSet<EdgeId> = HashSet::new();
     // The two rounds beside a low step end on its plane however square to it
     // they run, their contacts on the face they share past its edge.
     let steps: std::collections::HashMap<VertexId, FaceId> = {
@@ -6890,15 +6894,22 @@ fn run_stripes_to_tilted_caps(
             FaceSurface::Cylinder(cylinder) => cylinder,
             FaceSurface::Torus(torus) => {
                 let torus = torus.clone();
-                if let Some(run) = torus_run_on(
-                    topo,
-                    junction,
-                    contour,
-                    stripe,
-                    &torus,
-                    steps.get(&junction.vertex).copied(),
-                )? {
-                    let edge = stripe.spine_edges()[0];
+                let edge = stripe.spine_edges()[0];
+                let step = steps.get(&junction.vertex).copied();
+                let run = match torus_run_on(topo, junction, contour, stripe, &torus, step)? {
+                    TorusEnd::RunOn { run, bent } => {
+                        if bent {
+                            bent_ends.push((index, edge, run.end, stripe.clone()));
+                        }
+                        Some(run)
+                    }
+                    TorusEnd::Missed => {
+                        missed.insert(edge);
+                        None
+                    }
+                    TorusEnd::Left => None,
+                };
+                if let Some(run) = run {
                     let result_stripe = &mut result.stripe;
                     result_stripe.contact1 = run.contact1;
                     result_stripe.contact2 = run.contact2;
@@ -7092,6 +7103,14 @@ fn run_stripes_to_tilted_caps(
             cap
         );
         caps.insert((edge, end), run_on);
+    }
+    // With one end run on alone, a round that passes its cap's corner at the
+    // other end no longer crosses itself, and reads as whole.
+    for (index, edge, end, stripe) in bent_ends {
+        if missed.contains(&edge) {
+            stripe_results[index].stripe = stripe;
+            caps.remove(&(edge, end));
+        }
     }
     Ok(caps)
 }
@@ -7751,6 +7770,17 @@ struct TorusRunOn {
     cap: RunOnCap,
 }
 
+/// What [`torus_run_on`] finds at an end of a torus round.
+enum TorusEnd {
+    /// The end runs on to its cap, `bent` where that is a plane with a curved
+    /// edge at the corner.
+    RunOn { run: Box<TorusRunOn>, bent: bool },
+    /// The cap is tilted, but a contact does not land on its corner edges.
+    Missed,
+    /// The end stays as it is.
+    Left,
+}
+
 /// Where the parallel of `torus` at tube angle `v` meets the plane
 /// `normal . p = d`: the angle round the axis nearest `near`, or `None`
 /// where it misses the plane.
@@ -7887,14 +7917,14 @@ fn torus_run_on(
     stripe: &Stripe,
     torus: &brepkit_math::surfaces::ToroidalSurface,
     step: Option<FaceId>,
-) -> Result<Option<TorusRunOn>, BlendError> {
+) -> Result<TorusEnd, BlendError> {
     // Below this the cap is square to the round's end.
     const SQUARE: f64 = 1e-9;
     // A cap this oblique to the end is left to the runout.
     const OBLIQUE: f64 = 0.05;
     const SAMPLES: usize = 16;
     if stripe.sections.len() != 2 {
-        return Ok(None);
+        return Ok(TorusEnd::Left);
     }
     let fan: Vec<FaceId> = junction
         .face_fan
@@ -7903,22 +7933,15 @@ fn torus_run_on(
         .filter(|&face| face != contour.side1 && face != contour.side2)
         .collect();
     let [cap] = fan.as_slice() else {
-        return Ok(None);
+        return Ok(TorusEnd::Left);
     };
     let plane = outward_plane(topo, *cap)?;
     let cap_surface = topo.face(*cap)?.surface();
-    // The cap's two edges at the corner: straight on a plane, any curve on
-    // a curved cap.
+    // The cap's two edges at the corner: any curve, on a plane too (a cone
+    // wall ends on one along a hyperbola).
     let corner_edges = cap_corner_edges(topo, *cap, junction.vertex)?;
-    if corner_edges.len() != 2
-        || (plane.is_some()
-            && corner_edges.iter().any(|&edge| {
-                !topo
-                    .edge(edge)
-                    .is_ok_and(|e| matches!(e.curve(), EdgeCurve::Line))
-            }))
-    {
-        return Ok(None);
+    if corner_edges.len() != 2 {
+        return Ok(TorusEnd::Left);
     }
     let vertex = topo.vertex(junction.vertex)?.point();
     let end = usize::from(spine_ends_at(topo, stripe, vertex)?);
@@ -7928,7 +7951,7 @@ fn torus_run_on(
         let tangent = torus.y_axis() * u_end.cos() - torus.x_axis() * u_end.sin();
         let tilt = normal.dot(tangent).abs();
         if (tilt >= 1.0 - SQUARE && step.is_none()) || tilt <= OBLIQUE {
-            return Ok(None);
+            return Ok(TorusEnd::Left);
         }
     }
     let tol = torus_cap_tol(torus, section.p1, section.p2);
@@ -8015,14 +8038,20 @@ fn torus_run_on(
         contacts.push((curve, reached, u_new));
     }
     let Ok([(contact1, p1, u1), (contact2, p2, u2)]) = <[_; 2]>::try_from(contacts) else {
-        return Ok(None);
+        return Ok(TorusEnd::Missed);
     };
     // The section's centre: the tube's centre midway round between the two
     // contact ends.
     let u_mid = u1 + 0.5 * wrapped(u2 - u1);
     let centre = torus.center()
         + (torus.x_axis() * u_mid.cos() + torus.y_axis() * u_mid.sin()) * torus.major_radius();
-    Ok(Some(TorusRunOn {
+    let bent = plane.is_some()
+        && corner_edges.iter().any(|&edge| {
+            !topo
+                .edge(edge)
+                .is_ok_and(|e| matches!(e.curve(), EdgeCurve::Line))
+        });
+    let run = Box::new(TorusRunOn {
         end,
         contact1,
         p1,
@@ -8032,7 +8061,8 @@ fn torus_run_on(
         cap: plane.map_or(RunOnCap::Face(*cap), |(normal, d)| {
             RunOnCap::Plane(normal, d)
         }),
-    }))
+    });
+    Ok(TorusEnd::RunOn { run, bent })
 }
 
 /// The curve where a torus band meets its cap between the contact ends `a`
