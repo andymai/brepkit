@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798706121425,
+  "lastUpdate": 1798706441716,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -86291,6 +86291,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 20933540,
             "range": "± 61294",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hi@andymai.com",
+            "name": "Andy Aragon",
+            "username": "andymai"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "728b7a068d13c66a8ff859a192d059aec4bfa5c5",
+          "message": "docs: cut CLAUDE.md to under 200 lines and move detail into the skills (#3162)\n\nCLAUDE.md loads in every session, so it now holds only what every session\nneeds: 192 lines, down from 724.\n\n- Move the module map to .claude/skills/module-map/, one file per crate.\n- Move the recipes to the add-operation, io-formats and wasm-bindings\n  skills, and the publishing notes to the release-flow skill.\n- Correct statements that no longer matched the code, among them: over 200\n  production matches on EdgeCurve and FaceSurface have a `_ =>` arm, which\n  the compiler does not flag when a variant is added.\n- Point STABILITY.md at the files that define the enum delegates.",
+          "timestamp": "2026-12-31T08:31:35Z",
+          "tree_id": "5bc67f4780be3974aff2ba1c550b18d0a4766452",
+          "url": "https://github.com/andymai/brepkit/commit/728b7a068d13c66a8ff859a192d059aec4bfa5c5"
+        },
+        "date": 1798706423536,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1263773,
+            "range": "± 9973",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1328445,
+            "range": "± 6888",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 17738,
+            "range": "± 109",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 804332,
+            "range": "± 5069",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 26757207,
+            "range": "± 131129",
             "unit": "ns/iter"
           }
         ]
