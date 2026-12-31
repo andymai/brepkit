@@ -26,6 +26,16 @@ struct End {
     step: f64,
     /// Whether it lies on a patch's rim, where the section itself ends.
     on_rim: bool,
+    at: IntersectionPoint,
+}
+
+/// What a chain's ends are read against.
+pub(super) struct Ends<'a> {
+    /// Whether a point lies on a patch's rim.
+    pub on_rim: &'a dyn Fn(&IntersectionPoint) -> bool,
+    /// Whether the middle of the straight way between two points lies on both
+    /// surfaces.
+    pub straight: &'a dyn Fn(&IntersectionPoint, &IntersectionPoint) -> bool,
 }
 
 /// The first and the last end of a chain, its steps `at_ends` long there.
@@ -51,6 +61,7 @@ fn ends_of(
         out: out(end.point, chain.iter(), back),
         step,
         on_rim: on_rim(end),
+        at: *end,
     })
 }
 
@@ -65,10 +76,12 @@ fn ends_of(
 /// they fall, `between` telling where the section runs between two points of
 /// a segment; chains whose ends meet within `join` are then concatenated, if
 /// the gap between them runs on along both: the ends of two sections that
-/// leave a patch side by side have it across them. Two ends `on_rim` of a
-/// patch, further apart than `near`, are where the section leaves the patch
-/// and where it comes back, and are not joined: a section that grazes out over
-/// an edge runs on along the gap between them.
+/// leave a patch side by side have it across them. At a sharp fold it runs on
+/// along one of them, and is `straight`. Two ends `on_rim` of a patch, further
+/// apart than `near`, are where the section leaves the patch and where it
+/// comes back: a section that grazes out over an edge runs on along the gap
+/// between them. They are joined only where the gap is `straight`, the section
+/// touching the edge.
 ///
 /// `join` is `None` for marches whose steps differ widely in length: two ends
 /// then meet within `near` past the longer of their own steps. A longest step
@@ -79,7 +92,7 @@ pub(super) fn chain_traced_segments(
     near: f64,
     join: Option<f64>,
     between: Between,
-    on_rim: &dyn Fn(&IntersectionPoint) -> bool,
+    ends: &Ends<'_>,
 ) -> Vec<Vec<IntersectionPoint>> {
     let mut chains: Vec<Vec<IntersectionPoint>> = Vec::new();
     // How long the step at each chain's two ends is: the one its trim cut, or
@@ -122,11 +135,13 @@ pub(super) fn chain_traced_segments(
     let meets = |a: End, b: End| {
         let gap = b.point - a.point;
         let length = gap.length();
-        length < near
-            || !(a.on_rim && b.on_rim)
-                && length < reach(a.step, b.step)
-                && gap.dot(a.out) >= RUNS_ON * length
-                && gap.dot(b.out) <= -RUNS_ON * length
+        if length < near {
+            return true;
+        }
+        let on = [gap.dot(a.out), -gap.dot(b.out)].map(|along| along >= RUNS_ON * length);
+        length < reach(a.step, b.step)
+            && (on[0] || on[1])
+            && (on[0] && on[1] && !(a.on_rim && b.on_rim) || (ends.straight)(&a.at, &b.at))
     };
     'join: loop {
         for i in 0..chains.len() {
@@ -140,8 +155,8 @@ pub(super) fn chain_traced_segments(
                 if (first_i - last_i).length() < 1e-12 || (first_j - last_j).length() < 1e-12 {
                     continue;
                 }
-                let [head_i, tail_i] = ends_of(&chains[i], steps[i], on_rim);
-                let [head_j, tail_j] = ends_of(&chains[j], steps[j], on_rim);
+                let [head_i, tail_i] = ends_of(&chains[i], steps[i], ends.on_rim);
+                let [head_j, tail_j] = ends_of(&chains[j], steps[j], ends.on_rim);
                 let joined = if meets(tail_i, head_j) {
                     Some((false, false))
                 } else if meets(tail_i, tail_j) {

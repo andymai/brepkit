@@ -15,7 +15,7 @@ use crate::nurbs::projection::{
 use crate::nurbs::surface::NurbsSurface;
 use crate::vec::{Point3, Vec3};
 
-use super::chaining::{Section, build_curves_from_chains, chain_traced_segments};
+use super::chaining::{Ends, Section, build_curves_from_chains, chain_traced_segments};
 use super::curve_surface::intersect_curve_surface;
 use super::surface_marching::{
     constrain_param, constrain_state, march_with_branches, marches_far, near_existing_segment,
@@ -487,7 +487,14 @@ fn sections_of(
                 at(*u, s.domain_u(), s.is_periodic_u()) || at(*v, s.domain_v(), s.is_periodic_v())
             })
     };
-    let mut chains = chain_traced_segments(traced_segments, dedup_dist, join, &between, &on_rim);
+    let straight = |a: &IntersectionPoint, b: &IntersectionPoint| {
+        off(a.point + (b.point - a.point) * 0.5, a).is_some_and(|off| off <= tolerance)
+    };
+    let ends = Ends {
+        on_rim: &on_rim,
+        straight: &straight,
+    };
+    let mut chains = chain_traced_segments(traced_segments, dedup_dist, join, &between, &ends);
     chains.extend(bridges);
     if chains.is_empty() {
         return Ok(Vec::new());

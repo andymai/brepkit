@@ -3,6 +3,7 @@
 use crate::nurbs::surface::NurbsSurface;
 use crate::vec::{Point3, Vec3};
 
+use super::chaining::Ends;
 use super::surface_marching::march_intersection;
 use super::surface_marching::{
     chord_bulge, near_existing_segment, point_to_segment_dist, second_order_tangent,
@@ -13,6 +14,12 @@ use super::surface_seeding::{
     surfaces_apart,
 };
 use super::*;
+
+/// The ends of chains that stop on no patch's rim.
+const INSIDE: Ends<'static> = Ends {
+    on_rim: &|_| false,
+    straight: &|_, _| false,
+};
 
 /// Create a simple bilinear NURBS surface (flat plane at z=0, from (0,0) to (1,1)).
 fn flat_surface() -> NurbsSurface {
@@ -1526,7 +1533,7 @@ fn an_open_section_never_absorbs_a_closed_loop() {
             1e-3,
             Some(0.05),
             &|_, _, _| None,
-            &|_| false,
+            &INSIDE,
         );
         assert_eq!(chains.len(), 2, "the loop and the open section stay apart");
     }
@@ -1555,7 +1562,7 @@ fn a_retrace_beside_a_long_chord_is_dropped() {
         5e-3,
         Some(3.0),
         &|_, _, _| None,
-        &|_| false,
+        &INSIDE,
     );
     assert_eq!(chains.len(), 1, "one chain");
     assert_eq!(chains[0].len(), 5, "the re-trace is dropped whole");
@@ -3694,9 +3701,7 @@ fn a_loop_marched_in_two_halves_closes_across_its_seam() {
     let pi = std::f64::consts::PI;
     let segments = vec![half(gap, pi), half(pi, 2.0 * pi - gap)];
     let near = 0.005;
-    let chains = chain_traced_segments(segments, near, Some(near + step), &|_, _, _| None, &|_| {
-        false
-    });
+    let chains = chain_traced_segments(segments, near, Some(near + step), &|_, _, _| None, &INSIDE);
     assert_eq!(chains.len(), 1, "one chain round the loop");
     let chain = &chains[0];
     let (first, last) = (chain[0].point, chain[chain.len() - 1].point);
@@ -3745,7 +3750,7 @@ fn a_retrace_of_a_twisting_curve_is_dropped() {
         near,
         join,
         &between,
-        &|_| false,
+        &INSIDE,
     );
     assert_eq!(chains.len(), 1, "one chain");
     assert_eq!(chains[0].len(), 10, "the re-trace is dropped whole");
@@ -3754,7 +3759,7 @@ fn a_retrace_of_a_twisting_curve_is_dropped() {
         near,
         Some(0.05),
         &between,
-        &|_| false,
+        &INSIDE,
     );
     assert_eq!(two.len(), 2, "a second curve is kept");
 }
@@ -3941,8 +3946,9 @@ fn two_sections_that_end_beside_each_other_are_not_joined() {
 
 /// Two sections that graze out over one patch edge end there a step apart,
 /// each running on along the gap towards the other. The section is off the
-/// patch between them, so they stay two; the same two marches stopped inside
-/// the patch are one section, and are joined.
+/// patch between them, so they stay two. The same two marches stopped inside
+/// the patch are one section, and are joined, and so are two that end where
+/// the section only touches the edge.
 #[test]
 fn two_sections_that_graze_out_over_an_edge_stay_two() {
     let march = |from: f64, to: f64| -> Vec<IntersectionPoint> {
@@ -3958,16 +3964,23 @@ fn two_sections_that_graze_out_over_an_edge_stay_two() {
             .collect()
     };
     for (join, how) in [(Some(0.2), "even steps"), (None, "steps of any length")] {
-        for (on_edge, count) in [(true, 2), (false, 1)] {
-            let on_rim = |p: &IntersectionPoint| on_edge && p.point.x().abs() < 0.06;
+        for (on_edge, touches, count) in [(true, false, 2), (true, true, 1), (false, false, 1)] {
+            let ends = Ends {
+                on_rim: &|p| on_edge && p.point.x().abs() < 0.06,
+                straight: &|_, _| touches,
+            };
             let chains = super::chaining::chain_traced_segments(
                 vec![march(-1.0, -0.05), march(1.0, 0.05)],
                 1e-3,
                 join,
                 &|_, _, _| None,
-                &on_rim,
+                &ends,
             );
-            assert_eq!(chains.len(), count, "{how}, on an edge: {on_edge}");
+            assert_eq!(
+                chains.len(),
+                count,
+                "{how}, on an edge: {on_edge}, touches it: {touches}"
+            );
         }
     }
 }

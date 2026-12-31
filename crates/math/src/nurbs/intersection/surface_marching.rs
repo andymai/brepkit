@@ -678,6 +678,8 @@ fn march_direction(
         }
     };
 
+    let from_seed = prev_tangent;
+
     let mut total_evals = 0_usize;
     let max_evals = max_steps * 3;
     let mut turning_points_count = 0_usize;
@@ -875,17 +877,13 @@ fn march_direction(
                 // winds the loop again until its step budget runs out. The
                 // step's chord sags from the curve by under 2% of its length
                 // (the tangent turns at most 10 degrees a step), so a chord
-                // passing within 5% of its length of the seed crossed it. A
-                // step that grew sags by less than half a step, and the other
-                // side of a narrow loop can lie nearer than 5% of its length.
-                let step_len = (refined.point - current.point).length();
-                let reach = if accepted_h > short_h {
-                    (0.05 * step_len).min(0.5 * step_size)
-                } else {
-                    0.05 * step_len
-                };
+                // passing within 5% of its length of the seed crossed it. On
+                // the other side of a narrow loop, which can lie nearer to a
+                // step that grew, the march runs the other way.
+                let chord = refined.point - current.point;
                 let passes_seed = point_to_segment_dist(seed.point, current.point, refined.point)
-                    < reach.max(tolerance * 100.0);
+                    < (0.05 * chord.length()).max(tolerance * 100.0)
+                    && (accepted_h <= short_h || from_seed.is_none_or(|t| t.dot(chord) > 0.0));
 
                 if near_seed || near_first_seg || passes_seed {
                     // Close the loop by adding the seed point.
