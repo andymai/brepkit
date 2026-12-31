@@ -365,6 +365,7 @@ fn count_analytic_crossings<F>(
     project: F,
     v_periodic: bool,
     apex: Option<Point3>,
+    cache: &FaceRayCache,
 ) -> Result<u32, CheckError>
 where
     F: Fn(Point3) -> (f64, f64),
@@ -372,14 +373,20 @@ where
     if roots.is_empty() {
         return Ok(0);
     }
-    let region = uv_region(topo, face_id, &project, v_periodic, apex)?;
+    let region = if let Some(region) = cache.uv.get() {
+        region
+    } else {
+        let built = uv_region(topo, face_id, &project, v_periodic, apex)?;
+        cache.uv.get_or_init(|| built)
+    };
+    let holes = &cache.uv_holes;
     let mut crossings = 0u32;
     for &t in roots {
         if t <= RAY_T_MIN {
             continue;
         }
         let hit = origin + direction * t;
-        if uv_region_contains(&region, topo, face_id, hit, &project, v_periodic)? {
+        if uv_region_contains(region, holes, topo, face_id, hit, &project, v_periodic)? {
             crossings += 1;
         }
     }
@@ -532,25 +539,8 @@ where
 }
 
 /// Whether `p`, a point on the surface, lies in the region and outside the
-/// face's holes.
+/// face's holes, kept in `holes` from one point to the next.
 fn uv_region_contains<F>(
-    region: &UvRegion,
-    topo: &Topology,
-    face_id: FaceId,
-    p: Point3,
-    project: &F,
-    v_periodic: bool,
-) -> Result<bool, CheckError>
-where
-    F: Fn(Point3) -> (f64, f64),
-{
-    let holes = Holes::new();
-    uv_region_contains_with(region, &holes, topo, face_id, p, project, v_periodic)
-}
-
-/// [`uv_region_contains`] with the face's holes kept in `holes` from one
-/// point to the next.
-fn uv_region_contains_with<F>(
     region: &UvRegion,
     holes: &Holes<UvLoop>,
     topo: &Topology,
@@ -663,9 +653,7 @@ pub fn face_contains_each(
             let holes = Holes::new();
             points
                 .iter()
-                .map(|&p| {
-                    uv_region_contains_with(&region, &holes, topo, face_id, p, &project, false)
-                })
+                .map(|&p| uv_region_contains(&region, &holes, topo, face_id, p, &project, false))
                 .collect()
         }
         FaceSurface::Cone(cone) => {
@@ -674,9 +662,7 @@ pub fn face_contains_each(
             let holes = Holes::new();
             points
                 .iter()
-                .map(|&p| {
-                    uv_region_contains_with(&region, &holes, topo, face_id, p, &project, false)
-                })
+                .map(|&p| uv_region_contains(&region, &holes, topo, face_id, p, &project, false))
                 .collect()
         }
         FaceSurface::Torus(tor) => {
@@ -686,9 +672,7 @@ pub fn face_contains_each(
             let holes = Holes::new();
             points
                 .iter()
-                .map(|&p| {
-                    uv_region_contains_with(&region, &holes, topo, face_id, p, &project, true)
-                })
+                .map(|&p| uv_region_contains(&region, &holes, topo, face_id, p, &project, true))
                 .collect()
         }
         FaceSurface::Sphere(_) => match SphereRegion::of(topo, face_id)? {
@@ -1368,7 +1352,7 @@ fn count_3d_polygon_crossings(
 /// For analytic curved faces, uses ray-surface intersection + UV containment.
 /// For sphere faces, uses 3D polygon containment (avoids UV pole singularity).
 /// For NURBS faces, uses line-surface intersection, patch by patch. `cache`
-/// keeps what a plane, sphere or NURBS face builds from one ray to the next,
+/// keeps what a face builds from one ray to the next,
 /// and `unsure` is set when the ray grazes a NURBS face, so that its count of
 /// crossings there may be wrong.
 ///
@@ -1405,6 +1389,7 @@ pub fn count_face_ray_crossings(
                 |p| cyl.project_point(p),
                 false,
                 None,
+                cache,
             )
         }
         FaceSurface::Cone(cone) => {
@@ -1419,6 +1404,7 @@ pub fn count_face_ray_crossings(
                 |p| cone.project_point(p),
                 false,
                 Some(cone.apex()),
+                cache,
             )
         }
         FaceSurface::Sphere(sph) => {
@@ -1439,6 +1425,7 @@ pub fn count_face_ray_crossings(
                 |p| tor.project_point_nearest(p),
                 true,
                 apex,
+                cache,
             )
         }
         FaceSurface::Nurbs(surface) => {
@@ -1564,11 +1551,14 @@ pub fn plane_hit_inside(
 }
 
 /// What a face's ray crossings build once and keep from one ray to the
-/// next: a plane or sphere face's region, or a NURBS face's surface cut into
-/// the Bezier patches the ray is tested against and its boundary in the
-/// patch's parameters.
+/// next: a plane or sphere face's region, a cylinder, cone or torus face's
+/// loops in its `(u, v)`, or a NURBS face's surface cut into the Bezier
+/// patches the ray is tested against and its boundary in the patch's
+/// parameters.
 #[derive(Default)]
 pub struct FaceRayCache {
+    uv: std::cell::OnceCell<UvRegion>,
+    uv_holes: Holes<UvLoop>,
     plane: std::cell::OnceCell<Option<PlaneRegion>>,
     sphere: std::cell::OnceCell<Option<SphereRegion>>,
     nurbs:

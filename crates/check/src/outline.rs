@@ -442,6 +442,12 @@ impl UvLoop {
         at: (f64, f64),
         reader: &Reader<'_>,
     ) -> Result<Cow<'_, [(f64, f64)]>, CheckError> {
+        if ![p.x(), p.y(), p.z(), at.0, at.1]
+            .iter()
+            .all(|x| x.is_finite())
+        {
+            return Ok(Cow::Borrowed(&self.uv));
+        }
         let mut cut_up: Option<Vec<(f64, f64)>> = None;
         for (i, (chord, &near)) in self.chords.iter().zip(&self.near).enumerate() {
             if let Some(out) = &mut cut_up {
