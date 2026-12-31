@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798699711466,
+  "lastUpdate": 1798702477748,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -86075,6 +86075,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 27808234,
             "range": "± 76478",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c54008e86ec95d34c4a5282abcc1c5a6082b09bd",
+          "message": "fix(blend): end two rounds on the plane of a short step between them (#3143)\n\n## Problem\n\nWhere an outline steps sideways by far less than a round's radius, and\nthe step's own edge is left sharp, the two rounds beside it cannot be\nclosed. One ends at the step's outer corner and the other at its inner\ncorner, and between the two ends lies a strip no face covers. The fillet\nis refused.\n\n## Change\n\nBoth rounds now end on the step's plane. Their contacts on the face they\nshare end past the step's edge, inside that face, and the step's own\nface runs up between the two end sections to meet it. This holds for a\nstraight round and for one along an arc.\n\nIt is done only where the two rounds end at either end of one straight\nedge, share a plane face, run off opposite sides of one plane end face,\nand both contacts lie past the step. Anything else goes on as before.\n\nThe planning and the surgery are in a new module, `corner/step.rs`.\n\n## Tests\n\n`fillet_past_a_short_step.rs` rounds the front of a block whose outline\nsteps by 0.004, 0.05 and 0.3 under a round of radius 1. Each is checked\nas built, turned and mirrored: valid, closed mesh, face count, and the\nvolume taken off against the closed form to 1e-6. It fails on main\nwithout the change.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes fillets being refused where an outline steps sideways by far less\nthan the round's radius and the step's edge is left sharp. The two\nrounds beside the step previously ended at its outer and inner corners,\nleaving an uncovered strip between them; both now end on the step's\nplane, and the step's face runs up between the two end sections.\n\n- Applies only where the two rounds end at either end of one straight\nedge, share a plane face, run off opposite sides of one plane end face,\nand both contacts lie past the step; all other cases are unchanged.\n- The planning and surgery live in a new module,\n`crates/blend/src/corner/step.rs`, and new tests cover steps from 0.004\nto 0.3 under a round of radius 1 in the as-built, turned, and mirrored\norientations.\n\n<sup>Written for commit d795e008a7dae1689a1f393f75475143a4715552.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3143?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-30T23:29:28-08:00",
+          "tree_id": "697d4a522f056d502492b63e0a36b04165c75e01",
+          "url": "https://github.com/andymai/brepkit/commit/c54008e86ec95d34c4a5282abcc1c5a6082b09bd"
+        },
+        "date": 1798702470370,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1360282,
+            "range": "± 160745",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1340452,
+            "range": "± 18492",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 20070,
+            "range": "± 46",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 783157,
+            "range": "± 1594",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 28613210,
+            "range": "± 181288",
             "unit": "ns/iter"
           }
         ]
