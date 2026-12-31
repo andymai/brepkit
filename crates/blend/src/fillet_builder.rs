@@ -1726,6 +1726,7 @@ impl<'a> FilletBuilder<'a> {
                 &stripe_support_faces,
                 &stripe_faces,
                 &carried_to_walls,
+                &miter_vertices,
                 &mut boundary_registry,
             )?;
             if carried_to_walls.iter().any(|vertex| !met.contains(vertex)) {
@@ -6878,9 +6879,9 @@ fn pivot_walked_round(
 /// intersection with that surface, each of the band's rulings cut by it.
 ///
 /// Where `wall_carry` is given, a walked round meeting a round along a
-/// plane wall is carried on to that wall first (`junction_carry`), unless
-/// an end of it was carried on past a cap just before; the corners carried
-/// on go in `carried`, and `wall_carry` is set when there are any.
+/// plane wall is carried on, or back, to that wall first
+/// (`junction_carry`); the corners it is carried to go in `carried`, and
+/// `wall_carry` is set when there are any.
 fn run_stripes_to_tilted_caps(
     topo: &Topology,
     plan: &crate::fillet_plan::FilletPlan,
@@ -6893,25 +6894,10 @@ fn run_stripes_to_tilted_caps(
     const SQUARE: f64 = 1e-9;
     // A cap this oblique to the axis is left to the runout.
     const OBLIQUE: f64 = 0.05;
-    let sections_before: Vec<usize> = stripe_results
-        .iter()
-        .map(|result| result.stripe.sections.len())
-        .collect();
     carry_walked_rounds(topo, plan, faces, stripe_results)?;
     if let Some(flag) = wall_carry {
-        let past_caps: HashSet<usize> = stripe_results
-            .iter()
-            .zip(&sections_before)
-            .enumerate()
-            .filter(|(_, (result, before))| result.stripe.sections.len() != **before)
-            .map(|(index, _)| index)
-            .collect();
-        *carried = junction_carry::carry_walked_rounds_to_junction_walls(
-            topo,
-            plan,
-            stripe_results,
-            &past_caps,
-        )?;
+        *carried =
+            junction_carry::carry_walked_rounds_to_junction_walls(topo, plan, stripe_results)?;
         if !carried.is_empty() {
             flag.set(true);
         }
