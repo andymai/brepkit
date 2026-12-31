@@ -1148,26 +1148,26 @@ fn votes_from_geoms(
 
 /// Distance from a point to the closed polyline through `verts`.
 fn dist_to_polygon_boundary(p: Point3, verts: &[Point3]) -> f64 {
-    let ends = verts.iter().zip(verts.iter().cycle().skip(1));
-    ends.map(|(&a, &b)| dist_to_segment(p, a, b))
-        .fold(f64::INFINITY, f64::min)
-}
-
-/// Distance from `p` to the segment from `a` to `b`.
-fn dist_to_segment(p: Point3, a: Point3, b: Point3) -> f64 {
-    let ab = b - a;
-    let len2 = ab.dot(ab);
-    let t = if len2 > 0.0 {
-        ((p - a).dot(ab) / len2).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    let foot = Point3::new(
-        ab.x().madd(t, a.x()),
-        ab.y().madd(t, a.y()),
-        ab.z().madd(t, a.z()),
-    );
-    (p - foot).length()
+    let mut best = f64::INFINITY;
+    let n = verts.len();
+    for i in 0..n {
+        let a = verts[i];
+        let b = verts[(i + 1) % n];
+        let ab = b - a;
+        let len2 = ab.dot(ab);
+        let t = if len2 > 0.0 {
+            ((p - a).dot(ab) / len2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let foot = Point3::new(
+            ab.x().madd(t, a.x()),
+            ab.y().madd(t, a.y()),
+            ab.z().madd(t, a.z()),
+        );
+        best = best.min((p - foot).length());
+    }
+    best
 }
 
 /// Sample a wire into a polygon by geometrically chaining its edges.
@@ -1639,11 +1639,9 @@ pub struct SpanTrim {
     index: std::sync::Arc<brepkit_math::nurbs::SpanIndex>,
     /// Each wire as a closed polyline (its first point not repeated).
     loops_3d: Vec<Vec<Point3>>,
-    /// For each piece of [`Self::loops_3d`], from its point to the next, how
-    /// far the polyline of its edge may stand from the edge: a hit within
-    /// this of one is read as grazing the face's boundary. Each edge has its
-    /// own, or a long bowed edge would widen the band of a short straight one.
-    bands: Vec<Vec<f64>>,
+    /// How far a polyline may stand from its wire: a hit within this of one
+    /// is read as grazing the face's boundary.
+    band: f64,
     /// The wires in `(u, v)`, outer first, each unwrapped across a closed
     /// patch's seam; `None` when the face is its whole patch.
     trim: Option<Vec<Vec<Point2>>>,
@@ -1691,14 +1689,12 @@ impl SpanTrim {
         Some((u, v))
     }
 
-    /// Whether `p` lies within `margin` of the face's wires, or no farther
-    /// past that than the wire's polyline may stand from it there.
-    fn near_wires(&self, p: Point3, margin: f64) -> bool {
-        self.loops_3d.iter().zip(&self.bands).any(|(pts, bands)| {
-            let ends = pts.iter().zip(pts.iter().cycle().skip(1));
-            ends.zip(bands)
-                .any(|((&a, &b), band)| dist_to_segment(p, a, b) <= band + margin)
-        })
+    /// How far `p` lies from the face's wires.
+    fn wire_distance(&self, p: Point3) -> f64 {
+        self.loops_3d
+            .iter()
+            .map(|pts| dist_to_polygon_boundary(p, pts))
+            .fold(f64::INFINITY, f64::min)
     }
 
     /// Whether `p` lies on the face, or within `band` of its wires.
@@ -1709,7 +1705,8 @@ impl SpanTrim {
         hint: &std::cell::Cell<Option<(f64, f64)>>,
         band: f64,
     ) -> bool {
-        self.locate(p, hint).is_none_or(|(u, v)| self.holds(u, v)) || self.near_wires(p, band)
+        self.locate(p, hint).is_none_or(|(u, v)| self.holds(u, v))
+            || self.wire_distance(p) <= self.band + band
     }
 
     /// Whether `p` lies on the face farther than `depth` from its wires.
@@ -1720,7 +1717,8 @@ impl SpanTrim {
         hint: &std::cell::Cell<Option<(f64, f64)>>,
         depth: f64,
     ) -> bool {
-        self.locate(p, hint).is_some_and(|(u, v)| self.holds(u, v)) && !self.near_wires(p, depth)
+        self.locate(p, hint).is_some_and(|(u, v)| self.holds(u, v))
+            && self.wire_distance(p) > self.band + depth
     }
 
     /// The geometry of a NURBS `face` on `surface`. `None` when its spans
@@ -1737,15 +1735,13 @@ impl SpanTrim {
             return Ok(None);
         };
         let mut loops_3d = Vec::new();
-        let mut bands = Vec::new();
-        let mut widest = 0.0_f64;
+        let mut band = 0.0_f64;
         // A line is sampled at its ends alone, which a line across the patch
         // from border to border shares with the patch's own edges: its
         // middle tells the two apart.
         let mut line_middles: Vec<Point3> = Vec::new();
         for wid in std::iter::once(face.outer_wire()).chain(face.inner_wires().iter().copied()) {
             let mut pts: Vec<Point3> = Vec::new();
-            let mut pts_bands: Vec<f64> = Vec::new();
             for oe in topo.wire(wid)?.edges() {
                 let edge = topo.edge(oe.edge())?;
                 let (sp, ep) = (
@@ -1766,7 +1762,6 @@ impl SpanTrim {
                 if pieces == 1 {
                     line_middles.push(at(0.5));
                 }
-                let mut band = 0.0_f64;
                 for k in 0..pieces {
                     let (a, b) = (along[k as usize], along[k as usize + 1]);
                     let mid = at(f64::from(k) + 0.5);
@@ -1776,13 +1771,10 @@ impl SpanTrim {
                     along.reverse();
                 }
                 along.pop();
-                widest = widest.max(band);
-                pts_bands.extend(std::iter::repeat_n(band, along.len()));
                 pts.extend(along);
             }
             if pts.len() >= 2 {
                 loops_3d.push(pts);
-                bands.push(pts_bands);
             }
         }
         if loops_3d.is_empty() {
@@ -1855,12 +1847,12 @@ impl SpanTrim {
                     .closest_point(surface, p)
                     .is_some_and(|(u, v, _)| on_border(&Point2::new(u, v)))
             });
-        let ray_down = ray_down(surface, &loops_3d, widest + on_patch);
+        let ray_down = ray_down(surface, &loops_3d, band + on_patch);
         Ok(Some(Self {
             surface: surface.clone(),
             index,
             loops_3d,
-            bands,
+            band,
             trim: (!whole).then_some(loops_uv),
             periods,
             on_patch,
@@ -1946,6 +1938,7 @@ impl SpanTrim {
     /// the band of a wire.
     fn crossings(&self, origin: Point3, dir: Vec3, tol: Tolerance) -> (i32, bool) {
         let near = 10.0 * tol.linear;
+        let band = self.band + near;
         let mut crossings = 0;
         let mut suspicious = false;
         for hit in self.index.line_hits(&self.surface, origin, dir) {
@@ -1957,7 +1950,11 @@ impl SpanTrim {
             if dist < 0.0 {
                 continue;
             }
-            suspicious |= hit.grazing || self.near_wires(hit.point, near);
+            suspicious |= hit.grazing
+                || self
+                    .loops_3d
+                    .iter()
+                    .any(|pts| dist_to_polygon_boundary(hit.point, pts) <= band);
             if self.holds(hit.uv.0, hit.uv.1) {
                 crossings += 1;
             }

@@ -131,12 +131,21 @@ impl PlanarContainment {
     /// stand off by up to the margin.
     fn reads(&self, p: Point3, near: f64) -> (bool, bool) {
         let q = self.frame.project(p);
-        let inside = point_in_polygon_2d(q, &self.polygon)
-            && !self.holes.iter().any(|hole| point_in_polygon_2d(q, hole));
-        let close = std::iter::once(&self.polygon)
-            .chain(&self.holes)
-            .any(|ring| distance_to_polygon_boundary(q, ring) <= near + self.margin);
-        (inside, close)
+        let by_ring =
+            |ring: &Vec<Point2>| distance_to_polygon_boundary(q, ring) <= near + self.margin;
+        // Read on its own curves, the outer wire is near only within `near`:
+        // the margin can be longer than a whole stretch of an edge that lies
+        // in the face just inside it.
+        let (within, by_outer) = match self.outer.as_ref().map(|o| o.side(q, near)) {
+            Some(Some(inside)) => (inside, false),
+            Some(None) => (point_in_polygon_2d(q, &self.polygon), true),
+            None => (
+                point_in_polygon_2d(q, &self.polygon),
+                by_ring(&self.polygon),
+            ),
+        };
+        let inside = within && !self.holes.iter().any(|hole| point_in_polygon_2d(q, hole));
+        (inside, by_outer || self.holes.iter().any(by_ring))
     }
 }
 
@@ -665,6 +674,15 @@ fn check_edge_face_pairs(
                                 [pb.start.parameter, pb.end.parameter]
                                     .into_iter()
                                     .chain(pb.extra_paves.iter().map(|p| p.parameter))
+                            })
+                            // A run ends where the edge leaves the face, on
+                            // the face's boundary: a pave clear of it, as the
+                            // edge's own end inside the face is, bounds none.
+                            .filter(|&t| {
+                                !trim.holds_clear(
+                                    curve.evaluate_with_endpoints(t, start_pos, end_pos),
+                                    near,
+                                )
                             })
                             .collect();
                         let t_at = |k: u32| (t1 - t0).madd(f64::from(k) / f64::from(n_chk), t0);
