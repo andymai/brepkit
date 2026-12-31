@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798716733700,
+  "lastUpdate": 1798718627839,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -86939,6 +86939,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 28641749,
             "range": "± 67270",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "265643962+brepkit[bot]@users.noreply.github.com",
+            "name": "brepkit[bot]",
+            "username": "brepkit[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2c6043f1a72c77fd1d46510aedffcdbdd031ae98",
+          "message": "chore(main): release 4.13.0 (#3171)\n\n:robot: I have created a release *beep* *boop*\n---\n\n\n##\n[4.13.0](https://github.com/andymai/brepkit/compare/v4.12.27...v4.13.0)\n(2026-12-31)\n\n\n### Features\n\n* **operations:** round an edge a recess's or hole's mouth reaches under\n([#3136](https://github.com/andymai/brepkit/issues/3136))\n([b17224c](https://github.com/andymai/brepkit/commit/b17224c220ec83e64dbc1f64be8bd1279f4519e0))\n\n\n### Bug Fixes\n\n* **blend:** run a leg on to the round under its foot\n([#3151](https://github.com/andymai/brepkit/issues/3151))\n([831c0fd](https://github.com/andymai/brepkit/commit/831c0fd6ed52f2928a30d19df3d7556aedd6f3be))\n\n---\nThis PR was generated with [Release\nPlease](https://github.com/googleapis/release-please). See\n[documentation](https://github.com/googleapis/release-please#release-please).\n\nCo-authored-by: brepkit[bot] <265643962+brepkit[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-31T11:57:19Z",
+          "tree_id": "efba81943f51040fb74bd36c2c2b8b35a93464c6",
+          "url": "https://github.com/andymai/brepkit/commit/2c6043f1a72c77fd1d46510aedffcdbdd031ae98"
+        },
+        "date": 1798718613353,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1317807,
+            "range": "± 34785",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1371030,
+            "range": "± 26050",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 18463,
+            "range": "± 44",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 831445,
+            "range": "± 10144",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 27744646,
+            "range": "± 43948",
             "unit": "ns/iter"
           }
         ]
