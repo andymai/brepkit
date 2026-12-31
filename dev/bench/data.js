@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798709795250,
+  "lastUpdate": 1798711250571,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -86507,6 +86507,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 16497774,
             "range": "± 386709",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "265643962+brepkit[bot]@users.noreply.github.com",
+            "name": "brepkit[bot]",
+            "username": "brepkit[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e236c7e853b7e875e1534af86396a42a723e9195",
+          "message": "chore(main): release 4.12.26 (#3166)\n\n:robot: I have created a release *beep* *boop*\n---\n\n\n##\n[4.12.26](https://github.com/andymai/brepkit/compare/v4.12.25...v4.12.26)\n(2026-12-31)\n\n\n### Bug Fixes\n\n* **blend:** end rounds on one section where plane walls bend by a hair\n([#3145](https://github.com/andymai/brepkit/issues/3145))\n([e376291](https://github.com/andymai/brepkit/commit/e37629188f317809115c1883d95ee2d33947832f))\n\n---\nThis PR was generated with [Release\nPlease](https://github.com/googleapis/release-please). See\n[documentation](https://github.com/googleapis/release-please#release-please).\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nRelease `4.12.26` for the `brepkit` workspace.\n\n- Bumps the workspace and all crate versions from `4.12.25` to `4.12.26`\nin `Cargo.toml` and the release manifest.\n- Adds the changelog entry for the blend fix: rounds now end correctly\non one section where plane walls bend slightly.\n\n<sup>Written for commit 2e99dc1a8e4b7124c145d7b613a5e032306779ad.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3166?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n<a\nhref=\"https://www.cubic.dev/action/auto-fix/pr/andymai/brepkit/3166?returnTo=https%3A%2F%2Fgithub.com%2Fandymai%2Fbrepkit%2Fpull%2F3166&source=description\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/turn-on-auto-fix-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/turn-on-auto-fix-light.svg\"><img\nalt=\"Turn on auto-fix\"\nsrc=\"https://www.cubic.dev/buttons/turn-on-auto-fix-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\nCo-authored-by: brepkit[bot] <265643962+brepkit[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-31T09:56:12Z",
+          "tree_id": "f43fc3a1085cc877372bc9c1c09239447384bfd8",
+          "url": "https://github.com/andymai/brepkit/commit/e236c7e853b7e875e1534af86396a42a723e9195"
+        },
+        "date": 1798711237849,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1017716,
+            "range": "± 11814",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1077902,
+            "range": "± 3138",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 16524,
+            "range": "± 28",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 631753,
+            "range": "± 2014",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 23111994,
+            "range": "± 128939",
             "unit": "ns/iter"
           }
         ]
