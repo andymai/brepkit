@@ -83,7 +83,9 @@ pub fn exact_solid_volume(topo: &Topology, solid: SolidId) -> Result<Option<f64>
     let faces = brepkit_topology::explorer::solid_faces(topo, solid)?;
     // One face that does not read fails the solid, so the faces that cost
     // least are read first: a long trimmed B-spline wall can take a second,
-    // and the caller then reads it again. The sum keeps the faces' order.
+    // and the caller then reads it again. A face that its boundary cannot
+    // give goes before all of them, however large: most such faces decline
+    // before any integral. The sum keeps the faces' order.
     let mut order = Vec::with_capacity(faces.len());
     for (at, &fid) in faces.iter().enumerate() {
         order.push((face_cost(topo, fid)?, at));
@@ -100,11 +102,15 @@ pub fn exact_solid_volume(topo: &Topology, solid: SolidId) -> Result<Option<f64>
 }
 
 /// About how much work [`exact_face_volume`] is for a face: its surface's
-/// control points times its edges'.
+/// control points times its edges', or nothing where the face does not read
+/// along its boundary.
 fn face_cost(topo: &Topology, face_id: FaceId) -> Result<usize, CheckError> {
     use brepkit_topology::edge::EdgeCurve;
     use brepkit_topology::face::FaceSurface;
     let face = topo.face(face_id)?;
+    if !boundary::reads_along_boundary(topo, face)? {
+        return Ok(0);
+    }
     let net = match face.surface() {
         FaceSurface::Nurbs(s) => s.control_points().iter().map(Vec::len).sum(),
         FaceSurface::Plane { .. }
@@ -351,6 +357,35 @@ mod tests {
         assert!((combined.center.x() - 1.0).abs() < 1e-12);
         assert!((combined.center.y() - 0.5).abs() < 1e-12);
         assert!((combined.center.z() - 0.5).abs() < 1e-12);
+    }
+
+    /// A face with an edge off its B-spline surface does not read along its
+    /// boundary, so it is taken before the faces that do.
+    #[test]
+    fn a_face_that_does_not_read_costs_nothing() {
+        use brepkit_math::nurbs::surface::NurbsSurface;
+        use brepkit_topology::builder::make_polygon_wire;
+        use brepkit_topology::face::{Face, FaceSurface};
+        let corners = [
+            (0.0, 0.0, 0.0),
+            (0.0, 1.0, 0.0),
+            (1.0, 0.0, 0.0),
+            (1.0, 1.0, 0.5),
+        ]
+        .map(|(x, y, z)| Point3::new(x, y, z));
+        let [a, b, c, d] = corners;
+        let ends = || vec![0.0, 0.0, 1.0, 1.0];
+        let net = vec![vec![a, b], vec![c, d]];
+        let patch = NurbsSurface::new(1, 1, ends(), ends(), net, vec![vec![1.0; 2]; 2]).unwrap();
+        let mut topo = Topology::new();
+        let mut cost = |corner: Point3| {
+            let wire = make_polygon_wire(&mut topo, &[a, c, corner, b], 1e-7).unwrap();
+            let surface = FaceSurface::Nurbs(patch.clone());
+            let face = topo.add_face(Face::new(wire, Vec::new(), surface));
+            face_cost(&topo, face).unwrap()
+        };
+        assert!(cost(d) > 0);
+        assert_eq!(cost(Point3::new(1.0, 1.0, 0.6)), 0);
     }
 
     #[test]
