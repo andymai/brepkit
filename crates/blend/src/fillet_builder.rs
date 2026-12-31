@@ -35,6 +35,7 @@ use crate::walker::{Walker, WalkerConfig, approximate_blend_surface, interpolate
 use crate::{BlendError, BlendResult};
 
 mod concave_first;
+mod end_past_corner;
 mod junction_carry;
 mod one_sphere;
 mod support_switch;
@@ -427,7 +428,13 @@ impl<'a> FilletBuilder<'a> {
             }
         }
         if let Some(plan) = plan.as_ref() {
-            tangent_hand_over::hand_over_at_tangent_walls(topo, plan, &mut stripe_results, 0.0)?;
+            tangent_hand_over::hand_over_at_tangent_walls(
+                topo,
+                plan,
+                &mut stripe_results,
+                0.0,
+                false,
+            )?;
         }
         if stripe_results.is_empty() {
             return Ok(BlendResult {
@@ -481,16 +488,15 @@ impl<'a> FilletBuilder<'a> {
         } else {
             HashSet::new()
         };
-        // At a slight kink the rounds hand over after the corners are set
-        // back, so the set-back cuts the rounds as walked.
-        if self.kink_hand_over > 0.0
-            && let Some(plan) = plan.as_ref()
-        {
+        // At a slight kink, or a bend of a hair, the rounds hand over after
+        // the corners are set back, so the set-back cuts the rounds as made.
+        if let Some(plan) = plan.as_ref() {
             tangent_hand_over::hand_over_at_tangent_walls(
                 topo,
                 plan,
                 &mut stripe_results,
                 self.kink_hand_over,
+                true,
             )?;
         }
         pivot_crossing_rounds(topo, &mut stripe_results, &pick_order)?;
@@ -509,6 +515,7 @@ impl<'a> FilletBuilder<'a> {
             run_stripes_to_tilted_caps(
                 topo,
                 plan,
+                &original_faces,
                 &mut stripe_results,
                 self.wall_carry.as_ref(),
                 &mut carried_to_walls,
@@ -861,6 +868,17 @@ impl<'a> FilletBuilder<'a> {
                 .collect();
             part_junctions_of_rounds_that_never_meet(topo, fillet_plan, &stripes)?;
         }
+        // The stripe ends past their caps' corner edges, by the stripe's first
+        // edge and its end.
+        let mut ends_past_corners: Vec<((EdgeId, usize), end_past_corner::PastCorner)> =
+            tilted_caps
+                .iter()
+                .filter_map(|(&key, cap)| match cap {
+                    RunOnCap::Past(past) => Some((key, *past)),
+                    RunOnCap::Plane(..) | RunOnCap::Face(_) => None,
+                })
+                .collect();
+        ends_past_corners.sort_unstable_by_key(|((edge, end), _)| (edge.index(), *end));
         let mut unsplit_vertices: HashSet<VertexId> = HashSet::new();
         let mut notchable_vertices: HashSet<VertexId> = HashSet::new();
         if let Some(fillet_plan) = plan.as_ref() {
@@ -895,6 +913,13 @@ impl<'a> FilletBuilder<'a> {
                 );
                 if notchable {
                     notchable_vertices.insert(junction.vertex);
+                    // A contact past the corner edge splits the next one.
+                    if let Some(past) = ends_past_corners
+                        .iter()
+                        .find(|(_, past)| past.corner == junction.vertex)
+                    {
+                        notchable_vertices.insert(past.1.turn);
+                    }
                 } else {
                     unsplit_vertices.insert(junction.vertex);
                 }
@@ -1234,7 +1259,10 @@ impl<'a> FilletBuilder<'a> {
                                 RunOnCap::Plane(..) => {
                                     "the round's end on its tilted cap cannot be traced".to_owned()
                                 }
-                                RunOnCap::Face(face) => format!(
+                                RunOnCap::Face(face)
+                                | RunOnCap::Past(end_past_corner::PastCorner {
+                                    cap: face, ..
+                                }) => format!(
                                     "the round's end on face {} cannot be traced",
                                     face.index()
                                 ),
@@ -1356,26 +1384,35 @@ impl<'a> FilletBuilder<'a> {
                         terminals.ok_or_else(|| BlendError::PlanningFailure {
                             reason: "open stripe spine missing terminals".to_owned(),
                         })?;
-                    let cross_start = if miter_vertices.contains(&spine_start_v) {
-                        None
-                    } else {
-                        section_curve(
-                            stripe.sections.first(),
-                            tilted_caps.get(&(stripe.spine_edges()[0], 0)),
-                            p2_end,
-                            p1_start,
-                        )?
+                    // An end past its cap's corner edge is left open too, and
+                    // closed once the caps are trimmed.
+                    let past_corner = |vertex: VertexId| {
+                        ends_past_corners
+                            .iter()
+                            .any(|(_, past)| past.corner == vertex)
                     };
-                    let cross_end = if miter_vertices.contains(&spine_end_v) {
-                        None
-                    } else {
-                        section_curve(
-                            stripe.sections.last(),
-                            tilted_caps.get(&(stripe.spine_edges()[0], 1)),
-                            p1_end,
-                            p2_start,
-                        )?
-                    };
+                    let cross_start =
+                        if miter_vertices.contains(&spine_start_v) || past_corner(spine_start_v) {
+                            None
+                        } else {
+                            section_curve(
+                                stripe.sections.first(),
+                                tilted_caps.get(&(stripe.spine_edges()[0], 0)),
+                                p2_end,
+                                p1_start,
+                            )?
+                        };
+                    let cross_end =
+                        if miter_vertices.contains(&spine_end_v) || past_corner(spine_end_v) {
+                            None
+                        } else {
+                            section_curve(
+                                stripe.sections.last(),
+                                tilted_caps.get(&(stripe.spine_edges()[0], 1)),
+                                p1_end,
+                                p2_start,
+                            )?
+                        };
                     // Each chain in the order the band runs it.
                     let band_order = |chain: &[crate::boundary_registry::BoundaryHandle]| {
                         let forward = chain
@@ -1584,6 +1621,24 @@ impl<'a> FilletBuilder<'a> {
             }
         }
 
+        for ((edge, end), past) in &ends_past_corners {
+            let fail = || BlendError::CornerFailure {
+                vertex: past.corner,
+            };
+            let index = stripes
+                .iter()
+                .position(|stripe| stripe.spine_edges()[0] == *edge)
+                .ok_or_else(fail)?;
+            let band = stripe_faces[index].ok_or_else(fail)?;
+            let current = |face: FaceId| face_replacements.get(&face).copied().unwrap_or(face);
+            let cut =
+                end_past_corner::end_on_caps(topo, &stripes[index], band, *end, past, &current)?;
+            for (cap, face) in cut {
+                face_replacements.insert(cap, face);
+                notched_caps.insert(face);
+            }
+        }
+
         // Terminal cross-section boundaries not consumed by a corner patch
         // belong to the support face created by notch surgery. Attach that
         // planned owner now instead of relying on positional welding.
@@ -1673,7 +1728,11 @@ impl<'a> FilletBuilder<'a> {
                 .junctions
                 .iter()
                 .filter(|junction| {
-                    !crossed.contains(&junction.vertex) && !met.contains(&junction.vertex)
+                    !crossed.contains(&junction.vertex)
+                        && !met.contains(&junction.vertex)
+                        && !ends_past_corners
+                            .iter()
+                            .any(|(_, past)| past.corner == junction.vertex)
                 })
                 .cloned()
                 .collect();
@@ -6346,6 +6405,17 @@ fn cylinder_meets_cap(
 enum RunOnCap {
     Plane(Vec3, f64),
     Face(FaceId),
+    /// Two faces, one past the other: the end runs past the corner edge.
+    Past(end_past_corner::PastCorner),
+}
+
+/// The cap `face` as a stripe's end is run on to it.
+fn run_on_cap(topo: &Topology, face: FaceId) -> Result<RunOnCap, BlendError> {
+    Ok(
+        outward_plane(topo, face)?.map_or(RunOnCap::Face(face), |(normal, d)| {
+            RunOnCap::Plane(normal, d)
+        }),
+    )
 }
 
 /// The caps stripe ends were run on to, keyed by the stripe's first spine
@@ -6730,6 +6800,7 @@ fn pivot_walked_round(
 fn run_stripes_to_tilted_caps(
     topo: &Topology,
     plan: &crate::fillet_plan::FilletPlan,
+    faces: &[FaceId],
     stripe_results: &mut [StripeResult],
     wall_carry: Option<&std::rc::Rc<std::cell::Cell<bool>>>,
     carried: &mut HashSet<VertexId>,
@@ -6742,7 +6813,7 @@ fn run_stripes_to_tilted_caps(
         .iter()
         .map(|result| result.stripe.sections.len())
         .collect();
-    carry_walked_rounds(topo, plan, stripe_results)?;
+    carry_walked_rounds(topo, plan, faces, stripe_results)?;
     if let Some(flag) = wall_carry {
         let past_caps: HashSet<usize> = stripe_results
             .iter()
@@ -6762,6 +6833,19 @@ fn run_stripes_to_tilted_caps(
         }
     }
     let mut caps = TiltedCaps::new();
+    // The two rounds beside a low step end on its plane however square to it
+    // they run, their contacts on the face they share past its edge.
+    let steps: std::collections::HashMap<VertexId, FaceId> = {
+        let stripes: Vec<&Stripe> = stripe_results.iter().map(|r| &r.stripe).collect();
+        let stripe_of = |contour: usize| {
+            let edges = plan.contours.get(contour)?.spine.edges();
+            stripes.iter().position(|s| s.spine_edges() == edges)
+        };
+        corner::find_step_ends(topo, &stripes, &plan.junctions, &stripe_of)
+            .into_iter()
+            .flat_map(|(ends, _, _)| [(ends.a, ends.f), (ends.b, ends.f)])
+            .collect()
+    };
     // A terminal whose contact would run back past nearly all of it, or all
     // of it and on, is tried again once the others are done: the far end may
     // run on outward at the contour's other terminal (a cap leaning the same
@@ -6796,7 +6880,14 @@ fn run_stripes_to_tilted_caps(
             FaceSurface::Cylinder(cylinder) => cylinder,
             FaceSurface::Torus(torus) => {
                 let torus = torus.clone();
-                if let Some(run) = torus_run_on(topo, junction, contour, stripe, &torus)? {
+                if let Some(run) = torus_run_on(
+                    topo,
+                    junction,
+                    contour,
+                    stripe,
+                    &torus,
+                    steps.get(&junction.vertex).copied(),
+                )? {
                     let edge = stripe.spine_edges()[0];
                     let result_stripe = &mut result.stripe;
                     result_stripe.contact1 = run.contact1;
@@ -6814,7 +6905,7 @@ fn run_stripes_to_tilted_caps(
                 continue;
             }
             FaceSurface::Nurbs(_) => {
-                if let Some(run) = walked_run_back(topo, junction, contour, stripe)? {
+                if let Some(run) = walked_run_back(topo, faces, junction, contour, stripe)? {
                     let edge = stripe.spine_edges()[0];
                     let result_stripe = &mut result.stripe;
                     result_stripe.contact1 = run.contact1;
@@ -6848,7 +6939,8 @@ fn run_stripes_to_tilted_caps(
         };
         let plane = outward_plane(topo, *cap)?;
         let tilt = plane.map_or(0.0, |(normal, _)| normal.dot(cylinder.axis()).abs());
-        if plane.is_some() && (tilt >= 1.0 - SQUARE || tilt <= OBLIQUE) {
+        let step = steps.get(&junction.vertex).copied();
+        if plane.is_some() && ((tilt >= 1.0 - SQUARE && step.is_none()) || tilt <= OBLIQUE) {
             continue;
         }
         let cap_surface = topo.face(*cap)?.surface().clone();
@@ -6883,10 +6975,11 @@ fn run_stripes_to_tilted_caps(
         // cap's corner edges.
         let mut contacts = Vec::with_capacity(2);
         let mut short = false;
-        for (contact, at) in [
-            (&stripe.contact1, section.p1),
-            (&stripe.contact2, section.p2),
+        for (contact, at, support) in [
+            (&stripe.contact1, section.p1, stripe.face1),
+            (&stripe.contact2, section.p2, stripe.face2),
         ] {
+            let past_step = step == Some(support);
             let (t0, t1) = contact.domain();
             let (a, b) = (contact.evaluate(t0), contact.evaluate(t1));
             let straight = contact
@@ -6936,7 +7029,7 @@ fn run_stripes_to_tilted_caps(
             if fraction <= 0.05 && !retried[slot] && on_corner(reached)? {
                 short = true;
             }
-            if fraction <= 0.05 || !on_corner(reached)? {
+            if fraction <= 0.05 || !(past_step || on_corner(reached)?) {
                 break;
             }
             let points = if at_end {
@@ -7002,7 +7095,7 @@ fn cap_offset(topo: &Topology, cap: RunOnCap, point: Point3, tol: f64) -> Option
         RunOnCap::Plane(normal, d) => {
             Some(normal.dot(Vec3::new(point.x(), point.y(), point.z())) - d)
         }
-        RunOnCap::Face(face) => {
+        RunOnCap::Face(face) | RunOnCap::Past(end_past_corner::PastCorner { cap: face, .. }) => {
             let surface = topo.face(face).ok()?.surface();
             let (u, v) = surface.project_point(point)?;
             let on = surface.evaluate(u, v)?;
@@ -7088,9 +7181,7 @@ fn walked_end(
         let pivoted = usize::from(stripe.face1 == contour.side1 || stripe.face1 == contour.side2);
         pivot = Some((pivoted, topo.vertex(far)?.point()));
     }
-    let run_on = outward_plane(topo, *cap)?.map_or(RunOnCap::Face(*cap), |(normal, d)| {
-        RunOnCap::Plane(normal, d)
-    });
+    let run_on = run_on_cap(topo, *cap)?;
     let vertex = topo.vertex(junction.vertex)?.point();
     let end = usize::from(spine_ends_at(topo, stripe, vertex)?);
     let Some(section) = end_section(topo, stripe, vertex)? else {
@@ -7200,6 +7291,7 @@ fn walked_carry(
 fn carry_walked_rounds(
     topo: &Topology,
     plan: &crate::fillet_plan::FilletPlan,
+    faces: &[FaceId],
     stripe_results: &mut [StripeResult],
 ) -> Result<(), BlendError> {
     let mut carries: Vec<(
@@ -7265,7 +7357,8 @@ fn carry_walked_rounds(
         // contact left running past its face could not be trimmed.
         let mut cuts = true;
         for (at, _, _, junction, contour) in &carries {
-            if *at == index && walked_run_back(topo, junction, contour, &carried)?.is_none() {
+            if *at == index && walked_run_back(topo, faces, junction, contour, &carried)?.is_none()
+            {
                 cuts = false;
             }
         }
@@ -7294,11 +7387,11 @@ fn carry_walked_rounds(
 /// cap, between those two points, which the cap takes as its notch.
 fn walked_run_back(
     topo: &Topology,
+    faces: &[FaceId],
     junction: &crate::fillet_plan::VertexJunction,
     contour: &crate::fillet_plan::FilletContour,
     stripe: &Stripe,
 ) -> Result<Option<TorusRunOn>, BlendError> {
-    const SAMPLES: usize = 400;
     let Some(walked) = walked_end(topo, junction, contour, stripe)? else {
         return Ok(None);
     };
@@ -7336,7 +7429,7 @@ fn walked_run_back(
             .fold(f64::INFINITY, f64::min);
         let cap_off = match run_on {
             RunOnCap::Face(cap) => edge_off_surface(edge.curve(), a, b, topo.face(cap)?.surface()),
-            RunOnCap::Plane(..) => 0.0,
+            RunOnCap::Plane(..) | RunOnCap::Past(_) => 0.0,
         };
         if off.is_finite() {
             slack = slack.max(off + if cap_off.is_finite() { cap_off } else { 0.0 });
@@ -7349,6 +7442,12 @@ fn walked_run_back(
     };
     let mut contacts = Vec::with_capacity(2);
     let mut cut = false;
+    let mut past: Option<end_past_corner::PastCorner> = None;
+    let cap = junction
+        .face_fan
+        .iter()
+        .copied()
+        .find(|&face| face != contour.side1 && face != contour.side2);
     for (index, (contact, at)) in [
         (&stripe.contact1, section.p1),
         (&stripe.contact2, section.p2),
@@ -7370,54 +7469,55 @@ fn walked_run_back(
             contacts.push((piece, corner));
             continue;
         }
-        let Some(beyond) = offset(contact.evaluate(near)) else {
+        let Some((mut crossing, mut at_near)) = first_crossing(contact, near, far, tol, &offset)
+        else {
             return Ok(None);
         };
-        if beyond < -tol {
-            return Ok(None);
-        }
-        let at_near = beyond <= tol;
-        let crossing = if at_near {
-            near
-        } else {
-            // The first crossing back from the end: a scan, then bisection
-            // between the last sample past the cap and the first inside it.
-            #[allow(clippy::cast_precision_loss)]
-            let at_sample = |k: usize| near + (far - near) * (k as f64) / (SAMPLES as f64);
-            let mut bracket = None;
-            for k in 1..=SAMPLES {
-                match offset(contact.evaluate(at_sample(k))) {
-                    Some(off) if off <= 0.0 => {
-                        bracket = Some((at_sample(k - 1), at_sample(k)));
-                        break;
-                    }
-                    Some(_) => {}
-                    None => return Ok(None),
-                }
-            }
-            let Some((mut outside, mut inside)) = bracket else {
-                return Ok(None);
-            };
-            for _ in 0..100 {
-                let middle = f64::midpoint(outside, inside);
-                match offset(contact.evaluate(middle)) {
-                    Some(off) if off > 0.0 => outside = middle,
-                    Some(_) => inside = middle,
-                    None => return Ok(None),
-                }
-            }
-            cut = true;
-            f64::midpoint(outside, inside)
-        };
+        cut |= !at_near;
         let reached = contact.evaluate(crossing);
         // The contact ends on the corner edge it reaches: within the
         // tolerance it may miss the edge by, it is ended on the edge itself,
         // where the trim splits the edge.
         let mut corner = None;
+        let side = [stripe.face1, stripe.face2][index];
         for &edge in corner_edges {
             let (distance, on) = edge_nearest(topo, edge, reached, None)?;
-            if distance <= corner_tol && corner.is_none_or(|(best, _)| distance < best) {
+            let near_enough = distance <= corner_tol
+                || (pivot.is_none()
+                    && distance <= 1e-3 * section.radius
+                    && distance <= tol + crossing_slack(topo, side, run_on, on)?);
+            if near_enough && corner.is_none_or(|(best, _)| distance < best) {
                 corner = Some((distance, on));
+            }
+        }
+        // A contact past the corner edge's far end goes on to the next edge.
+        if corner.is_none()
+            && past.is_none()
+            && pivot.is_none()
+            && let Some(cap) = cap
+            && let Some(on) = end_past_corner::past_corner(
+                topo,
+                faces,
+                (cap, junction.vertex),
+                corner_edges,
+                (side, index),
+            )?
+        {
+            let next = run_on_cap(topo, on.next)?;
+            let offset = |point: Point3| {
+                cap_offset(topo, next, point, tol).map(|offset| walked.past * offset)
+            };
+            if let Some((t, end)) = first_crossing(contact, near, far, tol, &offset) {
+                let reached = contact.evaluate(t);
+                let (distance, point) = edge_nearest(topo, on.edge, reached, None)?;
+                if distance <= 1e-3 * section.radius
+                    && distance <= tol + crossing_slack(topo, side, next, point)?
+                {
+                    (crossing, at_near) = (t, end);
+                    corner = Some((distance, point));
+                    past = Some(on);
+                    cut = true;
+                }
             }
         }
         let Some((_, on)) = corner else {
@@ -7444,8 +7544,88 @@ fn walked_run_back(
         contact2,
         p2,
         centre: section.center,
-        cap: run_on,
+        cap: past.map_or(run_on, RunOnCap::Past),
     }))
+}
+
+/// The first crossing of a cap back from a contact's end at `near`, towards
+/// `far`, `offset` being how far past the cap a point is: its parameter, and
+/// whether it is that end itself, within `tol`. `None` where the contact ends
+/// short of the cap or never comes back inside it.
+fn first_crossing(
+    contact: &brepkit_math::nurbs::curve::NurbsCurve,
+    near: f64,
+    far: f64,
+    tol: f64,
+    offset: &dyn Fn(Point3) -> Option<f64>,
+) -> Option<(f64, bool)> {
+    const SAMPLES: usize = 400;
+    let beyond = offset(contact.evaluate(near))?;
+    if beyond < -tol {
+        return None;
+    }
+    if beyond <= tol {
+        return Some((near, true));
+    }
+    // A scan, then bisection between the last sample past the cap and the
+    // first inside it.
+    #[allow(clippy::cast_precision_loss)]
+    let at_sample = |k: usize| near + (far - near) * (k as f64) / (SAMPLES as f64);
+    let mut bracket = None;
+    for k in 1..=SAMPLES {
+        if offset(contact.evaluate(at_sample(k)))? <= 0.0 {
+            bracket = Some((at_sample(k - 1), at_sample(k)));
+            break;
+        }
+    }
+    let (mut outside, mut inside) = bracket?;
+    for _ in 0..100 {
+        let middle = f64::midpoint(outside, inside);
+        if offset(contact.evaluate(middle))? > 0.0 {
+            outside = middle;
+        } else {
+            inside = middle;
+        }
+    }
+    Some((f64::midpoint(outside, inside), false))
+}
+
+/// How far from the point `at` of their edge the faces `side` and `cap` can
+/// cross each other: what the edge stands off each there (a file's edge
+/// stands off both), over the sine of the angle they meet at.
+fn crossing_slack(
+    topo: &Topology,
+    side: FaceId,
+    cap: RunOnCap,
+    at: Point3,
+) -> Result<f64, BlendError> {
+    // Faces meeting flatter than this are not told apart by their edge.
+    const FLAT: f64 = 0.1;
+    let read = |face: FaceId| -> Result<Option<(f64, Vec3)>, BlendError> {
+        let surface = topo.face(face)?.surface();
+        if let FaceSurface::Plane { normal, d } = surface {
+            let off = normal.dot(Vec3::new(at.x(), at.y(), at.z())) - d;
+            return Ok(Some((off.abs(), *normal)));
+        }
+        Ok(surface.project_point(at).and_then(|(u, v)| {
+            let on = surface.evaluate(u, v)?;
+            Some(((at - on).length(), surface.normal(u, v)))
+        }))
+    };
+    let cap = match cap {
+        RunOnCap::Plane(normal, d) => {
+            let off = normal.dot(Vec3::new(at.x(), at.y(), at.z())) - d;
+            Some((off.abs(), normal))
+        }
+        RunOnCap::Face(face) | RunOnCap::Past(end_past_corner::PastCorner { cap: face, .. }) => {
+            read(face)?
+        }
+    };
+    let (Some((a, n)), Some((b, m))) = (read(side)?, cap) else {
+        return Ok(0.0);
+    };
+    let sine = n.cross(m).length();
+    Ok(if sine > FLAT { (a + b) / sine } else { 0.0 })
 }
 
 /// A contact pivoted on a swallowed face's far edge, cut where it passes the
@@ -7687,13 +7867,16 @@ fn parallel_meets_edge(
 /// between the two contacts cut by it. A curved cap (a fitted face the arc
 /// ends on) is taken the same way: each contact runs to where its parallel
 /// meets the cap's surface, on the cap's corner edges, and the band ends on
-/// its intersection with that surface.
+/// its intersection with that surface. Beside a low step (`step`, the face
+/// both of its rounds run along; see [`corner::find_step_ends`]) the contact
+/// on that face ends past the cap's edge, inside the face.
 fn torus_run_on(
     topo: &Topology,
     junction: &crate::fillet_plan::VertexJunction,
     contour: &crate::fillet_plan::FilletContour,
     stripe: &Stripe,
     torus: &brepkit_math::surfaces::ToroidalSurface,
+    step: Option<FaceId>,
 ) -> Result<Option<TorusRunOn>, BlendError> {
     // Below this the cap is square to the round's end.
     const SQUARE: f64 = 1e-9;
@@ -7734,7 +7917,7 @@ fn torus_run_on(
         let (u_end, _) = torus.project_point(section.center);
         let tangent = torus.y_axis() * u_end.cos() - torus.x_axis() * u_end.sin();
         let tilt = normal.dot(tangent).abs();
-        if tilt >= 1.0 - SQUARE || tilt <= OBLIQUE {
+        if (tilt >= 1.0 - SQUARE && step.is_none()) || tilt <= OBLIQUE {
             return Ok(None);
         }
     }
@@ -7744,6 +7927,7 @@ fn torus_run_on(
         (&stripe.contact1, section.p1, stripe.face1),
         (&stripe.contact2, section.p2, stripe.face2),
     ] {
+        let past_step = step == Some(support);
         let support = topo.face(support)?.surface();
         let (t0, t1) = contact.domain();
         let (_, at_end) = contact_end_at(contact, at);
@@ -7792,6 +7976,8 @@ fn torus_run_on(
             }
         }
         let u_new = match landing {
+            // Beside a low step the contact ends past it, inside its face.
+            _ if past_step => u_new,
             Some((u, gap)) if gap <= tol => u,
             _ => break,
         };
@@ -7891,6 +8077,8 @@ fn band_meets_run_on_cap(
     b: Point3,
 ) -> Result<Option<EdgeCurve>, BlendError> {
     Ok(match (cap, band) {
+        // Its end is two curves, traced a cap at a time.
+        (RunOnCap::Past(_), _) => None,
         (RunOnCap::Plane(normal, d), FaceSurface::Cylinder(cylinder)) => {
             crate::builder_utils::cylinder_plane_arc(cylinder, normal, d, a, b)
         }
@@ -7945,10 +8133,18 @@ fn terminal_cap_is_notchable(
         return Ok(false);
     };
     let vertex = vertex.point();
+    // An end past the cap's corner edge is put in on its own
+    // (`end_past_corner::end_on_caps`).
+    let end = usize::from(spine_ends_at(topo, stripe, vertex)?);
+    if matches!(
+        run_on.get(&(stripe.spine_edges()[0], end)),
+        Some(RunOnCap::Past(_))
+    ) {
+        return Ok(true);
+    }
     if !face.surface().is_planar() {
         // A curved cap takes the notch only where the stripe was run on to
         // it: its contacts then end on the cap's corner edges, checked there.
-        let end = usize::from(spine_ends_at(topo, stripe, vertex)?);
         if !matches!(
             run_on.get(&(stripe.spine_edges()[0], end)),
             Some(RunOnCap::Face(face)) if face == cap

@@ -137,6 +137,54 @@ fn a_contact_across_the_wall_s_seam_is_cut_there() {
     );
 }
 
+/// The contact is a fit and passes the seam it is cut on at a small distance,
+/// the vertex of the cut lying on the seam: that vertex's tolerance reaches
+/// the contact, so the two pieces end within it.
+#[test]
+fn the_vertex_cut_on_the_seam_reaches_the_contact() {
+    let poses = [
+        Mat4::identity(),
+        Mat4::rotation_x(0.7) * Mat4::rotation_z(0.4),
+        Mat4::scale(-1.0, 1.0, 1.0),
+    ];
+    for (k, pose) in poses.iter().enumerate() {
+        let mut topo = Topology::new();
+        let plate = load(&mut topo);
+        let picks = [
+            Point3::new(-415.159_424_679_209_7, 351.839_643_089_86, -120.0),
+            Point3::new(240.998_040_990_944_65, 69.993_421_862_153_55, -120.0),
+        ]
+        .map(|p| edge_through(&topo, plate, p));
+        transform_solid(&mut topo, plate, pose).unwrap();
+        let old: Vec<_> = solid_edges(&topo, plate).unwrap();
+        let result = fillet_v2(&mut topo, plate, &picks, 50.0).unwrap();
+        for e in solid_edges(&topo, result.solid).unwrap() {
+            if old.contains(&e) {
+                continue;
+            }
+            let edge = topo.edge(e).unwrap();
+            let ends = [edge.start(), edge.end()].map(|v| topo.vertex(v).unwrap());
+            let (a, b) = (ends[0].point(), ends[1].point());
+            let (t0, t1) = edge.curve().domain_with_endpoints(a, b);
+            for (t, end) in [(t0, ends[0]), (t1, ends[1])] {
+                let gap = (edge.curve().evaluate_with_endpoints(t, a, b) - end.point()).length();
+                assert!(
+                    gap <= end.tolerance() + 1e-9,
+                    "pose {k}: edge {} ends {gap:.2e} off its vertex, tolerance {:.2e}",
+                    e.index(),
+                    end.tolerance()
+                );
+            }
+        }
+        let volume = solid_volume(&topo, result.solid, 0.1).unwrap();
+        let expected = 93_285_967.06;
+        assert!(
+            (volume - expected).abs() < 1e-5 * expected,
+            "pose {k}: volume {volume}, expected {expected}"
+        );
+    }
+}
+
 /// The same part at a hundredth and a ten-thousandth of its size: the
 /// contact's pcurve on the wall is read along the contact, each point from
 /// the one before, so a point the search of the whole wall misses at that
