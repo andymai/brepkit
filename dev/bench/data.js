@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798698174203,
+  "lastUpdate": 1798699711466,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -86021,6 +86021,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 16236306,
             "range": "± 52688",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "265643962+brepkit[bot]@users.noreply.github.com",
+            "name": "brepkit[bot]",
+            "username": "brepkit[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4f269f6f4df3dbb38df6562e8cdbdda7964de867",
+          "message": "chore(main): release 4.12.22 (#3160)\n\n:robot: I have created a release *beep* *boop*\n---\n\n\n##\n[4.12.22](https://github.com/andymai/brepkit/compare/v4.12.21...v4.12.22)\n(2026-12-31)\n\n\n### Bug Fixes\n\n* **algo:** trace a wall's own arc over just more than half a turn\n([#3135](https://github.com/andymai/brepkit/issues/3135))\n([73af74d](https://github.com/andymai/brepkit/commit/73af74d036a6546c7d4f9a81bcfc5c9ffd68eb71))\n* **blend:** a ball past the edge of a patch does not touch it\n([#3155](https://github.com/andymai/brepkit/issues/3155))\n([9ddce57](https://github.com/andymai/brepkit/commit/9ddce578f627ad1faf051682209cc62dbfd4df21))\n* **blend:** a contact cut on its wall's seam ends within its vertex\n([#3157](https://github.com/andymai/brepkit/issues/3157))\n([96c68aa](https://github.com/andymai/brepkit/commit/96c68aa9bbba0bf78c6dfba55841719082665ccb))\n* **blend:** end rounds that run on past a smooth edge at one vertex\n([#3158](https://github.com/andymai/brepkit/issues/3158))\n([de278d7](https://github.com/andymai/brepkit/commit/de278d7df1262c7724ea94d9112213eed5e68d9b))\n* **math:** drop a section's re-trace along a twisting curve\n([#3153](https://github.com/andymai/brepkit/issues/3153))\n([09f0b21](https://github.com/andymai/brepkit/commit/09f0b21c2e473997c2c331064ca952c4aa85fbda))\n* **tessellate:** count a repeated knot once where a span is cut unread\n([#3147](https://github.com/andymai/brepkit/issues/3147))\n([32cdee5](https://github.com/andymai/brepkit/commit/32cdee54343fc7f47d86e781450256a5b0465b84))\n\n---\nThis PR was generated with [Release\nPlease](https://github.com/googleapis/release-please). See\n[documentation](https://github.com/googleapis/release-please#release-please).\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nReleases version 4.12.22 with six bug fixes across `algo`, `blend`,\n`math`, and `tessellate`.\n\n- Bumps the workspace and all `brepkit-*` crate versions from 4.12.21 to\n4.12.22.\n- Updates `CHANGELOG.md` with the new version's bug fix entries.\n\n<sup>Written for commit 94983b6a6be2826782e1079701da4e70413738ce.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3160?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n<a\nhref=\"https://www.cubic.dev/action/auto-fix/pr/andymai/brepkit/3160?returnTo=https%3A%2F%2Fgithub.com%2Fandymai%2Fbrepkit%2Fpull%2F3160&source=description\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/turn-on-auto-fix-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/turn-on-auto-fix-light.svg\"><img\nalt=\"Turn on auto-fix\"\nsrc=\"https://www.cubic.dev/buttons/turn-on-auto-fix-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\nCo-authored-by: brepkit[bot] <265643962+brepkit[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-31T06:42:23Z",
+          "tree_id": "015ba34a5bcb063a8beeb5b9e0b3525298d09a25",
+          "url": "https://github.com/andymai/brepkit/commit/4f269f6f4df3dbb38df6562e8cdbdda7964de867"
+        },
+        "date": 1798699700448,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1284717,
+            "range": "± 12438",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1356612,
+            "range": "± 9454",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 18633,
+            "range": "± 142",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 828783,
+            "range": "± 5506",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 27808234,
+            "range": "± 76478",
             "unit": "ns/iter"
           }
         ]
