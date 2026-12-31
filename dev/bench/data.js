@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798709534109,
+  "lastUpdate": 1798709795250,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -86453,6 +86453,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 18083728,
             "range": "± 169273",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e37629188f317809115c1883d95ee2d33947832f",
+          "message": "fix(blend): end rounds on one section where plane walls bend by a hair (#3145)\n\n## What\n\nAn outline that turns by a few hundred-thousandths of a radian where two\nstraight pieces meet, as a drawn or converted one can, left a wedge\nabout 2e-5 wide between the rounds along those pieces. It came out valid\nby edge count, but a consumer that welds vertices at 1e-5 saw its mesh\nfall in on itself. Bent outwards, the mesh was open even before welding.\n\n`hand_over_at_tangent_walls` is meant to join such rounds on one section\nthrough the walls' edge. It took the crossing to lie between the two\nrounds' ends, which holds for tangent curved walls. Where two plane\nwalls bend by a hair, both rounds stop short of the crossing or both run\npast it, and the corner was passed over.\n\nTwo exact cylinders now slide along their own axes to the shared\nsection, whichever side of it they end on. The section leans half the\nbend off square to each round, so it stands off them by `r bend^2 / 8`.\nThe slide applies only where that is within 1e-8; larger bends keep the\nband between the rounds, which is wide enough to mesh.\n\n## Tests\n\n`fillet_walls_bent_by_a_hair.rs`: a bar whose front turns in or out by\n2.3e-5 and 2e-4 radians, both top edges rounded, as built, turned and\nmirrored. Each result has one round per edge and no face between them, a\nclosed mesh, and the closed-form volume. Those two tests fail without\nthe change. A third takes bends from 2.9e-4 to 1.3e-3 radians, past the\nlimit, and checks that the solid is still closed with the right volume.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-12-31T01:32:11-08:00",
+          "tree_id": "5fcc63655acc41ef4e05d28cdfc6aa9a65047350",
+          "url": "https://github.com/andymai/brepkit/commit/e37629188f317809115c1883d95ee2d33947832f"
+        },
+        "date": 1798709778780,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 722770,
+            "range": "± 38836",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 774285,
+            "range": "± 10746",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 12035,
+            "range": "± 135",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 484049,
+            "range": "± 8708",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 16497774,
+            "range": "± 386709",
             "unit": "ns/iter"
           }
         ]
