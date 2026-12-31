@@ -254,9 +254,9 @@ fn a_tapered_bore_s_rim() {
     }
 }
 
-/// A hole drilled along a chord of the ring, and cavities that no face of the
-/// part shows, each reach past the round by less than their own radius:
-/// refused, wherever they lie round the axis.
+/// A hole drilled along a chord of the ring, one through the wall, and
+/// cavities that no outer face shows, each reach past the round by less than
+/// their own radius: refused, wherever they lie round the axis.
 #[test]
 fn a_ring_with_a_hidden_hole_in_its_round_is_refused() {
     let drill = |topo: &mut Topology| {
@@ -275,8 +275,16 @@ fn a_ring_with_a_hidden_hole_in_its_round_is_refused() {
         let (sin, cos) = 2.0_f64.sin_cos();
         moved(topo, ball, 7.641 * cos, 7.641 * sin, 17.436)
     };
+    // Out through the bore's wall, across its seam, over the contact.
+    let through = |topo: &mut Topology| {
+        let hole = make_cylinder(topo, 0.3, 3.0).unwrap();
+        let out = Mat4::translation(5.0, 0.0, 15.6) * Mat4::rotation_y(std::f64::consts::FRAC_PI_2);
+        transform_solid(topo, hole, &out).unwrap();
+        hole
+    };
     let tools = [
         ("drill", drill as fn(&mut Topology) -> SolidId),
+        ("through the wall", through),
         ("torus", torus),
         ("ball", ball),
     ];

@@ -96,15 +96,15 @@ fn turned(edges: &[OrientedEdge]) -> Vec<OrientedEdge> {
         .collect()
 }
 
-/// Points along an edge, its ends and seven between.
-fn along(topo: &Topology, edge: EdgeId) -> Result<Vec<Point3>, OperationsError> {
+/// Points along an edge, its ends and those between `pieces` even steps.
+fn along(topo: &Topology, edge: EdgeId, pieces: u32) -> Result<Vec<Point3>, OperationsError> {
     let edge = topo.edge(edge)?;
     let a = topo.vertex(edge.start())?.point();
     let b = topo.vertex(edge.end())?.point();
     let (t0, t1) = edge.curve().domain_with_endpoints(a, b);
-    Ok((0..=8)
+    Ok((0..=pieces)
         .map(|k| {
-            let t = (t1 - t0).madd(f64::from(k) / 8.0, t0);
+            let t = (t1 - t0).madd(f64::from(k) / f64::from(pieces), t0);
             edge.curve().evaluate_with_endpoints(t, a, b)
         })
         .collect())
@@ -176,7 +176,7 @@ fn ring(topo: &Topology, solid: SolidId, edge_id: EdgeId) -> Result<Option<Ring>
         return Ok(None);
     };
     for oe in &far {
-        for p in along(topo, oe.edge())? {
+        for p in along(topo, oe.edge(), 8)? {
             let (rho, depth) = frame.read(p);
             if (rho - held).abs() > FILE_SLACK || depth.abs() > FILE_SLACK {
                 return Ok(None);
@@ -275,11 +275,31 @@ fn ball(topo: &Topology, ring: &Ring, radius: f64) -> Result<Option<Ball>, Opera
 fn is_all_material(
     topo: &Topology,
     solid: SolidId,
+    rim: EdgeId,
     ring: &Ring,
     ball: &Ball,
     radius: f64,
 ) -> Result<bool, OperationsError> {
     const ROUND: u32 = 48;
+    // The wall is cut back to the contact, so its holes lie past it, and the
+    // seam from the rim reaches it.
+    let corner = topo.edge(rim)?.start();
+    for edge in brepkit_topology::explorer::face_edges(topo, ring.wall)? {
+        if edge == rim {
+            continue;
+        }
+        let (start, end) = (topo.edge(edge)?.start(), topo.edge(edge)?.end());
+        let depths = along(topo, edge, 64)?.into_iter();
+        let depths = depths.map(|p| ring.frame.read(p).1);
+        let reached = if start == corner || end == corner {
+            depths.fold(f64::NEG_INFINITY, f64::max)
+        } else {
+            depths.fold(f64::INFINITY, f64::min)
+        };
+        if reached <= ball.contact.1 {
+            return Ok(false);
+        }
+    }
     let from = |p: (f64, f64)| (p.1 - ball.centre.1).atan2(p.0 - ball.centre.0);
     let (a, b) = (from((ring.held, 0.0)), from(ball.contact));
     let turn = (b - a + PI).rem_euclid(TAU) - PI;
@@ -315,8 +335,8 @@ fn is_all_material(
         }
     }
     // Between the angles, by every other face.
-    let deflection = 1e-3 * radius;
-    let slack = 2.0 * deflection;
+    let deflection = 1e-4 * radius;
+    let slack = 2.0f64.madd(deflection, FILE_SLACK);
     let (cx, cy) = (ball.contact.0 - corner.0, ball.contact.1 - corner.1);
     let across = |x: f64, y: f64| cx.madd(y - corner.1, -(cy * (x - corner.0))) / cx.hypot(cy);
     let side = across(ring.held, 0.0).signum();
@@ -353,7 +373,7 @@ fn is_all_material(
             if off <= 0.0 {
                 return Ok(false);
             }
-            if off > reach || reach < 0.01 * radius {
+            if off > reach || reach < 1e-3 * radius {
                 continue;
             }
             let long = [(a, b), (b, c), (c, a)].map(|(p, q)| (q - p).length());
@@ -484,7 +504,7 @@ pub fn fillet_past_narrow_ring(
     let Some(ball) = ball(topo, &ring, radius)? else {
         return Ok(None);
     };
-    if !is_all_material(topo, solid, &ring, &ball, radius)? {
+    if !is_all_material(topo, solid, rim, &ring, &ball, radius)? {
         log::debug!("fillet past a narrow ring: something stands in the round's way");
         return Ok(None);
     }
