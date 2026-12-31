@@ -22,8 +22,8 @@ use brepkit_topology::vertex::{Vertex, VertexId};
 use brepkit_topology::wire::{OrientedEdge, Wire, WireId};
 
 use crate::OperationsError;
-use crate::boolean::{BooleanOp, BooleanOptions, boolean_with_options};
-use crate::fillet_over_recess::{add_face, chained, ends, is_whole, samples, turned};
+use crate::classify::PointClassification;
+use crate::fillet_over_recess::{add_face, chained, cut_out, ends, is_whole, samples, turned};
 
 /// More mouths than this are not filled together.
 const MOST_MOUTHS: usize = 8;
@@ -34,6 +34,10 @@ const ALIKE: f64 = 1e-8;
 
 /// How much of the walls' shortest straight edge the slice takes.
 const SLICE: f64 = 0.5;
+
+/// How far down the slice the rounds may come: the hole is open under its
+/// floor, and a round that came through it would stand in the hole.
+const DEEPEST: f64 = 0.9;
 
 /// A mouth: the hole's wire in its plane face, that plane's outward normal,
 /// the way its walls run down into the part, and how deep the slice is.
@@ -81,21 +85,35 @@ pub fn fillet_over_mouths(
         log::debug!("fillet over mouths: the filled part does not round");
         return Ok(None);
     };
-    let mut result = rounded;
-    for tool in tools {
-        let exact = BooleanOptions {
-            mesh_fallback: false,
-            ..BooleanOptions::default()
-        };
-        result = match boolean_with_options(topo, BooleanOp::Cut, result, tool, exact) {
-            Ok(cut) => cut,
-            Err(e) => {
-                log::debug!("fillet over mouths: a slice does not cut: {e}");
-                return Ok(None);
-            }
-        };
+    if !stays_in_slices(topo, rounded, &mouths)? {
+        log::debug!("fillet over mouths: a round comes down to a slice's floor");
+        return Ok(None);
     }
+    let Some(result) = cut_out(topo, solid, filled, rounded, &tools, radius)? else {
+        return Ok(None);
+    };
     Ok(is_whole(topo, solid, filled, rounded, result, radius)?.then_some(result))
+}
+
+/// Whether the rounds on the filled part stay clear of the floors of the
+/// mouths' slices: `rounded` still holds the slice's walls near their feet.
+fn stays_in_slices(
+    topo: &Topology,
+    rounded: SolidId,
+    mouths: &[Mouth],
+) -> Result<bool, OperationsError> {
+    for mouth in mouths {
+        for oe in topo.wire(mouth.wire)?.edges() {
+            for p in samples(topo, oe.edge())? {
+                let low = p + mouth.down * (DEEPEST * mouth.deep);
+                let class = crate::classify::classify_point(topo, rounded, low, 0.0, 1e-7)?;
+                if class != PointClassification::Inside {
+                    return Ok(false);
+                }
+            }
+        }
+    }
+    Ok(true)
 }
 
 /// The holes with straight walls in the plane faces beside `edges`, with a

@@ -176,3 +176,80 @@ fn a_slanted_rod_with_a_flat() {
 fn a_slanted_rod_cut_just_past_its_axis() {
     check(Hole::Flatted { past: 0.03 });
 }
+
+/// Rounds the front top edge of a block with a straight bore of radius `BORE`
+/// at `(LENGTH / 2, away)`, `deep` under its top, at `radius`. With `gap`, a
+/// jaw of the same part stands that high over the top. The rounds may be
+/// refused; a solid must be the right one.
+fn refused_or_right(away: f64, deep: f64, radius: f64, gap: Option<f64>) {
+    const BORE: f64 = 3.0;
+    let case = format!("{away} from the edge, {deep} deep, radius {radius}, jaw over {gap:?}");
+    let mut topo = Topology::new();
+    let tall = HEIGHT + gap.map_or(0.0, |gap| gap + 10.0);
+    let mut solid = make_box(&mut topo, LENGTH, DEPTH, tall).unwrap();
+    if let Some(gap) = gap {
+        let open = make_box(&mut topo, LENGTH + 10.0, DEPTH - 10.0, gap).unwrap();
+        let place = Mat4::translation(-5.0, -5.0, HEIGHT);
+        transform_solid(&mut topo, open, &place).unwrap();
+        solid = exact(&mut topo, BooleanOp::Cut, solid, open);
+    }
+    let over = gap.unwrap_or(4.0) / 2.0;
+    let bore = make_cylinder(&mut topo, BORE, deep + over).unwrap();
+    let place = Mat4::translation(LENGTH / 2.0, away, HEIGHT - deep);
+    transform_solid(&mut topo, bore, &place).unwrap();
+    solid = exact(&mut topo, BooleanOp::Cut, solid, bore);
+    let edges: Vec<_> = solid_edges(&topo, solid)
+        .unwrap()
+        .into_iter()
+        .filter(|&e| {
+            let edge = topo.edge(e).unwrap();
+            [edge.start(), edge.end()].iter().all(|&v| {
+                let p = topo.vertex(v).unwrap().point();
+                p.y().abs() < 1e-6 && (p.z() - HEIGHT).abs() < 1e-6
+            })
+        })
+        .collect();
+    assert_eq!(edges.len(), 1, "{case}");
+    let before = solid_volume(&topo, solid, 0.01).unwrap();
+    let Ok(result) = fillet_v2(&mut topo, solid, &edges, radius) else {
+        return;
+    };
+    if !result.failed.is_empty() {
+        return;
+    }
+    let taken = before - solid_volume(&topo, result.solid, 0.01).unwrap();
+    let fine = 1000;
+    let step = radius / f64::from(fine);
+    let mut expected = 0.0;
+    for i in 0..fine {
+        let y = (f64::from(i) + 0.5) * step;
+        let chord = 2.0 * (BORE * BORE - (y - away).powi(2)).max(0.0).sqrt();
+        for j in 0..fine {
+            let under = (f64::from(j) + 0.5) * step;
+            if (radius - y).hypot(radius - under) > radius {
+                expected += (LENGTH - if under < deep { chord } else { 0.0 }) * step * step;
+            }
+        }
+    }
+    assert!(
+        (taken - expected).abs() < 2e-3 * expected,
+        "{case}: took off {taken}, expected {expected}"
+    );
+}
+
+/// The round comes down through the floor of the slice that is filled, into
+/// the hole under it.
+#[test]
+fn a_round_deeper_than_the_slice_makes_no_wrong_solid() {
+    for deep in [5.0, 6.0, 8.0, 10.0, 20.0] {
+        refused_or_right(4.0, deep, 10.0, None);
+    }
+}
+
+/// The tool that cuts the slice out again reaches the jaw over the mouth.
+#[test]
+fn a_part_that_stands_over_the_mouth_keeps_its_jaw() {
+    for gap in [2.0, 6.0, 9.0, 12.0] {
+        refused_or_right(5.0, 20.0, 6.0, Some(gap));
+    }
+}

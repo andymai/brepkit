@@ -51,6 +51,9 @@ const APART: f64 = 1e-6;
 /// side's edge along it may read: an edge is on its surface to a file's digits.
 const ON_EDGE: f64 = 1e-4;
 
+/// How far the part cut back out of its filling may be off its volume.
+const SAME: f64 = 1e-6;
+
 /// Points an edge is read at.
 const SAMPLES: u32 = 8;
 
@@ -88,28 +91,54 @@ pub fn fillet_over_recess(
             log::debug!("fillet over a recess: the filled part does not round");
             continue;
         };
-        let cut = boolean_with_options(
-            topo,
-            BooleanOp::Cut,
-            rounded,
-            tool,
-            BooleanOptions {
-                mesh_fallback: false,
-                ..BooleanOptions::default()
-            },
-        );
-        let cut = match cut {
-            Ok(cut) => cut,
-            Err(e) => {
-                log::debug!("fillet over a recess: cutting it back failed: {e}");
-                continue;
-            }
+        let Some(cut) = cut_out(topo, solid, filled, rounded, &[tool], radius)? else {
+            continue;
         };
         if is_whole(topo, solid, filled, rounded, cut, radius)? {
             return Ok(Some(cut));
         }
     }
     Ok(None)
+}
+
+/// `rounded` with `tools` cut out of it. `None` where one does not cut, or
+/// where the tools take more off the `filled` part than what filled `solid`:
+/// they reach out of the part past the mouth, and it may stand over them.
+pub fn cut_out(
+    topo: &mut Topology,
+    solid: SolidId,
+    filled: SolidId,
+    rounded: SolidId,
+    tools: &[SolidId],
+    radius: f64,
+) -> Result<Option<SolidId>, OperationsError> {
+    let mut cuts = [filled, rounded];
+    for part in &mut cuts {
+        for &tool in tools {
+            let exact = BooleanOptions {
+                mesh_fallback: false,
+                ..BooleanOptions::default()
+            };
+            *part = match boolean_with_options(topo, BooleanOp::Cut, *part, tool, exact) {
+                Ok(cut) => cut,
+                Err(e) => {
+                    log::debug!("fillet over a hole or recess: cutting it back failed: {e}");
+                    return Ok(None);
+                }
+            };
+        }
+    }
+    let [again, cut] = cuts;
+    let volume = |s| crate::measure::solid_volume(topo, s, 1e-2 * radius);
+    let (was, now) = (volume(solid)?, volume(again)?);
+    if (was - now).abs() > SAME * was {
+        log::debug!(
+            "fillet over a hole or recess: the tools take {} too much",
+            was - now
+        );
+        return Ok(None);
+    }
+    Ok(Some(cut))
 }
 
 /// Whether `cut` is valid, one piece, and lighter than `solid` by no more
