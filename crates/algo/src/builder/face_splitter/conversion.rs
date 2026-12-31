@@ -285,8 +285,15 @@ pub(super) fn boundary_edges_to_pcurve_with_images<S: std::hash::BuildHasher>(
         // wall's notch where a bore crosses its rim above the bore's centre),
         // and the walker read the notch as leaving the way the bore's lower
         // arc does. Two arcs of a great circle join antipodal points, and the
-        // shorter arc cannot tell them apart either: a ball's arc too.
-        let pcurve = if matches!(surface, FaceSurface::Plane { .. } | FaceSurface::Sphere(_)) {
+        // shorter arc cannot tell them apart either: a ball's arc too. So is
+        // a slanted section of a rod or cone running just over half round it.
+        let pcurve = if matches!(
+            surface,
+            FaceSurface::Plane { .. }
+                | FaceSurface::Sphere(_)
+                | FaceSurface::Cylinder(_)
+                | FaceSurface::Cone(_)
+        ) {
             let (stored_start, stored_end) = if forward {
                 (start_3d, end_3d)
             } else {
@@ -873,7 +880,9 @@ pub(super) fn uv_endpoints_from_pcurve(
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
-    use brepkit_math::curves::Circle3D;
+    use brepkit_math::curves::{Circle3D, Ellipse3D};
+    use brepkit_math::curves2d::Curve2D;
+    use brepkit_math::surfaces::CylindricalSurface;
     use brepkit_topology::edge::{Edge, EdgeCurve};
     use brepkit_topology::face::Face;
     use brepkit_topology::wire::{OrientedEdge, Wire};
@@ -933,6 +942,75 @@ mod tests {
                 edge.end_3d,
                 next.start_3d
             );
+        }
+    }
+
+    /// A rod cut away a hair past its axis between two parallel slanted
+    /// planes: its wall's two ellipse arcs run just over half round it, each
+    /// over the side of the rod that is there.
+    #[test]
+    fn slanted_arcs_just_over_half_round_a_rod_keep_to_its_wall() {
+        const PAST: f64 = 0.012;
+        let slope = 0.5_f64;
+        let x = (1.0 - PAST * PAST).sqrt();
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        let steep = Vec3::new(1.0, 0.0, slope);
+        for turned in [false, true] {
+            let mut topo = Topology::new();
+            let mut arcs = Vec::new();
+            for z in [0.0, 3.0] {
+                let ends = [x, -x].map(|x| {
+                    let at = Point3::new(x, -PAST, slope.madd(x, z));
+                    topo.add_vertex(Vertex::new(at, 1e-7))
+                });
+                let normal = Vec3::new(-slope, 0.0, 1.0).normalize().unwrap();
+                let (across, y) = (steep.normalize().unwrap(), Vec3::new(0.0, 1.0, 0.0));
+                let centre = Point3::new(0.0, 0.0, z);
+                let ellipse =
+                    Ellipse3D::with_axes(centre, normal, steep.length(), 1.0, across, y).unwrap();
+                let arc = Edge::new(ends[0], ends[1], EdgeCurve::Ellipse(ellipse));
+                arcs.push((topo.add_edge(arc), ends));
+            }
+            let [(low, low_ends), (high, high_ends)] = arcs[..] else {
+                unreachable!()
+            };
+            let right = topo.add_edge(Edge::new(low_ends[0], high_ends[0], EdgeCurve::Line));
+            let left = topo.add_edge(Edge::new(low_ends[1], high_ends[1], EdgeCurve::Line));
+            let mut ring = [(low, true), (left, true), (high, false), (right, false)];
+            if turned {
+                ring.reverse();
+                for (_, forward) in &mut ring {
+                    *forward = !*forward;
+                }
+            }
+            let ring = ring.iter().map(|&(e, way)| OrientedEdge::new(e, way));
+            let wire = topo.add_wire(Wire::new(ring.collect(), true).unwrap());
+            // The wall's angle is measured from its middle.
+            let wall = CylindricalSurface::with_ref_dir(
+                Point3::new(0.0, 0.0, 0.0),
+                up,
+                1.0,
+                Vec3::new(0.0, 1.0, 0.0),
+            )
+            .unwrap();
+            let surface = FaceSurface::Cylinder(wall);
+            let wire_pts = collect_wire_points(&topo, wire);
+            let edges = boundary_edges_to_pcurve(&topo, wire, &surface, &wire_pts, None);
+            let mut seen = 0;
+            for edge in &edges {
+                let (EdgeCurve::Ellipse(_), Curve2D::Nurbs(curve)) = (&edge.curve_3d, &edge.pcurve)
+                else {
+                    continue;
+                };
+                seen += 1;
+                let (t0, t1) = (curve.knots()[0], curve.knots()[curve.knots().len() - 1]);
+                for k in 0..=16 {
+                    let uv = curve.evaluate((t1 - t0).madd(f64::from(k) / 16.0, t0));
+                    let p = surface.evaluate(uv.x(), uv.y()).unwrap();
+                    assert!(p.y() > -PAST - 1e-4, "turned {turned}: {uv:?} is at {p:?}");
+                }
+            }
+            assert_eq!(seen, 2, "turned {turned}");
         }
     }
 
