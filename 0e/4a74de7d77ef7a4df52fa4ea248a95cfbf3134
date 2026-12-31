@@ -1,0 +1,119 @@
+.claude/skills/README.md
+  s_4af2163ce81f7c::t_3749db27e194b4 22,37
+.claude/skills/add-operation/SKILL.md
+  s_4af2163ce81f7c::t_19cdcd903ed72c 3,10,16,23-44,47,53,58
+.claude/skills/add-operation/reference.md
+  s_4af2163ce81f7c::t_82691fa90cc7b6 74
+.claude/skills/boolean-debugging/reference.md
+  s_4af2163ce81f7c::t_b5b0faab6b7bc4 91
+.claude/skills/io-formats/SKILL.md
+  s_4af2163ce81f7c::t_86290dc4bf0837 19,156,158-171
+.claude/skills/layer-boundaries/SKILL.md
+  s_4af2163ce81f7c::t_4e1df5680c871d 14-15,24,48,50,85-86,88,90
+.claude/skills/layer-boundaries/reference.md
+  s_4af2163ce81f7c::t_586ebb1b659d50 14,27,29-30,35-36,38,40,84
+.claude/skills/module-map/SKILL.md
+  s_4af2163ce81f7c::t_cc2cf04087ba4b 1-28
+.claude/skills/module-map/algo.md
+  s_4af2163ce81f7c::t_bfb945b814c4e1 1-35
+.claude/skills/module-map/blend.md
+  s_4af2163ce81f7c::t_dd39ea4d0a2fd8 1-25
+.claude/skills/module-map/check.md
+  s_4af2163ce81f7c::t_969e92c6c31049 1-34
+.claude/skills/module-map/geometry.md
+  s_4af2163ce81f7c::t_559fb50b4e7796 1-21
+.claude/skills/module-map/heal.md
+  s_4af2163ce81f7c::t_16d2ba1b42cc6c 1-46
+.claude/skills/module-map/io.md
+  s_4af2163ce81f7c::t_fc3b9ba0788f26 1-15
+.claude/skills/module-map/math.md
+  s_4af2163ce81f7c::t_e6b1600277d14e 1-45
+.claude/skills/module-map/offset.md
+  s_4af2163ce81f7c::t_6fd1caeff070e1 1-17
+.claude/skills/module-map/operations.md
+  s_4af2163ce81f7c::t_b17eeeb40b31f0 1-54
+.claude/skills/module-map/render.md
+  s_4af2163ce81f7c::t_84b1c3d22831d8 1-13
+.claude/skills/module-map/sketch.md
+  s_4af2163ce81f7c::t_de20e1bc78efd6 1-13
+.claude/skills/module-map/topology.md
+  s_4af2163ce81f7c::t_f32cd20872e4bf 1-18
+.claude/skills/module-map/wasm.md
+  s_4af2163ce81f7c::t_d4dd85be5c7318 1-33
+.claude/skills/parity-benchmarking/SKILL.md
+  s_4af2163ce81f7c::t_7d3619b74df61c 99
+.claude/skills/pr-workflow/SKILL.md
+  s_4af2163ce81f7c::t_78f43c30d55d3f 29,91
+.claude/skills/pr-workflow/reference.md
+  s_4af2163ce81f7c::t_b1d9b0f4c9c48c 3,140
+.claude/skills/release-flow/SKILL.md
+  s_4af2163ce81f7c::t_43c61ed4301f26 3
+.claude/skills/release-flow/reference.md
+  s_4af2163ce81f7c::t_2fb146409a1a73 33-55
+.claude/skills/testing/SKILL.md
+  s_4af2163ce81f7c::t_7a45adac9104cb 96
+.claude/skills/testing/reference.md
+  s_4af2163ce81f7c::t_8f947cdeaf3e7c 55,71
+.claude/skills/wasm-bindings/SKILL.md
+  s_4af2163ce81f7c::t_101b1725fa9940 24-51,54,89
+.release-please-manifest.json
+  s_4af2163ce81f7c::t_a3a5e28a051932 2
+CHANGELOG.md
+  s_4af2163ce81f7c::t_6ea1de2809b00a 3-28
+CLAUDE.md
+  s_4af2163ce81f7c::t_5a3c07f7614ac2 7-10,17-36,40-41,47-48,52-54,56,58-63,65-68,70,75-77,80-87,91-92,95-98,100-103,106-110,113-115,117-119,121,123-130,132-133,140,152-162,166-173,177-182,186-192
+Cargo.toml
+  s_4af2163ce81f7c::t_2065d076900601 15,58-68
+STABILITY.md
+  s_4af2163ce81f7c::t_5a575b8008fd25 54
+crates/algo/src/builder/face_splitter/conversion.rs
+  s_4af2163ce81f7c::t_633170cd9664df 288-296,883-885,948-1016
+crates/blend/src/corner.rs
+  s_4af2163ce81f7c::t_66a29227a30a29 15-18,7883-7884,7923-7954
+crates/blend/src/corner/step.rs
+  s_4af2163ce81f7c::t_5ab034456f1a13 1-496
+crates/blend/src/fillet_builder.rs
+  s_4af2163ce81f7c::t_35d5244883ae39 6765-6777,6812-6819,6871-6872,6907-6909,6911,6961,7712-7714,7721,7755,7765,7814-7815
+crates/blend/src/fillet_builder/support_switch.rs
+  s_4af2163ce81f7c::t_187720dbe27472 267-271,913-979
+crates/blend/src/trimmer.rs
+  s_4af2163ce81f7c::t_d24aebadfba095 71-73,108,112-117,2059-2105,2108,2115-2116,2119-2121,2766,2884-2890,2895-2901,2930-2936,2938-2951,5822
+crates/io/tests/fillet_contact_across_wall_seam.rs
+  s_4af2163ce81f7c::t_ae2da409f527c0 140-187
+crates/math/src/nurbs/intersection/chaining.rs
+  s_4af2163ce81f7c::t_66e3f2e61a151b 9,20-21,26,33
+crates/math/src/nurbs/intersection/surface_marching.rs
+  s_4af2163ce81f7c::t_85735fd197ee89 1281-1330
+crates/math/src/nurbs/intersection/surface_seeding.rs
+  s_4af2163ce81f7c::t_ea1163132ff676 22,380-424,437,477-482
+crates/math/src/nurbs/intersection/tests.rs
+  s_4af2163ce81f7c::t_1a6d7c1b0355c1 1524,1547-1548,3686,3697-3778
+crates/operations/src/tessellate/nurbs.rs
+  s_4af2163ce81f7c::t_cbb984df6efde9 1352-1353,1372-1375
+crates/operations/src/tessellate/tests.rs
+  s_4af2163ce81f7c::t_846695ef9fca9f 5673-5712
+crates/operations/tests/fillet_past_a_short_step.rs
+  s_4af2163ce81f7c::t_b597ee68d2ffdf 1-92
+crates/operations/tests/fillet_tangent_kink.rs
+  s_4af2163ce81f7c::t_b01d523252f88d 11-14,21,24,27,29,32,179-273
+crates/operations/tests/wall_arc_past_half_turn.rs
+  s_4af2163ce81f7c::t_c6a2e8912e841d 1-183
+crates/topology/src/edge.rs
+  s_4af2163ce81f7c::t_0ea6acbb7e93dd 201-204,310-329,997-1052
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0e4a74de7d77ef7a4df52fa4ea248a95cfbf3134",
+  "prompts": {},
+  "sessions": {
+    "s_4af2163ce81f7c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7b1b2dd4-1870-4aa9-9917-8c4a24d4e4c8",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
