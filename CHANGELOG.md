@@ -1,5 +1,17 @@
 # Changelog
 
+## [4.13.0](https://github.com/andymai/brepkit/compare/v4.12.27...v4.13.0) (2026-12-31)
+
+
+### Features
+
+* **operations:** round an edge a recess's or hole's mouth reaches under ([#3136](https://github.com/andymai/brepkit/issues/3136)) ([b17224c](https://github.com/andymai/brepkit/commit/b17224c220ec83e64dbc1f64be8bd1279f4519e0))
+
+
+### Bug Fixes
+
+* **blend:** run a leg on to the round under its foot ([#3151](https://github.com/andymai/brepkit/issues/3151)) ([831c0fd](https://github.com/andymai/brepkit/commit/831c0fd6ed52f2928a30d19df3d7556aedd6f3be))
+
 ## [4.12.27](https://github.com/andymai/brepkit/compare/v4.12.26...v4.12.27) (2026-12-31)
 
 
