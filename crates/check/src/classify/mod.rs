@@ -341,7 +341,7 @@ pub fn classify_point_robust(
 
 /// The solid's faces in a BVH over their bounding boxes, built once per
 /// point so each ray only tests the faces whose box it meets, with what
-/// each sphere or NURBS face builds for its crossings kept once built.
+/// each face builds for its crossings kept once built.
 struct FaceBvh {
     faces: Vec<FaceId>,
     aabbs: Vec<brepkit_math::aabb::Aabb3>,
