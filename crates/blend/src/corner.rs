@@ -8429,9 +8429,7 @@ fn plan_walked_junction_crossing(
     } else {
         (section_b.p2, section_b.p1)
     };
-    // A walked `A`'s contact on `F` stops short of `WB`; a straight one's line
-    // reaches it either way.
-    if !on_wall(s) || !on_wall(bw_end) || (plane.is_some() && off(af_end)? >= -tol) {
+    if !on_wall(s) || !on_wall(bw_end) {
         return None;
     }
 
@@ -8564,8 +8562,9 @@ fn plan_walked_junction_crossing(
         let data = topo.edge(edge).ok()?;
         edge_direction_away_from(topo, data, junction.vertex)
     })?;
-    // A walked `B`'s end section does not stand quite square to its edge.
-    let slack = if plane.is_some() { tol } else { 1e-3 * radius };
+    // A walked `B`'s end section does not stand square to its edge where its
+    // wall's patch runs aslant, and its band runs on past it.
+    let slack = if plane.is_some() { tol } else { 0.1 * radius };
     let crease = fitted_crease(
         |count| {
             // To the crossing itself, on both rounds: a contact's end taken
