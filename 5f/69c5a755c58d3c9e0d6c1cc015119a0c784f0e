@@ -1,0 +1,63 @@
+.claude/skills/module-map/check.md
+  s_47fff9c8ad3241::t_6dfde87c2f8928 12
+crates/check/src/classify/boundary.rs
+  s_4af2163ce81f7c::t_bb94a35a64e18e 8,13,19,24,50-70,74-80,82-100,315,319-326,381-382,393-394,397,401,415,462,480,484-485,489-493,497,499-510,513,515-520,522,528-529,531,534-535,540,547-548,555,558,565-578,581-583,588-593,653-659,667,678,690,1367,1371-1372,1390-1394,1450-1456,1459,1461-1462,1464-1475,1478-1512,1515-1532,1552,1557-1558,1561-1562,1567-1569,1572,1588-1589,1630-1641,1648-1649,1657,1661,1663,1677-1684,1686-1690,1692,1718-1719,1722,1725,1732-1733,1735-1736
+crates/check/src/classify/mod.rs
+  s_4af2163ce81f7c::t_d1ef73fbbf8c66 344
+crates/check/src/lib.rs
+  s_4af2163ce81f7c::t_469b7a4b03f6a3 18
+crates/check/src/outline.rs
+  s_4af2163ce81f7c::t_6b434605b44970 1-734
+crates/check/src/util.rs
+  s_4af2163ce81f7c::t_dab18a6e393a6a 90-91,100-101
+crates/io/tests/classify_across_a_gap_in_a_rim.rs
+  s_39459d0d96e6f1::t_39e2d662397d6a 1-269
+crates/io/tests/classify_an_import_with_vertices_apart.rs
+  s_39459d0d96e6f1::t_40c624a9e99f43 1-121
+crates/math/src/region2d.rs
+  s_e657dd9f1dda20::t_c93e7a32391b71 62-136,400-444
+crates/operations/tests/classify_beside_a_spline_rim.rs
+  s_4af2163ce81f7c::t_18b661fbd4ad38 1-249
+crates/topology/src/planar.rs
+  s_4af2163ce81f7c::t_b67af070aabdbd 8,779-781,792,794,796-802,809,1272-1333
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5f69c5a755c58d3c9e0d6c1cc015119a0c784f0e",
+  "prompts": {},
+  "sessions": {
+    "s_39459d0d96e6f1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "1ebc3922-c48b-5f52-8836-f9b8e985221a",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_47fff9c8ad3241": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8e120a2b-3921-4806-8f7b-d9c372692977",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_4af2163ce81f7c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7b1b2dd4-1870-4aa9-9917-8c4a24d4e4c8",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_e657dd9f1dda20": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "0805d3f9-b8f1-46f5-895b-2cbf0a0976c8",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
