@@ -11,7 +11,7 @@ use brepkit_math::mat::Mat4;
 use brepkit_math::nurbs::fitting::interpolate;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_operations::blend_ops::fillet_v2;
-use brepkit_operations::loft::loft;
+use brepkit_operations::loft::{loft, loft_smooth};
 use brepkit_operations::measure::solid_volume;
 use brepkit_operations::mirror::mirror;
 use brepkit_operations::transform::transform_solid;
@@ -118,10 +118,25 @@ fn shared(slopes: [f64; 2], sine: f64, r: f64) -> f64 {
         .sum()
 }
 
+/// The plate with its B-spline walls curved going down: at depth `d` they are
+/// set out by `a * d - b * d^2`.
+fn bulging_plate(topo: &mut Topology, (a, b): (f64, f64)) -> SolidId {
+    let faces = [HEIGHT, 0.5 * HEIGHT, 0.0].map(|d| {
+        let lean = a * d - b * d * d;
+        outline(topo, HEIGHT - d, (lean, 0.0))
+    });
+    loft_smooth(topo, &faces).unwrap()
+}
+
 /// The plate leaning by `lean`, posed, and its picks.
 fn posed(topo: &mut Topology, pose: &str, lean: (f64, f64)) -> (SolidId, [EdgeId; 3]) {
-    let turn = Mat4::translation(30.0, -20.0, 5.0) * Mat4::rotation_z(0.7) * Mat4::rotation_x(1.1);
     let solid = plate(topo, lean);
+    place(topo, pose, solid)
+}
+
+/// The plate `solid`, posed, and its picks.
+fn place(topo: &mut Topology, pose: &str, solid: SolidId) -> (SolidId, [EdgeId; 3]) {
+    let turn = Mat4::translation(30.0, -20.0, 5.0) * Mat4::rotation_z(0.7) * Mat4::rotation_x(1.1);
     let picked = picks(topo, solid, -1.0);
     match pose {
         "turned" => {
@@ -175,6 +190,41 @@ fn check_line_and_spline(pose: &str) {
             let want = shared([0.0, lean * sine / HEIGHT], sine, r);
             assert!(
                 (both - want).abs() < 0.01 * want,
+                "{at}: the rounds share {both}, not {want}"
+            );
+        }
+    }
+}
+
+/// The straight edge and the left B-spline where its wall bulges, upright or
+/// nearly at some depth the rounds reach, or stands a hair off upright.
+fn check_bulge(pose: &str) {
+    let sine = direction(false).1.abs();
+    for bulge in [
+        (0.02, 0.01),
+        (0.00118, 0.00177),
+        (0.0005, 0.00177),
+        (0.02, 0.05),
+        (-0.0013, 0.0),
+        (-1.2e-6, -9.1e-5),
+        (2.7e-5, 9.8e-5),
+        (-4.6e-6, 4.1e-6),
+        (3e-8, 0.0),
+    ] {
+        for r in [0.05, 0.2, 0.4, 1.0] {
+            let at = format!("{pose}, bulge {bulge:?}, r {r}");
+            let mut topo = Topology::new();
+            let solid = bulging_plate(&mut topo, bulge);
+            let (solid, [line, spline, _]) = place(&mut topo, pose, solid);
+            let off = |set: &[EdgeId], faces| taken(&topo, solid, set, r, faces, &at);
+            let both = off(&[line], 6) + off(&[spline], 6) - off(&[line, spline], 7);
+            // The wall's slope over the depth the rounds take is small: the
+            // shared volume is an upright wall's, but for about that much.
+            // The last term is what the measure of the whole plate leaves.
+            let slope = bulge.0.abs() + 2.0 * r * bulge.1.abs();
+            let want = shared([0.0, 0.0], sine, r);
+            assert!(
+                (both - want).abs() < (0.01 + 2.0 * slope) * want + 1e-5,
                 "{at}: the rounds share {both}, not {want}"
             );
         }
@@ -252,4 +302,19 @@ fn tip_turned() {
 #[test]
 fn tip_mirrored() {
     check_tip("mirrored");
+}
+
+#[test]
+fn bulging_wall_as_built() {
+    check_bulge("as built");
+}
+
+#[test]
+fn bulging_wall_turned() {
+    check_bulge("turned");
+}
+
+#[test]
+fn bulging_wall_mirrored() {
+    check_bulge("mirrored");
 }

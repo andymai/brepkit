@@ -40,7 +40,7 @@ use brepkit_topology::face::{FaceId, FaceSurface};
 use brepkit_topology::vertex::VertexId;
 
 use crate::BlendError;
-use crate::corner::shared_and_walls;
+use crate::corner::{find_equal_two_edge_miter_junctions, shared_and_walls};
 use crate::fillet_plan::{CornerClassification, FilletPlan, VertexJunction};
 use crate::section::CircSection;
 use crate::stripe::{Stripe, StripeResult};
@@ -382,9 +382,8 @@ fn end_carry(
     };
     let offset = |p: Point3| to.offset(p).unwrap_or(f64::NAN);
     let tol = 1e-7 * section.radius.max(1.0);
-    // Nor is a point that does not project on to the wall.
     let at_end = offset(on_wall(section).0);
-    if at_end.is_nan() || at_end.abs() <= tol {
+    if at_end.is_nan() || at_end.abs() <= 1e-3 * tol {
         return Ok(None);
     }
     // The round's sections outwards, its own and then those past its end,
@@ -487,12 +486,14 @@ fn end_carry(
     {
         return Ok(None);
     }
-    // Nor do they lie just before it, where it is cut back.
-    let kept = past[..k.min(own)]
+    // Nor do they lie just before it: a fit through two sections nearly one
+    // misses both.
+    let before = past[..k]
         .iter()
-        .rposition(|s| k >= own || (s.center - last.center).length() > 0.1 * last.radius)
+        .rposition(|s| (s.center - last.center).length() > 0.1 * last.radius)
         .map_or(0, |i| i + 1);
-    let mut sections: Vec<CircSection> = past[own.min(k)..k].iter().map(|&s| s.clone()).collect();
+    let kept = before.min(own);
+    let mut sections: Vec<CircSection> = past[kept..before].iter().map(|&s| s.clone()).collect();
     sections.push(last);
     Ok(Some(EndCarry {
         end,
@@ -537,12 +538,13 @@ fn straight_run_on(
     };
     let run = axis * along;
     let deeper = (from + run - vertex).length() > (on_a - vertex).length() + tol;
-    // Past the wall: back to it, where the carried round reaches farther and
-    // notches the wall `b` runs along. A contact ending a hair past an edge
-    // can neither split it nor leave it whole.
-    let back = run.dot(b.sections[1 - end].center - section.center) > 0.0 && run.length() > tol;
-    let most = if deeper { 1.0 } else { 0.1 };
-    Ok(((deeper || back) && run.length() <= most * section.radius).then_some((end, run)))
+    // Where it does not reach farther it still ends on the wall, run on or
+    // back to it: short of it the round it ends on does not meet it, and a
+    // contact ending a hair past an edge can neither split it nor leave it
+    // whole. Far past the wall it is cut where the two meet.
+    let back = run.dot(b.sections[1 - end].center - section.center) > 0.0;
+    let most = if back && !deeper { 0.1 } else { 1.0 };
+    Ok((run.length() <= most * section.radius).then_some((end, run)))
 }
 
 /// `b`, a straight round, with its end `end` moved by `run` along its spine:
@@ -647,8 +649,14 @@ pub(super) fn carry_walked_rounds_to_junction_walls(
 ) -> Result<HashSet<VertexId>, BlendError> {
     let mut ends: HashMap<usize, StripeEnds> = HashMap::new();
     let mut runs: Vec<(VertexId, usize, usize, Vec3)> = Vec::new();
+    // A mitre takes a corner whose walls stand square to the face.
+    let mitred: HashSet<VertexId> = find_equal_two_edge_miter_junctions(topo, plan)
+        .into_iter()
+        .map(|mitre| mitre.vertex)
+        .collect();
     for junction in &plan.junctions {
-        if junction.classification != CornerClassification::Junction
+        if mitred.contains(&junction.vertex)
+            || junction.classification != CornerClassification::Junction
             || junction.unselected_sharp_edges.len() != 1
             || junction.face_fan.len() != 3
         {

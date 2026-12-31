@@ -3127,7 +3127,10 @@ fn rebuild_mapped_parametric_face(
                             }
                         }
                         let tt = refined_minimum(miss_at, best_t, step, span);
-                        beside |= open_end && inside(tt);
+                        // An edge being rounded goes with what is cut off.
+                        beside |= open_end
+                            && inside(tt)
+                            && !restriction_for_edge.contains_key(&oriented.edge());
                         if miss_at(tt) > 1e-6 {
                             continue;
                         }

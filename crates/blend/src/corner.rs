@@ -8539,7 +8539,7 @@ fn plan_walked_junction_crossing(
     let r_at_end = (r - bw_end).length() <= TOL;
     if (q - af_end).length() <= tol
         || (q - bf_end).length() <= tol
-        || (r - s).length() <= tol
+        || (r - s).length() <= TOL
         || (r - f_end).length() <= tol
     {
         return None;
