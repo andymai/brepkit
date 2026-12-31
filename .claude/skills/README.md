@@ -19,6 +19,7 @@ only this repo and CLAUDE.md as context.
 | [numerical-robustness](numerical-robustness/SKILL.md) | Results flip under tiny input nudges, seams and periodic geometry misbehave, or code compares, hashes, or buckets floats. |
 | [tessellation](tessellation/SKILL.md) | Mesh cracks at face boundaries, boundary edges or non-manifold edges appear, or you are adding a face mesher in `crates/operations/src/tessellate/`. |
 | [add-operation](add-operation/SKILL.md) | Adding or extending a modeling operation in `crates/operations`, end to end through tests and wasm exposure. |
+| [module-map](module-map/SKILL.md) | Finding which file in a crate does a given job, or updating the map after you add, move or split a file. |
 | [layer-boundaries](layer-boundaries/SKILL.md) | Adding a workspace dep, placing new code in a crate, adding an `EdgeCurve` or `FaceSurface` variant, or fixing a boundaries CI failure. |
 | [wasm-bindings](wasm-bindings/SKILL.md) | Adding `BrepKernel` methods, wiring `executeBatch`, building the wasm package, or debugging wasm-only failures. |
 | [io-formats](io-formats/SKILL.md) | A STEP or other file imports wrong (dropped solids, all-NURBS, hard entity errors), verifying writer round-trips, capturing a faithful fixture, or adding a format in `crates/io`. |
@@ -33,7 +34,7 @@ only this repo and CLAUDE.md as context.
 
 1. Doctrine and verification: `roadmap`, `debugging-doctrine`, `solid-verification`, `numerical-robustness`, `testing`.
 2. The engine: `boolean-debugging`, `fillet-blend`, `analytic-preservation`, `tessellation`.
-3. Building: `layer-boundaries`, `add-operation`, `wasm-bindings`, `io-formats`, `render-verify`.
+3. Building: `module-map`, `layer-boundaries`, `add-operation`, `wasm-bindings`, `io-formats`, `render-verify`.
 4. Shipping: `pr-workflow`, `profiling`, `parity-benchmarking`, `release-flow`.
 
 ## Glossary

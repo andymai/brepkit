@@ -16,7 +16,7 @@ a file. The reader must be trustworthy first.
   cylinders/planes.
 - Proving a written file re-reads with its geometry intact (writer conformance).
 - Capturing a fixture from a real file and confirming it is faithful (analytic, not lossy).
-- Adding or extending a format (deltas over CLAUDE.md Recipe 2 are here).
+- Adding or extending a format (Recipe 2 of the CLAUDE.md cookbook).
 
 ## Format matrix
 
@@ -153,10 +153,22 @@ Sanity-check output two ways: (a) re-read it and run the type + volume asserts a
 (pattern `step_output_has_valid_syntax` checks the `ISO-10303-21;` / `HEADER;` / `DATA;` /
 `END-ISO-10303-21;` envelope); (b) open it in an external STEP viewer.
 
-## Adding a format: deltas over CLAUDE.md Recipe 2
+## Adding a format (Recipe 2)
 
-Recipe 2 covers the module scaffold, `lib.rs` `pub mod`, and signatures. It omits or gets
-wrong:
+Pattern: `obj/` (simplest), `step/` (most complex).
+
+1. Create `io/src/format/mod.rs`, with `reader.rs` and `writer.rs` beside it.
+2. Add the module to `io/src/lib.rs`.
+3. Writer: text formats return `String`, binary formats return `Vec<u8>`.
+   - B-Rep, text: `pub fn write_step(topo: &Topology, solids: &[SolidId]) -> Result<String, IoError>`
+   - Mesh, binary: `pub fn write_ply(topo, solids, deflection, format) -> Result<Vec<u8>, IoError>`
+4. Reader: a B-Rep reader takes the input first and `topo` second, and returns every solid
+   in the file: `pub fn read_step(input: &str, topo: &mut Topology) -> Result<Vec<SolidId>, IoError>`.
+   A mesh format has two readers, as "Mesh reader convention" below says.
+5. Add the bindings `importFormat` and `exportFormat` in `bindings/io.rs`.
+6. Add rows for the files to `.claude/skills/module-map/io.md`.
+
+Details:
 
 - **wasm bindings live in `bindings/io.rs`, not `kernel.rs`.** The whole file is
   `#![cfg(feature = "io")]` and `io` is a **default** feature; bindings are auto-gated, add
