@@ -11,8 +11,8 @@ brepkit is a strict layered DAG (L0 math up to L4 wasm/render). This skill cover
 
 ```bash
 ./scripts/check-boundaries.sh          # verify crate deps; exit 0 = "✅ All crate boundaries valid."
-rg -l 'EdgeCurve::' crates/*/src/      # all files matching EdgeCurve variants (~110 files)
-rg -l 'FaceSurface::' crates/*/src/    # all files matching FaceSurface variants (~130 files)
+rg -l 'EdgeCurve::' crates/*/src/      # all files matching EdgeCurve variants
+rg -l 'FaceSurface::' crates/*/src/    # all files matching FaceSurface variants
 rg -n '_ =>' crates/io/src/step/writer.rs crates/io/src/iges/writer.rs crates/operations/src/offset_face.rs
 ```
 
@@ -21,7 +21,7 @@ rg -n '_ =>' crates/io/src/step/writer.rs crates/io/src/iges/writer.rs crates/op
 | CI `boundaries` job fails / `VIOLATION: crates/X depends on brepkit-Y` | Cargo dep added against the layer table | Remove the dep; move the code to a layer where the dep is legal, or invert the dependency |
 | `use brepkit_x::...` fails to resolve in crate Y | Y's layer may not depend on x | Same as above; do NOT add the dep to "make it compile" |
 | "two different versions of crate `brepkit-topology`" type errors | A higher-layer crate was added as a dev-dep of topology | Revert; use topology's `test-utils` feature instead (see below) |
-| Hundreds of `non-exhaustive patterns` errors after adding an enum variant | Expected; matches are exhaustive by design | Work through them; this IS the checklist (see procedure below) |
+| Hundreds of `non-exhaustive patterns` errors after adding an enum variant | Expected; most matches are exhaustive | Work through them, then audit the `_ =>` arms, which the compiler does not report (see procedure below) |
 | New analytic surface pair silently returns "no intersection" | `_ => Ok(None)` fallback in `try_algebraic_intersection` | Add the pair arm deliberately; the compiler will not flag this one (see reference.md, AnalyticSurface) |
 
 ## The boundary check
@@ -45,9 +45,9 @@ Nuances:
 Full procedure with checkpoints: see [reference.md](reference.md), "Variant-add procedure". Summary:
 
 1. Both enums live in topology: `EdgeCurve` in `crates/topology/src/edge.rs`, `FaceSurface` in `crates/topology/src/face.rs`.
-2. All production match arms are exhaustive (no `_ =>` wildcards). The compiler is the authoritative checklist: add the variant, run `cargo build --workspace`, and fix every flagged site. Do not hand-maintain a file list.
+2. Most production matches are exhaustive: add the variant, run `cargo build --workspace`, and fix every flagged site. Many are not (in December 2026 over 200 matches on these enums had a `_ =>` arm, most of them in `algo`, `operations` and `blend`), and `if let` and `matches!` are never flagged. Audit those sites by hand from the `rg -l` lists above. Do not hand-maintain a file list.
 3. The delegate methods absorb most call sites. They are inherent methods on the enums themselves (not in `math/src/traits.rs`, which holds the `ParametricCurve`/`ParametricSurface` traits for concrete geometry types). Call sites using `EdgeCurve::evaluate_with_endpoints`, `FaceSurface::evaluate`, `as_analytic`, etc. need no change; only the delegate impl gets a new arm.
-4. After the build is green, rescan the three files historically prone to re-introduced wildcards (`rg -n '_ =>'` on them): `io/src/step/writer.rs`, `io/src/iges/writer.rs`, `operations/src/offset_face.rs`. Wildcards inside `#[cfg(test)]` blocks are acceptable; production wildcards are not.
+4. After the build is green, audit the `_ =>` arms in the files that match on the enum. Three files must have none in production code: `io/src/step/writer.rs`, `io/src/iges/writer.rs`, `operations/src/offset_face.rs`. Wildcards inside `#[cfg(test)]` blocks are acceptable. Do not add a new production one anywhere.
 5. If the new surface is analytic, also extend `AnalyticSurface` in `crates/math/src/analytic_intersection.rs` and check its one compiler-invisible fallback. Details in reference.md.
 
 ## The dev-dependency cycle trap
@@ -82,12 +82,12 @@ Put code in the lowest layer whose allowed deps suffice, except tessellation and
 | Boolean/classification engine internals | L2 `crates/algo/src/` |
 | Fillet/chamfer engine | L2 `crates/blend/src/` |
 | Healing, validation, properties, distance, solid offset, 2D constraints | L2 `heal` / `check` / `offset` / `sketch` |
-| User-facing modeling op, measure, tessellation | L3 `crates/operations/src/` (CLAUDE.md Recipe 3; see add-operation skill) |
-| New file format | L3 `crates/io/src/<format>/` (CLAUDE.md Recipe 2) |
+| User-facing modeling op, measure, tessellation | L3 `crates/operations/src/` (see add-operation skill) |
+| New file format | L3 `crates/io/src/<format>/` (see io-formats skill) |
 | GPU rendering or display meshing | L4 `crates/render/src/` (leaf) |
-| JS-facing API | L4 `crates/wasm/src/bindings/` (CLAUDE.md Recipe 4; see wasm-bindings skill) |
+| JS-facing API | L4 `crates/wasm/src/bindings/` (see wasm-bindings skill) |
 
-For the exact file within a crate, use the CLAUDE.md Module Map.
+For the exact file within a crate, use the module-map skill.
 
 ## Anti-patterns
 
