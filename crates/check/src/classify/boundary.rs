@@ -1542,7 +1542,18 @@ pub fn plane_hit_inside(
         return Ok(None);
     };
     let tol = brepkit_math::tolerance::Tolerance::new().linear;
-    pieces.extend(brepkit_math::region2d::closing_segments(&pieces, tol));
+    // One piece for each edge, wire by wire.
+    let face = topo.face(face_id)?;
+    let (mut closing, mut from) = (Vec::new(), 0);
+    for wire in std::iter::once(face.outer_wire()).chain(face.inner_wires().iter().copied()) {
+        let to = (from + topo.wire(wire)?.edges().len()).min(pieces.len());
+        closing.extend(brepkit_math::region2d::closing_segments(
+            &pieces[from..to],
+            tol,
+        ));
+        from = to;
+    }
+    pieces.extend(closing);
     Ok(brepkit_math::region2d::point_in_region(
         &pieces,
         Point2::new(0.0, 0.0),
@@ -1754,6 +1765,45 @@ mod tests {
         let p = tor.evaluate(0.3, 5.5);
         let (pu, pv) = tor.project_point_nearest(p);
         assert!((pu - 0.3).abs() < 1e-9 && (pv - 5.5).abs() < 1e-9);
+    }
+
+    /// A square plate whose corners a file leaves open by 1e-5: the first ray
+    /// from the point runs out through the gap at one of them.
+    #[test]
+    fn a_ray_out_through_an_open_corner_of_a_flat_face_is_counted() {
+        use brepkit_math::frame::Frame3;
+        use brepkit_topology::edge::{Edge, EdgeCurve};
+        use brepkit_topology::face::Face;
+        use brepkit_topology::vertex::Vertex;
+        use brepkit_topology::wire::{OrientedEdge, Wire};
+
+        let (normal, gap) = (Vec3::new(0.0, 0.0, 1.0), 1e-5);
+        let origin = Point3::new(0.0, 0.0, 0.0);
+        let frame = Frame3::from_normal(origin, normal).unwrap();
+        // The first ray runs at 0.613 in the plane's frame, so 0.4 from a side.
+        let (sin, cos) = (0.613_f64 - 0.4).sin_cos();
+        let (along, up) = (frame.x * cos + frame.y * sin, frame.y * cos - frame.x * sin);
+        let at = |a: f64, b: f64| origin + along * a + up * b;
+        let corners = [at(0.0, 0.0), at(1.0, 0.0), at(1.0, 1.0), at(0.0, 1.0)];
+        let mut topo = Topology::new();
+        let edges = (0..4)
+            .map(|i| {
+                let (a, b) = (corners[i], corners[(i + 1) % 4]);
+                let a_vertex = topo.add_vertex(Vertex::new(a, 1e-7));
+                let b_vertex = topo.add_vertex(Vertex::new(b + (a - b) * gap, 1e-7));
+                let edge = Edge::new(a_vertex, b_vertex, EdgeCurve::Line);
+                OrientedEdge::new(topo.add_edge(edge), true)
+            })
+            .collect();
+        let wire = topo.add_wire(Wire::new(edges, true).unwrap());
+        let plane = FaceSurface::Plane { normal, d: 0.0 };
+        let face = topo.add_face(Face::new(wire, vec![], plane));
+        let (sin, cos) = 0.4_f64.sin_cos();
+        for (far, inside) in [(-0.4, true), (0.4, false)] {
+            let p = at(1.0 + far * cos, 1.0 - 0.5 * gap + far * sin);
+            let read = plane_hit_inside(&topo, face, p, normal).unwrap();
+            assert_eq!(read, Some(inside), "{far} along the ray from the gap");
+        }
     }
 
     /// A patch round a unit sphere's pole whose rim dips below the equator is

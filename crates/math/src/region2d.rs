@@ -63,14 +63,72 @@ pub fn point_in_region(pieces: &[Boundary2], p: Point2, tol: f64) -> Option<bool
 /// the length of the shorter of the two.
 const GAP: f64 = 0.01;
 
-/// The segments that close `pieces` where a loop is left open.
+/// The segments that close the `pieces` of one wire where it is left open.
 ///
 /// There is one between each two ends, over `tol` apart, that no other
 /// piece's end meets. A ray that runs out through such a gap would miss a
-/// crossing. Pieces in any order whose ends all meet need none.
+/// crossing. Pieces in any order whose ends all meet need none. Close each
+/// wire of a region on its own: an end can lie nearer to another wire than to
+/// the end it runs on from.
 #[must_use]
 pub fn closing_segments(pieces: &[Boundary2], tol: f64) -> Vec<Boundary2> {
-    closed_in_order(pieces, tol).unwrap_or_else(|| closed_by_nearest(pieces, tol))
+    closed_in_order(pieces, tol)
+        .filter(|closing| {
+            closing.is_empty() || joins_nearest(closing, &open_ends(pieces, tol), tol)
+        })
+        .unwrap_or_else(|| closed_by_nearest(pieces, tol))
+}
+
+/// How far along a slant `p` lies: one that no row of corners is likely to run
+/// square to, so that few ends share a place on it.
+fn along_slant(p: Point2) -> f64 {
+    let (sin, cos) = DIRECTIONS[0].sin_cos();
+    p.x() * cos + p.y() * sin
+}
+
+/// The pieces' ends that no other piece's end meets, in order along the slant.
+fn open_ends(pieces: &[Boundary2], tol: f64) -> Vec<(f64, Point2)> {
+    let mut ends: Vec<(f64, Point2)> = pieces
+        .iter()
+        .flat_map(ends)
+        .map(|end| (along_slant(end), end))
+        .collect();
+    ends.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut met = vec![false; ends.len()];
+    for i in 0..ends.len() {
+        if met[i] {
+            continue;
+        }
+        let other = (i + 1..ends.len())
+            .take_while(|&j| ends[j].0 - ends[i].0 <= tol)
+            .find(|&j| !met[j] && (ends[j].1 - ends[i].1).length() <= tol);
+        if let Some(j) = other {
+            met[i] = true;
+            met[j] = true;
+        }
+    }
+    let mut met = met.into_iter();
+    ends.retain(|_| met.next() == Some(false));
+    ends
+}
+
+/// Whether `closing` joins the `open` ends alone, each to the nearest one.
+/// Pieces out of order leave a join that is longer, or one between ends that
+/// others meet.
+fn joins_nearest(closing: &[Boundary2], open: &[(f64, Point2)], tol: f64) -> bool {
+    2 * closing.len() == open.len()
+        && closing.iter().map(ends).all(|[a, b]| {
+            let gap = (b - a).length();
+            [a, b].into_iter().all(|end| {
+                let at = along_slant(end);
+                let from = open.partition_point(|&(place, _)| place < at - gap);
+                open[from..]
+                    .iter()
+                    .take_while(|&&(place, _)| place <= at + gap)
+                    .map(|&(_, other)| (other - end).length())
+                    .all(|off| off <= tol || off >= gap)
+            })
+        })
 }
 
 /// [`closing_segments`] between the nearest ends, whatever the order.
@@ -517,6 +575,35 @@ mod tests {
         let mixed: Vec<_> = (0..n).map(|k| pieces[(k * 29) % n]).collect();
         assert!(closed_in_order(&mixed, tol).is_none());
         assert_eq!(closing_segments(&mixed, tol).len(), 64);
+    }
+
+    /// A plus sign of four thin arms, stored out of order: an arm's open end
+    /// is as wide as a gap that its long sides could leave.
+    #[test]
+    fn thin_arms_out_of_order_are_not_closed_across_their_open_ends() {
+        let tol = 1e-7;
+        let arm = |k: u8, off: f64| {
+            let (sin, cos) = (f64::from(k) * 0.5 * PI).sin_cos();
+            let at = |x: f64, y: f64| Point2::new(x * cos - y * sin, x * sin + y * cos);
+            [
+                Boundary2::Segment(at(0.5, -0.5), at(150.0, -0.5)),
+                Boundary2::Segment(at(150.0, -0.5), at(150.0, 0.5)),
+                Boundary2::Segment(at(150.0, 0.5), at(0.5 + off, 0.5)),
+            ]
+        };
+        for (off, gaps) in [(0.0, 0), (1e-6, 4)] {
+            for order in [[0, 1, 2, 3], [0, 2, 1, 3], [0, 1, 3, 2], [0, 3, 1, 2]] {
+                let mut pieces: Vec<_> = order.iter().flat_map(|&k| arm(k, off)).collect();
+                let closing = closing_segments(&pieces, tol);
+                assert_eq!(closing.len(), gaps, "{order:?}");
+                assert!(closing.iter().all(|piece| length(piece) < 2e-6));
+                pieces.extend(closing);
+                for (x, y) in [(0.0, 0.0), (0.2, 0.1), (-0.3, 0.3)] {
+                    let p = Point2::new(x, y);
+                    assert_eq!(point_in_region(&pieces, p, tol), Some(true), "{order:?}");
+                }
+            }
+        }
     }
 
     #[test]

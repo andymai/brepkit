@@ -18,7 +18,7 @@ use crate::util::{
 
 /// The most times a chord is cut in four towards a point close to its edge.
 /// Each cut leaves a sixteenth of the gap between chord and edge.
-const MOST_CUTS: u32 = 6;
+const MOST_CUTS: u32 = 10;
 
 /// A chord of a wire's polygon.
 #[derive(Debug, Clone, Copy)]
@@ -405,15 +405,9 @@ impl UvLoop {
         let long: Vec<f64> = chords.iter().map(|c| (c.to - c.from).length()).collect();
         let mut near = Vec::with_capacity(n);
         let reaches = reaches(topo, &chords)?;
-        for (i, chord) in chords.iter().enumerate() {
-            // Inside one knot span an edge that bends away from a chord by
-            // more than the chord's length bends the chords beside it too.
+        for (i, &reach) in reaches.iter().enumerate() {
             let around = long[(i + n - 1) % n] + long[i] + long[(i + 1) % n];
-            near.push(if chord.knots(topo)?.is_empty() {
-                around
-            } else {
-                around.max(reaches[i])
-            });
+            near.push(around.max(reach));
         }
         Ok(Self { uv, chords, near })
     }

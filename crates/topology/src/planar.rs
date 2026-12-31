@@ -776,10 +776,10 @@ fn wires_region_2d(
     let plane = Plane2 { origin, x, y };
     let mut exact = Vec::new();
     let mut beziers = Vec::new();
-    // Each edge from end to end, to find the ends that do not meet: a file
-    // can end two edges on a vertex each.
-    let mut run = Vec::new();
     for &wid in wires {
+        // Each edge from end to end, to find the ends that do not meet: a file
+        // can end two edges on a vertex each.
+        let mut run = Vec::new();
         for oe in topo.wire(wid)?.edges() {
             let edge = topo.edge(oe.edge())?;
             let (a, b) = (
@@ -805,8 +805,8 @@ fn wires_region_2d(
                 }
             }
         }
+        exact.extend(closing_segments(&run, tol));
     }
-    exact.extend(closing_segments(&run, tol));
     Ok(Some(PlanarRegion {
         exact,
         beziers,
@@ -1328,6 +1328,53 @@ mod tests {
             }
             let outside = Point2::new(1.001 * at.x(), 1.001 * at.y());
             assert_eq!(region.side(outside, 1e-9), Some(false));
+        }
+    }
+
+    /// A plate whose corners a file leaves open by 1e-5, with a square hole
+    /// whose first corner lies nearer to the end of the rim than the rim's
+    /// start does: each wire closes on its own.
+    #[test]
+    fn a_gap_in_a_rim_is_not_closed_through_a_hole_beside_it() {
+        let gap = 1e-5;
+        let mut topo = Topology::new();
+        let mut square = |at: f64, side: f64| {
+            let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+                .map(|(x, y)| Point3::new(side.madd(x, at), side.madd(y, at), 0.0));
+            let edges: Vec<_> = (0..4)
+                .map(|i| {
+                    let (a, b) = (corners[i], corners[(i + 1) % 4]);
+                    let short = b + (a - b) * (gap / side);
+                    let (a, b) = (
+                        topo.add_vertex(Vertex::new(a, 1e-7)),
+                        topo.add_vertex(Vertex::new(short, 1e-7)),
+                    );
+                    (topo.add_edge(Edge::new(a, b, EdgeCurve::Line)), true)
+                })
+                .collect();
+            wire_of(&mut topo, &edges)
+        };
+        let (rim, hole) = (square(0.0, 1.0), square(4e-6, 0.5));
+        let face = topo.add_face(Face::new(
+            rim,
+            vec![hole],
+            FaceSurface::Plane {
+                normal: Vec3::new(0.0, 0.0, 1.0),
+                d: 0.0,
+            },
+        ));
+        let region = region(&topo, face).unwrap();
+        assert_eq!(region.exact.len(), 16);
+        for (x, y, inside) in [
+            (0.7e-6, 5.7e-6, true),
+            (3.3e-6, 8.3e-6, true),
+            (0.9, 0.3, true),
+            (5e-6, 5e-6, false),
+            (0.25, 0.25, false),
+            (1.1, 0.9, false),
+        ] {
+            let side = region.side(Point2::new(x, y), 1e-9);
+            assert_eq!(side, Some(inside), "({x}, {y})");
         }
     }
 
