@@ -1,0 +1,27 @@
+crates/algo/src/builder/face_splitter/mod.rs
+  s_4af2163ce81f7c::t_db173c995f49ad 1756-1779,13008-13012
+crates/algo/src/pave_filler/phase_ff.rs
+  s_4af2163ce81f7c::t_28b8e4cf3fa5e3 10116-10117,10124-10126,10129,10136-10147,10149-10156,16875-16898
+crates/algo/src/pave_filler/phase_ff_coplanar.rs
+  s_4af2163ce81f7c::t_55bdfa460b0a19 1330-1334,1338-1339,1358-1367,1551,4561-4563,4565,4567-4570
+crates/operations/tests/flush_parts_beside_a_spline.rs
+  s_4af2163ce81f7c::t_907974ccbb07b8 15-18,292-300,304-305,308,317,323-358
+crates/topology/src/planar.rs
+  s_4af2163ce81f7c::t_f7f2c297d3d909 240-277,281,284,286,288,290,314-327,330-331,337-340,344,369,372
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "362c0efe025591b28de14b083d47ad1086c7cb96",
+  "prompts": {},
+  "sessions": {
+    "s_4af2163ce81f7c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7b1b2dd4-1870-4aa9-9917-8c4a24d4e4c8",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
