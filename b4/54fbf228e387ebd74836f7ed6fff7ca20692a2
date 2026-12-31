@@ -1,0 +1,25 @@
+crates/check/src/classify/boundary.rs
+  s_4af2163ce81f7c::t_f961c82c517b05 368,376-382,389,542,656,665,675,1355,1392,1407,1428,1554-1557,1560-1561
+crates/check/src/classify/mod.rs
+  s_4af2163ce81f7c::t_7d63159d542a80 344
+crates/check/src/outline.rs
+  s_4af2163ce81f7c::t_c61ec15ef7c42c 445-450
+crates/math/src/region2d.rs
+  s_4af2163ce81f7c::t_e916b667f82855 62-65,73-77,101-115,118-134,136,138-139,141-162,478-521
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b454fbf228e387ebd74836f7ed6fff7ca20692a2",
+  "prompts": {},
+  "sessions": {
+    "s_4af2163ce81f7c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7b1b2dd4-1870-4aa9-9917-8c4a24d4e4c8",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
