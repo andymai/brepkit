@@ -3068,11 +3068,18 @@ fn cdt_in_surface_frame(
         // Read along each run of seam samples: a meridian seam's two copies
         // lie a period apart in u, but neither run moves in u.
         // A wall's step is an arc: its rulings read no `u` at a cone's tip.
+        // A seam that runs up to the tip stays with that placement, which
+        // opens the tip into the row between the seam's two copies.
+        let to_the_tip = matches!(face_data.surface(), FaceSurface::Cone(cone)
+            if boundary_3d.iter().any(|b| (b.0 - cone.apex()).length() < 1e-9));
         let may_turn = |edge: EdgeId| match face_data.surface() {
             FaceSurface::Torus(_) => true,
-            FaceSurface::Cylinder(_) | FaceSurface::Cone(_) => topo
-                .edge(edge)
-                .is_ok_and(|e| matches!(e.curve(), EdgeCurve::Circle(_))),
+            FaceSurface::Cylinder(_) | FaceSurface::Cone(_) => {
+                !to_the_tip
+                    && topo
+                        .edge(edge)
+                        .is_ok_and(|e| matches!(e.curve(), EdgeCurve::Circle(_)))
+            }
             _ => false,
         };
         let seam_along_ring = {

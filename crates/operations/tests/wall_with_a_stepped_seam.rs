@@ -9,7 +9,7 @@ use brepkit_math::curves::Circle3D;
 use brepkit_math::surfaces::{ConicalSurface, CylindricalSurface};
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_operations::measure::solid_volume;
-use brepkit_operations::tessellate::{is_watertight, tessellate_solid};
+use brepkit_operations::tessellate::{TriangleMesh, is_watertight, tessellate_solid};
 use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{Edge, EdgeCurve};
@@ -24,7 +24,8 @@ const STEP_AT: f64 = 2.0;
 const FOOT: f64 = 3.0;
 
 /// A rod along z, `FOOT` in radius at its foot and `top` at its top, its
-/// wall's seam at the angle `from` below `STEP_AT` and at `to` above it.
+/// wall's seam at the angle `from` below `STEP_AT` and at `to` above it. It
+/// runs to a point where `top` is zero.
 fn rod(topo: &mut Topology, top: f64, from: f64, to: f64) -> SolidId {
     let up = Vec3::new(0.0, 0.0, 1.0);
     let radius = |z: f64| FOOT + (top - FOOT) * z / HEIGHT;
@@ -54,7 +55,7 @@ fn rod(topo: &mut Topology, top: f64, from: f64, to: f64) -> SolidId {
     };
     let mut edge = |a, b, curve| topo.add_edge(Edge::new(a, b, curve));
     let foot_rim = edge(foot, foot, round(0.0, from));
-    let head_rim = edge(head, head, round(HEIGHT, to));
+    let head_rim = (top > 0.0).then(|| edge(head, head, round(HEIGHT, to)));
     let lower = edge(foot, low, EdgeCurve::Line);
     let step = edge(low, high, round(STEP_AT, from));
     let upper = edge(high, head, EdgeCurve::Line);
@@ -64,20 +65,11 @@ fn rod(topo: &mut Topology, top: f64, from: f64, to: f64) -> SolidId {
         let wire = topo.add_wire(Wire::new(uses.collect(), true).unwrap());
         topo.add_face(Face::new(wire, Vec::new(), surface))
     };
-    let faces = vec![
-        face(
-            &[
-                (foot_rim, true),
-                (lower, true),
-                (step, true),
-                (upper, true),
-                (head_rim, false),
-                (upper, false),
-                (step, false),
-                (lower, false),
-            ],
-            surface,
-        ),
+    let mut wall = vec![(foot_rim, true), (lower, true), (step, true), (upper, true)];
+    wall.extend(head_rim.map(|rim| (rim, false)));
+    wall.extend([(upper, false), (step, false), (lower, false)]);
+    let mut faces = vec![
+        face(&wall, surface),
         face(
             &[(foot_rim, false)],
             FaceSurface::Plane {
@@ -85,16 +77,44 @@ fn rod(topo: &mut Topology, top: f64, from: f64, to: f64) -> SolidId {
                 d: 0.0,
             },
         ),
-        face(
-            &[(head_rim, true)],
-            FaceSurface::Plane {
-                normal: up,
-                d: HEIGHT,
-            },
-        ),
     ];
+    if let Some(rim) = head_rim {
+        let (normal, d) = (up, HEIGHT);
+        faces.push(face(&[(rim, true)], FaceSurface::Plane { normal, d }));
+    }
     let shell = topo.add_shell(Shell::new(faces).unwrap());
     topo.add_solid(Solid::new(shell, Vec::new()))
+}
+
+fn mesh_volume(mesh: &TriangleMesh) -> f64 {
+    mesh.indices
+        .chunks_exact(3)
+        .map(|t| {
+            let [a, b, c] =
+                [t[0], t[1], t[2]].map(|i| mesh.positions[i as usize] - Point3::new(0.0, 0.0, 0.0));
+            a.dot(b.cross(c)) / 6.0
+        })
+        .sum()
+}
+
+/// A cone that runs to a point: its mesh came out empty, which reads as
+/// watertight.
+#[test]
+fn a_pointed_cone_whose_seam_steps_round_it_has_a_mesh() {
+    let expected = std::f64::consts::PI * HEIGHT / 3.0 * FOOT * FOOT;
+    for (from, to) in [(0.0, 0.3), (0.4, 0.7), (0.0, 1.0), (0.0, 0.01)] {
+        for deflection in [0.5, 0.15] {
+            let case = format!("seam from {from} to {to}, deflection {deflection}");
+            let mut topo = Topology::new();
+            let solid = rod(&mut topo, 0.0, from, to);
+            let mesh = tessellate_solid(&topo, solid, deflection).unwrap();
+            let volume = mesh_volume(&mesh);
+            assert!(
+                (volume - expected).abs() < 0.1 * expected,
+                "{case}: mesh holds {volume} of {expected}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -110,15 +130,7 @@ fn a_wall_whose_seam_steps_round_it_meshes_whole() {
             for deflection in [0.5, 0.1, 0.01] {
                 let mesh = tessellate_solid(&topo, solid, deflection).unwrap();
                 assert!(is_watertight(&mesh), "{case}, deflection {deflection}");
-                let volume: f64 = mesh
-                    .indices
-                    .chunks_exact(3)
-                    .map(|t| {
-                        let [a, b, c] = [t[0], t[1], t[2]]
-                            .map(|i| mesh.positions[i as usize] - Point3::new(0.0, 0.0, 0.0));
-                        a.dot(b.cross(c)) / 6.0
-                    })
-                    .sum();
+                let volume = mesh_volume(&mesh);
                 // Inscribed: short of the rod by no more than a layer the
                 // deflection thick over its wall.
                 let layer = std::f64::consts::TAU * FOOT * HEIGHT * deflection;
