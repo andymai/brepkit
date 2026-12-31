@@ -104,7 +104,10 @@ fn mesh_volume(mesh: &TriangleMesh) -> f64 {
 fn a_pointed_cone_whose_seam_steps_round_it_has_a_mesh() {
     let expected = std::f64::consts::PI * HEIGHT / 3.0 * FOOT * FOOT;
     for (from, to) in [(0.0, 0.3), (0.4, 0.7), (0.0, 1.0), (0.0, 0.01)] {
-        for (deflection, off) in [(0.5, 0.0), (0.15, 0.0), (0.15, 2e-9), (0.15, 9e-8)] {
+        for (deflection, off) in [0.5, 0.15]
+            .into_iter()
+            .flat_map(|d| [0.0, 5e-10, 2e-9, 9e-8].map(|off| (d, off)))
+        {
             let case = format!("seam from {from} to {to}, deflection {deflection}, tip {off} off");
             let mut topo = Topology::new();
             let solid = rod(&mut topo, 0.0, from, to);
