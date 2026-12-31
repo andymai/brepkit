@@ -1,19 +1,25 @@
 //! A plate 100 thick whose outline is one closed B-spline, its wall drafted
 //! (the seam line leans 23 across the plate's thickness), its top rim
-//! rounded at r = 100. Near one tip of the outline the ball cannot roll on:
-//! the wall's contact runs away along the wall, 6, then 30, then 68 times as
-//! fast as the rim, and one step of the walk then lands on another
-//! solution, 520 along the wall. The band built through those sections
-//! stood up to 36 off the wall, so the result was not the solid it claimed
-//! to be, and meshing it ran for minutes. The walk is refused there, so the
-//! fillet fails (as it does in a reference kernel), and does so at once.
-//! Read from STEP, as a file gives the part.
+//! rounded at r = 100. Near one tip the outline bends tighter than the ball:
+//! the round folds over itself there, and its two sheets end on the crease
+//! where they cross. A walk that took the ball straight on past the tip
+//! landed on another solution, 520 along the wall, and its band stood up to
+//! 36 off the wall.
+//!
+//! At the end of the fold the band stands still along one direction, where
+//! the search for the nearest point of it to a point does not settle: an edge
+//! ending there was read against the middle of the band, 308 away.
+//!
+//! The volume left is known from slices of the plate: at each height the
+//! wall's section moved in by the round's reach there, the area it keeps
+//! integrated over the height. Read from STEP, as a file gives the part.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::path::Path;
 
 use brepkit_io::step::reader::read_step;
 use brepkit_operations::blend_ops::fillet_v2;
+use brepkit_operations::measure::solid_volume;
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{EdgeCurve, EdgeId};
 use brepkit_topology::explorer::{edge_to_face_map, solid_edges};
@@ -73,18 +79,23 @@ fn worst_edge_off_its_faces(topo: &Topology, solid: SolidId) -> f64 {
 }
 
 #[test]
-fn a_ball_wedged_at_a_drafted_walls_tip_is_refused() {
+fn a_ball_past_a_drafted_walls_tip_folds_off_along_a_crease() {
+    /// The plate's volume and what the round leaves of it, both from slices.
+    const WHOLE: f64 = 13_556_451.0;
+    const LEFT: f64 = 12_278_461.0;
     let mut topo = Topology::new();
     let plate = load(&mut topo);
     let rim = top_rim(&topo, plate);
-    // Refused outright, or the round left out; never a band off its wall.
-    if let Ok(result) = fillet_v2(&mut topo, plate, &[rim], 100.0)
-        && result.failed.is_empty()
-    {
-        let off = worst_edge_off_its_faces(&topo, result.solid);
-        assert!(
-            off < 1e-3,
-            "the rounded plate has an edge {off} off a face that uses it"
-        );
-    }
+    // The file's own edges stand off its wall.
+    let given = worst_edge_off_its_faces(&topo, plate);
+    let result = fillet_v2(&mut topo, plate, &[rim], 100.0).unwrap();
+    assert!(result.failed.is_empty(), "left out: {:?}", result.failed);
+    let off = worst_edge_off_its_faces(&topo, result.solid);
+    assert!(
+        off < given + 1e-3,
+        "the rounded plate has an edge {off} off a face that uses it, the plate {given}"
+    );
+    let volume = solid_volume(&topo, result.solid, 0.1).unwrap();
+    let error = (volume - LEFT).abs() / (WHOLE - LEFT);
+    assert!(error < 2e-4, "volume {volume}, not {LEFT} ({error:.1e})");
 }

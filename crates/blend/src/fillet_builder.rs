@@ -168,6 +168,16 @@ impl<'a> FilletBuilder<'a> {
         if let Some(result) = crate::rim_roll_over::round(topo, solid, &edge_sets)? {
             return Ok(result);
         }
+        // A rim whose ball rolls off its wall on to the face joined smoothly
+        // to it.
+        if let Some(result) = crate::rim_run_on::round(topo, solid, &edge_sets)? {
+            return Ok(result);
+        }
+        // A rim that bends tighter than the radius on a leaning wall, where
+        // the round folds back over itself.
+        if let Some(result) = crate::folded_rim::round(topo, solid, &edge_sets)? {
+            return Ok(result);
+        }
         if let Some(stages) = concave_first::stages(topo, solid, &edge_sets)? {
             // A staged attempt that falls back leaves nothing in the arena.
             let staged = topo.transaction(|topo| {
