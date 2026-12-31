@@ -1,0 +1,57 @@
+.release-please-manifest.json
+  s_4af2163ce81f7c::t_f0ce1436189450 2
+CHANGELOG.md
+  s_4af2163ce81f7c::t_b2b03b3e652422 3-14
+CLAUDE.md
+  s_4af2163ce81f7c::t_51974ec4047667 197
+Cargo.toml
+  s_4af2163ce81f7c::t_cc1540d96a2dd5 15,58-68
+crates/algo/src/builder/face_splitter/conversion.rs
+  s_4af2163ce81f7c::t_afb85c36239163 288-296,883-885,948-1016
+crates/blend/src/corner.rs
+  s_4af2163ce81f7c::t_a6a528aface940 15-18,7883-7884,7923-7954
+crates/blend/src/corner/step.rs
+  s_4af2163ce81f7c::t_b6e6580deaf471 1-496
+crates/blend/src/fillet_builder.rs
+  s_4af2163ce81f7c::t_5cc6e173c9462b 6831-6843,6878-6885,6937-6938,6973-6975,6977,7027,7865-7867,7874,7915,7925,7974-7975
+crates/blend/src/fillet_builder/support_switch.rs
+  s_4af2163ce81f7c::t_5c10403f761797 267-271,913-979
+crates/blend/src/trimmer.rs
+  s_4af2163ce81f7c::t_fd2b785f7d0072 71-73,108,112-117,2059-2105,2108,2115-2116,2119-2121,2766,2884-2890,2895-2901,2930-2936,2938-2951,5822
+crates/io/tests/fillet_contact_across_wall_seam.rs
+  s_4af2163ce81f7c::t_7f5cb3eab0e2ba 140-187
+crates/math/src/nurbs/intersection/chaining.rs
+  s_4af2163ce81f7c::t_6eb2168a313989 9,20-21,26,33
+crates/math/src/nurbs/intersection/surface_marching.rs
+  s_4af2163ce81f7c::t_cc5b0a3c87fafa 1281-1330
+crates/math/src/nurbs/intersection/surface_seeding.rs
+  s_4af2163ce81f7c::t_ab5ac482c6eac8 22,380-424,437,477-482
+crates/math/src/nurbs/intersection/tests.rs
+  s_4af2163ce81f7c::t_f4c2f8b8ba0e00 1524,1547-1548,3686,3697-3778
+crates/operations/src/tessellate/nurbs.rs
+  s_4af2163ce81f7c::t_6e95814198d6b4 1352-1353,1372-1375
+crates/operations/src/tessellate/tests.rs
+  s_4af2163ce81f7c::t_f57b4dd215c83f 5673-5712
+crates/operations/tests/fillet_past_a_short_step.rs
+  s_4af2163ce81f7c::t_6e4fc82ae6fabf 1-92
+crates/operations/tests/fillet_tangent_kink.rs
+  s_4af2163ce81f7c::t_4f5414f6341443 11-14,21,24,27,29,32,179-273
+crates/operations/tests/wall_arc_past_half_turn.rs
+  s_4af2163ce81f7c::t_6820f83947b025 1-183
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "38358a9a2c69ecc2a56674659f5cb1f922d1b9af",
+  "prompts": {},
+  "sessions": {
+    "s_4af2163ce81f7c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7b1b2dd4-1870-4aa9-9917-8c4a24d4e4c8",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
