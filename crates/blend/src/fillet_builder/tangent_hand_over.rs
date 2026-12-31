@@ -369,11 +369,16 @@ fn rebuilt(
 /// Move the common end of each two rounds meeting smoothly at a corner whose
 /// walls are tangent along its third edge to the section through the
 /// walls' crossing (see the module docs). Returns how many corners moved.
+///
+/// Two rounds that end alike along walls bent by a hair move only once the
+/// corners are set back (`set_back`): the section they come to share leans
+/// off square, and a round cut back at its other end is read as square.
 pub(super) fn hand_over_at_tangent_walls(
     topo: &Topology,
     plan: &FilletPlan,
     stripe_results: &mut [StripeResult],
     kink_degrees: f64,
+    set_back: bool,
 ) -> Result<usize, BlendError> {
     let mut moved = 0;
     for junction in &plan.junctions {
@@ -405,6 +410,7 @@ pub(super) fn hand_over_at_tangent_walls(
             &stripe_results[i].stripe,
             &stripe_results[j].stripe,
             kink_degrees,
+            set_back,
         )? {
             log::debug!(
                 "junction {:?}: rounds hand over where their walls meet tangentially",
@@ -462,6 +468,7 @@ fn hand_over(
     a: &Stripe,
     b: &Stripe,
     kink_degrees: f64,
+    set_back: bool,
 ) -> Result<Option<[Stripe; 2]>, BlendError> {
     let limit = kink_cos(kink_degrees);
     let Some((f, wa, wb)) = shared_and_walls(a, b) else {
@@ -540,7 +547,11 @@ fn hand_over(
     // that is more than rounding the bend is wide enough to close as it is.
     let straight =
         |s: &Stripe| matches!(s.surface, FaceSurface::Cylinder(_)) && s.sections.len() == 2;
-    let slides = !kinked && radius * bend * bend / 8.0 <= SECTION_OFF && straight(a) && straight(b);
+    let slides = set_back
+        && !kinked
+        && radius * bend * bend / 8.0 <= SECTION_OFF
+        && straight(a)
+        && straight(b);
     if (past_a > 0.0) == (past_b > 0.0) && !(kinked && past_a < 0.0) && !slides {
         return Ok(None);
     }
