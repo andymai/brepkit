@@ -194,6 +194,7 @@ Quick reference — find the right file for any task:
 | Chamfer builder (orchestration) | `chamfer_builder.rs` |
 | Vertex blend / corner solver | `corner.rs` |
 | A walked round whose end runs past the far end of its cap's corner edge | `fillet_builder/end_past_corner.rs` |
+| Two rounds a short step of the outline sets apart, each ended on the step's plane | `corner/step.rs` |
 | Corner set back along its rounds (patches and surgery) | `setback_corner.rs` |
 | Walked rounds set back to their common ball at a convex corner | `walked_setback.rs` |
 | Face trimming along contact curves | `trimmer.rs` |
