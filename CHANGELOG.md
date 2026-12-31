@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.12.24](https://github.com/andymai/brepkit/compare/v4.12.23...v4.12.24) (2026-12-31)
+
+
+### Bug Fixes
+
+* **topology:** read a short piece of a curve whose vertices stand off it ([#3156](https://github.com/andymai/brepkit/issues/3156)) ([c40517d](https://github.com/andymai/brepkit/commit/c40517df385e416e2891c21f99bc0a101e317c37))
+
 ## [4.12.23](https://github.com/andymai/brepkit/compare/v4.12.22...v4.12.23) (2026-12-31)
 
 
