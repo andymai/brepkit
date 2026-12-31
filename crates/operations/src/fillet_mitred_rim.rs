@@ -84,13 +84,13 @@ struct Corner {
 }
 
 /// The edges at each vertex and the faces of each edge.
-struct Around {
-    at: HashMap<VertexId, Vec<EdgeId>>,
+pub struct Around {
+    pub at: HashMap<VertexId, Vec<EdgeId>>,
     faces: HashMap<usize, Vec<FaceId>>,
 }
 
 impl Around {
-    fn read(topo: &Topology, solid: SolidId) -> Result<Self, OperationsError> {
+    pub fn read(topo: &Topology, solid: SolidId) -> Result<Self, OperationsError> {
         let mut at: HashMap<VertexId, Vec<EdgeId>> = HashMap::new();
         for id in solid_edges(topo, solid)? {
             let edge = topo.edge(id)?;
@@ -107,7 +107,7 @@ impl Around {
     }
 
     /// The two faces of `edge`.
-    fn pair(&self, edge: EdgeId) -> Option<[FaceId; 2]> {
+    pub fn pair(&self, edge: EdgeId) -> Option<[FaceId; 2]> {
         match self.faces.get(&edge.index())?.as_slice() {
             &[a, b] if a != b => Some([a, b]),
             _ => None,
@@ -127,7 +127,7 @@ impl Around {
     }
 
     /// The face past `edge` from `face`.
-    fn past(&self, edge: EdgeId, face: FaceId) -> Option<FaceId> {
+    pub fn past(&self, edge: EdgeId, face: FaceId) -> Option<FaceId> {
         let [a, b] = self.pair(edge)?;
         if a == face {
             Some(b)
@@ -139,7 +139,7 @@ impl Around {
 
 /// Whether an edge is a line, or a B-spline that runs along one, as a round's
 /// contact on a plane does.
-fn is_straight(topo: &Topology, edge: &Edge) -> Result<bool, OperationsError> {
+pub fn is_straight(topo: &Topology, edge: &Edge) -> Result<bool, OperationsError> {
     let (start, end) = (
         topo.vertex(edge.start())?.point(),
         topo.vertex(edge.end())?.point(),
@@ -154,7 +154,7 @@ fn is_straight(topo: &Topology, edge: &Edge) -> Result<bool, OperationsError> {
 }
 
 /// Where a straight edge goes from its end `vertex`, and how far.
-fn way_from(
+pub fn way_from(
     topo: &Topology,
     edge: EdgeId,
     vertex: VertexId,
@@ -444,7 +444,7 @@ fn wire_with(topo: &Topology, face: FaceId, edge: EdgeId) -> Result<WireId, Oper
 
 /// Moves the end of the straight `edge` at `from` to `to`. `false` where
 /// that leaves nothing of it.
-fn shorten(
+pub fn shorten(
     topo: &mut Topology,
     edge: EdgeId,
     from: VertexId,
@@ -468,14 +468,14 @@ fn shorten(
 }
 
 /// A corner being built: the faces it adds and the wires it changes.
-struct Builder<'t> {
-    topo: &'t mut Topology,
+pub struct Builder<'t> {
+    pub topo: &'t mut Topology,
     /// Whether the new faces look in to their axes, as the rim's rounds do.
-    reversed: bool,
+    pub reversed: bool,
 }
 
 impl Builder<'_> {
-    fn vertex(&mut self, at: Point3) -> VertexId {
+    pub fn vertex(&mut self, at: Point3) -> VertexId {
         self.topo.add_vertex(Vertex::new(at, NEAR))
     }
 
@@ -484,7 +484,7 @@ impl Builder<'_> {
     }
 
     /// The arc about `centre` from `from` to `to`, less than half a turn.
-    fn arc(
+    pub fn arc(
         &mut self,
         centre: Point3,
         from: VertexId,
@@ -510,12 +510,21 @@ impl Builder<'_> {
         old: Option<EdgeId>,
         new: EdgeId,
     ) -> Result<(), OperationsError> {
+        self.splice(face, beside, old.as_slice(), new)
+    }
+
+    /// [`Self::put`] for a run of edges `old`.
+    pub fn splice(
+        &mut self,
+        face: FaceId,
+        beside: EdgeId,
+        old: &[EdgeId],
+        new: EdgeId,
+    ) -> Result<(), OperationsError> {
         let wire = wire_with(self.topo, face, beside)?;
         let closed = self.topo.wire(wire)?.is_closed();
         let mut edges = self.topo.wire(wire)?.edges().to_vec();
-        if let Some(old) = old {
-            edges.retain(|oe| oe.edge() != old);
-        }
+        edges.retain(|oe| !old.contains(&oe.edge()));
         let (start, end) = {
             let edge = self.topo.edge(new)?;
             (edge.start(), edge.end())
@@ -543,7 +552,7 @@ impl Builder<'_> {
 
     /// A face of `surface` round `edges`, each a run in order, that uses the
     /// first the other way from its neighbour `beside`.
-    fn face(
+    pub fn face(
         &mut self,
         surface: FaceSurface,
         mut edges: Vec<OrientedEdge>,

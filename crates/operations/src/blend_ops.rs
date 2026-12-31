@@ -237,6 +237,20 @@ fn fillet_some_way(
         Ok(None) => {}
         Err(e) => log::debug!("fillet under a rim's mitres: {e}"),
     }
+    // A rim that ends on two tighter rounds, with the edges at its ends: no
+    // ball of the wider radius rolls along those.
+    match crate::fillet_between_rounds::fillet_between_rounds(topo, solid, edges, radius) {
+        Ok(Some(rounded)) => {
+            return Ok(BlendResult {
+                solid: rounded,
+                succeeded: edges.to_vec(),
+                failed: Vec::new(),
+                is_partial: false,
+            });
+        }
+        Ok(None) => {}
+        Err(e) => log::debug!("fillet between rounds: {e}"),
+    }
     let direct = fillet_directly(topo, solid, edges, radius);
     if direct.as_ref().is_ok_and(|result| result.failed.is_empty()) {
         return direct;
