@@ -1,0 +1,191 @@
+.claude/skills/README.md
+  s_4af2163ce81f7c::t_601301ab12b9b2 22,37
+.claude/skills/add-operation/SKILL.md
+  s_4af2163ce81f7c::t_4d340d039e1e01 3,10,16,23-44,47,53,58
+.claude/skills/add-operation/reference.md
+  s_4af2163ce81f7c::t_8941d5cfef888d 74
+.claude/skills/boolean-debugging/reference.md
+  s_4af2163ce81f7c::t_67a887dfaac2eb 91
+.claude/skills/io-formats/SKILL.md
+  s_4af2163ce81f7c::t_6ab0755719fa73 19,156,158-171
+.claude/skills/layer-boundaries/SKILL.md
+  s_4af2163ce81f7c::t_a58009f1da2e87 14-15,24,48,50,85-86,88,90
+.claude/skills/layer-boundaries/reference.md
+  s_4af2163ce81f7c::t_32ff3ac491ccc6 14,27,29-30,35-36,38,40,84
+.claude/skills/module-map/SKILL.md
+  s_4af2163ce81f7c::t_e5ae32311af6ff 1-28
+.claude/skills/module-map/algo.md
+  s_4af2163ce81f7c::t_5b2003a6110d60 1-35
+.claude/skills/module-map/blend.md
+  s_4af2163ce81f7c::t_b9b163b3051518 1-30
+.claude/skills/module-map/check.md
+  s_4af2163ce81f7c::t_dd9645a68ee4d5 1-34
+.claude/skills/module-map/geometry.md
+  s_4af2163ce81f7c::t_9de6ba68385dd3 1-21
+.claude/skills/module-map/heal.md
+  s_4af2163ce81f7c::t_a6dcf2a4cf41cf 1-46
+.claude/skills/module-map/io.md
+  s_4af2163ce81f7c::t_22ad1f12589838 1-15
+.claude/skills/module-map/math.md
+  s_4af2163ce81f7c::t_b2febc521270bf 1-45
+.claude/skills/module-map/offset.md
+  s_4af2163ce81f7c::t_6adfebaa211173 1-17
+.claude/skills/module-map/operations.md
+  s_4af2163ce81f7c::t_126e802e5a276f 1-58
+.claude/skills/module-map/render.md
+  s_4af2163ce81f7c::t_16887324d98124 1-13
+.claude/skills/module-map/sketch.md
+  s_4af2163ce81f7c::t_1f62f9550a828b 1-13
+.claude/skills/module-map/topology.md
+  s_4af2163ce81f7c::t_a8204a0fff8bfe 1-18
+.claude/skills/module-map/wasm.md
+  s_4af2163ce81f7c::t_e5e3f9cf5bd3bc 1-33
+.claude/skills/parity-benchmarking/SKILL.md
+  s_4af2163ce81f7c::t_eaba2642201eb1 99
+.claude/skills/pr-workflow/SKILL.md
+  s_4af2163ce81f7c::t_1d991ea61eb0ed 29,91
+.claude/skills/pr-workflow/reference.md
+  s_4af2163ce81f7c::t_9bb850983576c9 3,140
+.claude/skills/release-flow/SKILL.md
+  s_4af2163ce81f7c::t_b76e191d999bf3 3
+.claude/skills/release-flow/reference.md
+  s_4af2163ce81f7c::t_7bbb938d930045 33-55
+.claude/skills/testing/SKILL.md
+  s_4af2163ce81f7c::t_4bd2b58baf70bc 96
+.claude/skills/testing/reference.md
+  s_4af2163ce81f7c::t_371b3e6cb6bb66 55,71
+.claude/skills/wasm-bindings/SKILL.md
+  s_4af2163ce81f7c::t_4036f0abfffb40 24-51,54,89
+.release-please-manifest.json
+  s_4af2163ce81f7c::t_1ecf4dc8e6a609 2
+CHANGELOG.md
+  s_4af2163ce81f7c::t_60b9865f6750b1 3-60
+CLAUDE.md
+  s_4af2163ce81f7c::t_dbee654fde1f68 7-10,17-36,40-41,47-48,52-54,56,58-63,65-68,70,75-77,80-87,91-92,95-98,100-103,106-110,113-115,117-119,121,123-130,132-133,140,152-162,166-173,177-182,186-192
+Cargo.toml
+  s_4af2163ce81f7c::t_e3f4291f71a75e 15,58-68
+STABILITY.md
+  s_4af2163ce81f7c::t_461ab96a7c5b80 54
+crates/algo/src/builder/face_splitter/conversion.rs
+  s_4af2163ce81f7c::t_3ed90425ab0dca 288-296,883-885,948-1016
+crates/algo/src/builder/pcurve_compute.rs
+  s_4af2163ce81f7c::t_b4d0a5872017bb 104-109,336-443,571-581,2324-2485
+crates/blend/src/corner.rs
+  s_4af2163ce81f7c::t_568f34d8df6907 15-18,7887-7888,7927-7958
+crates/blend/src/corner/step.rs
+  s_4af2163ce81f7c::t_41e881418756e5 1-496
+crates/blend/src/fillet_builder.rs
+  s_4af2163ce81f7c::t_4da1adab2cf0e4 8,38-39,173-182,443-449,503-505,511,530,883-893,928-934,1274-1277,1399-1404,1406-1427,1636-1653,1743-1747,2223,3717-3773,3783,3802-3804,3876-3887,6494-6504,6889,6902,6922-6938,6973-6988,7005,7039-7040,7075-7077,7079,7129,7183-7190,7203,7289,7399,7465-7466,7495,7537,7550-7555,7577-7578,7581,7587,7590-7594,7598-7627,7652,7656-7735,7849-7859,7986-7988,7995-7996,8003,8012,8016-8017,8019-8020,8029-8030,8039,8088-8089,8117,8124-8130,8140-8141,8196-8197,8252-8260
+crates/blend/src/fillet_builder/end_past_corner.rs
+  s_4af2163ce81f7c::t_72745066bbfe09 1-553
+crates/blend/src/fillet_builder/foot_across_outline.rs
+  s_4af2163ce81f7c::t_b50b7a4d24da10 1-1074
+crates/blend/src/fillet_builder/support_switch.rs
+  s_4af2163ce81f7c::t_4c6dbc08e1a65e 267-271,913-979
+crates/blend/src/fillet_builder/tangent_hand_over.rs
+  s_4af2163ce81f7c::t_8f429f3bf038e1 50-52,372-375,381,413,471,493-494,543-555,633
+crates/blend/src/folded_rim.rs
+  s_4af2163ce81f7c::t_456de4cb9cdf77 1-1565
+crates/blend/src/lib.rs
+  s_4af2163ce81f7c::t_f2919f8a404159 17,23
+crates/blend/src/rim_roll_over.rs
+  s_4af2163ce81f7c::t_4d951acbbe148b 220,228-232,257,264,309,324,345,351,368,788,801,831,849,882,900,984,996
+crates/blend/src/rim_run_on.rs
+  s_4af2163ce81f7c::t_0ab08209897403 1-1043
+crates/blend/src/trimmer.rs
+  s_4af2163ce81f7c::t_ea866f29f1f0d3 71-73,108,112-117,2059-2105,2108,2115-2116,2119-2121,2769,2887-2893,2898-2904,2933-2939,2941-2954,5834
+crates/blend/src/walker.rs
+  s_4af2163ce81f7c::t_f3f17a99984b2f 1024
+crates/check/src/properties/boundary.rs
+  s_4af2163ce81f7c::t_058815cf0abdba 995-1057,1844,1914-1915
+crates/check/src/properties/mod.rs
+  s_4af2163ce81f7c::t_3cbbda898cd0f6 83-96,99,101-131,362-390
+crates/io/src/step/reader.rs
+  s_4af2163ce81f7c::t_0bea059efa0d20 45-48,133-140,179-181,1667,1676-1683,1712-1714,1717,1780,1783-1799,1808,1812,1814-1816,1826-1860,1862-1868,1870-1957,2900-2967
+crates/io/tests/fillet_ball_wedged_on_drafted_wall.rs
+  s_4af2163ce81f7c::t_96437835d44df0 3-15,22,82-85,89-100
+crates/io/tests/fillet_contact_across_wall_seam.rs
+  s_4af2163ce81f7c::t_b844ca31b2a157 140-187
+crates/io/tests/step_edge_round_closed_spline.rs
+  s_4af2163ce81f7c::t_2ebee34f0fd1fe 134-148,156-157,166-167,170-174,184,942-944,946,952-968,975-1078
+crates/math/src/nurbs/intersection/chaining.rs
+  s_4af2163ce81f7c::t_4a68093fba1a33 9,20-21,26,33
+crates/math/src/nurbs/intersection/surface_marching.rs
+  s_4af2163ce81f7c::t_9d163e4148ce2d 1281-1330
+crates/math/src/nurbs/intersection/surface_seeding.rs
+  s_4af2163ce81f7c::t_c7bd781cd5906c 22,380-424,437,477-482
+crates/math/src/nurbs/intersection/tests.rs
+  s_4af2163ce81f7c::t_05881f3a29e97a 1524,1547-1548,3686,3697-3778
+crates/math/src/nurbs/projection.rs
+  s_4af2163ce81f7c::t_1d7434c8ac8d0e 404-422,431,434,456
+crates/math/src/nurbs/projection/nearest.rs
+  s_4af2163ce81f7c::t_e3f3f20d93b335 35,252,256,302,315,328,331,393,444,453
+crates/math/src/traits.rs
+  s_4af2163ce81f7c::t_c6ff8579cfd1a9 8,216-217
+crates/operations/src/blend_ops.rs
+  s_4af2163ce81f7c::t_be32d3a47a1fdf 225-253,263-264,296-323,327-375,767,772-776,1191
+crates/operations/src/fillet_between_rounds.rs
+  s_4af2163ce81f7c::t_84caef7892de7b 1-962
+crates/operations/src/fillet_mitred_rim.rs
+  s_4af2163ce81f7c::t_e714a4de7f6e7a 1-784
+crates/operations/src/fillet_over_mouth.rs
+  s_4af2163ce81f7c::t_a41b54f58b3db1 1-516
+crates/operations/src/fillet_over_recess.rs
+  s_4af2163ce81f7c::t_b502b964d3fdcd 1-1139
+crates/operations/src/lib.rs
+  s_4af2163ce81f7c::t_d605fe1f489139 156-159
+crates/operations/src/measure/mod.rs
+  s_4af2163ce81f7c::t_7f765bf3d0de1d 16
+crates/operations/src/measure/volume.rs
+  s_4af2163ce81f7c::t_00b7bcabfbbce4 2791
+crates/operations/src/tessellate/nurbs.rs
+  s_4af2163ce81f7c::t_f361a6c5aec6d2 1352-1353,1372-1375
+crates/operations/src/tessellate/tests.rs
+  s_4af2163ce81f7c::t_93fa52de6cfa63 5673-5712
+crates/operations/tests/fillet_between_rounds.rs
+  s_4af2163ce81f7c::t_a86c91c10a07cb 1-341
+crates/operations/tests/fillet_cone_arc_to_flat_walls.rs
+  s_4af2163ce81f7c::t_d47d63dc2533f7 1-179
+crates/operations/tests/fillet_corners_of_a_rounded_rim.rs
+  s_4af2163ce81f7c::t_5c0e2ec98225c8 1-235
+crates/operations/tests/fillet_end_past_its_corner_edge.rs
+  s_4af2163ce81f7c::t_38ad734878de9a 1-211
+crates/operations/tests/fillet_folded_rim.rs
+  s_4af2163ce81f7c::t_ff9272099c0872 1-307
+crates/operations/tests/fillet_leg_over_the_contact.rs
+  s_4af2163ce81f7c::t_deeafd492f191f 1-356
+crates/operations/tests/fillet_over_mouth.rs
+  s_4af2163ce81f7c::t_b4560c6bad2588 1-320
+crates/operations/tests/fillet_over_recess.rs
+  s_4af2163ce81f7c::t_15ed0173120c63 1-256
+crates/operations/tests/fillet_past_a_short_step.rs
+  s_4af2163ce81f7c::t_5921489ddcee14 1-92
+crates/operations/tests/fillet_rim_on_to_the_face_past_its_wall.rs
+  s_4af2163ce81f7c::t_987c4072e9d1f2 1-329
+crates/operations/tests/fillet_tangent_kink.rs
+  s_4af2163ce81f7c::t_544c3de5fcdb40 11-14,21,24,27,29,32,179-273
+crates/operations/tests/fillet_walls_bent_by_a_hair.rs
+  s_4af2163ce81f7c::t_9c1596468065d3 1-167
+crates/operations/tests/wall_arc_past_half_turn.rs
+  s_4af2163ce81f7c::t_733edb74f3cf1a 1-183
+crates/topology/src/edge.rs
+  s_4af2163ce81f7c::t_79bc8fd1968377 201-204,310-329,997-1052
+package-lock.json
+  s_4af2163ce81f7c::t_228d8abc1ce62d 719-721
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9a9227863850810a13fb62775331a1d46e97176c",
+  "prompts": {},
+  "sessions": {
+    "s_4af2163ce81f7c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7b1b2dd4-1870-4aa9-9917-8c4a24d4e4c8",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
