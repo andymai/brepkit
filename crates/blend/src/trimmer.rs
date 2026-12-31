@@ -2857,6 +2857,20 @@ fn rebuild_mapped_parametric_face(
             let seam_vertex =
                 mapped_vertex_for_point(topo, &mut known_vertices, &mut new_vertices, point);
             let contact = topo.edge(contact_edge)?.clone();
+            // The vertex lies on the seam, and a fitted contact passes beside
+            // it: the vertex takes the gap to the contact as its tolerance.
+            let gap = {
+                let (cs, ce) = (
+                    topo.vertex(contact.start())?.point(),
+                    topo.vertex(contact.end())?.point(),
+                );
+                let on_contact = contact.curve().evaluate_with_endpoints(t, cs, ce);
+                (topo.vertex(seam_vertex)?.point() - on_contact).length()
+            };
+            if gap > topo.vertex(seam_vertex)?.tolerance() {
+                topo.vertex_mut(seam_vertex)?
+                    .set_tolerance(gap + VERTEX_TOL);
+            }
             let (start_vertex, end_vertex) = (contact.start(), contact.end());
             let closed = start_vertex == end_vertex;
             if seam_vertex == start_vertex
