@@ -471,6 +471,44 @@ pub fn material_side_witness(
     Ok(extreme)
 }
 
+/// How far a straight edge's end may stand off the line its two planes meet
+/// in for the round to follow that line: a file's vertex stands off its edges
+/// by up to its tolerance, and the edge, drawn between its vertices, with it.
+const VERTEX_OFF_PLANES: f64 = 1e-4;
+
+/// `point`, an end of the edge the plane faces `f1` and `f2` share, moved
+/// square on to the line they meet in. As it was where it lies on both
+/// already, stands farther off than a file's tolerance, or a face is not a
+/// plane.
+fn onto_both_planes(
+    topo: &Topology,
+    f1: FaceId,
+    f2: FaceId,
+    point: Point3,
+) -> Result<Point3, BlendError> {
+    let (FaceSurface::Plane { normal: n1, d: d1 }, FaceSurface::Plane { normal: n2, d: d2 }) =
+        (topo.face(f1)?.surface(), topo.face(f2)?.surface())
+    else {
+        return Ok(point);
+    };
+    let to = Vec3::new(point.x(), point.y(), point.z());
+    let (off1, off2) = (d1 - n1.dot(to), d2 - n2.dot(to));
+    if off1.abs().max(off2.abs()) <= 1e-9 {
+        return Ok(point);
+    }
+    let (a, b, c) = (n1.dot(*n1), n1.dot(*n2), n2.dot(*n2));
+    let det = a * c - b * b;
+    if det <= 1e-12 * a * c {
+        return Ok(point);
+    }
+    let shift = *n1 * ((off1 * c - off2 * b) / det) + *n2 * ((off2 * a - off1 * b) / det);
+    Ok(if shift.length() <= VERTEX_OFF_PLANES {
+        point + shift
+    } else {
+        point
+    })
+}
+
 fn plane_plane_fillet(
     spine: &Spine,
     topo: &Topology,
@@ -480,9 +518,20 @@ fn plane_plane_fillet(
     face1: FaceId,
     face2: FaceId,
 ) -> Result<StripeResult, BlendError> {
-    let p_start = spine.evaluate(topo, 0.0)?;
-    let p_end = spine.evaluate(topo, spine.length())?;
-    let tangent = spine.tangent(topo, 0.0)?;
+    let (from, to) = (
+        spine.evaluate(topo, 0.0)?,
+        spine.evaluate(topo, spine.length())?,
+    );
+    let (p_start, p_end) = (
+        onto_both_planes(topo, face1, face2, from)?,
+        onto_both_planes(topo, face1, face2, to)?,
+    );
+    // Not read again off a line left as it was.
+    let tangent = if p_start == from && p_end == to {
+        spine.tangent(topo, 0.0)?
+    } else {
+        (p_end - p_start).normalize()?
+    };
 
     let half_angle = dihedral_half_angle(n1, n2);
     let sin_half = half_angle.sin();
