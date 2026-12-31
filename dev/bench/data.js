@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798711756994,
+  "lastUpdate": 1798712167067,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -86615,6 +86615,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 27270738,
             "range": "± 112108",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ea8f11a38c9d9b6f0145e5a8845f414ed75f47ca",
+          "message": "fix(blend): round rims past low walls and round bends tighter than the ball (#3150)\n\n## What was wrong\n\nTwo kinds of closed rim on a B-spline wall could not be rounded:\n\n1. **A wall lower than the round reaches.** Along part of the rim the\nball rolls off the wall's far edge. Where the face past that edge\ncarries on smoothly, the ball should roll on to it. The builder walked\nthe wall's whole surface instead, and the trim then failed\n(`TrimmingFailure`).\n2. **A rim on a leaning wall that bends tighter than the ball.** The\nball's centre runs back round the bend, so the round folds over itself.\nThe fillet was refused (\"turns back on itself\").\n\n## The fix\n\n- `rim_run_on.rs` follows the contact face by face between its crossings\nof their common edges. Each face gets its own band, and the bands meet\non the section through the crossing. A wall that is low in several\nplaces has a band for each stretch between two crossings, and is left in\nseveral faces. A round with tight tips (the second case) leaves such a\nwall on the part's other side.\n- `folded_rim.rs` ends the two sheets of the fold on the crease where\nthey cross. The crease is traced from where the fold ends up to the\nplane. Where one tip bends tightly twice, the creases meet under the\nplane and run on as one. Each band's sections stop at its crease, so a\nband is its surface's whole patch and its volume integrates exactly.\n\n- `ParametricSurface::project_point` on a B-spline surface keeps the\nnearest point found when the proof that it is nearest does not settle.\nAt a fold's end the band stands still along one direction, the proof\ndoes not settle there, and the projection answered with the middle of\nthe surface (308 away on the plate below). `project_point_to_surface`\nstill returns its error.\n\nThey are one PR because the second uses the first's helpers, and a\nfolded band needs the projection.\n\nAnything outside these cases still goes to the existing paths.\n\n## Tests\n\nEach new test fails without its fix.\n\n- `fillet_rim_on_to_the_face_past_its_wall.rs`: a low wall on a smoothly\njoined face, low in one place or in two.\n- `fillet_folded_rim.rs`: hexagons with tight corners on walls leaning\nout and in, with the ball up to near the largest the outline takes. The\nvolume taken off is within 2e-4 of one integrated independently from the\noutline's support function. The seam case is compared by its mesh's\nvolume, within 5e-3.\n\n- `fillet_ball_wedged_on_drafted_wall.rs`: this plate was expected to be\nrefused. It now builds, and the volume taken off is within 2e-4 of one\nintegrated from slices of the plate.\n\nThe low wall and the hexagons run as built, turned and mirrored (the\nseam case as built), and every result is checked to be watertight and\nvalid.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-12-31T02:04:32-08:00",
+          "tree_id": "ab61c4523212c3d0707bc8114443d87b20e26b35",
+          "url": "https://github.com/andymai/brepkit/commit/ea8f11a38c9d9b6f0145e5a8845f414ed75f47ca"
+        },
+        "date": 1798712157502,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 882709,
+            "range": "± 13753",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 959772,
+            "range": "± 43486",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 15304,
+            "range": "± 708",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 570146,
+            "range": "± 5002",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 19369469,
+            "range": "± 65910",
             "unit": "ns/iter"
           }
         ]
