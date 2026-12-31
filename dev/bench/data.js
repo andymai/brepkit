@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798716083154,
+  "lastUpdate": 1798716409489,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -86831,6 +86831,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 28561930,
             "range": "± 75709",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "831c0fd6ed52f2928a30d19df3d7556aedd6f3be",
+          "message": "fix(blend): run a leg on to the round under its foot (#3151)\n\n## What was wrong\n\nA leg standing on a B-spline wall can reach over the contact of a round\nalong that wall. The leg's foot crosses the contact and comes back over\nit, and the trim kept both whole. Where the foot was a hole of the wall,\nthe fillet was refused. Where it was part of the wall's outline, the\noutline crossed itself, in a result that closed and read as valid.\n\n## The fix\n\n`foot_across_outline.rs` finds the two crossings and cuts the contact\nand the foot there. The leg and the round then end on their\nintersection, traced across the round's sections. The wall keeps what\nlies outside the leg, in two pieces where the foot had joined them.\n\nThe foot can be one edge, several edges of one wall, or a closed curve.\nOn a curved wall, a foot may also cross once and end over the round,\nwhere the wall steps down under a block whose top is higher than the\ncontact. The outline then crosses itself, and what lies past the\ncrossing is the block's own side, bared by the round. It becomes a face\nof its own, turned about. Any other foot that crosses and does not come\nback, and a leg that does not reach the round, are refused.\n\nTwo rounds that meet smoothly over such a block end on an edge shorter\nthan they reach down, which left a patch of no area between them.\n`drop_folded_sliver` now folds it away.\n\nA foot that never leaves the contact by more than the slack the two are\nread with only touches it, and is left alone. So is one on a plane wall\nthat does not come back: a round at the next corner may still trim it,\nand the checks on the result read a plane face's outline.\n\n## Tests\n\n`fillet_leg_over_the_contact.rs`: an arched leg in the middle of the\nside, one flush with the plate's end (which leaves the side in two), a\nround rod, and a block under the smooth join of two walls. The volume\ntaken off is within 1e-3 of an integral over slices along the height.\nEach runs as built, turned and mirrored, and is checked to be valid and\nwatertight. All four fail without the fix.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-12-31T03:18:23-08:00",
+          "tree_id": "b41a27e14989183b08fd4cd948eeb2384d0a4b54",
+          "url": "https://github.com/andymai/brepkit/commit/831c0fd6ed52f2928a30d19df3d7556aedd6f3be"
+        },
+        "date": 1798716398997,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1282754,
+            "range": "± 10277",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1354121,
+            "range": "± 4563",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 19808,
+            "range": "± 318",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 796401,
+            "range": "± 4261",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 28842849,
+            "range": "± 115441",
             "unit": "ns/iter"
           }
         ]
