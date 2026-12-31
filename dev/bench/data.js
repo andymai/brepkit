@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798713918976,
+  "lastUpdate": 1798714159009,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -86723,6 +86723,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 20824392,
             "range": "± 46900",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "24f2dca347c439f0e9b604845f35b76c287ec0d7",
+          "message": "fix(algo): keep a long spline edge's pcurve beside it (#3154)\n\nA long B-spline edge on a B-spline face could get a pcurve that swings\nto the side of it, across another edge of the same face. The face was\nthen cut by its sections but split into nothing, and the boolean fell\nback.\n\nThe pcurve was fitted through 17 samples whatever the edge's length. On\na section 2.6 m long with 255 control points it swung 0.3 to the side\nnear its start, where the face's own edge leaves the same vertex a few\ndegrees away, so the loop walk took the section for one leaving the\nface.\n\nThe fit's image is now compared with the edge halfway between the\nsamples. Where it lies aside by more than a millionth of the edge's\nlength (or 1e-5, if more), the edge is sampled twice as closely, up to\n256 samples. Only the distance in the surface and square to the edge\ncounts. Edges whose first fit is good keep it.\n\nTest: an edge of many bends, 1.8 m long, on a parabolic sheet. Its\npcurve stays within 0.01 of it; it was 5.4 off.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes pcurve fitting for long B-spline edges so the fitted curve stays\nbeside the edge instead of swinging across the face's own edge, which\ncould split the face into nothing and break booleans.\n\nThe pcurve was fitted through 17 fixed samples however long the edge\nwas. On a 2.6 m section with 255 control points, the fit swung 0.3 to\nthe side near its start, where the face's own edge leaves the same\nvertex a few degrees away, so the loop walk took the section for one\nleaving the face. The fit is now read between samples at a mark that\nshifts from stretch to stretch, so waves landing on both samples and\nmiddles still register. If the image lies more than a millionth of the\nedge's length (or 1e-5, whichever is greater) aside in the surface,\nsquare to the edge, the edge is sampled twice as closely, up to 256\nsamples. Closer sampling isn't always better—at a closed seam the\nparameters jump—so the best of the tries is kept. Edges with a good\nfirst fit keep it. A new test with a 1.8 m edge of many bends on a\nparabolic sheet keeps the pcurve within 0.01 of the edge, where the old\nfit was 5.4 off.\n\n<sup>Written for commit 6dd4027063bcf14e7ad5d947d6bcacf746b65075.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3154?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-12-31T02:41:26-08:00",
+          "tree_id": "0bbe7201cda745fdb42bb4b6fa5a57792d2c7300",
+          "url": "https://github.com/andymai/brepkit/commit/24f2dca347c439f0e9b604845f35b76c287ec0d7"
+        },
+        "date": 1798714152799,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 745437,
+            "range": "± 121922",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 787863,
+            "range": "± 20357",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 12354,
+            "range": "± 175",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 488684,
+            "range": "± 3296",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 16979030,
+            "range": "± 274933",
             "unit": "ns/iter"
           }
         ]
