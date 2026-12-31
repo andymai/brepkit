@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798706441716,
+  "lastUpdate": 1798707659633,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -86345,6 +86345,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 26757207,
             "range": "± 131129",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8ac5bb1761f0776d7d06ae7a49885105c01db1b9",
+          "message": "perf(check): read a solid's cheapest faces first for its exact volume (#3134)\n\n`exact_solid_volume` gives up when one face does not read, and\n`solid_volume` then measures face by face, integrating the others again.\nIf the face that declines comes late, everything before it was\nintegrated for nothing.\n\nThe faces are now read in order of cost (the surface's control points\ntimes its edges'), so a small awkward face is met before a long trimmed\nB-spline wall. The sum keeps the faces' order, so results are the same.\n\nOn a 28-face part with one 70-span wall trimmed by three long sections,\nand one small face that declines, measuring the volume went from 8.2 s\nto 3.5 s on a busy machine. There is no new test, as no result changes;\nthe existing volume tests cover it.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nSpeeds up exact solid volume measurement when a face fails to read, so\nexpensive faces aren't integrated for nothing.\n\n`exact_solid_volume` reads all faces and bails if any fail, after which\nthe caller re-integrates every face. Faces are now read cheapest first,\nand those whose boundary cannot produce a surface point are moved ahead\nof the queue even when large. The pre-check reuses projection helpers\nshared with the face integral. Results are unchanged; on the test files,\n37 solids that took 299 ms now take 68 ms, and a regression test covers\nthe pre-check.\n\n<sup>Written for commit d6181706037bbbf2ff9ad2f7bf3b2cdb8a950cab.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3134?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2026-12-31T00:55:38-08:00",
+          "tree_id": "e45db687f092601e2c1339c3eac018eb2acff460",
+          "url": "https://github.com/andymai/brepkit/commit/8ac5bb1761f0776d7d06ae7a49885105c01db1b9"
+        },
+        "date": 1798707647468,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 947062,
+            "range": "± 26733",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 991365,
+            "range": "± 18130",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 14589,
+            "range": "± 14",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 599710,
+            "range": "± 9306",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 20886550,
+            "range": "± 70267",
             "unit": "ns/iter"
           }
         ]
