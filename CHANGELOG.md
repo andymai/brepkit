@@ -1,5 +1,22 @@
 # Changelog
 
+## [4.12.21](https://github.com/andymai/brepkit/compare/v4.12.20...v4.12.21) (2026-12-30)
+
+
+### Bug Fixes
+
+* **io:** read an old export's edge back to its closed curve's start ([#3142](https://github.com/andymai/brepkit/issues/3142)) ([670ccd3](https://github.com/andymai/brepkit/commit/670ccd3bf2be8c1ed2d2f9dd8bfcf1802bd2d972))
+
+## [4.12.20](https://github.com/andymai/brepkit/compare/v4.12.19...v4.12.20) (2026-12-30)
+
+
+### Bug Fixes
+
+* **algo:** cut a cylinder flush with a side exactly where it runs on to a spline wall ([#3129](https://github.com/andymai/brepkit/issues/3129)) ([dbe07b9](https://github.com/andymai/brepkit/commit/dbe07b92d0739490f838f5aa473ec0e17105c85b))
+* **blend:** hand rounds over far along a shallow crease ([#3133](https://github.com/andymai/brepkit/issues/3133)) ([a574d86](https://github.com/andymai/brepkit/commit/a574d865fd9e8a60f2c7c98494c129aa5c4daa4b))
+* **blend:** roll a round over a convex crease when its strip narrows ([#3116](https://github.com/andymai/brepkit/issues/3116)) ([de6c1f5](https://github.com/andymai/brepkit/commit/de6c1f59d2c7167cbf39a92181c9f659cee1c91f))
+* **operations:** stop a tangent chain where a convex edge turns concave ([#3123](https://github.com/andymai/brepkit/issues/3123)) ([553090b](https://github.com/andymai/brepkit/commit/553090bf47b72cdfe076d517b2d5843793cf238c))
+
 ## [4.12.19](https://github.com/andymai/brepkit/compare/v4.12.18...v4.12.19) (2026-12-30)
 
 
