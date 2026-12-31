@@ -198,7 +198,9 @@ impl EdgeCurve {
         // How far a file's vertex may stand off its edge's curve and still
         // bound a piece of it: a file's edge tolerance.
         const FILE_EPS: f64 = 1e-4;
-        // The same for both vertices of a short piece of a much longer curve.
+        // A piece of a much longer curve this short can have both its vertices
+        // further off than that, by as much as the second.
+        const SHORT_PIECE: f64 = 1.0;
         const SHORT_PIECE_EPS: f64 = 1e-2;
         // Two ends at one angle bound the whole curve, unless the sweep between
         // them, on a curve this wide, is what sets them apart. Far from the
@@ -311,9 +313,12 @@ impl EdgeCurve {
                     // still reads at their projections where they lie within
                     // a twentieth of the edge's length of the curve, and the
                     // whole curve, run either way, misses one of them by a
-                    // hundred times as far.
+                    // hundred times as far. A longer piece whose vertices
+                    // both stand off is no file's edge but one a boolean is
+                    // still splitting, which reads as it always has.
                     let off = pa.distance.max(pb.distance);
                     if curve_open
+                        && chord < SHORT_PIECE
                         && off < (0.05 * chord).min(SHORT_PIECE_EPS)
                         && runs_on > 100.0 * off
                         && runs_on > chord
@@ -1041,6 +1046,9 @@ mod tests {
             // As far off as a third of its own length, it is no such piece.
             let far = curve.domain_with_endpoints(off(t0, 0.024), off(t1, 0.024));
             assert_eq!(far, (0.0, 1.0), "pose {k}");
+            // Nor is a longer one: a boolean's own pieces stand off so.
+            let long = curve.domain_with_endpoints(off(t0, 4e-4), off(0.6, 2.2e-3));
+            assert_eq!(long, (0.0, 1.0), "pose {k}");
         }
     }
 
