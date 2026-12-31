@@ -492,9 +492,6 @@ struct BoundaryEdge {
     cut: Vec<(Point2, f64, bool)>,
     /// The edge's curve and its ends in the edge's own order.
     own: (EdgeCurve, Point3, Point3),
-    /// How far the edge says it may lie off that curve, zero where it says
-    /// nothing.
-    held: f64,
 }
 
 impl BoundaryEdge {
@@ -809,7 +806,6 @@ fn face_region_2d(
                 paves: Vec::new(),
                 cut: Vec::new(),
                 own,
-                held: edge.tolerance().unwrap_or(0.0),
             });
         }
     }
@@ -1331,15 +1327,16 @@ fn seg_crossings(a: Point2, b: Point2, t: &BoundaryEdge, tol: f64, out: &mut Vec
     }
 }
 
-/// Whether a crossing at `p` of the chords of the B-spline edges `e` and `t`
-/// is one of the curves themselves: within a chord's reach of it, `e` runs
-/// from one side of `t` to the other, and not at an end or a pave of `e`,
-/// which is a cut already. `true` where either edge is no B-spline, or a
-/// projection fails.
+/// Whether a crossing at `p` of the chords of the B-spline edge `e` with the
+/// edge `t` is one of the curves themselves: within a chord's reach of it, `e`
+/// runs from one side of `t` to the other, and not at an end or a pave of
+/// `e`, which is a cut already. `true` where `e` is no B-spline or `t` is an
+/// ellipse, or a projection fails.
 ///
 /// Chords stand off their curves by their sag, so those of two edges along
 /// one path, or of one leaving the other tangent, cross where the edges do
-/// not.
+/// not. So does the chord past a true crossing at a shallow angle: it cuts
+/// back over a line or a circle that its curve stays clear of.
 fn chords_cross_as_curves_do(
     e: &BoundaryEdge,
     t: &BoundaryEdge,
@@ -1352,18 +1349,22 @@ fn chords_cross_as_curves_do(
     let (EdgeCurve::NurbsCurve(own), a, b) = &e.own else {
         return true;
     };
-    let EdgeCurve::NurbsCurve(theirs) = &t.own.0 else {
-        return true;
-    };
     let (t0, t1) = e.own.0.domain_with_endpoints(*a, *b);
     let (lo, hi) = (t0.min(t1), t0.max(t1));
     let reach = 1.5 * (hi - lo) / POLY_SAMPLES as f64;
     // How far to the left of `t` the point of `e` at `u` lies.
     let side = |u: f64| -> Option<f64> {
         let q = e.own.0.evaluate_with_endpoints(u, *a, *b);
-        let near = project_point_to_curve(theirs, q, 1e-3 * tol).ok()?;
-        let along = theirs.tangent(near.parameter).ok()?;
-        Some(along.cross(q - near.point).dot(frame.normal))
+        let (on, along) = match &t.own.0 {
+            EdgeCurve::NurbsCurve(theirs) => {
+                let near = project_point_to_curve(theirs, q, 1e-3 * tol).ok()?;
+                (near.point, theirs.tangent(near.parameter).ok()?)
+            }
+            EdgeCurve::Line => (t.own.1, (t.own.2 - t.own.1).normalize().ok()?),
+            EdgeCurve::Circle(c) => return Some((q - c.center()).length() - c.radius()),
+            EdgeCurve::Ellipse(_) => return None,
+        };
+        Some(along.cross(q - on).dot(frame.normal))
     };
     let Ok(at) = project_point_to_curve(own, frame.unproject(p), 1e-3 * tol) else {
         return true;
@@ -1526,10 +1527,6 @@ fn circle_circle(c1: Point2, r1: f64, c2: Point2, r2: f64, tol: f64) -> Vec<Poin
 /// Whether a run of `e`'s own B-spline, given by `points` along it, lies on
 /// the B-spline edges of the partner's boundary: each point's nearest on the
 /// curve lies on one of them, within that edge's span.
-///
-/// Two edges a file holds to a tolerance are one where they lie within the
-/// two tolerances of each other. Their curves can cross along the way, and
-/// the run between two such crossings divides neither face.
 fn runs_along_partner_spline(
     e: &BoundaryEdge,
     points: &[Point3],
@@ -1551,7 +1548,7 @@ fn runs_along_partner_spline(
             };
             let (t0, t1) = t.own.0.domain_with_endpoints(*a, *b);
             project_point_to_curve(theirs, p, 1e-3 * tol).is_ok_and(|found| {
-                (found.point - p).length() <= tol.max(e.held + t.held)
+                (found.point - p).length() <= tol
                     && t0.min(t1) <= found.parameter
                     && found.parameter <= t0.max(t1)
             })
@@ -4561,14 +4558,16 @@ mod tests {
         }
     }
 
-    /// Two edges up to 1.7e-4 apart that cross on the way are one edge where
-    /// each says it is held to 1e-4, and two where they say nothing.
+    /// Two edges up to 1.7e-4 apart that cross on the way enclose slivers on
+    /// both sides, which their faces must split round: they are two edges
+    /// even where each says it is held to 1e-4.
     #[test]
-    fn two_waves_within_their_edges_tolerances_give_no_section() {
+    fn two_waves_that_cross_on_the_way_are_sections_whatever_their_tolerances() {
         for pose in in_plane_poses() {
-            let count = |held| sections_along_a_shared_wave(&pose, 6e-4, held, [None, None]);
-            assert_eq!(count(Some(1e-4)), 0, "{pose:?}");
-            assert!(count(None) > 0, "{pose:?}");
+            for held in [None, Some(1e-4)] {
+                let count = sections_along_a_shared_wave(&pose, 6e-4, held, [None, None]);
+                assert!(count > 0, "{pose:?}, held {held:?}");
+            }
         }
     }
 }

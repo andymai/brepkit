@@ -12,6 +12,10 @@
 //! A pin on a nose whose B-spline sides leave its tip just inside the pin's
 //! rim: the rim's arc outside the nose was taken as a section of its top, and
 //! the pin's underside lost the crescent between the two.
+//!
+//! Two plates in one plane whose B-spline sides run a hair apart: the strip
+//! between the two is thinner than their chords stand off them, and it was
+//! made a face wound the wrong way round.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::f64::consts::PI;
@@ -284,18 +288,24 @@ fn a_pin_overhanging_a_plate_along_spline_edges_that_end_on_its_rim() {
 
 #[test]
 fn a_pin_on_a_nose_whose_spline_sides_leave_its_rim() {
-    const PIN: f64 = 8.0;
     // Each side starts at the nose's tip on the rim, runs inside the rim and
-    // crosses out of it further on: the piece inside is a run of the side.
-    for (far, drop, reach) in [(7.4, 0.2, 4.0), (7.1, 0.3, 4.0), (6.5, 0.7, 3.0)] {
+    // crosses out of it further on: the piece inside is a run of the side. The
+    // last is inside by less than a thousandth, and chords of the side past
+    // the crossing cut back over the rim.
+    for (pin, far, drop, reach) in [
+        (8.0, 7.4, 0.2, 4.0),
+        (8.0, 7.1, 0.3, 4.0),
+        (8.0, 6.5, 0.7, 3.0),
+        (7.0, 5.2, 0.05, 4.75),
+    ] {
         let nose: Vec<Side> = vec![
             ((-20.0, -30.0), None),
             ((20.0, -30.0), None),
-            ((20.0, -10.0), Some([(12.0, far), (reach, PIN - drop)])),
-            ((0.0, PIN), Some([(-reach, PIN - drop), (-12.0, far)])),
+            ((20.0, -10.0), Some([(12.0, far), (reach, pin - drop)])),
+            ((0.0, pin), Some([(-reach, pin - drop), (-12.0, far)])),
             ((-20.0, -10.0), None),
         ];
-        let volume = area(&nose) * 4.0 + PI * PIN * PIN * 5.0;
+        let volume = area(&nose) * 4.0 + PI * pin * pin * 5.0;
         // The nose's seven, the pin's wall and top, and the pin's underside
         // where it overhangs either side.
         check(
@@ -304,9 +314,45 @@ fn a_pin_on_a_nose_whose_spline_sides_leave_its_rim() {
             volume,
             11,
             |topo| {
-                let pin = make_cylinder(topo, PIN, 5.0).unwrap();
+                let pin = make_cylinder(topo, pin, 5.0).unwrap();
                 [prism(topo, &nose, -4.0, 4.0), pin]
             },
+        );
+    }
+}
+
+#[test]
+fn two_plates_whose_spline_sides_run_a_hair_apart() {
+    let (p, q) = ((2.0, 0.3), (8.5, -1.7));
+    for apart in [1e-3, 1e-2] {
+        let low: Vec<Side> = vec![
+            ((-3.0, -8.0), None),
+            ((14.0, -8.0), None),
+            ((14.0, 0.0), None),
+            ((12.0, 0.0), Some([q, p])),
+            ((0.0, 0.0), None),
+            ((-3.0, 0.0), None),
+        ];
+        let under = |up: f64| -> Vec<Side> {
+            vec![
+                ((0.0, -5.0), None),
+                ((12.0, -5.0), None),
+                ((12.0, 0.0), Some([(q.0, q.1 + up), (p.0, p.1 + up)])),
+                ((0.0, 0.0), None),
+            ]
+        };
+        // The upper plate's side runs above the lower's all along.
+        let (high, shared) = (under(apart), area(&under(0.0)));
+        let volume = area(&low) * 4.0 + area(&high) * 7.0 - shared * 4.0;
+        // The lower plate's eight and the higher's six, of whose bottom the
+        // strip between the two sides is left, less the lower's own spline
+        // side, which that strip buries.
+        check(
+            &format!("{apart} apart"),
+            BooleanOp::Fuse,
+            volume,
+            13,
+            |topo| [prism(topo, &low, 0.0, 4.0), prism(topo, &high, 0.0, 7.0)],
         );
     }
 }

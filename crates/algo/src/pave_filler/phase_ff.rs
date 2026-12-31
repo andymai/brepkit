@@ -10113,15 +10113,39 @@ fn closed_circle_crosses_face_boundaries(
 /// `pieces + 1` even samples of `0..=1`, with one more wherever `gap` turns
 /// between them past zero by more than `clear`: a long edge can cross a small
 /// circle and come back within one piece, the gap keeping its sign at both of
-/// the piece's ends.
+/// the piece's ends. An edge that ends on the circle can cross it beside that
+/// end, where the gap is zero and its sign only rounding.
 fn samples_with_dips(gap: &impl Fn(f64) -> f64, pieces: u32, clear: f64) -> Vec<f64> {
     let even: Vec<f64> = (0..=pieces)
         .map(|k| f64::from(k) / f64::from(pieces))
         .collect();
     let gaps: Vec<f64> = even.iter().map(|&f| gap(f)).collect();
     let mut samples = even.clone();
+    // Where the gap of the given sign falls lowest from `lo` to `hi`, if that
+    // is clear on the other side of zero.
+    let turn = |mut lo: f64, mut hi: f64, sign: f64| {
+        for _ in 0..80 {
+            let third = (hi - lo) / 3.0;
+            if gap(lo + third) * sign < gap(hi - third) * sign {
+                hi -= third;
+            } else {
+                lo += third;
+            }
+        }
+        let turn = f64::midpoint(lo, hi);
+        (gap(turn) * sign < -clear).then_some(turn)
+    };
     for (k, &g) in gaps.iter().enumerate() {
         let (before, after) = (k.saturating_sub(1), (k + 1).min(gaps.len() - 1));
+        if g.abs() <= clear {
+            for n in [before, after] {
+                if gaps[n].abs() > clear {
+                    let (lo, hi) = (even[n.min(k)], even[n.max(k)]);
+                    samples.extend(turn(lo, hi, gaps[n].signum()));
+                }
+            }
+            continue;
+        }
         // The gap is least about here, on one side of zero.
         if [gaps[before], gaps[after]]
             .iter()
@@ -10129,19 +10153,7 @@ fn samples_with_dips(gap: &impl Fn(f64) -> f64, pieces: u32, clear: f64) -> Vec<
         {
             continue;
         }
-        let (mut lo, mut hi) = (even[before], even[after]);
-        for _ in 0..80 {
-            let third = (hi - lo) / 3.0;
-            if gap(lo + third) * g.signum() < gap(hi - third) * g.signum() {
-                hi -= third;
-            } else {
-                lo += third;
-            }
-        }
-        let turn = f64::midpoint(lo, hi);
-        if gap(turn) * g.signum() < -clear {
-            samples.push(turn);
-        }
+        samples.extend(turn(even[before], even[after], g.signum()));
     }
     samples.sort_by(f64::total_cmp);
     samples
@@ -16859,5 +16871,29 @@ mod tests {
         let other_side = |f: f64| -dip(-1e-5)(f);
         assert_eq!(samples_with_dips(&other_side, 64, 1e-6).len(), 66);
         assert_eq!(samples_with_dips(&dip(0.0), 64, 1e-6).len(), 65);
+    }
+
+    /// A gap that ends at zero, and dips past it just before, gets a sample
+    /// at its turn whatever the rounding makes of its sign at the end.
+    #[test]
+    fn a_dip_beside_an_end_on_the_circle_is_sampled() {
+        for rounding in [0.0, 1e-16, -1e-16] {
+            for sign in [1.0, -1.0] {
+                let gap = |f: f64| {
+                    if f >= 1.0 {
+                        rounding
+                    } else {
+                        sign * (1.0 - f) * (0.994 - f)
+                    }
+                };
+                let from_the_end = |f: f64| gap(1.0 - f);
+                for samples in [
+                    samples_with_dips(&gap, 64, 1e-6),
+                    samples_with_dips(&from_the_end, 64, 1e-6),
+                ] {
+                    assert_eq!(samples.len(), 66, "{sign}, {rounding}");
+                }
+            }
+        }
     }
 }

@@ -237,35 +237,57 @@ pub fn loop_area_2d(
     x: Vec3,
     y: Vec3,
 ) -> Result<Option<f64>, TopologyError> {
-    let Some(first) = edges.first() else {
-        return Ok(Some(0.0));
+    Ok(area_of_loop(&loop_edges(topo, edges)?, x, y))
+}
+
+/// An edge of a closed loop: its curve, its ends in the curve's own order, and
+/// whether the loop runs it from the first to the second.
+pub type LoopEdge<'a> = (&'a EdgeCurve, Point3, Point3, bool);
+
+fn loop_edges<'a>(
+    topo: &'a Topology,
+    edges: &[OrientedEdge],
+) -> Result<Vec<LoopEdge<'a>>, TopologyError> {
+    edges
+        .iter()
+        .map(|oe| {
+            let edge = topo.edge(oe.edge())?;
+            Ok((
+                edge.curve(),
+                topo.vertex(edge.start())?.point(),
+                topo.vertex(edge.end())?.point(),
+                oe.is_forward(),
+            ))
+        })
+        .collect()
+}
+
+/// Where a loop starts: a point of it to read its areas about. Far from the
+/// world origin, areas swept about that are large and cancel to the loop's
+/// small one.
+fn loop_start(edges: &[LoopEdge<'_>]) -> Option<Point3> {
+    edges
+        .first()
+        .map(|&(_, a, b, forward)| if forward { a } else { b })
+}
+
+/// [`loop_area_2d`] for a loop of curves.
+fn area_of_loop(edges: &[LoopEdge<'_>], x: Vec3, y: Vec3) -> Option<f64> {
+    let Some(origin) = loop_start(edges) else {
+        return Some(0.0);
     };
-    // Read about a point of the loop, not the world origin: far from it the
-    // swept areas below are large and cancel to the loop's small one.
-    let origin = topo
-        .vertex(first.oriented_start(topo.edge(first.edge())?))?
-        .point();
     let plane = Plane2 { origin, x, y };
     let mut twice = 0.0;
-    for oe in edges {
-        let edge = topo.edge(oe.edge())?;
-        let (a, b) = (
-            topo.vertex(edge.start())?.point(),
-            topo.vertex(edge.end())?.point(),
-        );
-        let curve = edge.curve();
+    for &(curve, a, b, forward) in edges {
         let swept = if let EdgeCurve::NurbsCurve(n) = curve {
             let (t0, t1) = curve.domain_with_endpoints(a, b);
-            nurbs_swept(n, t0, t1, origin, x, y)
+            nurbs_swept(n, t0, t1, origin, x, y)?
         } else {
-            plane.swept(curve, a, b)
+            plane.swept(curve, a, b)?
         };
-        let Some(swept) = swept else {
-            return Ok(None);
-        };
-        twice += if oe.is_forward() { swept } else { -swept };
+        twice += if forward { swept } else { -swept };
     }
-    Ok(Some(0.5 * twice))
+    Some(0.5 * twice)
 }
 
 /// An area with the sign of the one a closed run of edges encloses in the
@@ -289,31 +311,37 @@ pub(crate) fn winding_area_2d(
     x: Vec3,
     y: Vec3,
 ) -> Result<f64, TopologyError> {
+    Ok(loop_winding_area_2d(&loop_edges(topo, edges)?, x, y))
+}
+
+/// An area with the sign of the one a closed loop of curves encloses in the
+/// plane spanned by the orthonormal `x` and `y`: positive when it winds
+/// counterclockwise about `x × y`.
+///
+/// Lines and conic arcs count exactly, and a NURBS edge by the chords of its
+/// Bezier pieces, halved until the area is larger than all that can lie
+/// between them and their chords. So the sign is proved however thin the
+/// loop, but for one so thin that thousands of pieces do not settle it: that
+/// reads as its curves integrate, or by its chords where they do not.
+#[must_use]
+pub fn loop_winding_area_2d(edges: &[LoopEdge<'_>], x: Vec3, y: Vec3) -> f64 {
     /// Settles a bent strip whose width is a millionth of its length.
     const MOST_PIECES: usize = 1 << 14;
-    let Some(first) = edges.first() else {
-        return Ok(0.0);
+    let Some(origin) = loop_start(edges) else {
+        return 0.0;
     };
-    let origin = topo
-        .vertex(first.oriented_start(topo.edge(first.edge())?))?
-        .point();
     let plane = Plane2 { origin, x, y };
     let chord = |a: Point3, b: Point3| cross(plane.flat(a), plane.flat(b));
     let mut exact = 0.0;
     let mut pieces: Vec<(BezierPiece, f64)> = Vec::new();
-    for oe in edges {
-        let edge = topo.edge(oe.edge())?;
-        let (a, b) = (
-            topo.vertex(edge.start())?.point(),
-            topo.vertex(edge.end())?.point(),
-        );
-        let way = if oe.is_forward() { 1.0 } else { -1.0 };
-        let EdgeCurve::NurbsCurve(spline) = edge.curve() else {
-            exact += way * plane.swept(edge.curve(), a, b).unwrap_or(0.0);
+    for &(curve, a, b, forward) in edges {
+        let way = if forward { 1.0 } else { -1.0 };
+        let EdgeCurve::NurbsCurve(spline) = curve else {
+            exact += way * plane.swept(curve, a, b).unwrap_or(0.0);
             continue;
         };
         let mut at = a;
-        for (t0, t1) in spline_stretches(edge.curve(), spline, a, b) {
+        for (t0, t1) in spline_stretches(curve, spline, a, b) {
             let (from, to) = (spline.evaluate(t0), spline.evaluate(t1));
             exact += way * chord(at, from);
             let mut run = Vec::new();
@@ -338,10 +366,10 @@ pub(crate) fn winding_area_2d(
             .collect();
         let share = 0.5 * twice.abs() / pieces.len().max(1) as f64;
         if twice.abs() > doubts.iter().sum::<f64>() {
-            return Ok(0.5 * twice);
+            return 0.5 * twice;
         }
         if pieces.len() >= MOST_PIECES || !doubts.iter().any(|&d| d > share) {
-            return Ok(loop_area_2d(topo, edges, x, y)?.unwrap_or(0.5 * twice));
+            return area_of_loop(edges, x, y).unwrap_or(0.5 * twice);
         }
         pieces = pieces
             .into_iter()
