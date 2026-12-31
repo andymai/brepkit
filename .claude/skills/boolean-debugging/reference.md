@@ -88,7 +88,7 @@ testing skill. Boolean-specific rules on top of it:
    intermediate looks plausible and burns a full pass.
 2. Read back with `brepkit_io::step::reader::read_step(input: &str, &mut topo)`: it takes
    the file CONTENTS as `&str` and returns `Result<Vec<SolidId>, IoError>`, unlike the
-   generic reader shape in the CLAUDE.md cookbook.
+   mesh readers, which take `topo` first.
 3. **Gate: confirm the round-trip is analytic.** Run the face census (Rust `type_tag`, or
    tool-side `getSurfaceType`/`getEdgeCurveType`). Expect cylinder/cone/plane faces and
    Circle edges. NURBS where the source had analytics means the fixture is unfaithful and

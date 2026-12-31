@@ -11,7 +11,7 @@ Deep detail for the layer-boundaries skill. All paths and symbols verified again
 
 ### Delegate methods (where NOT to fan out)
 
-The delegates are inherent methods on the enums, in the same files as the enum definitions. CLAUDE.md's pointer to `math/src/traits.rs` for these delegates is stale: that file holds the `ParametricCurve`/`ParametricSurface` traits and their impls for concrete geometry types, and never mentions `EdgeCurve` or `FaceSurface`.
+The delegates are inherent methods on the enums, in the same files as the enum definitions. They are not in `math/src/traits.rs`: that file holds the `ParametricCurve`/`ParametricSurface` traits and their impls for concrete geometry types, and never mentions `EdgeCurve` or `FaceSurface`.
 
 - `EdgeCurve` delegates (`crates/topology/src/edge.rs`): `evaluate_with_endpoints`, `tangent_with_endpoints`, `domain_with_endpoints`, `type_tag`. Locate: `rg -n 'fn evaluate_with_endpoints' crates/topology/src/edge.rs`.
 - `FaceSurface` delegates (`crates/topology/src/face.rs`): `evaluate`, `normal`, `project_point`, `estimate_radius`, `type_tag`, `is_planar`, `is_analytic`, `as_analytic`. Locate: `rg -n 'fn as_analytic' crates/topology/src/face.rs`.
@@ -24,21 +24,20 @@ Every call site that goes through a delegate is done once the delegate impl has 
    - Checkpoint: `cargo build -p brepkit-math` is green before touching topology.
 2. Add the enum variant in `topology/src/edge.rs` or `topology/src/face.rs` and add its arm to every delegate method in the same file.
    - Checkpoint: `cargo build -p brepkit-topology` is green.
-3. Enumerate the blast radius (informational; the compiler is the real list):
+3. Enumerate the blast radius. The compiler reports only the exhaustive matches, so keep this list for step 5:
    ```bash
-   rg -l 'EdgeCurve::' crates/*/src/    # ~110 files at time of writing
-   rg -l 'FaceSurface::' crates/*/src/  # ~130 files
+   rg -l 'EdgeCurve::' crates/*/src/
+   rg -l 'FaceSurface::' crates/*/src/
    ```
-   Counts drift upward over time; trust the command output, not any recorded number.
 4. `cargo build --workspace` and fix every `non-exhaustive patterns` error. Expect many. Do not add `_ =>` arms to shortcut this; each site needs a real decision (support the variant, or return a typed "unsupported" error).
    High-traffic direct-match sites, in rough priority order:
    - `operations/src/tessellate/`, `operations/src/transform.rs`, `operations/src/copy.rs`, `operations/src/section.rs`, `operations/src/boolean/`
-   - EdgeCurve extra: `operations/src/measure/edge_length.rs`, `operations/src/fill_face.rs`
-   - FaceSurface extra: `operations/src/distance.rs`, `operations/src/feature_recognition.rs`, `operations/src/offset_face.rs`
+   - EdgeCurve extra: `operations/src/measure/edge_length.rs`, `operations/src/fill_face.rs`, `operations/src/distance.rs`
+   - FaceSurface extra: `operations/src/feature_recognition.rs`, `operations/src/offset_face.rs`
    - `io/src/step/{reader,writer}.rs`, `io/src/iges/{reader,writer}.rs`
-   - `wasm/src/bindings/{query,batch,tessellate,nurbs}.rs`
+   - `wasm/src/bindings/{query,batch,nurbs}.rs`
    - Checkpoint: `cargo build --workspace` green, then `cargo clippy --all-targets -- -D warnings`.
-5. Wildcard rescan. Three files have historically re-grown `_ =>` arms:
+5. Wildcard audit. Read the `_ =>` arms, `if let` and `matches!` sites on the enum in the files from step 3, and decide each one for the new variant: over 200 production matches have a `_ =>` arm (December 2026), and the compiler reports none of them. Three files must stay free of them:
    ```bash
    rg -n '_ =>' crates/io/src/step/writer.rs crates/io/src/iges/writer.rs crates/operations/src/offset_face.rs
    ```
@@ -82,4 +81,4 @@ Every call site that goes through a delegate is done once the delegate impl has 
 - PCurve: a 2D curve in a face's UV parameter space representing an edge on that surface.
 - Analytic geometry: exact closed-form types (plane, cylinder, cone, sphere, torus; line, circle, ellipse), as opposed to NURBS approximation.
 - Arena / `Id<T>`: topology entities live in a central arena (`topology/src/arena.rs`) and are referenced by typed handles.
-- Ripple effect: adding an enum variant forces updates at every exhaustive match site; the compiler enumerates them for you.
+- Ripple effect: adding an enum variant forces updates at every match site. The compiler enumerates the exhaustive ones; the `_ =>` arms you audit yourself.
