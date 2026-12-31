@@ -1349,7 +1349,8 @@ pub(super) fn span_probes(a: f64, b: f64, knots: &[f64]) -> Vec<f64> {
 ///
 /// `ranges` is the span divided and the span its rows sit across, `at` /
 /// `normal_at` take `(u, v)`, and `knots` are the divided direction's knots,
-/// sorted: a span holding many is cut unread, and each one in a span is read.
+/// sorted: a span holding many different ones is cut unread, and each one in
+/// a span is read.
 ///
 /// # Errors
 ///
@@ -1368,6 +1369,10 @@ pub(super) fn iso_breaks_over(
 ) -> Result<Vec<f64>, crate::OperationsError> {
     const ROWS: usize = 8;
     const MAX_KNOTS: usize = 8;
+    // A repeated knot parts two pieces and no more. Counted by its repeats, a
+    // span holding one of nine would be halved down to nothing beside it.
+    let mut knots = knots.to_vec();
+    knots.dedup();
     let point = |t: f64, o: f64| if along_u { at(t, o) } else { at(o, t) };
     let normal = |t: f64, o: f64| {
         if along_u {
