@@ -994,8 +994,6 @@ mod tests {
         }
     }
 
-    /// Half a micron along a circle a kilometre wide is a turn of 5e-13: a
-    /// short arc, where a vertex as far off the curve bounds the whole of it.
     /// A file keeps a piece 0.07 long of a curve 10 long, its vertices up to
     /// 2e-3 off the curve, their own tolerance in the file. Read whole, the
     /// edge ran millimetres past both of them.
@@ -1052,6 +1050,8 @@ mod tests {
         }
     }
 
+    /// Half a micron along a circle a kilometre wide is a turn of 5e-13: a
+    /// short arc, where a vertex as far off the curve bounds the whole of it.
     #[test]
     fn a_tiny_turn_of_a_wide_conic_is_no_whole_one() {
         const TAU: f64 = std::f64::consts::TAU;
