@@ -1,0 +1,21 @@
+crates/operations/src/fillet_narrow_ring.rs
+  s_4af2163ce81f7c::t_b839b826518609 99-100,105,107,179,278,284-302,338-339,376,507
+crates/operations/tests/fillet_ring_narrower_than_the_round.rs
+  s_4af2163ce81f7c::t_6b4c37206d0303 257-259,278-284,287
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1fabc20b84f885dd7b27d7cbc612b07f5276c22e",
+  "prompts": {},
+  "sessions": {
+    "s_4af2163ce81f7c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7b1b2dd4-1870-4aa9-9917-8c4a24d4e4c8",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
