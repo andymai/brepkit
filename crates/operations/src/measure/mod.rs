@@ -13,6 +13,7 @@ pub(crate) use bounding_box::{
 };
 pub use bounding_box::{solid_bounding_box, solid_bounding_box_transformed};
 pub use edge_length::{edge_length, face_perimeter, wire_length};
+pub(crate) use volume::analytic_torus_signed_volume;
 pub use volume::{
     oriented_mesh_volume, oriented_solid_volume, solid_center_of_mass, solid_volume,
     solid_volume_from_faces,

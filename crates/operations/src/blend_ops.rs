@@ -222,6 +222,35 @@ fn fillet_some_way(
         Ok(None) => {}
         Err(e) => log::debug!("fillet over bores: {e}"),
     }
+    // The corners of a rim rounded tighter before, their mitres with them:
+    // the rim's round is run on round each corner. A ball of the wider
+    // radius fits nowhere in the rim's rounds, so the walk is not asked.
+    match crate::fillet_mitred_rim::fillet_under_mitres(topo, solid, edges, radius) {
+        Ok(Some(rounded)) => {
+            return Ok(BlendResult {
+                solid: rounded,
+                succeeded: edges.to_vec(),
+                failed: Vec::new(),
+                is_partial: false,
+            });
+        }
+        Ok(None) => {}
+        Err(e) => log::debug!("fillet under a rim's mitres: {e}"),
+    }
+    // A rim that ends on two tighter rounds, with the edges at its ends: no
+    // ball of the wider radius rolls along those.
+    match crate::fillet_between_rounds::fillet_between_rounds(topo, solid, edges, radius) {
+        Ok(Some(rounded)) => {
+            return Ok(BlendResult {
+                solid: rounded,
+                succeeded: edges.to_vec(),
+                failed: Vec::new(),
+                is_partial: false,
+            });
+        }
+        Ok(None) => {}
+        Err(e) => log::debug!("fillet between rounds: {e}"),
+    }
     let direct = fillet_directly(topo, solid, edges, radius);
     if direct.as_ref().is_ok_and(|result| result.failed.is_empty()) {
         return direct;
@@ -667,12 +696,16 @@ pub(crate) fn without_flat_seams(
 }
 
 /// A copy's faces and edges, keyed by those of the solid they copy.
-type CopyMaps = (HashMap<FaceId, FaceId>, HashMap<EdgeId, EdgeId>);
+pub(crate) type CopyMaps = (HashMap<FaceId, FaceId>, HashMap<EdgeId, EdgeId>);
 
 /// The faces and edges of `copy`, a [`crate::copy::copy_solid`] of `solid`,
 /// by those of `solid` they copy: the copy keeps the order of the shells,
 /// faces, wires and edges.
-fn copy_maps(topo: &Topology, solid: SolidId, copy: SolidId) -> Result<CopyMaps, OperationsError> {
+pub(crate) fn copy_maps(
+    topo: &Topology,
+    solid: SolidId,
+    copy: SolidId,
+) -> Result<CopyMaps, OperationsError> {
     let lost = || OperationsError::InvalidInput {
         reason: "the copy does not match its solid".into(),
     };
