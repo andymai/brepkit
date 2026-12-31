@@ -12,6 +12,10 @@
 //!   cross-section and support boundaries.
 //! - **None** — 0-1 stripes; no corner needed.
 
+mod step;
+
+pub use step::find_step_ends;
+
 use brepkit_math::madd::Madd;
 use brepkit_math::nurbs::curve::NurbsCurve;
 use brepkit_math::nurbs::knot_ops::curve_split;
@@ -7876,7 +7880,8 @@ fn apply_stub_crossing(
     Ok(w0)
 }
 
-/// Build every crossing of two rounds across a stub (see [`StubCrossing`])
+/// Build every crossing of two rounds across a stub (see [`StubCrossing`]),
+/// and every low step between two rounds' ends (see [`step::StepEnds`]),
 /// among the plan's terminals. `current` maps a source face to the face
 /// that stands for it now. Returns the terminal vertices the crossings
 /// close, and each stub face with the face that now stands for it.
@@ -7915,6 +7920,38 @@ pub fn apply_stub_crossings(
     // so a later crossing on the same face reads it as that one left it.
     let mut copies: std::collections::HashMap<FaceId, FaceId> = std::collections::HashMap::new();
     let mut replaced: std::collections::HashMap<FaceId, FaceId> = std::collections::HashMap::new();
+    let refs: Vec<&Stripe> = stripes.iter().collect();
+    let stripe_of = |contour: usize| contour_to_stripe.get(contour).copied().flatten();
+    for (ends, ia, ib) in find_step_ends(topo, &refs, junctions, &stripe_of) {
+        let moved = |mut face: FaceId| {
+            while let Some(&copy) = copies.get(&face) {
+                face = copy;
+            }
+            face
+        };
+        let round = |index: usize| {
+            let band = stripe_faces.get(index).copied().flatten()?;
+            let &(f1, f2) = support_faces.get(index)?;
+            Some(step::Round {
+                stripe: &stripes[index],
+                band,
+                supports: (moved(f1), moved(f2)),
+            })
+        };
+        let (Some(a), Some(b)) = (round(ia), round(ib)) else {
+            continue;
+        };
+        if closed.contains(&ends.a) || closed.contains(&ends.b) {
+            continue;
+        }
+        let w0 = moved(current(ends.w0));
+        if let Some(face) = step::apply_step(topo, &ends, w0, [a, b], registry)? {
+            copies.insert(w0, face);
+            replaced.insert(ends.w0, face);
+            closed.insert(ends.a);
+            closed.insert(ends.b);
+        }
+    }
     for &(ja, ia) in &terminals {
         for &(jb, ib) in &terminals {
             if ia == ib
