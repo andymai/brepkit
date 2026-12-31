@@ -1,0 +1,25 @@
+crates/check/src/classify/boundary.rs
+  s_4af2163ce81f7c::t_81a9c1e25eb562 1545-1556,1770-1808
+crates/check/src/outline.rs
+  s_4af2163ce81f7c::t_a659699456aff9 21,408,410
+crates/math/src/region2d.rs
+  s_4af2163ce81f7c::t_21602b37360682 66,70-72,75-131,580-608
+crates/topology/src/planar.rs
+  s_4af2163ce81f7c::t_381560447ba8ea 780-782,808,1334-1380
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "65a98f366a8b65d8c4afbe5595bfc167bed585c9",
+  "prompts": {},
+  "sessions": {
+    "s_4af2163ce81f7c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7b1b2dd4-1870-4aa9-9917-8c4a24d4e4c8",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
