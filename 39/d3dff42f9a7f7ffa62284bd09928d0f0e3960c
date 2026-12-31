@@ -1,0 +1,23 @@
+crates/blend/src/fillet_builder.rs
+  s_4af2163ce81f7c::t_cd1e4f7915dab7 430-436,490-492,498
+crates/blend/src/fillet_builder/tangent_hand_over.rs
+  s_4af2163ce81f7c::t_928d82271145ee 372-375,381,413,471,550-554
+crates/operations/tests/fillet_walls_bent_by_a_hair.rs
+  s_4af2163ce81f7c::t_5cae9abed5c6cd 20,22,26,33-75,80-82,132-167
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "39d3dff42f9a7f7ffa62284bd09928d0f0e3960c",
+  "prompts": {},
+  "sessions": {
+    "s_4af2163ce81f7c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7b1b2dd4-1870-4aa9-9917-8c4a24d4e4c8",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
