@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.13.1](https://github.com/andymai/brepkit/compare/v4.13.0...v4.13.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **check:** read points beside a rim against its real edges ([#3168](https://github.com/andymai/brepkit/issues/3168)) ([a1d039c](https://github.com/andymai/brepkit/commit/a1d039c60e3aeee87e4852c40b33e8a89d9ac1b5))
+
 ## [4.13.0](https://github.com/andymai/brepkit/compare/v4.12.27...v4.13.0) (2026-12-31)
 
 
