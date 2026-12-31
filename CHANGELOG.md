@@ -1,5 +1,30 @@
 # Changelog
 
+## [4.12.27](https://github.com/andymai/brepkit/compare/v4.12.26...v4.12.27) (2026-12-31)
+
+
+### Bug Fixes
+
+* **algo:** keep a long spline edge's pcurve beside it ([#3154](https://github.com/andymai/brepkit/issues/3154)) ([24f2dca](https://github.com/andymai/brepkit/commit/24f2dca347c439f0e9b604845f35b76c287ec0d7))
+* **blend:** end a cone wall's round on a flat wall beside it ([#3159](https://github.com/andymai/brepkit/issues/3159)) ([f290671](https://github.com/andymai/brepkit/commit/f290671e9b4675ab3e28e363c1f1317db0dda86d))
+* **blend:** end a walked round past its cap's corner edge ([#3152](https://github.com/andymai/brepkit/issues/3152)) ([0a00c8d](https://github.com/andymai/brepkit/commit/0a00c8db2793f62539486c2281863eb30064d070))
+* **blend:** round rims past low walls and round bends tighter than the ball ([#3150](https://github.com/andymai/brepkit/issues/3150)) ([ea8f11a](https://github.com/andymai/brepkit/commit/ea8f11a38c9d9b6f0145e5a8845f414ed75f47ca))
+* **blend:** round the corners of a rim that was rounded tighter ([#3149](https://github.com/andymai/brepkit/issues/3149)) ([8969b5f](https://github.com/andymai/brepkit/commit/8969b5fa1958dcd07de4055bb061ce32388a51d3))
+
+## [4.12.26](https://github.com/andymai/brepkit/compare/v4.12.25...v4.12.26) (2026-12-31)
+
+
+### Bug Fixes
+
+* **blend:** end rounds on one section where plane walls bend by a hair ([#3145](https://github.com/andymai/brepkit/issues/3145)) ([e376291](https://github.com/andymai/brepkit/commit/e37629188f317809115c1883d95ee2d33947832f))
+
+## [4.12.25](https://github.com/andymai/brepkit/compare/v4.12.24...v4.12.25) (2026-12-31)
+
+
+### Performance
+
+* **check:** read a solid's cheapest faces first for its exact volume ([#3134](https://github.com/andymai/brepkit/issues/3134)) ([8ac5bb1](https://github.com/andymai/brepkit/commit/8ac5bb1761f0776d7d06ae7a49885105c01db1b9))
+
 ## [4.12.24](https://github.com/andymai/brepkit/compare/v4.12.23...v4.12.24) (2026-12-31)
 
 

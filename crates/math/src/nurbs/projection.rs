@@ -401,6 +401,25 @@ pub fn project_point_to_surface(
     point: Point3,
     tolerance: f64,
 ) -> Result<SurfaceProjection, MathError> {
+    let (found, settled) = nearest_found(surface, point, tolerance)?;
+    if settled {
+        Ok(found)
+    } else {
+        Err(MathError::ConvergenceFailure {
+            iterations: nearest::MOST_HALVINGS,
+        })
+    }
+}
+
+/// The nearest point to `point` that [`project_point_to_surface`] finds, and
+/// whether it is proved so. Where a surface folds over, and stands still
+/// along one direction at the fold's end, the proof may not settle there,
+/// though the point found is as near as makes no matter.
+pub(crate) fn nearest_found(
+    surface: &NurbsSurface,
+    point: Point3,
+    tolerance: f64,
+) -> Result<(SurfaceProjection, bool), MathError> {
     let seeded = project_from_coarse_grid(surface, point, tolerance);
     if tolerance.is_nan()
         || tolerance <= 0.0
@@ -409,10 +428,10 @@ pub fn project_point_to_surface(
             .all(|c| c.is_finite())
         || seeded.as_ref().is_ok_and(|p| p.distance <= tolerance)
     {
-        return seeded;
+        return seeded.map(|found| (found, true));
     }
     let Some(index) = surface.span_index() else {
-        return seeded;
+        return seeded.map(|found| (found, true));
     };
     let start = match seeded {
         Ok(found) if found.distance.is_finite() => found,
@@ -434,7 +453,7 @@ pub fn project_point_to_surface(
             iterations: MAX_ITERATIONS,
         });
     }
-    nearest::nearest(surface, index, point, tolerance, start)
+    Ok(nearest::nearest(surface, index, point, tolerance, start))
 }
 
 /// A distance from `point` to `surface` that no point of the surface is

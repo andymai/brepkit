@@ -22,7 +22,6 @@ use std::cell::RefCell;
 use std::collections::BinaryHeap;
 use std::rc::Rc;
 
-use crate::MathError;
 use crate::aabb::Aabb3;
 use crate::nurbs::span_index::SpanIndex;
 use crate::nurbs::surface::NurbsSurface;
@@ -33,7 +32,7 @@ use super::{SurfaceProjection, surface_descend};
 /// The most halvings of parts that one proof makes. Two nearest points that
 /// the slack cannot tell apart can need more, and so can a span whose
 /// weights differ too much to bound; past this many, the proof fails.
-const MOST_HALVINGS: usize = 512;
+pub(super) const MOST_HALVINGS: usize = 512;
 
 /// Weights of a part farther apart than this ratio leave the products of
 /// its bounds without digits: the squares of the least underflow.
@@ -250,15 +249,12 @@ pub(super) fn nearest(
     point: Point3,
     tolerance: f64,
     start: SurfaceProjection,
-) -> Result<SurfaceProjection, MathError> {
+) -> (SurfaceProjection, bool) {
     let slack = slack(surface, point, tolerance);
     let mut best = start;
     if best.distance <= slack {
-        return Ok(best);
+        return (best, true);
     }
-    let unsettled = Err(MathError::ConvergenceFailure {
-        iterations: MOST_HALVINGS,
-    });
     let (u_min, u_max) = surface.domain_u();
     let (v_min, v_max) = surface.domain_v();
     let (rows, cols) = (surface.degree_u() + 1, surface.degree_v() + 1);
@@ -303,7 +299,7 @@ pub(super) fn nearest(
             || !net.iter().flatten().all(|c| c.is_finite())
             || net.iter().any(|q| !(q[3] / scale).is_normal())
         {
-            return unsettled;
+            return (best, false);
         }
         let mut points = search.take_points();
         points.extend(net.iter().map(|q| {
@@ -316,7 +312,7 @@ pub(super) fn nearest(
             ]
         }));
         if !points.iter().flatten().all(|c| c.is_finite()) {
-            return unsettled;
+            return (best, false);
         }
         largest = points
             .iter()
@@ -329,10 +325,10 @@ pub(super) fn nearest(
     // differences of those, stay in the range of a float. Division by a
     // power of two moves no digits.
     if nets.is_empty() {
-        return Ok(best);
+        return (best, true);
     }
     if !(largest > 0.0 && largest.is_finite()) {
-        return unsettled;
+        return (best, false);
     }
     let unit = power_of_two_above(largest);
     let per_unit = 1.0 / unit;
@@ -394,7 +390,7 @@ pub(super) fn nearest(
             if found.distance < best.distance {
                 best = found;
                 if best.distance <= slack {
-                    return Ok(best);
+                    return (best, true);
                 }
                 search.give_values(gaps);
                 heap.push(cell);
@@ -445,7 +441,7 @@ pub(super) fn nearest(
             continue;
         }
         if halvings >= MOST_HALVINGS {
-            return unsettled;
+            return (best, false);
         }
         halvings += 1;
         let pieces = search.pieces(cell, along_u, at, below(&best));
@@ -454,7 +450,7 @@ pub(super) fn nearest(
     for cell in heap {
         search.give(cell);
     }
-    Ok(best)
+    (best, true)
 }
 
 /// The parameter `share` of the way across `range`, its end exactly at 1.

@@ -47,6 +47,10 @@ Paths are under `crates/operations/src/`.
 | Round straight edges between planes and cylinders along them by cutting their prisms, kept to the walls of faces narrower than the round | `fillet_prism.rs` |
 | Round a convex circular rim (whole or an arc, a plane cap on a coaxial wall) by cutting the ring its section sweeps, less the ring's pieces the part keeps apart from the rim | `fillet_rim_ring.rs` |
 | Round a circular rim whose flat ring is narrower than the round: the ball rolls on the ring's other circle, and a torus patch on each of that circle's edges takes the ring's place | `fillet_narrow_ring.rs` |
+| Round edges a straight-walled hole's mouth reaches under: fill the hole just under its mouth, round, and cut the slice out again | `fillet_over_mouth.rs` |
+| Round edges a recess's mouth reaches under: fill the recess, round the filled part, and cut the recess out again | `fillet_over_recess.rs` |
+| Round a rim that ends on two tighter rounds, with the edges at its ends: a torus, and a tangent patch at each end | `fillet_between_rounds.rs` |
+| Round the mitred corners of a rim rounded tighter before, its round run on round each corner as a torus | `fillet_mitred_rim.rs` |
 | Cavities that an offset closes up, and walls that it moves past each other | `offset_walls.rs` |
 | Shared winding utilities | `winding.rs` |
 | Edge projection with hidden-line removal | `projection.rs` |

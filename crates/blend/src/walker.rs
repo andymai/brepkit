@@ -1021,7 +1021,7 @@ pub fn interpolate_chamfer_band(sections: &[CircSection]) -> Result<NurbsSurface
 /// farthest the centre or a contact moves (a ball pivoting on its centre,
 /// rounding a round's rim at the round's own radius, keeps its centre
 /// still). `None` where the sections do not move.
-fn chord_params(sections: &[CircSection]) -> Option<Vec<f64>> {
+pub fn chord_params(sections: &[CircSection]) -> Option<Vec<f64>> {
     let mut params = Vec::with_capacity(sections.len());
     params.push(0.0);
     for pair in sections.windows(2) {
