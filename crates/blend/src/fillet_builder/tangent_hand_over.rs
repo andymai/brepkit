@@ -60,8 +60,12 @@ fn kink_cos(kink_degrees: f64) -> f64 {
     }
 }
 
+/// How many radii out along the edge the crossing is looked for: walls
+/// leaving it at a shallow angle cross the ball's path far from the corner.
+const REACH_RADII: f64 = 16.0;
+
 /// The steps the search for the crossing takes out along the edge.
-const MARCH_STEPS: usize = 64;
+const MARCH_STEPS: usize = 256;
 
 /// A point on a face's surface, its parameters there and the face's
 /// outward unit normal.
@@ -77,7 +81,11 @@ type Uv = (f64, f64);
 
 /// A face's outward unit normal at the foot of `p` on its surface, the foot
 /// and its parameters.
-fn foot(topo: &Topology, face_id: FaceId, p: Point3) -> Result<Option<Foot>, BlendError> {
+pub(super) fn foot(
+    topo: &Topology,
+    face_id: FaceId,
+    p: Point3,
+) -> Result<Option<Foot>, BlendError> {
     let face = topo.face(face_id)?;
     let surface = face.surface();
     // A plane has no parameters of its own (see `plane_side_uv`).
@@ -143,7 +151,7 @@ fn tangent_edge(
 /// The section of radius `radius` whose ball rests on `f` and on the edge
 /// `edge` (tangent to the wall `wall` there), its centre on the side
 /// `side_wall` of the wall's outward normal and `side_f` of `f`'s; searched
-/// along the edge out from `vertex` to four radii. Returns the contact on
+/// along the edge out from `vertex` to [`REACH_RADII`]. Returns the contact on
 /// the edge, the centre, the contact on `f` and its parameters.
 #[allow(clippy::too_many_arguments)]
 fn ball_on_edge(
@@ -193,7 +201,7 @@ fn ball_on_edge(
     };
     // March out along the edge to the first change of sign.
     let length = (at(to) - at(from)).length().max(1e-12);
-    let reach = (4.0 * radius / length).min(1.0);
+    let reach = (REACH_RADII * radius / length).min(1.0);
     let Some(first) = ball(from)? else {
         return Ok(None);
     };

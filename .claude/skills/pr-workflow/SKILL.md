@@ -26,7 +26,7 @@ End-to-end change flow for this repo: branch, commit, push, PR, AI review gate, 
 
 ## Hooks: what actually runs
 
-Hooks live in `.husky/`. Read the hook files themselves when in doubt; the "Git Conventions" section of CLAUDE.md describes an older pre-push behavior and the hook file is authoritative.
+Hooks live in `.husky/`. Read the hook files themselves when in doubt: they are authoritative.
 
 - `pre-commit`: fmt, clippy, taplo, and cargo-machete run in parallel. No tests. Expect `✅ Pre-commit checks passed.` If it fails, fix and re-commit. Caveat: the hook silently skips taplo and cargo-machete when the binaries are not installed (`command -v` guards in `.husky/pre-commit`), so a passing hook does not prove TOML formatting or unused-dep cleanliness. Install both with `cargo install taplo-cli cargo-machete`.
 - `commit-msg`: runs commitlint (`@commitlint/config-conventional`, `commitlint.config.js`) but always exits 0: its not-installed fallback also swallows real lint failures, so violations print `✖` lines without blocking the commit. Treat any `✖` output as a hard failure and `git commit --amend` the message. Shape: `type(scope): subject`, e.g. `feat(render): screen-space adaptive LOD`. Nothing in CI lints messages either, and release-please parses the squash-commit title (the PR title), so a malformed title silently skips the version bump.
@@ -34,7 +34,7 @@ Hooks live in `.husky/`. Read the hook files themselves when in doubt; the "Git 
 
 Hard rules:
 - Never `--no-verify`, never `HUSKY=0`, never edit a hook to get past it. If a hook fails on pre-existing breakage you did not cause, stop and report; do not bypass.
-- CI is the real gate: fmt, clippy, test (nextest workspace + doc tests), coverage, MSRV, wasm, boundaries, deny, audit, docs, machete, taplo, all fanned into one required check named `CI Pass`. Job catalog: see [reference.md](reference.md), "CI jobs".
+- CI is the real gate: fmt, clippy, test (nextest workspace + doc tests), MSRV, wasm, boundaries, deny, audit, docs, machete, taplo, all fanned into one required check named `CI Pass`. Job catalog: see [reference.md](reference.md), "CI jobs".
 
 ## Procedure: land a change
 
@@ -88,7 +88,7 @@ Parallel work lives inside the repo under `.worktrees/` (gitignored):
 git worktree add .worktrees/<branch-name> <branch>
 ```
 
-Ignore the older `../feat-branch` sibling-directory form in CLAUDE.md; in-repo `.worktrees/` is the rule. Each worktree pushes and PRs independently with the same procedure above.
+In-repo `.worktrees/` is the rule, not a sibling directory. Each worktree pushes and PRs independently with the same procedure above.
 
 ## Release flow
 

@@ -37,6 +37,7 @@ use crate::{BlendError, BlendResult};
 mod concave_first;
 mod junction_carry;
 mod one_sphere;
+mod support_switch;
 mod tangent_hand_over;
 mod wall_run_up;
 
@@ -188,6 +189,47 @@ impl<'a> FilletBuilder<'a> {
             .into_iter()
             .map(|(edges, law)| (edges, std::sync::Arc::new(law)))
             .collect();
+        // A round whose ball leaves the face it rests on over a convex
+        // crease (the face narrowing under it) is made again with its edge
+        // cut where the ball switches faces, the piece past it resting on
+        // the face beyond.
+        let switched = topo.transaction(|topo| {
+            let Some((sets, switches)) = support_switch::split_at_switches(topo, solid, &shared)
+                .map_err(|error| {
+                    log::debug!("support switch: {error}");
+                })?
+            else {
+                return Err(());
+            };
+            let built = support_switch::with_switches(switches, || {
+                build_in_place(topo, solid, sets, kink_hand_over)
+            });
+            let built = match built {
+                Ok(result) => {
+                    let preserve = snapshot.clone_result_source_faces(topo, result.solid);
+                    snapshot.restore(topo).map_err(|_| ())?;
+                    preserve.map_err(|_| ())?;
+                    result
+                }
+                Err(error) => {
+                    log::debug!("support switch: build failed: {error}");
+                    return Err(());
+                }
+            };
+            if built.failed.is_empty() {
+                // The pieces the picked edges were cut into are rounded;
+                // the result names the edges as picked.
+                Ok(BlendResult {
+                    succeeded: picked.clone(),
+                    ..built
+                })
+            } else {
+                Err(())
+            }
+        });
+        if let Ok(result) = switched {
+            return Ok(result);
+        }
         let first = build_after_joins(topo, solid, &snapshot, &shared, kink_hand_over, |topo| {
             one_sphere::join_sphere_faces_the_rim_crosses(topo, solid, &picked).map(Some)
         })
@@ -241,7 +283,13 @@ impl<'a> FilletBuilder<'a> {
         // Every valid request is represented by one ordered contour; the
         // contour spine is then used for one coherent stripe computation.
         let mut plan = match FilletPlan::build(self.topo, self.solid, &self.edge_sets) {
-            Ok(plan) => Some(plan),
+            Ok(mut plan) => {
+                for contour in &mut plan.contours {
+                    support_switch::override_sides(contour);
+                }
+                support_switch::drop_switch_junctions(&mut plan);
+                Some(plan)
+            }
             Err(BlendError::PlanningFailure { reason })
                 if reason.starts_with("unsupported ordered junction valence") =>
             {
@@ -1640,6 +1688,14 @@ impl<'a> FilletBuilder<'a> {
                 &mut boundary_registry,
             )?;
             corner_face_ids.extend(corner_results.iter().map(|result| result.face_id));
+        }
+        {
+            let bands: Vec<FaceId> = stripe_faces.iter().flatten().copied().collect();
+            corner_face_ids.extend(support_switch::junction_faces(
+                topo,
+                &bands,
+                &mut boundary_registry,
+            )?);
         }
         // Faces using each vertex, over the ORIGINAL shell: a stripe end
         // whose outline vertex belongs to a third face (a perpendicular
@@ -6706,6 +6762,19 @@ fn run_stripes_to_tilted_caps(
         }
     }
     let mut caps = TiltedCaps::new();
+    // The two rounds beside a low step end on its plane however square to it
+    // they run, their contacts on the face they share past its edge.
+    let steps: std::collections::HashMap<VertexId, FaceId> = {
+        let stripes: Vec<&Stripe> = stripe_results.iter().map(|r| &r.stripe).collect();
+        let stripe_of = |contour: usize| {
+            let edges = plan.contours.get(contour)?.spine.edges();
+            stripes.iter().position(|s| s.spine_edges() == edges)
+        };
+        corner::find_step_ends(topo, &stripes, &plan.junctions, &stripe_of)
+            .into_iter()
+            .flat_map(|(ends, _, _)| [(ends.a, ends.f), (ends.b, ends.f)])
+            .collect()
+    };
     // A terminal whose contact would run back past nearly all of it, or all
     // of it and on, is tried again once the others are done: the far end may
     // run on outward at the contour's other terminal (a cap leaning the same
@@ -6740,7 +6809,14 @@ fn run_stripes_to_tilted_caps(
             FaceSurface::Cylinder(cylinder) => cylinder,
             FaceSurface::Torus(torus) => {
                 let torus = torus.clone();
-                if let Some(run) = torus_run_on(topo, junction, contour, stripe, &torus)? {
+                if let Some(run) = torus_run_on(
+                    topo,
+                    junction,
+                    contour,
+                    stripe,
+                    &torus,
+                    steps.get(&junction.vertex).copied(),
+                )? {
                     let edge = stripe.spine_edges()[0];
                     let result_stripe = &mut result.stripe;
                     result_stripe.contact1 = run.contact1;
@@ -6792,7 +6868,8 @@ fn run_stripes_to_tilted_caps(
         };
         let plane = outward_plane(topo, *cap)?;
         let tilt = plane.map_or(0.0, |(normal, _)| normal.dot(cylinder.axis()).abs());
-        if plane.is_some() && (tilt >= 1.0 - SQUARE || tilt <= OBLIQUE) {
+        let step = steps.get(&junction.vertex).copied();
+        if plane.is_some() && ((tilt >= 1.0 - SQUARE && step.is_none()) || tilt <= OBLIQUE) {
             continue;
         }
         let cap_surface = topo.face(*cap)?.surface().clone();
@@ -6827,10 +6904,11 @@ fn run_stripes_to_tilted_caps(
         // cap's corner edges.
         let mut contacts = Vec::with_capacity(2);
         let mut short = false;
-        for (contact, at) in [
-            (&stripe.contact1, section.p1),
-            (&stripe.contact2, section.p2),
+        for (contact, at, support) in [
+            (&stripe.contact1, section.p1, stripe.face1),
+            (&stripe.contact2, section.p2, stripe.face2),
         ] {
+            let past_step = step == Some(support);
             let (t0, t1) = contact.domain();
             let (a, b) = (contact.evaluate(t0), contact.evaluate(t1));
             let straight = contact
@@ -6880,7 +6958,7 @@ fn run_stripes_to_tilted_caps(
             if fraction <= 0.05 && !retried[slot] && on_corner(reached)? {
                 short = true;
             }
-            if fraction <= 0.05 || !on_corner(reached)? {
+            if fraction <= 0.05 || !(past_step || on_corner(reached)?) {
                 break;
             }
             let points = if at_end {
@@ -7631,13 +7709,16 @@ fn parallel_meets_edge(
 /// between the two contacts cut by it. A curved cap (a fitted face the arc
 /// ends on) is taken the same way: each contact runs to where its parallel
 /// meets the cap's surface, on the cap's corner edges, and the band ends on
-/// its intersection with that surface.
+/// its intersection with that surface. Beside a low step (`step`, the face
+/// both of its rounds run along; see [`corner::find_step_ends`]) the contact
+/// on that face ends past the cap's edge, inside the face.
 fn torus_run_on(
     topo: &Topology,
     junction: &crate::fillet_plan::VertexJunction,
     contour: &crate::fillet_plan::FilletContour,
     stripe: &Stripe,
     torus: &brepkit_math::surfaces::ToroidalSurface,
+    step: Option<FaceId>,
 ) -> Result<Option<TorusRunOn>, BlendError> {
     // Below this the cap is square to the round's end.
     const SQUARE: f64 = 1e-9;
@@ -7678,7 +7759,7 @@ fn torus_run_on(
         let (u_end, _) = torus.project_point(section.center);
         let tangent = torus.y_axis() * u_end.cos() - torus.x_axis() * u_end.sin();
         let tilt = normal.dot(tangent).abs();
-        if tilt >= 1.0 - SQUARE || tilt <= OBLIQUE {
+        if (tilt >= 1.0 - SQUARE && step.is_none()) || tilt <= OBLIQUE {
             return Ok(None);
         }
     }
@@ -7688,6 +7769,7 @@ fn torus_run_on(
         (&stripe.contact1, section.p1, stripe.face1),
         (&stripe.contact2, section.p2, stripe.face2),
     ] {
+        let past_step = step == Some(support);
         let support = topo.face(support)?.surface();
         let (t0, t1) = contact.domain();
         let (_, at_end) = contact_end_at(contact, at);
@@ -7736,6 +7818,8 @@ fn torus_run_on(
             }
         }
         let u_new = match landing {
+            // Beside a low step the contact ends past it, inside its face.
+            _ if past_step => u_new,
             Some((u, gap)) if gap <= tol => u,
             _ => break,
         };
@@ -9747,6 +9831,11 @@ fn compute_stripe_for_spine(
     // Compute inward normals from the surface normals and face reversal:
     // - Not reversed: outward = surface_normal → inward = -surface_normal
     // - Reversed: outward = -surface_normal → inward = surface_normal
+    if matches!(law, RadiusLaw::Constant(_))
+        && let Some(result) = support_switch::switched_stripe(topo, &spine, face1, face2, radius)?
+    {
+        return Ok(result);
+    }
     if matches!(law, RadiusLaw::Constant(_)) {
         let flipped1 = orient_plane_surface(&surf1);
         let flipped2 = orient_plane_surface(&surf2);

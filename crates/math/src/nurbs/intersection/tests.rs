@@ -1521,7 +1521,13 @@ fn an_open_section_never_absorbs_a_closed_loop() {
         })
         .collect();
     for segments in [vec![open.clone(), loop_.clone()], vec![loop_, open]] {
-        let chains = super::chaining::chain_traced_segments(segments, 1e-3, 0.05);
+        let chains = super::chaining::chain_traced_segments(
+            segments,
+            1e-3,
+            Some(0.05),
+            &|_, _, _| None,
+            &|_| false,
+        );
         assert_eq!(chains.len(), 2, "the loop and the open section stay apart");
     }
 }
@@ -1544,7 +1550,13 @@ fn a_retrace_beside_a_long_chord_is_dropped() {
     };
     let first: Vec<IntersectionPoint> = [0.0, 6.0, 12.0, 24.0, 30.0].map(at).to_vec();
     let again: Vec<IntersectionPoint> = [0.0, 3.0, 9.0, 17.0, 19.0, 27.0, 30.0].map(at).to_vec();
-    let chains = super::chaining::chain_traced_segments(vec![first, again], 5e-3, 3.0);
+    let chains = super::chaining::chain_traced_segments(
+        vec![first, again],
+        5e-3,
+        Some(3.0),
+        &|_, _, _| None,
+        &|_| false,
+    );
     assert_eq!(chains.len(), 1, "one chain");
     assert_eq!(chains[0].len(), 5, "the re-trace is dropped whole");
 }
@@ -3682,7 +3694,9 @@ fn a_loop_marched_in_two_halves_closes_across_its_seam() {
     let pi = std::f64::consts::PI;
     let segments = vec![half(gap, pi), half(pi, 2.0 * pi - gap)];
     let near = 0.005;
-    let chains = chain_traced_segments(segments, near, near + step);
+    let chains = chain_traced_segments(segments, near, Some(near + step), &|_, _, _| None, &|_| {
+        false
+    });
     assert_eq!(chains.len(), 1, "one chain round the loop");
     let chain = &chains[0];
     let (first, last) = (chain[0].point, chain[chain.len() - 1].point);
@@ -3692,6 +3706,100 @@ fn a_loop_marched_in_two_halves_closes_across_its_seam() {
         .map(|w| (w[1].point - w[0].point).length())
         .fold(0.0, f64::max);
     assert!(longest < 0.11, "no step-wide gap: {longest}");
+}
+
+/// Two marches along one twisting curve, their long steps cut at different
+/// points: a point of the second lies off the first's chords sideways to
+/// the way each chord's neighbours bend, by more than the reach, so the
+/// second was kept in scraps and joined on as a chain running back and
+/// forth. Held against the curve itself it is a re-trace, and is dropped.
+/// A march along a second curve a tenth to the side is kept.
+#[test]
+fn a_retrace_of_a_twisting_curve_is_dropped() {
+    use super::chaining::chain_traced_segments;
+    let beside = |t: f64, off: f64| {
+        let p = Point3::new(
+            100.0 * t.cos() + off * t.cos(),
+            100.0 * t.sin() + off * t.sin(),
+            60.0 * (1.5 * t).sin(),
+        );
+        IntersectionPoint {
+            point: p,
+            param1: (t, 0.0),
+            param2: (t, 0.0),
+        }
+    };
+    let march = |steps: u32, off: f64| -> Vec<IntersectionPoint> {
+        (0..=steps)
+            .map(|k| beside(3.0 * f64::from(k) / f64::from(steps), off))
+            .collect()
+    };
+    let between = |a: &IntersectionPoint, b: &IntersectionPoint, f: f64| {
+        let t = f.mul_add(b.param1.0 - a.param1.0, a.param1.0);
+        let off = a.point.x().hypot(a.point.y()) - 100.0;
+        Some(beside(t, off).point)
+    };
+    let (near, join) = (5e-3, Some(60.0));
+    let chains = chain_traced_segments(
+        vec![march(9, 0.0), march(13, 0.0)],
+        near,
+        join,
+        &between,
+        &|_| false,
+    );
+    assert_eq!(chains.len(), 1, "one chain");
+    assert_eq!(chains[0].len(), 10, "the re-trace is dropped whole");
+    let two = chain_traced_segments(
+        vec![march(9, 0.0), march(13, 0.1)],
+        near,
+        Some(0.05),
+        &between,
+        &|_| false,
+    );
+    assert_eq!(two.len(), 2, "a second curve is kept");
+}
+
+/// A bent sheet 4 m long crossed by a wall that bends the other way and
+/// leans: every seed's march steps along one twisting section, which comes
+/// back as one curve, turned and mirrored too.
+#[test]
+fn a_long_twisting_section_comes_back_once() {
+    let poses: [fn(f64, f64, f64) -> Point3; 3] = [
+        |x, y, z| Point3::new(x, y, z),
+        |x, y, z| Point3::new(0.6 * x - 0.8 * y, 0.8 * x + 0.6 * y, z),
+        |x, y, z| Point3::new(-x, y, z),
+    ];
+    for (pose, at) in poses.iter().enumerate() {
+        let knots = || vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+        let net = |f: &dyn Fn(f64, f64) -> (f64, f64, f64)| -> Vec<Vec<Point3>> {
+            (0..4)
+                .map(|i| {
+                    (0..4)
+                        .map(|j| {
+                            let (x, y, z) = f(f64::from(i) / 3.0, f64::from(j) / 3.0);
+                            at(x, y, z)
+                        })
+                        .collect()
+                })
+                .collect()
+        };
+        let sheet = net(&|s, t| {
+            let (x, y) = (4000.0 * s, 3000.0 * t - 1500.0);
+            (x, y, 900.0 * s * (1.0 - s) * (1.0 + t) - 500.0 * s * s * t)
+        });
+        let wall = net(&|s, t| {
+            let z = 2000.0 * t - 900.0;
+            (
+                4000.0 * s,
+                2400.0 * s * (1.0 - s) * (1.0 - 1.4 * s) + 0.3 * z,
+                z,
+            )
+        });
+        let of = |net| NurbsSurface::new(3, 3, knots(), knots(), net, vec![vec![1.0; 4]; 4]);
+        let (sheet, wall) = (of(sheet).unwrap(), of(wall).unwrap());
+        let curves = super::intersect_nurbs_nurbs(&sheet, &wall, 32, 0.01).unwrap();
+        assert_eq!(curves.len(), 1, "pose {pose}: {} curves", curves.len());
+    }
 }
 
 /// A section 9 m long on a sheet whose parameter along it is in
@@ -3772,4 +3880,145 @@ fn a_march_along_a_sheet_in_millimetres_reaches_its_end() {
             }
         }
     }
+}
+
+/// A section that leaves a long sheet over its end and comes back a little
+/// way beside itself is two sections. A march's longest step there is longer
+/// than the gap between the two, and joined by it they came back as one
+/// curve that runs across the gap, off the sheet.
+#[test]
+fn two_sections_that_end_beside_each_other_are_not_joined() {
+    const LENGTH: f64 = 9000.0;
+    const HALF: f64 = 400.0;
+    let sheet = NurbsSurface::new(
+        2,
+        1,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        vec![0.0, 0.0, LENGTH, LENGTH],
+        [(-1000.0, 0.0), (0.0, 200.0), (1000.0, 0.0)]
+            .iter()
+            .map(|&(x, z)| vec![Point3::new(x, 0.0, z), Point3::new(x, LENGTH, z)])
+            .collect(),
+        vec![vec![1.0; 2]; 3],
+    )
+    .unwrap();
+    for past in [0.5, 1.0, 2.0, 5.0] {
+        // An upright wall over a parabola, its crest `past` over the end.
+        let crest = LENGTH + past;
+        let wall = NurbsSurface::new(
+            2,
+            1,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![0.0, 0.0, 1.0, 1.0],
+            [(-HALF, 0.0), (0.0, 2.0 * crest), (HALF, 0.0)]
+                .iter()
+                .map(|&(x, y)| vec![Point3::new(x, y, -300.0), Point3::new(x, y, 400.0)])
+                .collect(),
+            vec![vec![1.0; 2]; 3],
+        )
+        .unwrap();
+        for (a, b, order) in [
+            (&sheet, &wall, "sheet first"),
+            (&wall, &sheet, "wall first"),
+        ] {
+            let case = format!("{past} past the end, {order}");
+            let curves = intersect_nurbs_nurbs(a, b, 32, 0.01).unwrap();
+            assert_eq!(curves.len(), 2, "{case}: a section on either side");
+            for curve in curves.iter().map(|c| &c.curve) {
+                let (t0, t1) = curve.domain();
+                let ends = [curve.evaluate(t0), curve.evaluate(t1)];
+                let side = ends[0].x().signum();
+                for (y, x) in [(0.0, HALF), (LENGTH, HALF * (past / crest).sqrt())] {
+                    let end = Point3::new(side * x, y, 1e-4f64.mul_add(-(x * x), 100.0));
+                    let off = ends.map(|p| (p - end).length());
+                    let off = off[0].min(off[1]);
+                    assert!(off < 1e-3, "{case}: ends {off} off the sheet's edge");
+                }
+            }
+        }
+    }
+}
+
+/// Two sections that graze out over one patch edge end there a step apart,
+/// each running on along the gap towards the other. The section is off the
+/// patch between them, so they stay two; the same two marches stopped inside
+/// the patch are one section, and are joined.
+#[test]
+fn two_sections_that_graze_out_over_an_edge_stay_two() {
+    let march = |from: f64, to: f64| -> Vec<IntersectionPoint> {
+        (0..=8)
+            .map(|k| {
+                let x = from + (to - from) * f64::from(k) / 8.0;
+                IntersectionPoint {
+                    point: Point3::new(x, 1e-3 * x * x, 0.0),
+                    param1: (x, 0.0),
+                    param2: (x, 0.0),
+                }
+            })
+            .collect()
+    };
+    for (join, how) in [(Some(0.2), "even steps"), (None, "steps of any length")] {
+        for (on_edge, count) in [(true, 2), (false, 1)] {
+            let on_rim = |p: &IntersectionPoint| on_edge && p.point.x().abs() < 0.06;
+            let chains = super::chaining::chain_traced_segments(
+                vec![march(-1.0, -0.05), march(1.0, 0.05)],
+                1e-3,
+                join,
+                &|_, _, _| None,
+                &on_rim,
+            );
+            assert_eq!(chains.len(), count, "{how}, on an edge: {on_edge}");
+        }
+    }
+}
+
+/// A march shortens its steps up to a tight bend, so its points can lie some
+/// micrometres apart there and millimetres apart beside it. A cubic through
+/// such points swings out between them by thousands of times their spacing,
+/// and the chords between them are taken instead.
+#[test]
+fn a_chain_crowded_at_a_bend_does_not_swing_out() {
+    let on = |t: f64| {
+        // Straight along x, then on at 45 degrees from the origin.
+        let point = if t < 0.0 {
+            Point3::new(t, 0.0, 0.0)
+        } else {
+            let s = t * std::f64::consts::FRAC_1_SQRT_2;
+            Point3::new(s, s, 0.0)
+        };
+        IntersectionPoint {
+            point,
+            param1: (t, 0.0),
+            param2: (t, 0.0),
+        }
+    };
+    let foot = |p: Point3| {
+        let s = ((p.x() + p.y()) * std::f64::consts::FRAC_1_SQRT_2).max(0.0);
+        let (before, after) = (on(p.x().min(-f64::MIN_POSITIVE)), on(s));
+        if (p - before.point).length() < (p - after.point).length() {
+            before
+        } else {
+            after
+        }
+    };
+    let section = super::chaining::Section {
+        off: &|p, _| Some((p - foot(p).point).length()),
+        settle: &|p, _| Some(foot(p)),
+    };
+    let chain: Vec<IntersectionPoint> = [
+        -50.0, -40.0, -30.0, -20.0, -10.0, -1.6e-6, 4e-7, 2.4e-6, 10.0, 20.0, 30.0, 40.0, 50.0,
+    ]
+    .map(on)
+    .to_vec();
+    let curves = super::chaining::build_curves_from_chains(&[chain], 1e-5, &section, true).unwrap();
+    assert_eq!(curves.len(), 1);
+    let curve = &curves[0].curve;
+    let (t0, t1) = curve.domain();
+    let off = (0..=4000)
+        .map(|k| {
+            let p = curve.evaluate((t1 - t0).mul_add(f64::from(k) / 4000.0, t0));
+            (p - foot(p).point).length()
+        })
+        .fold(0.0, f64::max);
+    assert!(off < 1e-5, "the curve swings {off} off its section");
 }

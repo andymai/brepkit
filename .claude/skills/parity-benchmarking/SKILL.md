@@ -96,7 +96,7 @@ Capture gotcha and full patterns: see reference.md, "Fixture capture".
 - `./scripts/bench-compare.sh ~/Git/brepjs`: unified criterion + JS report into `bench-results/`. It runs `npm install` into brepjs, so it is the slow path; use Procedure 1 for iteration.
 - Criterion benches: `crates/operations/benches/` (`cad_operations.rs` is the main suite; also `boolean_perf.rs`, `boolean_tracking.rs`, `compound_cut_perf.rs`, `fuse_perf.rs`). Run one: `cargo bench -p brepkit-operations --bench cad_operations`.
 - Census: `cargo run --release --example approx_census -p brepkit-operations` shows which ops stayed analytic vs which approximation path fired, with wall-clock and face counts.
-- Flamegraphs: see the profiling skill and CLAUDE.md, "Profiling".
+- Flamegraphs: see the profiling skill.
 
 ## Anti-patterns
 

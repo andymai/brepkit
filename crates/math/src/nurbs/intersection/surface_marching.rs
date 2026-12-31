@@ -1321,6 +1321,56 @@ pub(super) fn near_existing_segment(
     false
 }
 
+/// Where the section runs between two neighbouring points of a trace, at a
+/// fraction of the way from the first to the second.
+pub(super) type Between<'a> =
+    &'a dyn Fn(&IntersectionPoint, &IntersectionPoint, f64) -> Option<Point3>;
+
+/// Whether `point` lies within `dist` of the curve traced by one of
+/// `segments`. [`near_existing_segment`] reads each step's bulge as a flat
+/// arc's, which a step taken along a twisting curve, or one whose bend
+/// changes along it, stands off sideways by more than `dist` once the step
+/// is long. A point beside such a step is held against the section itself.
+pub(super) fn on_existing_trace(
+    segments: &[Vec<IntersectionPoint>],
+    point: &IntersectionPoint,
+    dist: f64,
+    between: Between,
+) -> bool {
+    /// A flat arc turning by `MAX_SAG_TURN` stands this far off its chord,
+    /// in chords.
+    const MAX_SAG: f64 = 0.134;
+    const STEPS: usize = 4;
+    if near_existing_segment(segments, point, dist) {
+        return true;
+    }
+    segments.iter().flat_map(|seg| seg.windows(2)).any(|w| {
+        let (a, b) = (w[0].point, w[1].point);
+        let ab = b - a;
+        let chord = ab.length();
+        if point_to_segment_dist(point.point, a, b) >= MAX_SAG.madd(chord, dist) {
+            return false;
+        }
+        let along = |v: Vec3| v.dot(ab) / (chord * chord);
+        let mut f = along(point.point - a).clamp(0.0, 1.0);
+        for _ in 0..STEPS {
+            let Some(q) = between(&w[0], &w[1], f) else {
+                return false;
+            };
+            let off = point.point - q;
+            if off.length() < dist {
+                return true;
+            }
+            let next = (f + along(off)).clamp(0.0, 1.0);
+            if (next - f).abs() * chord < 0.01 * dist {
+                return false;
+            }
+            f = next;
+        }
+        false
+    })
+}
+
 /// The largest turn `chord_bulge` credits to a chord. A trace turning faster
 /// is at a kink, not along an arc its chords cut short.
 const MAX_SAG_TURN: f64 = std::f64::consts::FRAC_PI_3;
