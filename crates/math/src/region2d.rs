@@ -72,6 +72,11 @@ const GAP: f64 = 0.01;
 /// the end it runs on from.
 #[must_use]
 pub fn closing_segments(pieces: &[Boundary2], tol: f64) -> Vec<Boundary2> {
+    // So few ends are tried against each other sooner than they are sorted.
+    const FEW: usize = 8;
+    if pieces.len() <= FEW {
+        return closed_by_nearest(pieces, tol);
+    }
     closed_in_order(pieces, tol)
         .filter(|closing| {
             closing.is_empty() || joins_nearest(closing, &open_ends(pieces, tol), tol)

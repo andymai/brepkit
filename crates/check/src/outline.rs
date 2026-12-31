@@ -405,9 +405,15 @@ impl UvLoop {
         let long: Vec<f64> = chords.iter().map(|c| (c.to - c.from).length()).collect();
         let mut near = Vec::with_capacity(n);
         let reaches = reaches(topo, &chords)?;
-        for (i, &reach) in reaches.iter().enumerate() {
+        for (i, chord) in chords.iter().enumerate() {
+            // Inside one knot span an edge that bends away from a chord by
+            // more than the chord's length bends the chords beside it too.
             let around = long[(i + n - 1) % n] + long[i] + long[(i + 1) % n];
-            near.push(around.max(reach));
+            near.push(if chord.knots(topo)?.is_empty() {
+                around
+            } else {
+                around.max(reaches[i])
+            });
         }
         Ok(Self { uv, chords, near })
     }
@@ -593,6 +599,8 @@ impl FlatOutline {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::cast_precision_loss)]
 
+    use brepkit_math::predicates::point_in_polygon;
+    use brepkit_math::vec::Point2;
     use brepkit_topology::edge::Edge;
     use brepkit_topology::vertex::Vertex;
     use brepkit_topology::wire::{OrientedEdge, Wire};
@@ -707,6 +715,46 @@ mod tests {
                     .iter()
                     .fold((0.0, 0.0), |sum, one| (sum.0 + one.0, sum.1 + one.1));
                 assert!(reach < 3.0 * bow, "{n} spans: bow {bow}, reach {reach}");
+            }
+        }
+    }
+
+    /// An arch of one knot span, `y = 20 x (1 - x)`, whose weights run it on
+    /// faster towards one end.
+    #[test]
+    fn points_beside_a_weighted_arch_read_on_their_side_of_it() {
+        let points = [(0.0, 0.0), (0.5, 10.0), (1.0, 0.0)].map(|(x, y)| Point3::new(x, y, 0.0));
+        for ratio in [1.0, 0.2] {
+            let weights = vec![1.0, ratio, ratio * ratio];
+            let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+            let arch = NurbsCurve::new(2, knots, points.to_vec(), weights).unwrap();
+            let mut topo = Topology::new();
+            let [a, b] = [points[0], points[2]].map(|p| topo.add_vertex(Vertex::new(p, 1e-7)));
+            let edges = vec![
+                Edge::new(a, b, EdgeCurve::NurbsCurve(arch)),
+                Edge::new(b, a, EdgeCurve::Line),
+            ];
+            let wire = wire_of(&mut topo, edges);
+            let reader = Reader {
+                project: &|p| (p.x(), p.y()),
+                follow: &|_, next| next,
+            };
+            let chords = wire_chords(&topo, wire).unwrap();
+            let outline = UvLoop::of(&topo, chords, &reader).unwrap();
+            for (x, y, inside) in [
+                (0.5, 2.5, true),
+                (0.5, 4.999, true),
+                (0.5, 5.001, false),
+                (0.1, 1.799, true),
+                (0.1, 1.801, false),
+                (0.9, 1.799, true),
+                (0.9, 1.801, false),
+            ] {
+                let p = Point3::new(x, y, 0.0);
+                let uv = outline.read_near(&topo, p, (x, y), &reader).unwrap();
+                let polygon: Vec<Point2> = uv.iter().map(|&(u, v)| Point2::new(u, v)).collect();
+                let read = point_in_polygon(Point2::new(x, y), &polygon);
+                assert_eq!(read, inside, "({x}, {y}) under weights of ratio {ratio}");
             }
         }
     }
