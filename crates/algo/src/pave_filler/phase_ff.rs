@@ -4526,6 +4526,18 @@ fn rescue_corner_crossing(
     let end = (b1 < n)
         .then(|| junctions.crossing_on_curve(fa, fb, raw, t_hi, step, band))
         .flatten();
+    // A stretch shorter than a step can have one crossing within reach of both
+    // ends. The nearer end takes it, and the other keeps its bisected place.
+    let (start, end) = match (start, end) {
+        (Some((s, ps)), Some((e, pe))) if e <= s || (ps - pe).length() < tol.linear => {
+            if (s - t_lo).abs() <= (e - t_hi).abs() {
+                (start, None)
+            } else {
+                (None, end)
+            }
+        }
+        both => both,
+    };
     t_lo = start.map_or(t_lo, |(t, _)| t);
     t_hi = end.map_or(t_hi, |(t, _)| t);
     if t_hi <= t_lo {

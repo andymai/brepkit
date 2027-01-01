@@ -11,7 +11,7 @@ use brepkit_math::vec::{Point3, Vec3};
 use brepkit_operations::boolean::{BooleanOp, BooleanOptions, boolean_with_options};
 use brepkit_operations::extrude::extrude;
 use brepkit_operations::measure::solid_volume;
-use brepkit_operations::primitives::make_box;
+use brepkit_operations::primitives::{make_box, make_cylinder};
 use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
@@ -138,5 +138,99 @@ fn a_short_stretch_of_the_rounds_section_is_kept_and_ends_on_its_corners() {
                 );
             }
         }
+    }
+}
+
+/// All within 60 past the plane `normal . p = d`.
+fn beyond(topo: &mut Topology, normal: Vec3, d: f64) -> SolidId {
+    let on = Point3::new(0.0, 0.0, 0.0) + normal * d;
+    let frame = Frame3::from_normal(on, normal).unwrap();
+    let corners = [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)]
+        .map(|(x, y)| on + frame.x * (60.0 * x) + frame.y * (60.0 * y));
+    let face = make_planar_face(topo, &corners, 1e-7).unwrap();
+    extrude(topo, face, normal, 60.0).unwrap()
+}
+
+/// A rod along x or y, its axis 1 above the origin.
+fn rod(topo: &mut Topology, along_x: bool) -> SolidId {
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let rod = make_cylinder(topo, 3.0, 24.0).unwrap();
+    let lay = if along_x {
+        Mat4::translation(-12.0, 0.0, 1.0) * Mat4::rotation_y(quarter)
+    } else {
+        Mat4::translation(0.0, -12.0, 1.0) * Mat4::rotation_x(-quarter)
+    };
+    transform_solid(topo, rod, &lay).unwrap();
+    rod
+}
+
+/// Two grooves that cross between two slopes: the section of their walls has
+/// a stretch 0.15 long, shorter than a sampling step, with a recorded crossing
+/// at one of its ends only. Both ends took it, and the stretch was lost.
+#[test]
+fn a_stretch_with_one_recorded_crossing_keeps_both_its_ends() {
+    let options = BooleanOptions {
+        mesh_fallback: false,
+        ..BooleanOptions::default()
+    };
+    let slopes = [
+        (
+            Vec3::new(-0.521_944_273, -0.649_612_243, 0.552_791_199),
+            -0.406_507_275,
+        ),
+        (
+            Vec3::new(-0.999_801_502, 0.015_173_541, -0.012_912_010),
+            -1.954_251_494,
+        ),
+    ]
+    .map(|(normal, d)| (normal.normalize().unwrap(), d));
+    let poses = [
+        ("as built", Mat4::identity()),
+        (
+            "turned",
+            Mat4::translation(-31.0, 12.0, 45.0) * Mat4::rotation_x(0.7) * Mat4::rotation_z(1.9),
+        ),
+        ("mirrored", Mat4::scale(-1.0, 1.0, 1.0)),
+    ];
+    for (name, pose) in &poses {
+        let mut topo = Topology::new();
+        let mut part = make_box(&mut topo, 20.0, 20.0, 8.0).unwrap();
+        transform_solid(&mut topo, part, &Mat4::translation(-10.0, -10.0, -8.0)).unwrap();
+        let mut tool = rod(&mut topo, false);
+        let mut cuts = vec![rod(&mut topo, true)];
+        cuts.extend(slopes.map(|(normal, d)| beyond(&mut topo, normal, d)));
+        let last = beyond(&mut topo, slopes[1].0, slopes[1].1);
+        for solid in [part, tool, last].iter().chain(&cuts) {
+            transform_solid(&mut topo, *solid, pose).unwrap();
+        }
+        let make = |topo: &mut Topology, op, a, b| {
+            let made = boolean_with_options(topo, op, a, b, options);
+            assert!(made.is_ok(), "{name}, {op:?}: {made:?}");
+            let made = made.unwrap();
+            let report = validate_solid(topo, made).unwrap();
+            assert!(report.is_valid(), "{name}, {op:?}: {:?}", report.issues);
+            (made, solid_volume(topo, made, 1e-4).unwrap())
+        };
+        for cut in cuts {
+            part = make(&mut topo, BooleanOp::Cut, part, cut).0;
+        }
+        tool = make(&mut topo, BooleanOp::Cut, tool, last).0;
+        let both = [part, tool].map(|solid| solid_volume(&topo, solid, 1e-4).unwrap());
+        let cut = make(&mut topo, BooleanOp::Cut, part, tool).1;
+        let fuse = make(&mut topo, BooleanOp::Fuse, part, tool).1;
+        let common = make(&mut topo, BooleanOp::Intersect, part, tool).1;
+        assert!(
+            (common - 3.960_956).abs() < 1e-6,
+            "{name}: common {common}, not 3.960956"
+        );
+        assert!(
+            (cut + common - both[0]).abs() < 1e-7,
+            "{name}: cut {cut} and common {common} of {}",
+            both[0]
+        );
+        assert!(
+            (fuse + common - both[0] - both[1]).abs() < 1e-7,
+            "{name}: fuse {fuse} and common {common} of {both:?}"
+        );
     }
 }
