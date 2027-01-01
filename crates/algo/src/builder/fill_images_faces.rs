@@ -2544,6 +2544,15 @@ fn build_section_map(topo: &Topology, arena: &GfaArena) -> HashMap<FaceId, Vec<S
                 }
             }
         } else {
+            // A section wholly off its B-spline face is a wall's own surface
+            // carried on past the wall's edge: it cuts neither face.
+            if curve
+                .pave_blocks
+                .iter()
+                .all(|pb| arena.section_blocks_off_face.contains(pb))
+            {
+                continue;
+            }
             // Feed the complete curve — critical for closed curves (circles).
             let skipped = arena.curve_skip_faces.get(&idx);
             let second = (curve.face_b != curve.face_a).then_some(curve.face_b);

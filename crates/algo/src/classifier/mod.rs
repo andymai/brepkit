@@ -91,18 +91,20 @@ pub fn classify_point_cached(
 pub struct FaceLoops2d {
     frame: Option<crate::builder::plane_frame::PlaneFrame>,
     surface: FaceSurface,
-    periodic: bool,
+    /// How far apart two copies of a point lie in `u` on a surface that
+    /// closes on itself: a whole turn, or a closed B-spline's own domain.
+    period_u: Option<f64>,
     /// The middle of the outer loop's `u` span, which `u` is unwrapped
     /// about. A face that runs a whole turn, seam to seam, then holds every
     /// `u` once; about a mean of its samples, a point beside the seam wraps
     /// out of the face.
     u_mid: f64,
-    /// A torus is periodic in `v` (round its tube) too, so a loop across its
-    /// outer equator is unwrapped in `v` as well, about `v_mid`, the middle of
-    /// the outer loop's `v` span (a mean of its samples drifts off it when
+    /// A torus is periodic in `v` (round its tube) too, and a B-spline may
+    /// close that way, so a loop across a torus's outer equator is unwrapped
+    /// in `v` as well, about `v_mid`, the middle of the outer loop's `v` span (a mean of its samples drifts off it when
     /// the edges are split unevenly, and a wide patch then wraps its own
     /// points out of itself).
-    v_periodic: bool,
+    period_v: Option<f64>,
     v_mid: f64,
     /// The outer loop, in traversal order.
     pub outer: Vec<brepkit_math::vec::Point2>,
@@ -143,6 +145,40 @@ pub(crate) fn project_following(
     found
 }
 
+/// A surface's periods in `u` and `v`, where it closes on itself: a whole
+/// turn, or a closed B-spline's own domain.
+fn periods(surface: &FaceSurface) -> (Option<f64>, Option<f64>) {
+    use brepkit_math::traits::ParametricSurface;
+    use std::f64::consts::TAU;
+    match surface {
+        FaceSurface::Plane { .. } => (None, None),
+        FaceSurface::Cylinder(_) | FaceSurface::Cone(_) | FaceSurface::Sphere(_) => {
+            (Some(TAU), None)
+        }
+        FaceSurface::Torus(_) => (Some(TAU), Some(TAU)),
+        FaceSurface::Nurbs(n) => {
+            let length = |closed: Option<(f64, f64)>| closed.map(|(lo, hi)| hi - lo);
+            (length(n.closed_u()), length(n.closed_v()))
+        }
+    }
+}
+
+/// `t` moved by whole periods to within half of one of `anchor`.
+fn beside(t: f64, anchor: Option<f64>, period: Option<f64>) -> f64 {
+    match (anchor, period) {
+        (Some(a), Some(period)) => a + (t - a + 0.5 * period).rem_euclid(period) - 0.5 * period,
+        _ => t,
+    }
+}
+
+/// `t` moved by whole periods into `domain`, if it lies outside it.
+fn within(t: f64, (lo, hi): (f64, f64), period: Option<f64>) -> f64 {
+    match period {
+        Some(period) if t < lo || t > hi => lo + (t - lo).rem_euclid(period),
+        _ => t,
+    }
+}
+
 impl FaceLoops2d {
     /// Sample `face_id`'s loops: two points per line, sixteen per curved
     /// edge, each edge walked in its traversal direction and excluding the
@@ -180,17 +216,11 @@ impl FaceLoops2d {
     ) -> Result<Self, AlgoError> {
         use brepkit_math::vec::Point2;
         use brepkit_topology::edge::EdgeCurve;
-        use std::f64::consts::{PI, TAU};
+        use std::f64::consts::PI;
 
         let face = topo.face(face_id)?;
         let surface = face.surface().clone();
-        let periodic = matches!(
-            &surface,
-            FaceSurface::Cylinder(_)
-                | FaceSurface::Cone(_)
-                | FaceSurface::Sphere(_)
-                | FaceSurface::Torus(_)
-        );
+        let (period_u, period_v) = periods(&surface);
         let frame = if let FaceSurface::Plane { normal, .. } = &surface {
             let mut pts = Vec::new();
             for oe in topo.wire(face.outer_wire())?.edges() {
@@ -204,7 +234,6 @@ impl FaceLoops2d {
             None
         };
         let mut aabb = [f64::MAX, f64::MAX, f64::MAX, f64::MIN, f64::MIN, f64::MIN];
-        let v_periodic = matches!(&surface, FaceSurface::Torus(_));
         let mut sample_loop = |wid: brepkit_topology::wire::WireId,
                                u_ref: Option<f64>,
                                v_ref: Option<f64>|
@@ -263,26 +292,12 @@ impl FaceLoops2d {
                     }) else {
                         continue;
                     };
-                    let anchor = if periodic {
-                        out.last().map_or(u_ref, |prev| Some(prev.x()))
-                    } else {
-                        None
+                    let (at_u, at_v) = match out.last() {
+                        Some(prev) => (Some(prev.x()), Some(prev.y())),
+                        None => (u_ref, v_ref),
                     };
-                    let q = if let Some(a) = anchor {
-                        Point2::new(a + (q.x() - a + PI).rem_euclid(TAU) - PI, q.y())
-                    } else {
-                        q
-                    };
-                    let v_anchor = if v_periodic {
-                        out.last().map_or(v_ref, |prev| Some(prev.y()))
-                    } else {
-                        None
-                    };
-                    let q = if let Some(a) = v_anchor {
-                        Point2::new(q.x(), a + (q.y() - a + PI).rem_euclid(TAU) - PI)
-                    } else {
-                        q
-                    };
+                    let q =
+                        Point2::new(beside(q.x(), at_u, period_u), beside(q.y(), at_v, period_v));
                     out.push(q);
                 }
             }
@@ -310,9 +325,9 @@ impl FaceLoops2d {
         Ok(Self {
             frame,
             surface,
-            periodic,
+            period_u,
             u_mid,
-            v_periodic,
+            period_v,
             v_mid,
             outer,
             holes,
@@ -325,33 +340,36 @@ impl FaceLoops2d {
     #[must_use]
     pub fn to_uv(&self, p: Point3) -> Option<brepkit_math::vec::Point2> {
         use brepkit_math::vec::Point2;
-        use std::f64::consts::{PI, TAU};
         let q = if let Some(f) = self.frame.as_ref() {
             f.project(p)
         } else {
             let (u, v) = self.surface.project_point(p)?;
             Point2::new(u, v)
         };
-        let u = if self.periodic {
-            self.u_mid + (q.x() - self.u_mid + PI).rem_euclid(TAU) - PI
-        } else {
-            q.x()
-        };
-        let v = if self.v_periodic {
-            self.v_mid + (q.y() - self.v_mid + PI).rem_euclid(TAU) - PI
-        } else {
-            q.y()
-        };
+        let u = beside(q.x(), Some(self.u_mid), self.period_u);
+        let v = beside(q.y(), Some(self.v_mid), self.period_v);
         Some(Point2::new(u, v))
     }
 
     /// The 3D point at `q`.
     #[must_use]
     pub fn to_3d(&self, q: brepkit_math::vec::Point2) -> Option<Point3> {
-        match self.frame.as_ref() {
-            Some(f) => Some(f.evaluate(q.x(), q.y())),
-            None => self.surface.evaluate(q.x(), q.y()),
+        if let Some(f) = self.frame.as_ref() {
+            return Some(f.evaluate(q.x(), q.y()));
         }
+        // A B-spline closed on itself has no points past its seam.
+        let (u, v) = match &self.surface {
+            FaceSurface::Nurbs(n) => (
+                within(q.x(), n.domain_u(), self.period_u),
+                within(q.y(), n.domain_v(), self.period_v),
+            ),
+            FaceSurface::Plane { .. }
+            | FaceSurface::Cylinder(_)
+            | FaceSurface::Cone(_)
+            | FaceSurface::Sphere(_)
+            | FaceSurface::Torus(_) => (q.x(), q.y()),
+        };
+        self.surface.evaluate(u, v)
     }
 
     /// True when `q` lies inside the outer loop and outside every hole.

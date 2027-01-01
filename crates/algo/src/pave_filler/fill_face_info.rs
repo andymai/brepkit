@@ -131,7 +131,9 @@ fn fill_boundary_on(topo: &Topology, arena: &mut GfaArena) -> Result<(), AlgoErr
 /// runs on past its trim, and a section of it found against the whole
 /// surface does too: the bar's end against a tiny corner face cut from the
 /// same surface runs the whole end, though the corner face holds a tenth of
-/// it. A block of it past the trim splits neither face.
+/// it. A block of it past the trim splits neither face. A wall that closes
+/// on itself has no such trim, and is read by its outline
+/// ([`lies_off_closed_wall`]).
 ///
 /// # Errors
 ///
@@ -186,16 +188,17 @@ fn mark_section_blocks_off_faces(
                         slot.insert(trim)
                     }
                 };
-                let Some(trim) = trim else {
-                    continue;
-                };
                 let clearance = (1e3 * tol.linear).max(1e-4 * size(middle));
-                if trim.lies_clear_of(
-                    middle,
-                    super::phase_ef::trim_reach(middle, tol),
-                    clearance,
-                    tol,
-                ) {
+                let clear = match trim {
+                    Some(trim) => trim.lies_clear_of(
+                        middle,
+                        super::phase_ef::trim_reach(middle, tol),
+                        clearance,
+                        tol,
+                    ),
+                    None => lies_off_closed_wall(topo, fid, middle, clearance, tol)?,
+                };
+                if clear {
                     off.push(leaf);
                     break;
                 }
@@ -204,6 +207,101 @@ fn mark_section_blocks_off_faces(
     }
     arena.section_blocks_off_face.extend(off);
     Ok(())
+}
+
+/// Whether `p`, on the surface of a B-spline wall closed on itself, lies off
+/// the wall: outside its outline, and farther from every edge than twice
+/// `clearance`. The outline is a polygon in the surface's parameters, taken
+/// only where its chords' middles lie within `clearance` of the edges.
+///
+/// # Errors
+///
+/// Returns [`AlgoError`] if a topology lookup fails.
+fn lies_off_closed_wall(
+    topo: &Topology,
+    face_id: FaceId,
+    p: brepkit_math::vec::Point3,
+    clearance: f64,
+    tol: Tolerance,
+) -> Result<bool, AlgoError> {
+    let face = topo.face(face_id)?;
+    let FaceSurface::Nurbs(sheet) = face.surface() else {
+        return Ok(false);
+    };
+    let (closed_u, closed_v) = {
+        use brepkit_math::traits::ParametricSurface;
+        (sheet.closed_u(), sheet.closed_v())
+    };
+    if !sheet.is_periodic_u() && !sheet.is_periodic_v() {
+        return Ok(false);
+    }
+    let loops = crate::classifier::FaceLoops2d::new(topo, face_id)?;
+    // The outline of a dome, whose seam runs to a pole, does not close up in
+    // the parameters, and holds nothing there.
+    let closes = |ring: &[brepkit_math::vec::Point2]| {
+        let (Some(a), Some(b)) = (ring.first(), ring.last()) else {
+            return false;
+        };
+        let half = |closed: Option<(f64, f64)>| closed.map_or(f64::MAX, |(lo, hi)| 0.5 * (hi - lo));
+        (a.x() - b.x()).abs() < half(closed_u) && (a.y() - b.y()).abs() < half(closed_v)
+    };
+    if !std::iter::once(&loops.outer)
+        .chain(&loops.holes)
+        .all(|ring| closes(ring))
+    {
+        return Ok(false);
+    }
+    // A seam that bends leaves the window a point is unwrapped into: the
+    // wall then holds another copy of the point.
+    let shifts =
+        |closed: Option<(f64, f64)>| closed.map_or([0.0; 3], |(lo, hi)| [0.0, hi - lo, lo - hi]);
+    let held = |q: brepkit_math::vec::Point2| {
+        shifts(closed_u).iter().any(|du| {
+            shifts(closed_v)
+                .iter()
+                .any(|dv| loops.contains(brepkit_math::vec::Point2::new(q.x() + du, q.y() + dv)))
+        })
+    };
+    let outside = loops
+        .to_uv(p)
+        .and_then(|q| Some((q, loops.to_3d(q)?)))
+        .is_some_and(|(q, foot)| {
+            (foot - p).length() <= super::phase_ef::trim_reach(p, tol) && !held(q)
+        });
+    if !outside {
+        return Ok(false);
+    }
+    let mut edges = Vec::new();
+    for wid in std::iter::once(face.outer_wire()).chain(face.inner_wires().iter().copied()) {
+        for oe in topo.wire(wid)?.edges() {
+            let edge = topo.edge(oe.edge())?;
+            let ends = (
+                topo.vertex(edge.start())?.point(),
+                topo.vertex(edge.end())?.point(),
+            );
+            edges.push((edge.curve(), ends));
+        }
+    }
+    let near = |q: brepkit_math::vec::Point3, reach: f64| {
+        edges.iter().any(|&(curve, ends)| {
+            super::phase_ef::near_the_edge(curve, ends, q, reach, tol) != Some(false)
+        })
+    };
+    if near(p, 2.0 * clearance) {
+        return Ok(false);
+    }
+    Ok(std::iter::once(&loops.outer)
+        .chain(&loops.holes)
+        .all(|ring| {
+            (0..ring.len()).all(|k| {
+                let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
+                let middle = brepkit_math::vec::Point2::new(
+                    f64::midpoint(a.x(), b.x()),
+                    f64::midpoint(a.y(), b.y()),
+                );
+                loops.to_3d(middle).is_some_and(|q| near(q, clearance))
+            })
+        }))
 }
 
 /// Section edges from FF intersection curves go into `pave_blocks_sc`.

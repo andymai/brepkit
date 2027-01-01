@@ -88,7 +88,7 @@ fn shell_bounds(topo: &Topology, shell: ShellId) -> Result<Aabb3, OperationsErro
 /// Whether `a` and `b` are one surface, within a little of each other's
 /// defining values. A surface reads as new where in doubt.
 #[allow(clippy::many_single_char_names)]
-fn same_surface(a: &FaceSurface, b: &FaceSurface) -> bool {
+pub fn same_surface(a: &FaceSurface, b: &FaceSurface) -> bool {
     const EPS: f64 = 1e-9;
     // A face passed through keeps its surface as it was, so points match
     // exactly; a margin growing with distance from the origin would let a

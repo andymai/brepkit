@@ -1445,7 +1445,9 @@ fn pave_edges_at_section_ends(
 /// holes crosses the other face: the piece inside the hole is air, which
 /// the face's split drops by its middle, and the face's outline clips the
 /// rest later. A B-spline section is cut there too, where a projection
-/// proves the crossing within the tolerance of the curve.
+/// proves the crossing within the tolerance of the curve. A line or a
+/// B-spline is cut where an edge of a B-spline wall crosses the plane: it runs
+/// off the wall there, on along the wall's surface.
 ///
 /// # Errors
 ///
@@ -1465,10 +1467,23 @@ fn split_sections_at_boundary_crossings(
 
     /// A crossing this near a section's end is that end.
     const WELD: f64 = 1e-5;
-    /// The vertex a crossing's edge keeps, its rank, whether that edge bounds
-    /// a hole of a plane face it belongs to, and the crossing's own point and
-    /// tolerance: the vertex kept may stand farther off the section.
-    type Crossing = (VertexId, usize, bool, brepkit_math::vec::Point3, f64);
+    /// A crossing may stand this many times the linear tolerance off the
+    /// section: a round's contact, fitted along a B-spline wall, crosses a
+    /// plane or a cylinder a few tolerances off the wall's own section there.
+    const FITTED: f64 = 10.0;
+    /// What a crossing's edge bounds.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Bounds {
+        /// A hole of a plane face.
+        PlaneHole,
+        /// A B-spline face, whose seam it is not.
+        SplineWall,
+        Other,
+    }
+    /// The vertex a crossing's edge keeps, its rank, what that edge bounds,
+    /// and the crossing's own point and tolerance: the vertex kept may stand
+    /// farther off the section.
+    type Crossing = (VertexId, usize, Bounds, brepkit_math::vec::Point3, f64);
 
     let pair = |a: FaceId, b: FaceId| (a.index().min(b.index()), a.index().max(b.index()));
     let same = make_blocks::same_vertex;
@@ -1483,6 +1498,17 @@ fn split_sections_at_boundary_crossings(
                 && f.inner_wires().iter().any(|&w| {
                     topo.wire(w)
                         .is_ok_and(|w| w.edges().iter().any(|oe| oe.edge() == edge))
+                })
+        })
+    };
+    // A seam, which its face's outline runs both ways, is no edge a section
+    // could leave the face by.
+    let bounds_wall = |topo: &Topology, edge: brepkit_topology::edge::EdgeId, owner: FaceId| {
+        topo.face(owner).is_ok_and(|f| {
+            matches!(f.surface(), FaceSurface::Nurbs(_))
+                && topo.wire(f.outer_wire()).is_ok_and(|w| {
+                    let runs = w.edges().iter().filter(|oe| oe.edge() == edge).count();
+                    runs < 2
                 })
         })
     };
@@ -1517,8 +1543,14 @@ fn split_sections_at_boundary_crossings(
             .unwrap_or((vertex, 1));
         for owner in topo.faces_of_edge(*edge) {
             if owner != *face {
-                let hole = hole_of_plane(topo, *edge, owner);
-                let entry = (kept.0, kept.1, hole, at, reach);
+                let bounds = if hole_of_plane(topo, *edge, owner) {
+                    Bounds::PlaneHole
+                } else if bounds_wall(topo, *edge, owner) {
+                    Bounds::SplineWall
+                } else {
+                    Bounds::Other
+                };
+                let entry = (kept.0, kept.1, bounds, at, reach);
                 let list = crossings.entry(pair(owner, *face)).or_default();
                 if !list.contains(&entry) {
                     list.push(entry);
@@ -1565,8 +1597,17 @@ fn split_sections_at_boundary_crossings(
         // earliest rank and then the lowest index keeps, as the rim pass
         // does: no piece is shorter than the linear tolerance.
         let mut cuts: Vec<(f64, VertexId, usize)> = Vec::new();
-        for &(vertex, rank, hole, p, reach) in list {
-            if on_plane && !hole {
+        for &(vertex, rank, bounds, p, reach) in list {
+            // On a plane face a section is cut at a hole's edge, and at an
+            // edge bounding a B-spline wall, which cuts the section too.
+            let cut_on_plane = match bounds {
+                Bounds::PlaneHole => true,
+                Bounds::SplineWall => {
+                    matches!(original.curve, EdgeCurve::Line | EdgeCurve::NurbsCurve(_))
+                }
+                Bounds::Other => false,
+            };
+            if on_plane && !cut_on_plane {
                 continue;
             }
             let at_an_end =
@@ -1614,8 +1655,13 @@ fn split_sections_at_boundary_crossings(
             // within its own tolerance: a wall's top edge, fitted apart from
             // the wall, crosses a cylinder a little off the wall's exact
             // ruling, inside the vertex's tolerance but past the linear one.
-            if (foot - p).length() > reach || !(lo < at && at < hi) {
+            let off = (foot - p).length();
+            if off > reach.max(FITTED * tol.linear) || !(lo < at && at < hi) {
                 continue;
+            }
+            // The section's pieces end at the vertex, so it reaches them.
+            if off > topo.vertex(vertex)?.tolerance() {
+                topo.vertex_mut(vertex)?.set_tolerance(off);
             }
             match cuts.iter_mut().find(|c| same(topo, c.1, vertex)) {
                 Some(kept) => {

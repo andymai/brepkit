@@ -413,7 +413,7 @@ fn align_pcurve_to_ends(e: &mut OrientedPCurveEdge) {
 /// enters the edge, each oriented by its endpoints: a piece shared with a
 /// coincident edge of the other operand keeps that edge's direction, which
 /// need not be its parent's. `None` when a piece cannot be read.
-fn chain_images(
+pub(super) fn chain_images(
     topo: &Topology,
     from: Point3,
     imgs: &[brepkit_topology::edge::EdgeId],

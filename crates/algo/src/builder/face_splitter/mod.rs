@@ -8,6 +8,7 @@ mod containment;
 mod conversion;
 mod edge_splitting;
 mod pole_round;
+mod rim_notch;
 mod sampling;
 mod special_cases;
 mod tube_band;
@@ -9673,6 +9674,21 @@ fn split_face_2d_chart(
             banded.set(true);
         }
         return bands;
+    }
+
+    // A closed B-spline wall notched from a rim has no periodic layout below.
+    if !flipped
+        && matches!(&surface, FaceSurface::Nurbs(_))
+        && let Some(pieces) = rim_notch::split_closed_wall_by_rim_notches(
+            topo,
+            face_id,
+            sections,
+            rank,
+            edge_images,
+            tol.linear,
+        )
+    {
+        return pieces;
     }
 
     // The face's own holes go whole to the pieces that hold them when no
