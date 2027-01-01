@@ -5,13 +5,16 @@
 //! leans off both planes, and its contacts miss the edges it ends on.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use brepkit_math::curves::Circle3D;
 use brepkit_math::mat::Mat4;
 use brepkit_math::nurbs::curve::NurbsCurve;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_operations::blend_ops::fillet_v2;
+use brepkit_operations::extrude::extrude;
 use brepkit_operations::loft::loft;
 use brepkit_operations::measure::solid_volume;
 use brepkit_operations::mirror::mirror;
+use brepkit_operations::tessellate::{is_watertight, tessellate_solid};
 use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
@@ -144,6 +147,180 @@ fn check(pose: &str) {
                 (got - want).abs() < 1e-3 * want + 1e-4,
                 "{at}: took {got}, not {want}"
             );
+        }
+    }
+}
+
+/// A prism 8 high on `points`, the side that leaves `arc` a circle about the
+/// point given with it.
+fn prism(topo: &mut Topology, points: &[(f64, f64)], arc: Option<(usize, (f64, f64))>) -> SolidId {
+    let count = points.len();
+    let corners: Vec<_> = points
+        .iter()
+        .map(|&(x, y)| topo.add_vertex(Vertex::new(Point3::new(x, y, 0.0), 1e-7)))
+        .collect();
+    let edges = (0..count)
+        .map(|i| {
+            let curve = match arc {
+                Some((at, (x, y))) if at == i => {
+                    let radius = (points[i].0 - x).hypot(points[i].1 - y);
+                    let up = Vec3::new(0.0, 0.0, 1.0);
+                    EdgeCurve::Circle(Circle3D::new(Point3::new(x, y, 0.0), up, radius).unwrap())
+                }
+                _ => EdgeCurve::Line,
+            };
+            let edge = Edge::new(corners[i], corners[(i + 1) % count], curve);
+            OrientedEdge::new(topo.add_edge(edge), true)
+        })
+        .collect();
+    let wire = topo.add_wire(Wire::new(edges, true).unwrap());
+    let face = make_planar_face_from_wire(topo, wire).unwrap();
+    extrude(topo, face, Vec3::new(0.0, 0.0, 1.0), 8.0).unwrap()
+}
+
+/// One straight edge of a prism's top, one end of it stored off its planes:
+/// the round takes off what it does on the exact part. The edges that end at
+/// the corner are drawn to it, off a round moved on to the planes.
+#[test]
+fn an_edge_of_a_prism() {
+    let square = [(0.0, 0.0), (24.0, 0.0), (24.0, 16.0), (0.0, 16.0)];
+    let wedge = [(0.0, 0.0), (24.0, 0.0), (20.0, 15.0), (4.0, 12.0)];
+    let (sin, cos) = 1.2_f64.sin_cos();
+    let bowed = [
+        (0.0, 0.0),
+        (10.0, 0.0),
+        (10.0 + 12.0 * sin, 12.0 - 12.0 * cos),
+        (0.0, 12.0 - 12.0 * cos),
+    ];
+    let arc = Some((1, (10.0, 12.0)));
+    let posed =
+        Mat4::translation(-31.0, 12.0, 45.0) * Mat4::rotation_x(0.7) * Mat4::rotation_z(1.9);
+    // The outline, its arc, the corner, the side, the way off, the radius, the pose.
+    let cases = [
+        (
+            square,
+            None,
+            0,
+            0,
+            Vec3::new(0.622_021, -0.630_031, -0.464_92) * 3e-5,
+            0.4529,
+            posed,
+        ),
+        (
+            square,
+            None,
+            3,
+            3,
+            Vec3::new(0.109_661, 0.931_835, 0.345_916) * 3e-5,
+            3.3648,
+            Mat4::identity(),
+        ),
+        (
+            wedge,
+            None,
+            2,
+            2,
+            Vec3::new(0.003_241, 0.130_963, 0.991_382) * 3e-6,
+            0.9475,
+            posed,
+        ),
+        (
+            bowed,
+            arc,
+            1,
+            0,
+            Vec3::new(0.881_178, 0.406_154, 0.242_001) * 1e-5,
+            0.5303,
+            Mat4::identity(),
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (k, (points, arc, corner, side, off, r, pose)) in cases.into_iter().enumerate() {
+        let mut topo = Topology::new();
+        let solid = prism(&mut topo, &points, arc);
+        transform_solid(&mut topo, solid, &pose).unwrap();
+        let top = |i: usize| {
+            let (x, y) = points[i % 4];
+            pose.mul_point(Point3::new(x, y, 8.0))
+        };
+        let near = |topo: &Topology, v, i: usize| {
+            (topo.vertex(v).unwrap().point() - top(i)).length() < 1e-9
+        };
+        let edge = solid_edges(&topo, solid)
+            .unwrap()
+            .into_iter()
+            .find(|&e| {
+                let e = topo.edge(e).unwrap();
+                let ends = [e.start(), e.end()];
+                [side, side + 1]
+                    .iter()
+                    .all(|&i| ends.iter().any(|&v| near(&topo, v, i)))
+            })
+            .unwrap();
+        let whole = solid_volume(&topo, solid, 1e-4).unwrap();
+        let took = |topo: &mut Topology| -> Result<f64, String> {
+            let made = fillet_v2(topo, solid, &[edge], r).map_err(|e| e.to_string())?;
+            let valid = validate_solid(topo, made.solid).unwrap().is_valid();
+            if !made.failed.is_empty() || !valid {
+                return Err(format!("valid {valid}, failed {:?}", made.failed));
+            }
+            Ok(whole - solid_volume(topo, made.solid, 1e-4).unwrap())
+        };
+        let want = took(&mut topo.clone()).unwrap();
+        let corner = solid_vertices(&topo, solid)
+            .unwrap()
+            .into_iter()
+            .find(|&v| near(&topo, v, corner))
+            .unwrap();
+        let moved = topo.vertex(corner).unwrap().point() + off;
+        *topo.vertex_mut(corner).unwrap() = Vertex::new(moved, 1.01 * off.length());
+        match took(&mut topo) {
+            Ok(got) if (got - want).abs() < 2e-3 * want + 60.0 * off.length() => {}
+            got => wrong.push(format!("case {k}: took {got:?}, not {want}")),
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The edge down from a corner rounded with the top's edge along a curved
+/// wall, the corner stored off its faces: the two rounds are joined there, or
+/// refused.
+#[test]
+fn two_edges_at_a_curved_walls_corner() {
+    let points = [(0.0, 0.0), (20.0, 0.0), (20.0, 18.0), (0.0, 18.0)];
+    for (off, r) in [
+        (Vec3::new(-0.026_564, 0.116_088, 0.992_884), 0.540_43),
+        (Vec3::new(0.921_893, 0.332_707, -0.198_543), 0.196_21),
+    ] {
+        let mut topo = Topology::new();
+        let solid = prism(&mut topo, &points, Some((1, (8.0, 9.0))));
+        let top = Point3::new(20.0, 0.0, 8.0);
+        let near = |p: Point3, q: Point3| (p - q).length() < 1e-9;
+        let edges: Vec<EdgeId> = solid_edges(&topo, solid)
+            .unwrap()
+            .into_iter()
+            .filter(|&e| {
+                let e = topo.edge(e).unwrap();
+                let [a, b] = [e.start(), e.end()].map(|v| topo.vertex(v).unwrap().point());
+                let far = if near(a, top) { b } else { a };
+                (near(a, top) || near(b, top))
+                    && (near(far, Point3::new(20.0, 18.0, 8.0))
+                        || near(far, Point3::new(20.0, 0.0, 0.0)))
+            })
+            .collect();
+        assert_eq!(edges.len(), 2);
+        let corner = solid_vertices(&topo, solid)
+            .unwrap()
+            .into_iter()
+            .find(|&v| near(topo.vertex(v).unwrap().point(), top))
+            .unwrap();
+        *topo.vertex_mut(corner).unwrap() = Vertex::new(top + off * 1e-5, 1.01e-5);
+        let Ok(made) = fillet_v2(&mut topo, solid, &edges, r) else {
+            continue;
+        };
+        if made.failed.is_empty() {
+            let mesh = tessellate_solid(&topo, made.solid, 0.01).unwrap();
+            assert!(is_watertight(&mesh), "r {r}: open mesh");
         }
     }
 }

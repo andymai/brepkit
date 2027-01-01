@@ -6425,12 +6425,12 @@ fn cylinder_meets_cap(
     // An end on a corner edge a file's digits off the cap is off it by as
     // much, and draws the cubic beside it off too.
     let ends = off(a)?.max(off(b)?);
-    let near = tol
-        + if ends <= CORNER_EDGE_OFF_FACE {
-            ends
-        } else {
-            0.0
-        };
+    let near = if ends > tol && ends <= CORNER_EDGE_OFF_FACE && !crate::spine::as_drawn() {
+        crate::spine::note_allowance();
+        tol + ends
+    } else {
+        tol
+    };
     let mut steps = FIRST;
     loop {
         #[allow(clippy::cast_precision_loss)]
@@ -6907,6 +6907,8 @@ fn run_stripes_to_tilted_caps(
     const SQUARE: f64 = 1e-9;
     // A cap this oblique to the axis is left to the runout.
     const OBLIQUE: f64 = 0.05;
+    // Two faces this near to tangent at a corner run on into each other.
+    const SMOOTH: f64 = 1e-3;
     carry_walked_rounds(topo, plan, faces, stripe_results)?;
     if let Some(flag) = wall_carry {
         *carried =
@@ -7039,6 +7041,19 @@ fn run_stripes_to_tilted_caps(
         }
         let cap_surface = topo.face(*cap)?.surface().clone();
         let vertex = topo.vertex(junction.vertex)?.point();
+        // A curved face that carries a side on smoothly past the corner is no
+        // cap: the contacts' lines cross it only where it has turned away.
+        if plane.is_none() {
+            let out = |face: FaceId| crate::rim_roll_over::outward(topo, face, vertex).ok();
+            let smooth = |side: FaceId| {
+                out(*cap)
+                    .zip(out(side))
+                    .is_some_and(|(a, b)| a.cross(b).length() < SMOOTH && a.dot(b) > 0.0)
+            };
+            if smooth(contour.side1) || smooth(contour.side2) {
+                continue;
+            }
+        }
         let end = usize::from(spine_ends_at(topo, stripe, vertex)?);
         let section = stripe.sections[end].clone();
         // The cap's two edges at the corner: straight on a plane, any curve
@@ -7059,6 +7074,9 @@ fn run_stripes_to_tilted_caps(
         // A file's corner edge may stand off the contact's own face, or a
         // curved cap, by its digits, and the contact ends off it by as much.
         let slack = |edge: EdgeId, support: FaceId| -> Result<f64, BlendError> {
+            if crate::spine::as_drawn() {
+                return Ok(tol);
+            }
             let data = topo.edge(edge)?;
             let (a, b) = (
                 topo.vertex(data.start())?.point(),
@@ -7075,7 +7093,13 @@ fn run_stripes_to_tilted_caps(
         };
         let on_corner = |point: Point3, support: FaceId| -> Result<bool, BlendError> {
             for &edge in &corner_edges {
+                if point_on_edge(topo, edge, point, tol)? {
+                    return Ok(true);
+                }
+            }
+            for &edge in &corner_edges {
                 if point_on_edge(topo, edge, point, slack(edge, support)?)? {
+                    crate::spine::note_allowance();
                     return Ok(true);
                 }
             }

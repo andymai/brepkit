@@ -536,6 +536,7 @@ fn plane_plane_fillet(
     let tangent = if p_start == from && p_end == to {
         spine.tangent(topo, 0.0)?
     } else {
+        crate::spine::note_allowance();
         (p_end - p_start).normalize()?
     };
 

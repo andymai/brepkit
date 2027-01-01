@@ -5,12 +5,49 @@
 //! A spine represents the guideline along which a fillet or chamfer is
 //! computed. It may consist of multiple edges forming a G1-continuous chain.
 
+use std::cell::Cell;
+
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
 use brepkit_topology::edge::EdgeId;
 use brepkit_topology::vertex::VertexId;
 
 use crate::BlendError;
+
+thread_local! {
+    /// Whether a corner a file stores off its faces by its digits is taken as
+    /// it is: a round between two planes ends where its edge is drawn to, and
+    /// a contact ends on a corner's edge only to rounding.
+    static AS_DRAWN: Cell<bool> = const { Cell::new(false) };
+    /// Whether an allowance was made for such a corner.
+    static ALLOWED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Runs `build` with an allowance for corners a file stores off their faces by
+/// its digits, or with such corners taken as they are if `as_drawn`. Tells as
+/// well whether an allowance was made.
+pub fn with_ends<T>(as_drawn: bool, build: impl FnOnce() -> T) -> (T, bool) {
+    struct Back(bool, bool);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            AS_DRAWN.set(self.0);
+            ALLOWED.set(self.1);
+        }
+    }
+    let _back = Back(AS_DRAWN.replace(as_drawn), ALLOWED.replace(false));
+    let built = build();
+    (built, ALLOWED.get())
+}
+
+/// Notes that an allowance was made for a corner, for [`with_ends`].
+pub(crate) fn note_allowance() {
+    ALLOWED.set(true);
+}
+
+/// Whether corners are taken as they are drawn, see [`with_ends`].
+pub(crate) fn as_drawn() -> bool {
+    AS_DRAWN.get()
+}
 
 /// An ordered chain of edges forming the fillet guideline.
 #[derive(Debug, Clone)]
@@ -174,7 +211,11 @@ impl Spine {
     /// its faces meet in.
     #[must_use]
     pub(crate) fn on_faces(&self) -> [bool; 2] {
-        self.on_faces
+        if as_drawn() {
+            [false; 2]
+        } else {
+            self.on_faces
+        }
     }
 
     /// Total arc length.

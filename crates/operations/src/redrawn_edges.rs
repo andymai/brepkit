@@ -71,6 +71,74 @@ fn onto_both(surfaces: [&FaceSurface; 2], point: Point3) -> Option<Point3> {
     None
 }
 
+/// How far the curve of an edge from `start` to `end` stands off the farther
+/// of `surfaces`, at the farthest of its samples.
+fn farthest_off(
+    curve: &EdgeCurve,
+    (start, end): (Point3, Point3),
+    surfaces: [&FaceSurface; 2],
+) -> Option<f64> {
+    const SAMPLES: u32 = 40;
+    let (t0, t1) = curve.domain_with_endpoints(start, end);
+    let mut farthest: f64 = 0.0;
+    for k in 0..=SAMPLES {
+        let t = t0 + (t1 - t0) * (f64::from(k) / f64::from(SAMPLES));
+        farthest = farthest.max(off_both(
+            surfaces,
+            curve.evaluate_with_endpoints(t, start, end),
+        )?);
+    }
+    Some(farthest)
+}
+
+/// Whether two of `picks` end at one corner where an edge stands off one of
+/// its two faces by more than rounding, and by no more than a file's
+/// tolerance.
+///
+/// # Errors
+///
+/// Topology lookups.
+pub fn meet_off_their_faces(
+    topo: &Topology,
+    solid: SolidId,
+    picks: &[EdgeId],
+) -> Result<bool, OperationsError> {
+    let linear = Tolerance::new().linear;
+    let mut ends: HashMap<VertexId, usize> = HashMap::new();
+    for &pick in picks {
+        let edge = topo.edge(pick)?;
+        if !edge.is_closed() {
+            *ends.entry(edge.start()).or_default() += 1;
+            *ends.entry(edge.end()).or_default() += 1;
+        }
+    }
+    ends.retain(|_, count| *count > 1);
+    if ends.is_empty() {
+        return Ok(false);
+    }
+    let uses = edge_to_face_map(topo, solid)?;
+    for id in solid_edges(topo, solid)? {
+        let edge = topo.edge(id)?;
+        if !ends.contains_key(&edge.start()) && !ends.contains_key(&edge.end()) {
+            continue;
+        }
+        let Some(&[a, b]) = uses.get(&id.index()).map(std::ops::Deref::deref) else {
+            continue;
+        };
+        let points = (
+            topo.vertex(edge.start())?.point(),
+            topo.vertex(edge.end())?.point(),
+        );
+        let surfaces = [topo.face(a)?.surface(), topo.face(b)?.surface()];
+        if farthest_off(edge.curve(), points, surfaces)
+            .is_some_and(|off| off > linear && off <= FILE_TOLERANCE)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// The curve of an edge from `start` to `end`, redrawn where `surfaces`
 /// cross. `None` where it lies on both already, within `linear`, or stands
 /// farther off than a file's tolerance, or cannot be redrawn within `linear`.
@@ -80,16 +148,12 @@ fn redrawn(
     surfaces: [&FaceSurface; 2],
     linear: f64,
 ) -> Option<EdgeCurve> {
-    const SAMPLES: u32 = 40;
     let (t0, t1) = curve.domain_with_endpoints(start, end);
     let at = |k: u32, of: u32| {
         let t = t0 + (t1 - t0) * (f64::from(k) / f64::from(of));
         curve.evaluate_with_endpoints(t, start, end)
     };
-    let mut farthest: f64 = 0.0;
-    for k in 0..=SAMPLES {
-        farthest = farthest.max(off_both(surfaces, at(k, SAMPLES))?);
-    }
+    let farthest = farthest_off(curve, (start, end), surfaces)?;
     if farthest <= linear || farthest > FILE_TOLERANCE {
         return None;
     }
