@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798806664640,
+  "lastUpdate": 1798807032043,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -87965,6 +87965,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 29024342,
             "range": "± 302576",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c44939c61bd6dd96cc89199b25d6011637bfaf07",
+          "message": "fix(operations): roll a hollow edge's round over a lower wall on to the next face (#3193)\n\n## What\n\nA hollow straight edge rounded wider than the wall beside it is tall now\nrolls on to the face above the wall. Before, `fillet_v2` returned a part\nwith a fin standing off that face, and the part passed validation.\n\n## Why\n\nA gear tooth often stands on its root by a short flat wall, and its\nflank goes on from the top of the wall with a slight kink. A ball wider\nthan the wall is tall touches the root and the flank, never the wall.\nThe walking engine follows the two faces of the picked edge, so it kept\nthe round tangent to the wall's plane, past the wall's top. In the new\ntest's part with a straight flank, a round of 3 over a wall 1.67 tall\nadded 17.14 where 15.96 is right.\n\n## How\n\n- `fillet_swallowed_wall.rs` takes edges where the root, the wall and\nthe face above it all run straight along the edge, between two flat caps\nsquare to it. The root may be a plane or a cylinder; the face above may\nbe any surface straight along the edge.\n- The circle that touches the root and the face above is found in the\ncap's plane. The wall goes, the two faces are cut back to where the\ncylinder touches them, and each cap's outline takes the cylinder's arc.\nNo boolean is involved.\n- Where the round fits on the wall, or its contact would lie past the\nend of the root or the face above, nothing changes and the edge goes to\nthe engine as before.\n- It is tried before the walking engine, because the engine reports\nsuccess on these edges.\n- Edges that stand out are not touched.\n\n## Tests\n\n`fillet_over_a_swallowed_wall.rs` rounds a cylindrical root at radii 2\nand 3 over a wall 1.67 tall, with a straight, an arc and a spline flank.\nEach volume is compared with the section's area, worked out separately,\ntimes the length, to 1e-5. At radius 2 each part is also turned, and\nmirrored. Every result must be valid, have a closed mesh, and have as\nmany faces as before the round. Without the change both tests fail.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes `fillet_v2` so a hollow edge rounded thicker than the wall beside\nit rolls over the wall onto the next face, instead of leaving a fin\nstanding off that face in a part that passed validation.\n\n- For straight hollow edges between two flat caps, finds the cylinder\ntangent to the root and the face above the wall, cuts both faces back to\nthe contact, and removes the wall.\n- Runs before the walking engine, which reports success on these edges\nbut keeps the round tangent to the wall's plane.\n- Falls back to the engine where the round fits on the wall, contact\nwould pass the end of a root or face, or an arm, bar, ball, or a flank\nstanding out crosses what the round fills.\n- New tests cover line, arc, and spline flanks at radii 2 and 3,\ncomparing volume against independently computed section areas and\nchecking validity, mesh closure, face count, and mirrored/turned parts,\nplus the refusal cases.\n\n<sup>Written for commit 1521671ceacebef973a19a20383b8306185458ab.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3193?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2027-01-01T04:32:58-08:00",
+          "tree_id": "cc303b82e84c163dfab055c31e0fd8f7dc14a8b3",
+          "url": "https://github.com/andymai/brepkit/commit/c44939c61bd6dd96cc89199b25d6011637bfaf07"
+        },
+        "date": 1798807018862,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 718619,
+            "range": "± 11333",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 762541,
+            "range": "± 3845",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 11597,
+            "range": "± 71",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 459686,
+            "range": "± 3661",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 16247032,
+            "range": "± 694225",
             "unit": "ns/iter"
           }
         ]
