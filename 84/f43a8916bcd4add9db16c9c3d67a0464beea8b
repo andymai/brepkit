@@ -1,0 +1,21 @@
+crates/wasm/src/bindings/batch_check_tests.rs
+  s_dc8e4749a891c6::t_5221613a00216a 659-711
+crates/wasm/src/bindings/checked.rs
+  s_dc8e4749a891c6::t_9a850f43f0402d 315-317,324,347-360
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "84f43a8916bcd4add9db16c9c3d67a0464beea8b",
+  "prompts": {},
+  "sessions": {
+    "s_dc8e4749a891c6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6c40bbaa-67e6-4bac-8361-9ff44cff97f7",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
