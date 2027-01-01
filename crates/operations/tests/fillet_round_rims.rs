@@ -698,23 +698,49 @@ fn sloped_rods_round_is_refused_for_its_trim(z: f64, bore: f64, r: f64, tenths: 
     )
 }
 
-/// A bore through the wall reaching above where the round's contact runs
-/// on the wall (about r below the rim where the bore meets it): the contact
-/// runs over the bore's holes, which the fillet does not cut, so it is
-/// refused, not built as a wall whose outline crosses its holes (valid by
+/// A bore through the wall reaching so far above where the round's contact
+/// runs on the wall (about r below the rim where the bore meets it) that it
+/// is wider there than at the contact: a strip of the wall is left beside
+/// each of its mouths under the round, which the fillet does not cut, so it
+/// is refused, not built as a wall whose outline crosses its holes (valid by
 /// edge count, but no wall at all there). A bore wholly between the contact
 /// and the rim lies under the band the round takes off, and is refused too:
 /// the wall would keep its holes outside its trimmed outline. Each holds
 /// for the part a thousand times smaller, as one drawn in metres.
 #[test]
 fn a_rods_top_rim_round_over_a_bore_in_its_wall_is_refused() {
-    for (z, bore) in [(5.2, 0.5), (4.7, 0.4), (6.0, 0.3)] {
+    for (z, bore) in [(5.2, 0.5), (6.0, 0.3)] {
         for tenths in [0, 3] {
             assert!(
                 sloped_rods_round_is_refused_for_its_trim(z, bore, 2.0, tenths),
                 "the round over the bore at {z}, shrunk {tenths} tenths, was not refused for its trim"
             );
         }
+    }
+}
+
+/// A bore the contact crosses at its middle or above: the round is cut off
+/// sharply at the bore's wall, as it is where the rod is rounded before it
+/// is bored. All the bore takes is then the rounded rod's, but for the tips
+/// of its two ends that lay in the corner the round took off.
+#[test]
+fn a_rods_top_rim_rounds_off_across_a_bore_in_its_wall() {
+    let (plain, plain_solid, plain_before) = round_a_sloped_rods_top(0.0, 0.0, 2.0).unwrap();
+    let rounded = solid_volume(&plain, plain_solid, 0.001).unwrap();
+    // The bore is a little less than its length of the rod's width: 2 (R -
+    // b^2 / 8 R) long on average, near enough.
+    for (z, bore) in [(4.7, 0.4), (4.9, 0.4), (5.0, 0.6)] {
+        let (topo, solid, before) = round_a_sloped_rods_top(z, bore, 2.0).unwrap();
+        let report = validate_solid(&topo, solid).unwrap();
+        assert!(report.is_valid(), "bore {bore} at {z}: {:?}", report.issues);
+        let drilled = plain_before - before;
+        let length = 2.0 * (RADIUS - bore * bore / (8.0 * RADIUS));
+        assert!((drilled - PI * bore * bore * length).abs() < 1e-3);
+        let tips = solid_volume(&topo, solid, 0.001).unwrap() - (rounded - drilled);
+        assert!(
+            (0.0..0.01 * drilled).contains(&tips),
+            "bore {bore} at {z}: {tips} more than rounded, then bored"
+        );
     }
 }
 

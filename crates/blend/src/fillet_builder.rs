@@ -36,6 +36,7 @@ use crate::walker::{Walker, WalkerConfig, approximate_blend_surface, interpolate
 use crate::{BlendError, BlendResult};
 
 mod concave_first;
+pub mod cut_off;
 mod end_past_corner;
 mod foot_across_outline;
 mod junction_carry;
@@ -10249,7 +10250,12 @@ fn compute_stripe_for_spine(
             radius,
             face1,
             face2,
-        )? {
+        )?
+        // One let past its faces is carried on past its ends too, as no
+        // exact torus is.
+        .filter(|result| {
+            !(cut_off::past_faces() && matches!(result.stripe.surface, FaceSurface::Torus(_)))
+        }) {
             // An exact band that misses its faces' tolerance is walked
             // instead, as a pair no fast path takes is.
             let fits = match check_stripe_residuals(topo, &result.stripe) {
@@ -10444,6 +10450,8 @@ fn compute_stripe_for_spine(
     // plane is swallowed.
     let mut outline_only = false;
     let off_faces = match check_contacts_on_faces(topo, face1, face2, &walk_result.sections) {
+        Err(error @ BlendError::Topology(_)) => return Err(error),
+        _ if cut_off::past_faces() => None,
         Err(error) => Some(error),
         Ok(())
             if closed

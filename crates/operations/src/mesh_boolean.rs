@@ -279,6 +279,11 @@ fn compute_all_intersections(
     result
 }
 
+/// Whether two triangles meet along more than a point.
+pub(crate) fn triangles_meet(a: [Point3; 3], b: [Point3; 3], tolerance: f64) -> bool {
+    !intersect_triangles(a[0], a[1], a[2], b[0], b[1], b[2], tolerance).is_empty()
+}
+
 /// Compute the intersection segments between two triangles.
 ///
 /// Transversal case: Moller interval overlap on the intersection line of the
