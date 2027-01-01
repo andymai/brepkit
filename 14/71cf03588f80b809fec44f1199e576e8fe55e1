@@ -1,0 +1,23 @@
+.claude/skills/pr-workflow/reference.md
+  s_b2721253d7e3a6::t_f38fcf459f1a33 7,17
+.claude/skills/wasm-bindings/SKILL.md
+  s_b2721253d7e3a6::t_f38fcf459f1a33 3
+.claude/skills/wasm-bindings/reference.md
+  s_b2721253d7e3a6::t_f38fcf459f1a33 95
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1471cf03588f80b809fec44f1199e576e8fe55e1",
+  "prompts": {},
+  "sessions": {
+    "s_b2721253d7e3a6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9df2e77e-1f31-486b-aee1-9c788571d22d",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
