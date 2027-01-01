@@ -4,6 +4,8 @@
 //! The rounds run off the top at both ends of the plate and meet there in a
 //! ridge. What they take off is known: at each place, the height the nearer
 //! side's round takes at its distance from that side.
+//!
+//! Where the rounds leave nothing of the face between them, they are refused.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -12,9 +14,11 @@ use brepkit_math::nurbs::curve::NurbsCurve;
 use brepkit_math::nurbs::fitting::interpolate;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_operations::blend_ops::fillet_v2;
+use brepkit_operations::boolean::{BooleanOp, boolean};
 use brepkit_operations::extrude::extrude;
 use brepkit_operations::measure::solid_volume;
 use brepkit_operations::mirror::mirror;
+use brepkit_operations::primitives::make_box;
 use brepkit_operations::tessellate::{is_watertight, tessellate_solid};
 use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
@@ -189,4 +193,68 @@ fn mirrored() {
         let (at, normal) = (Point3::new(0.3, -0.2, 0.1), Vec3::new(1.0, 0.4, -0.3));
         mirror(topo, solid, at, normal).unwrap()
     });
+}
+
+/// A rib `7` high on a base, its side from the origin bowed by `bow` at
+/// `(20, bow)`, over the corners `ends`: and a second one as high beside it.
+fn rib(topo: &mut Topology, bow: f64, ends: [(f64, f64); 3], second: bool) -> SolidId {
+    let block = |topo: &mut Topology, size: [f64; 3], at: [f64; 3]| {
+        let solid = make_box(topo, size[0], size[1], size[2]).unwrap();
+        transform_solid(topo, solid, &Mat4::translation(at[0], at[1], at[2])).unwrap();
+        solid
+    };
+    let at = |(x, y): (f64, f64)| Point3::new(x, y, 3.0);
+    let points = [(0.0, 0.0), ends[0], ends[1], ends[2]].map(at);
+    let corners = points.map(|p| topo.add_vertex(Vertex::new(p, 1e-7)));
+    let edges = (0..4)
+        .map(|k| {
+            let curve = if k == 0 {
+                let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+                let poles = vec![points[0], at((20.0, bow)), points[1]];
+                EdgeCurve::NurbsCurve(NurbsCurve::new(2, knots, poles, vec![1.0; 3]).unwrap())
+            } else {
+                EdgeCurve::Line
+            };
+            let edge = topo.add_edge(Edge::new(corners[k], corners[(k + 1) % 4], curve));
+            OrientedEdge::new(edge, true)
+        })
+        .collect();
+    let wire = topo.add_wire(Wire::new(edges, true).unwrap());
+    let face = make_planar_face_from_wire(topo, wire).unwrap();
+    let rib = extrude(topo, face, Vec3::new(0.0, 0.0, 1.0), 7.0).unwrap();
+    let base = block(topo, [50.0, 40.0, 4.0], [-5.0, -12.0, 0.0]);
+    let mut whole = boolean(topo, BooleanOp::Fuse, base, rib).unwrap();
+    if second {
+        let other = block(topo, [40.0, 5.0, 7.0], [0.0, 20.0, 3.0]);
+        whole = boolean(topo, BooleanOp::Fuse, whole, other).unwrap();
+    }
+    whole
+}
+
+/// The rounds leave nothing of the rib's top. The top of a second rib, on the
+/// same plane, does not stand for it.
+#[test]
+fn a_second_rib_as_high_changes_nothing() {
+    for second in [false, true] {
+        let topo = &mut Topology::new();
+        let ends = [(40.0, -2.925), (40.0, 2.925), (0.0, 3.3)];
+        let solid = rib(topo, -2.3625, ends, second);
+        // The two long edges of the rib's top.
+        let picked: Vec<EdgeId> = solid_edges(topo, solid)
+            .unwrap()
+            .into_iter()
+            .filter(|&e| {
+                let edge = topo.edge(e).unwrap();
+                let [a, b] = [edge.start(), edge.end()].map(|v| topo.vertex(v).unwrap().point());
+                let top = |p: Point3| (p.z() - 10.0).abs() < 1e-9 && p.y() < 10.0;
+                top(a) && top(b) && (a.x() - b.x()).abs() > 1.0
+            })
+            .collect();
+        assert_eq!(picked.len(), 2);
+        let result = fillet_v2(topo, solid, &picked, 3.0);
+        assert!(
+            !result.is_ok_and(|result| result.failed.is_empty()),
+            "second rib {second}: both edges rounded"
+        );
+    }
 }

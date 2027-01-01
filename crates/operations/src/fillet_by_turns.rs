@@ -8,17 +8,20 @@
 
 use std::collections::{HashMap, HashSet};
 
+use brepkit_check::classify::face_contains_each;
 use brepkit_math::madd::Madd;
+use brepkit_math::vec::Point3;
 use brepkit_topology::Topology;
 use brepkit_topology::edge::EdgeId;
 use brepkit_topology::explorer::{edge_to_face_map, solid_edges, solid_faces};
-use brepkit_topology::face::{FaceId, FaceSurface};
+use brepkit_topology::face::FaceId;
 use brepkit_topology::solid::SolidId;
 use brepkit_topology::vertex::VertexId;
 
 use crate::OperationsError;
 use crate::blend_ops::{is_convex, rounded_directly};
 use crate::fillet_cut_off::fillet_cut_off;
+use crate::tessellate::tessellate;
 
 /// More rounds than this are not built by turns.
 const MOST_ROUNDS: usize = 8;
@@ -62,7 +65,7 @@ pub fn fillet_by_turns(
             runs.reverse();
         }
         if let Some(rounded) = in_order(topo, solid, &runs, radius)?
-            && faces_between_stay(topo, solid, &runs, rounded)?
+            && faces_between_stay(topo, solid, &runs, rounded, radius)?
         {
             return Ok(Some(rounded));
         }
@@ -142,14 +145,15 @@ fn left_of(
     Ok(left)
 }
 
-/// Whether every face of `solid` beside two or more of `runs` still has a
-/// face of `rounded` on its surface. One that is gone altogether was too
-/// narrow for the rounds all along: each overruns the other's contact.
+/// Whether something is left in `rounded` of every face of `solid` beside two
+/// or more of `runs`. One that is gone altogether was too narrow for the
+/// rounds all along: each overruns the other's contact.
 fn faces_between_stay(
     topo: &Topology,
     solid: SolidId,
     runs: &[Vec<EdgeId>],
     rounded: SolidId,
+    radius: f64,
 ) -> Result<bool, OperationsError> {
     let beside = edge_to_face_map(topo, solid)?;
     let mut seen: HashMap<FaceId, usize> = HashMap::new();
@@ -165,7 +169,7 @@ fn faces_between_stay(
         }
     }
     for (face, _) in seen.into_iter().filter(|&(_, runs)| runs > 1) {
-        if !on_a_face(topo, rounded, topo.face(face)?.surface())? {
+        if !is_left(topo, face, rounded, radius)? {
             return Ok(false);
         }
     }
@@ -221,14 +225,30 @@ fn ridges_at_corners(
     Ok(true)
 }
 
-/// Whether `solid` has a face on `surface`.
-fn on_a_face(
+/// Whether a face of `rounded` is a part of `face`. Another one can lie on the
+/// same surface beside it: the top of a second rib as high.
+fn is_left(
     topo: &Topology,
-    solid: SolidId,
-    surface: &FaceSurface,
+    face: FaceId,
+    rounded: SolidId,
+    radius: f64,
 ) -> Result<bool, OperationsError> {
-    for face in solid_faces(topo, solid)? {
-        if crate::cavities::same_surface(topo.face(face)?.surface(), surface) {
+    for other in solid_faces(topo, rounded)? {
+        let surface = topo.face(other)?.surface();
+        if !crate::cavities::same_surface(surface, topo.face(face)?.surface()) {
+            continue;
+        }
+        let mesh = tessellate(topo, other, 1e-2 * radius)?;
+        let middles: Vec<Point3> = mesh
+            .indices
+            .chunks_exact(3)
+            .filter_map(|t| {
+                let p = |k: usize| mesh.positions.get(t[k] as usize).copied();
+                let (a, b, c) = (p(0)?, p(1)?, p(2)?);
+                Some(a + ((b - a) + (c - a)) * (1.0 / 3.0))
+            })
+            .collect();
+        if face_contains_each(topo, face, &middles)?.contains(&true) {
             return Ok(true);
         }
     }
