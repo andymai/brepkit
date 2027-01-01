@@ -1,0 +1,51 @@
+CLAUDE.md
+  s_4cb6d67e106d02::t_0ca80d3e0a9d09 309
+crates/operations/src/chamfer.rs
+  s_be435f458ce2bf::t_9e6c0f5b2bf8d7 75-78,81-85
+crates/operations/src/lib.rs
+  s_41b62f23fdb57f::t_92f54316530130 152
+crates/operations/src/chamfer_arcs.rs
+  s_0eaada1aff8e6a::t_92db7df381ccd0 1-882
+crates/operations/tests/chamfer_rim_arcs_under_a_block.rs
+  s_0eaada1aff8e6a::t_1e6e41fb2eedca 1-330
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7cf55a00f941e353e089199fa2cebfe5f45b2473",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_41b62f23fdb57f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "09e606c1-53dd-4a44-bc95-1ef463bb26e2",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_4cb6d67e106d02": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "24d3956a-0a32-44a7-b6f0-5d9ce8576495",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_be435f458ce2bf": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2a33ada1-42c7-4d20-be13-e33a2e0505a4",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
