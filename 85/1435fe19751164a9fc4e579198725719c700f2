@@ -1,0 +1,21 @@
+crates/algo/src/pave_filler/phase_ff.rs
+  s_cafa1b29eba7d6::t_df40a7a7e6b325 4529-4540
+crates/operations/tests/rounds_crossing_under_a_slope.rs
+  s_cafa1b29eba7d6::t_c3695fc95933aa 14,143-236
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "851435fe19751164a9fc4e579198725719c700f2",
+  "prompts": {},
+  "sessions": {
+    "s_cafa1b29eba7d6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a32ef1b1-d640-4058-a083-975798c4f72a",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
