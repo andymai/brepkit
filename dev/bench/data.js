@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798794490236,
+  "lastUpdate": 1798794789985,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -87479,6 +87479,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 26496944,
             "range": "± 214623",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8124678b5b67c7f310fb8cf39e58051dd4c7b530",
+          "message": "fix(blend): join two rounds at a corner far from a hole (#3184)\n\nTwo rounds meeting at a corner were refused when the face they share, or\nthe wall one of them is carried on to, had a hole anywhere in it. For\nexample, a plate with a straight edge and a spline edge rounded together\nrounds fine, and the same plate with a hole through its middle was\nrefused with a trimming failure or an invalid solid.\n\n## Cause\n\nA walked round meeting another round at a corner is carried on to the\nother's wall, and the two are then joined along a crease. The function\nthat plans this join stopped at any inner wire on the faces it changes,\nhowever far from the corner. The fillet was then made again without the\ncarry, and its contacts missed the edge between the walls.\n\n## Change\n\n- A hole stops the join only where it is not clear of the corner. Clear\nmeans that the whole hole lies past everything the join changes by at\nleast a radius, along one of the rounds or across the corner. It uses\nthe existing `holes_clear` test, which reads the hull of the hole's\nedges.\n- The error of the first attempt, which was dropped before the fillet\nwas made again, is now logged at debug level.\n\n## Tests\n\n`fillet_corner_far_from_a_hole.rs` rounds two and three edges of a plate\nwith walls that lean in at three radii, with a blind hole, a through\nhole and a hole in the wall under the straight edge, as built, turned\nand mirrored. What each fillet takes off must match what it takes off\nthe same plate without the hole, within 0.01%. All three tests fail\nwithout the change.\n\nIn `fillet_walked_round_meets_a_round.rs`, a part with a hole in its end\nface was expected to be refused. It is built now, and the test checks it\nas it checks the part without the hole: valid, and taking off the volume\nthe rolling balls do.\n\nNot covered: plates whose walls lean out. There the straight edge and a\nspline are refused at their corner with no hole as well, so it is a\nseparate fault.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2027-01-01T01:02:53-08:00",
+          "tree_id": "9d899ea1ab5eb8ddb93d5d53839e6d02641463b9",
+          "url": "https://github.com/andymai/brepkit/commit/8124678b5b67c7f310fb8cf39e58051dd4c7b530"
+        },
+        "date": 1798794773562,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 941214,
+            "range": "± 14489",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1021639,
+            "range": "± 3612",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 14816,
+            "range": "± 37",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 576759,
+            "range": "± 11257",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 21063714,
+            "range": "± 36390",
             "unit": "ns/iter"
           }
         ]
