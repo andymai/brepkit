@@ -1,5 +1,14 @@
 # Changelog
 
+## [4.13.4](https://github.com/andymai/brepkit/compare/v4.13.3...v4.13.4) (2027-01-01)
+
+
+### Bug Fixes
+
+* **blend:** a round that runs off a thin face was built wrong ([#3186](https://github.com/andymai/brepkit/issues/3186)) ([a4f6719](https://github.com/andymai/brepkit/commit/a4f6719962b83ccc9ee4d607f0e85f55603e8fad))
+* **blend:** do not repeat the last section past a round's end ([#3180](https://github.com/andymai/brepkit/issues/3180)) ([d62bb2b](https://github.com/andymai/brepkit/commit/d62bb2b73d9bbf5d56bf0a22adc0cb5cacbf7f06))
+* **blend:** join two rounds at a corner far from a hole ([#3184](https://github.com/andymai/brepkit/issues/3184)) ([8124678](https://github.com/andymai/brepkit/commit/8124678b5b67c7f310fb8cf39e58051dd4c7b530))
+
 ## [4.13.3](https://github.com/andymai/brepkit/compare/v4.13.2...v4.13.3) (2027-01-01)
 
 
