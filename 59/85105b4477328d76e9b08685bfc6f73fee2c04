@@ -1,0 +1,21 @@
+crates/io/tests/data/plate_round_off_its_spline_wall.step
+  s_0eaada1aff8e6a::t_c8e45b5a2abe35 1-305
+crates/io/tests/fillet_walked_round_off_a_spline_wall.rs
+  s_0eaada1aff8e6a::t_7043da3e0513c4 1-72
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5985105b4477328d76e9b08685bfc6f73fee2c04",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
