@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798799922823,
+  "lastUpdate": 1798801625323,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -87695,6 +87695,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 20955741,
             "range": "± 84901",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f204f9f075b400b29b7854f6eb25a954eaf5311d",
+          "message": "fix(math): run a section on along a patch side to where it leaves (#3176)\n\n## What was wrong\n\nThe march of two B-spline patches keeps a thin margin, 0.1% of the\nparameter range, from each side of a patch. When a march stops in that\nmargin, its end is moved to the side beside it.\n\nA section can enter the margin beside one side, run along it without\nreaching it, and leave through the next side. The solve for the side\nbeside it then finds no point, and the section ended where it entered\nthe margin. A shallow approach makes that a long way: in the new test\nthe section lost up to a tenth of its length.\n\nIn a boolean, such a section dangles short of the faces' shared edge,\nthe face is not split, and the operation falls back to a mesh.\n\n## The change\n\nWhen no point on the side beside the end is found, `finish_chain`\ncarries the section on. It steps one parameter toward each of the other\nsides in turn and solves for the rest at each step. A run is taken only\nif it stays in the margin and keeps its direction. The shortest one that\nreaches its side is used, and if none does, the section ends where it\ndid before.\n\n## Tests\n\n`a_curve_beside_a_side_runs_out_through_the_next` crosses two bowed\nsheets along a known curve, at four slopes and with the patches in\neither order. It checks that there is one section, that it runs over the\nwhole width, and that every point lies on the known curve within 1e-5.\nWithout the change the section stops at 8.99 of 10.\n\nI also scanned 960 such shapes, varying the slope, bend, distance from\nthe side, crossing angle and step. 888 of them stopped short before, and\nall reach the side now.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes two ways intersection sections end short of a face's edge, which\nmade booleans fall back to a mesh or lose the bow of a spline edge.\n\n- A section entering the clamp margin beside one patch side now runs on\nto the side it leaves through, instead of ending where it entered.\n- Where rounding put the last crossing just short of a spline edge's\nend, the run keeps the edge's curve instead of a straight chord.\n- Adds tests for both cases, including a scan of 960 shapes and boolean\noperations across three poses.\n\n<sup>Written for commit 3d35c187ebf2ee8ae6407a190a4089690e78ce43.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3176?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2027-01-01T03:02:08-08:00",
+          "tree_id": "41a235ecfbd3452b96fc0630e74a8cd97a31a79a",
+          "url": "https://github.com/andymai/brepkit/commit/f204f9f075b400b29b7854f6eb25a954eaf5311d"
+        },
+        "date": 1798801611765,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1145299,
+            "range": "± 14862",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1228053,
+            "range": "± 57289",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 18663,
+            "range": "± 253",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 694938,
+            "range": "± 5751",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 25705707,
+            "range": "± 274441",
             "unit": "ns/iter"
           }
         ]
