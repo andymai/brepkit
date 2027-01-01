@@ -1,0 +1,51 @@
+CLAUDE.md
+  s_4cb6d67e106d02::t_c97c649f6e3d9b 189
+crates/blend/src/fillet_builder.rs
+  s_4cb6d67e106d02::t_f24be05fd3b251 4388,4390-4392,4398-4399
+crates/blend/src/lib.rs
+  s_41b62f23fdb57f::t_bd63101d80bd6c 19
+crates/blend/src/trimmer.rs
+  s_41b62f23fdb57f::t_ee2a07cd5ff544 116
+crates/wasm/src/helpers.rs
+  s_41b62f23fdb57f::t_cfa5046ba198ba 2395-2521
+crates/io/tests/data/kinked_spline_plate.step
+  s_0eaada1aff8e6a::t_bbee3fbf132451 1-572
+crates/io/tests/fillet_kinked_spline_plate.rs
+  s_0eaada1aff8e6a::t_7877aa5f4a896d 1-102
+crates/operations/tests/fillet_kinked_closed_rim.rs
+  s_0eaada1aff8e6a::t_ee314e8b27db60 1-355
+crates/blend/src/kinked_rim.rs
+  s_0eaada1aff8e6a::t_8e63110bfe3d06 1-1219
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a3c9f3675daba8de3178a8ba65f4ef22fe3beb02",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_41b62f23fdb57f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "09e606c1-53dd-4a44-bc95-1ef463bb26e2",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_4cb6d67e106d02": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "24d3956a-0a32-44a7-b6f0-5d9ce8576495",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
