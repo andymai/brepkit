@@ -3077,10 +3077,10 @@ fn cdt_in_surface_frame(
             for oe in wire.edges() {
                 let e = topo.edge(oe.edge())?;
                 for v in [e.start(), e.end()] {
-                    let v = topo.vertex(v)?;
-                    if at_tip(v, cone.apex()) {
+                    if at_tip(topo, wire.edges(), v, cone.apex())? {
                         to_the_tip = true;
-                        tip_reach = tip_reach.max((v.point() - cone.apex()).length() + 1e-9);
+                        let off = (topo.vertex(v)?.point() - cone.apex()).length();
+                        tip_reach = tip_reach.max(off + 1e-9);
                     }
                 }
             }
@@ -4487,10 +4487,30 @@ fn project_via_pcurve(
     }
 }
 
-/// Whether `vertex` is a cone's tip: its point lies off the apex by up to the
-/// vertex's own tolerance.
-fn at_tip(vertex: &brepkit_topology::vertex::Vertex, apex: Point3) -> bool {
-    (vertex.point() - apex).length() <= vertex.tolerance().max(1e-9)
+/// Whether `vertex`, an end of one of a cone wall's `edges`, is the cone's
+/// tip: its point lies off the apex by up to the vertex's own tolerance.
+///
+/// No circle or ellipse on a cone runs through its apex. A vertex that one
+/// ends at is on the rim of a small head, which a loose tolerance can reach
+/// across.
+fn at_tip(
+    topo: &Topology,
+    edges: &[brepkit_topology::wire::OrientedEdge],
+    vertex: brepkit_topology::vertex::VertexId,
+    apex: Point3,
+) -> Result<bool, crate::OperationsError> {
+    let data = topo.vertex(vertex)?;
+    if (data.point() - apex).length() > data.tolerance().max(1e-9) {
+        return Ok(false);
+    }
+    for oe in edges {
+        let edge = topo.edge(oe.edge())?;
+        let on_rim = matches!(edge.curve(), EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_));
+        if on_rim && (edge.start() == vertex || edge.end() == vertex) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// The u of a straight seam on a periodic face, from one of its samples off
@@ -4542,7 +4562,7 @@ fn pointed_cone_seams(
     for oe in edges {
         let edge = topo.edge(oe.edge())?;
         for v in [edge.start(), edge.end()] {
-            if at_tip(topo.vertex(v)?, cone.apex()) {
+            if at_tip(topo, edges, v, cone.apex())? {
                 return Ok(twice);
             }
         }
@@ -4571,9 +4591,12 @@ fn seam_vertex_u(
         }
         let edge = topo.edge(oe.edge())?;
         for v in [edge.start(), edge.end()] {
-            let vertex = topo.vertex(v)?;
-            let p = vertex.point();
-            if apex.is_some_and(|a| at_tip(vertex, a)) || poles.v_of(p).is_some() {
+            let p = topo.vertex(v)?.point();
+            let tip = match apex {
+                Some(apex) => at_tip(topo, edges, v, apex)?,
+                None => false,
+            };
+            if tip || poles.v_of(p).is_some() {
                 continue;
             }
             if let Ok((u, _)) = project_to_surface_uv(surface, p) {
@@ -6725,7 +6748,7 @@ pub(super) fn is_wound_wall(
         let edge = topo.edge(oe.edge())?;
         if let Some(apex) = apex {
             for v in [edge.start(), edge.end()] {
-                if at_tip(topo.vertex(v)?, apex) {
+                if at_tip(topo, edges, v, apex)? {
                     return Ok(false);
                 }
             }
@@ -6751,10 +6774,11 @@ pub(super) fn is_section_tip(
         return Ok(false);
     };
     let (mut apex, mut section) = (false, false);
-    for oe in topo.wire(face_data.outer_wire())?.edges() {
+    let edges = topo.wire(face_data.outer_wire())?.edges();
+    for oe in edges {
         let edge = topo.edge(oe.edge())?;
         for v in [edge.start(), edge.end()] {
-            apex |= at_tip(topo.vertex(v)?, cone.apex());
+            apex |= at_tip(topo, edges, v, cone.apex())?;
         }
         section |= matches!(
             edge.curve(),

@@ -6,14 +6,19 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use brepkit_math::curves::Circle3D;
+use brepkit_math::mat::Mat4;
 use brepkit_math::surfaces::{ConicalSurface, CylindricalSurface};
 use brepkit_math::vec::{Point3, Vec3};
+use brepkit_operations::boolean::{BooleanOp, boolean};
 use brepkit_operations::measure::solid_volume;
+use brepkit_operations::primitives::{make_box, make_cone, make_cylinder};
+use brepkit_operations::sew::sew_faces;
 use brepkit_operations::tessellate::{TriangleMesh, is_watertight, tessellate_solid};
+use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{Edge, EdgeCurve};
-use brepkit_topology::explorer::solid_vertices;
+use brepkit_topology::explorer::{solid_faces, solid_vertices};
 use brepkit_topology::face::{Face, FaceSurface};
 use brepkit_topology::shell::Shell;
 use brepkit_topology::solid::{Solid, SolidId};
@@ -154,6 +159,56 @@ fn a_wall_whose_seam_steps_round_it_meshes_whole() {
                 (volume - expected).abs() < 1e-9 * expected,
                 "{case}: volume {volume}, expected {expected}"
             );
+        }
+    }
+}
+
+/// A cone cut off just short of its tip, with a bore in its wall. Sewn, the
+/// vertex on the small head's rim gets a tolerance that reaches the apex: the
+/// head is still a head, and not the tip.
+#[test]
+fn a_sewn_cone_with_a_small_head_and_a_bore_meshes_whole() {
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let poses = [
+        ("as built", Mat4::identity()),
+        (
+            "turned",
+            Mat4::translation(-31.0, 12.0, 45.0) * Mat4::rotation_x(0.7) * Mat4::rotation_z(1.9),
+        ),
+        ("mirrored", Mat4::scale(-1.0, 1.0, 1.0)),
+    ];
+    // Square to the axis the head's rim is a circle, aslant an ellipse.
+    for slant in [0.0, 0.4] {
+        for (name, pose) in &poses {
+            let case = format!("{name}, head aslant by {slant}");
+            let mut topo = Topology::new();
+            let mut part = make_cone(&mut topo, 3.0, 0.002, 8.994).unwrap();
+            let bore = make_cylinder(&mut topo, 0.5, 4.5).unwrap();
+            let radial = Mat4::rotation_z(2.0) * Mat4::translation(0.5, 0.0, 3.0);
+            transform_solid(&mut topo, bore, &(radial * Mat4::rotation_y(quarter))).unwrap();
+            part = boolean(&mut topo, BooleanOp::Cut, part, bore).unwrap();
+            if slant > 0.0 {
+                let above = make_box(&mut topo, 2.0, 2.0, 2.0).unwrap();
+                let tilted = Mat4::translation(0.0, 0.0, 8.99) * Mat4::rotation_x(slant);
+                let place = tilted * Mat4::translation(-1.0, -1.0, 0.0);
+                transform_solid(&mut topo, above, &place).unwrap();
+                part = boolean(&mut topo, BooleanOp::Cut, part, above).unwrap();
+            }
+            let expected = solid_volume(&topo, part, 1e-3).unwrap();
+            let faces = solid_faces(&topo, part).unwrap();
+            let sewn = sew_faces(&mut topo, &faces, 0.01).unwrap();
+            transform_solid(&mut topo, sewn, pose).unwrap();
+            let report = validate_solid(&topo, sewn).unwrap();
+            assert!(report.is_valid(), "{case}: {:?}", report.issues);
+            for deflection in [0.3, 0.1, 0.02] {
+                let mesh = tessellate_solid(&topo, sewn, deflection).unwrap();
+                assert!(is_watertight(&mesh), "{case}, deflection {deflection}");
+                let volume = mesh_volume(&mesh);
+                assert!(
+                    (volume - expected).abs() < 0.04 * expected,
+                    "{case}, deflection {deflection}: mesh holds {volume} of {expected}"
+                );
+            }
         }
     }
 }
