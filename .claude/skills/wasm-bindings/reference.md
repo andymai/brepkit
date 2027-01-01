@@ -92,7 +92,7 @@ Output shape: `ok - ...` per check, final line `All smoke tests passed`. Run it 
 
 ## 6. Binary size: budget and diagnosis
 
-Small wasm size is a headline competitive property of this kernel. The shipped `.wasm` is several times smaller than the reference kernel's. Nothing in CI enforces it, so erosion is silent unless someone reads the size comment.
+Small wasm size is a headline competitive property of this kernel. The shipped `.wasm` is several times smaller than the reference kernel's. Nothing in CI enforces it, so erosion is silent unless the author measures the size.
 
 ### What CI checks
 
