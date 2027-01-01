@@ -3466,9 +3466,11 @@ fn restrict_curves_to_faces(
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let n_fine = ((8.0 * approx_len / min_dim).ceil() as usize).clamp(N, 1024);
             if n_fine <= N {
-                out.extend(rescue_corner_crossing(
-                    topo, fa, fb, &raw, ext_a, ext_b, &inb, tol, junctions,
-                ));
+                for run in all_inboth_runs(&inb, false) {
+                    out.extend(rescue_corner_crossing(
+                        topo, fa, fb, &raw, ext_a, ext_b, &inb, run, tol, junctions,
+                    ));
+                }
                 continue;
             }
             let inboth_samples = |n: usize| -> Vec<bool> {
@@ -3531,9 +3533,11 @@ fn restrict_curves_to_faces(
                 );
             }
             if f1 - f0 < 2 {
-                out.extend(rescue_corner_crossing(
-                    topo, fa, fb, &raw, ext_a, ext_b, &inb_fine, tol, junctions,
-                ));
+                for run in all_inboth_runs(&inb_fine, false) {
+                    out.extend(rescue_corner_crossing(
+                        topo, fa, fb, &raw, ext_a, ext_b, &inb_fine, run, tol, junctions,
+                    ));
+                }
                 continue;
             }
             if f1 - f0 < n_fine
@@ -4451,7 +4455,7 @@ fn trim_torus_oval_to_box_face(
 /// so the wire builder backtracks into a zero-area slit (the lite magnet-pad
 /// fuse family).
 ///
-/// Bisects the in/out transitions around the sampled in-both run to the exact
+/// Bisects the in/out transitions around the in-both run `(b0, b1)` to the exact
 /// window crossings and emits the trimmed sub-span. Two gates keep true
 /// tangency grazes dropped: the piece midpoint must sit strictly INSIDE both
 /// faces' windows (no boundary-margin credit — a graze only ever rides the
@@ -4465,6 +4469,7 @@ fn rescue_corner_crossing(
     ext_a: &FaceExtent,
     ext_b: &FaceExtent,
     inb: &[bool],
+    (b0, b1): (usize, usize),
     tol: Tolerance,
     junctions: &mut JunctionRegistry,
 ) -> Option<RawCurve> {
@@ -4474,10 +4479,6 @@ fn rescue_corner_crossing(
         return None;
     }
     let n = inb.len() - 1;
-    let (b0, b1) = longest_inboth_run(inb, false);
-    if !inb[b0] {
-        return None; // no in-both sample at all
-    }
     let span = raw.t_range.1 - raw.t_range.0;
     #[allow(clippy::cast_precision_loss)]
     let t_at = |i: usize| raw.t_range.0 + span * (i as f64) / (n as f64);
@@ -4512,6 +4513,33 @@ fn rescue_corner_crossing(
         }
         t_hi = in_t;
     }
+    // An end bisected against the margin runs past the boundary, the farther
+    // the flatter the section crosses it (2e-3 where a round's section grazes
+    // an earlier round's edge). Where that edge crosses the partner face lies
+    // on this curve, so the piece ends there exactly.
+    #[allow(clippy::cast_precision_loss)]
+    let step = span / n as f64;
+    let band = JunctionRegistry::ADOPT_MAX;
+    let start = (b0 > 0)
+        .then(|| junctions.crossing_on_curve(fa, fb, raw, t_lo, step, band))
+        .flatten();
+    let end = (b1 < n)
+        .then(|| junctions.crossing_on_curve(fa, fb, raw, t_hi, step, band))
+        .flatten();
+    // A stretch shorter than a step can have one crossing within reach of both
+    // ends. The nearer end takes it, and the other keeps its bisected place.
+    let (start, end) = match (start, end) {
+        (Some((s, ps)), Some((e, pe))) if e <= s || (ps - pe).length() < tol.linear => {
+            if (s - t_lo).abs() <= (e - t_hi).abs() {
+                (start, None)
+            } else {
+                (None, end)
+            }
+        }
+        both => both,
+    };
+    t_lo = start.map_or(t_lo, |(t, _)| t);
+    t_hi = end.map_or(t_hi, |(t, _)| t);
     if t_hi <= t_lo {
         return None;
     }
@@ -4536,8 +4564,14 @@ fn rescue_corner_crossing(
     // surfaces), while the boundary splitters gate candidates at the exact
     // 1e-7 tolerance — the recurring fit-error-vs-exact-gate class. Adopting
     // the boundary FOOT gives both faces the identical on-boundary junction.
-    let p_start = junctions.resolve(topo, fa, fb, point_at(t_lo), tol);
-    let p_end = junctions.resolve(topo, fa, fb, point_at(t_hi), tol);
+    let p_start = match start {
+        Some((_, p)) => p,
+        None => junctions.resolve(topo, fa, fb, point_at(t_lo), tol),
+    };
+    let p_end = match end {
+        Some((_, p)) => p,
+        None => junctions.resolve(topo, fa, fb, point_at(t_hi), tol),
+    };
     Some(RawCurve {
         curve: raw.curve.clone(),
         bbox: raw.bbox,
@@ -4591,6 +4625,22 @@ fn emit_curve_windows(
     };
     for (r0, r1) in all_inboth_runs(inb, closed) {
         if r1 - r0 < 2 {
+            // A stretch between two samples is a corner crossing as much
+            // beside a longer window as alone.
+            if !closed {
+                out.extend(rescue_corner_crossing(
+                    topo,
+                    fa,
+                    fb,
+                    raw,
+                    ext_a,
+                    ext_b,
+                    inb,
+                    (r0, r1),
+                    tol,
+                    junctions,
+                ));
+            }
             continue;
         }
         // Anchor the bisection on a sample the STRICT predicate certifies.
