@@ -1771,6 +1771,44 @@ pub fn into_face_along_edge(
     Ok(surface.normal(u, v).cross(along).normalize().ok())
 }
 
+/// The closed curve `curve` starting at its parameter `t`: its run from `t`
+/// to its end, then from its start to `t`, joined where the curve closes.
+///
+/// # Errors
+///
+/// Returns an error where the curve cannot be split there.
+pub fn rotated(
+    curve: &brepkit_math::nurbs::curve::NurbsCurve,
+    t: f64,
+) -> Result<brepkit_math::nurbs::curve::NurbsCurve, BlendError> {
+    let (t0, t1) = curve.domain();
+    if t - t0 <= 1e-12 * (t1 - t0) || t1 - t <= 1e-12 * (t1 - t0) {
+        return Ok(curve.clone());
+    }
+    let (left, right) = brepkit_math::nurbs::knot_ops::curve_split(curve, t)?;
+    let p = curve.degree();
+    let (lk, rk) = (left.knots(), right.knots());
+    let (lw, rw) = (left.weights(), right.weights());
+    let (Some(&end_weight), Some(&start_weight)) = (rw.last(), lw.first()) else {
+        return Err(BlendError::Math(brepkit_math::MathError::EmptyInput));
+    };
+    if rk.len() < p + 1 || lk.len() < p + 1 || start_weight <= 0.0 {
+        return Err(BlendError::Math(brepkit_math::MathError::EmptyInput));
+    }
+    let shift = t1 - t0;
+    let mut knots = rk[..rk.len() - (p + 1)].to_vec();
+    knots.extend(std::iter::repeat_n(t1, p));
+    knots.extend(lk[p + 1..].iter().map(|k| k + shift));
+    let mut points = right.control_points().to_vec();
+    points.extend_from_slice(&left.control_points()[1..]);
+    let scale = end_weight / start_weight;
+    let mut weights = rw.to_vec();
+    weights.extend(lw[1..].iter().map(|w| w * scale));
+    Ok(brepkit_math::nurbs::curve::NurbsCurve::new(
+        p, knots, points, weights,
+    )?)
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
