@@ -1,0 +1,21 @@
+crates/operations/src/fillet_cut_off.rs
+  s_cafa1b29eba7d6::t_d57fa4142aafb4 26,39-41,134-141
+crates/operations/tests/fillet_wider_than_the_face_beside.rs
+  s_cafa1b29eba7d6::t_9fd103ff8117c5 112-123,144,165-169,530-563
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6ebd666c1b3442a8f38959bcec1cbab53b332e64",
+  "prompts": {},
+  "sessions": {
+    "s_cafa1b29eba7d6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a32ef1b1-d640-4058-a083-975798c4f72a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
