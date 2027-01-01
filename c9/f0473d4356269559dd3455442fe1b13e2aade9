@@ -1,0 +1,43 @@
+crates/io/src/step/assembly.rs
+  s_be435f458ce2bf::t_9d58a8b0543f2d 214-223
+crates/io/src/step/mod.rs
+  s_41b62f23fdb57f::t_557258ca6b4bf2 12,16,37-47,49-51,54,56-60
+crates/io/src/step/reader.rs
+  s_41b62f23fdb57f::t_6ee945065f9d92 136-141,162-163,182,206,215-218,225-227,229,234-267,1416-1421,1430-1550,4012-4124
+crates/io/tests/step_curve_end_gaps.rs
+  s_0eaada1aff8e6a::t_86e512a75b9459 8-11,28-29,56-58,70,79,85-91,138-166
+crates/io/tests/step_spline_vertex_off_curve.rs
+  s_0eaada1aff8e6a::t_a3f2d412b1d507 1-198
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c9f0473d4356269559dd3455442fe1b13e2aade9",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_41b62f23fdb57f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "09e606c1-53dd-4a44-bc95-1ef463bb26e2",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_be435f458ce2bf": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2a33ada1-42c7-4d20-be13-e33a2e0505a4",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
