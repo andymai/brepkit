@@ -1,0 +1,31 @@
+crates/operations/src/heal.rs
+  s_2a5bc8ffe28ab3::t_a95af6e27d4fd7 1343-1357,1464,1468
+crates/operations/src/revolve.rs
+  s_2a5bc8ffe28ab3::t_6328d05f178534 173-186,194-201,207-213,215-221,226,232,236,246-316,883-886,900-902,904-905,1141-1156,1162-1167,1188,1244-1252,1348-1351,1371-1377,1445-1546,1595-1599,2370,2407,2435-2501,2597,2610-2612,2615-2639,2646-2647,2649,3174-3205,3221-3233,4249-4254,4267-4269,4274-4277
+crates/operations/tests/revolve_spline_edge_faces.rs
+  s_b43852124a02ad::t_71fca73b4b6f9d 1-722
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "629f236b4c1eef4d7c6dc58a6fffbbbc96f7f703",
+  "prompts": {},
+  "sessions": {
+    "s_2a5bc8ffe28ab3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2fd2cb7f-4daf-4b12-a29a-581c6914bf32",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_b43852124a02ad": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d156165e-49ea-4b99-b846-42a2670d9ff9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
