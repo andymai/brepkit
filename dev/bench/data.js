@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798722164960,
+  "lastUpdate": 1798787168408,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -87101,6 +87101,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 23217763,
             "range": "± 56100",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "cb6a70c07f6c868bf6e24af567534fda8888184c",
+          "message": "fix(blend): let rounds meet on a seam another round ends at (#3174)\n\n## What was wrong\n\nA block's side runs from a flat on round an arc, smoothly, with a seam\nbetween the two. Round three edges together: the bottom's line and arc,\nand the top's line alone. The bottom's two rounds meet on one section,\nwhich ends on the seam's lower end. The top's round stops at the seam's\nupper end.\n\nAn end like the top's closes with a patch that runs along the seam, so\nthe trim would not split a seam that touches one. That was asked of the\nwhole edge, so the bottom's contacts could not split it either, though\nthey end at its far end. Each made its own vertex there, 2e-13 apart,\nand its own copy of the arc they share. A face with no area was left\nbetween the two.\n\nThe result passed validation. The measured volume was wrong, because the\nempty face is read as a B-spline patch: on one part a round *added* 9\nmm³.\n\n## The change\n\n`BoundarySplitPolicy::on_spoke` takes the point of the split, and\nrefuses it only on the half of the edge beside the end that needs it\nwhole.\n\n## Tests\n\n`fillet_rounds_share_a_seam.rs` rounds the three edges at three radii,\neach as built, turned and mirrored. It checks the faces (10; 11 without\nthe change), the closed mesh, and the volume against its closed form.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes a seam-splitting bug in `blend` that left an empty face between\ntwo rounds meeting at a seam, causing the measured volume to be wrong.\n`BoundarySplitPolicy::on_spoke` now takes the split point and refuses a\nsplit only on the half of the edge beside the end that needs it whole.\n\nAdds a test that rounds three edges (line, arc, line) with three radii,\nin three orientations, and validates face count, closed mesh, and volume\nagainst a closed-form value.\n\n<sup>Written for commit 26aec6669b549b229c4602b07c31a99d92be5cea.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3174?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-31T22:59:54-08:00",
+          "tree_id": "c8875d13968e56f914a77144d66ef2ff5392a175",
+          "url": "https://github.com/andymai/brepkit/commit/cb6a70c07f6c868bf6e24af567534fda8888184c"
+        },
+        "date": 1798787157082,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1246453,
+            "range": "± 16379",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1335271,
+            "range": "± 7663",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 19933,
+            "range": "± 70",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 791885,
+            "range": "± 5051",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 28636549,
+            "range": "± 102286",
             "unit": "ns/iter"
           }
         ]
