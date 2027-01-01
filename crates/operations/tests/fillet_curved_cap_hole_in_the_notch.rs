@@ -11,10 +11,10 @@
 //! curved wall at its end, and the wall is notched along the band's end.
 //!
 //! A blind hole drilled square into the wall inside that notch lies in the
-//! material the round takes off. The notch would leave the hole's wire
-//! outside the wall's new outline, so the round is refused. The same hole
-//! drilled well clear of the notch stays, and the round takes off as much
-//! as from the part without the hole.
+//! material the round takes off. One that ends there goes with it, and the
+//! part is the one without the hole, rounded. One that runs out through the
+//! round is refused. The same hole drilled well clear of the notch stays, and
+//! the round takes off as much as from the part without the hole.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::f64::consts::FRAC_PI_2;
@@ -334,8 +334,37 @@ mod walked {
     }
 }
 
+/// Rounds the drilled part's `edges` and checks it is the part `plain`, the
+/// one without the hole rounded so.
+fn as_without_the_hole(
+    topo: &mut Topology,
+    (solid, edges): (SolidId, &[EdgeId]),
+    plain: SolidId,
+    r: f64,
+    case: &str,
+) {
+    let want = solid_volume(topo, plain, 1e-4).unwrap();
+    let faces = solid_faces(topo, plain).unwrap().len();
+    let result = fillet_v2(topo, solid, edges, r).unwrap();
+    assert!(result.failed.is_empty(), "{case}: {:?}", result.failed);
+    let report = validate_solid(topo, result.solid).unwrap();
+    assert!(report.is_valid(), "{case}: {:?}", report.issues);
+    assert_eq!(
+        solid_faces(topo, result.solid).unwrap().len(),
+        faces,
+        "{case}"
+    );
+    let got = solid_volume(topo, result.solid, 1e-4).unwrap();
+    assert!(
+        (got - want).abs() < 1e-5 * want,
+        "{case}: {got}, not {want}"
+    );
+}
+
+/// A hole the round takes off whole, bottom and all: the rounded part is the
+/// one without the hole.
 #[test]
-fn a_hole_in_a_curved_walls_notch_refuses_a_torus_round() {
+fn a_hole_wholly_in_a_curved_walls_notch_goes_with_a_torus_round() {
     // Each hole lies wholly between the round and the corner, as in a
     // square corner: its centre `a` from both corner edges, and
     // `sqrt(2) (r - a) > r + rho`.
@@ -343,10 +372,19 @@ fn a_hole_in_a_curved_walls_notch_refuses_a_torus_round() {
         for (r, a, rho) in [(2.0, 0.4, 0.1), (3.0, 0.5, 0.2)] {
             let case = format!("spline wall {spline}, r = {r}");
             let mut topo = Topology::new();
-            let solid = d::solid(&mut topo, spline);
-            let solid = drilled(&mut topo, solid, d::on_wall(spline, a), d::H, a, rho, 0.5);
-            let edges = d::top_arc(&topo, solid);
-            refused(&mut topo, solid, &edges, r, &case);
+            let plain = d::solid(&mut topo, spline);
+            let edges = d::top_arc(&topo, plain);
+            let plain = fillet_v2(&mut topo, plain, &edges, r).unwrap().solid;
+
+            // The arc turns away from the deep one, which runs out of the
+            // part without coming through the round.
+            for depth in [0.5, 8.0] {
+                let case = format!("{case}, {depth} deep");
+                let solid = d::solid(&mut topo, spline);
+                let solid = drilled(&mut topo, solid, d::on_wall(spline, a), d::H, a, rho, depth);
+                let edges = d::top_arc(&topo, solid);
+                as_without_the_hole(&mut topo, (solid, &edges), plain, r, &case);
+            }
         }
     }
 }
@@ -380,8 +418,7 @@ fn a_hole_clear_of_a_curved_walls_notch_stays_under_a_torus_round() {
     }
 }
 
-/// A hole so short that the round takes it off whole, bottom and all: the
-/// rounded part is the one without the hole.
+/// The same under a walked round.
 #[test]
 fn a_hole_wholly_in_a_curved_walls_notch_goes_with_a_walked_round() {
     let r = 2.0;
@@ -390,19 +427,11 @@ fn a_hole_wholly_in_a_curved_walls_notch_goes_with_a_walked_round() {
     let plain = walked::solid(&mut topo);
     let edges = walked::top_spline(&topo, plain);
     let plain = fillet_v2(&mut topo, plain, &edges, r).unwrap().solid;
-    let want = solid_volume(&topo, plain, 1e-4).unwrap();
-    let faces = solid_faces(&topo, plain).unwrap().len();
 
     let solid = walked::solid(&mut topo);
     let solid = drilled(&mut topo, solid, walked::on_side(a), walked::H, a, rho, 0.5);
     let edges = walked::top_spline(&topo, solid);
-    let result = fillet_v2(&mut topo, solid, &edges, r).unwrap();
-    assert!(result.failed.is_empty(), "{:?}", result.failed);
-    let report = validate_solid(&topo, result.solid).unwrap();
-    assert!(report.is_valid(), "{:?}", report.issues);
-    assert_eq!(solid_faces(&topo, result.solid).unwrap().len(), faces);
-    let got = solid_volume(&topo, result.solid, 1e-4).unwrap();
-    assert!((got - want).abs() < 1e-5 * want, "{got}, not {want}");
+    as_without_the_hole(&mut topo, (solid, &edges), plain, r, "walked round");
 }
 
 /// A deeper one runs out through the round, and is refused.

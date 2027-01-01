@@ -10153,7 +10153,12 @@ fn compute_stripe_for_spine(
             radius,
             face1,
             face2,
-        )? {
+        )?
+        // One let past its faces is carried on past its ends too, as no
+        // exact torus is.
+        .filter(|result| {
+            !(cut_off::past_faces() && matches!(result.stripe.surface, FaceSurface::Torus(_)))
+        }) {
             // An exact band that misses its faces' tolerance is walked
             // instead, as a pair no fast path takes is.
             let fits = match check_stripe_residuals(topo, &result.stripe) {
