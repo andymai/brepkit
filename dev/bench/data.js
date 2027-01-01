@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798787456552,
+  "lastUpdate": 1798789297579,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -87209,6 +87209,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 20930529,
             "range": "± 34632",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "265643962+brepkit[bot]@users.noreply.github.com",
+            "name": "brepkit[bot]",
+            "username": "brepkit[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "412d03daf9822d54fb02c8b1b97954ffb07d3aca",
+          "message": "chore(main): release 4.13.2 (#3188)\n\n:robot: I have created a release *beep* *boop*\n---\n\n\n##\n[4.13.2](https://github.com/andymai/brepkit/compare/v4.13.1...v4.13.2)\n(2027-01-01)\n\n\n### Bug Fixes\n\n* **algo:** keep a cut along the diameter of a two-arc rim\n([#3177](https://github.com/andymai/brepkit/issues/3177))\n([fe62b5c](https://github.com/andymai/brepkit/commit/fe62b5c449e56a09b7c0b5dce56f41c877a9ab01))\n* **blend:** keep the round of a narrow ledge a cylinder\n([#3175](https://github.com/andymai/brepkit/issues/3175))\n([fe3ae6a](https://github.com/andymai/brepkit/commit/fe3ae6a7a2be1fcbc0b4c04dd0ebc68bf2479f4b))\n* **blend:** let rounds meet on a seam another round ends at\n([#3174](https://github.com/andymai/brepkit/issues/3174))\n([cb6a70c](https://github.com/andymai/brepkit/commit/cb6a70c07f6c868bf6e24af567534fda8888184c))\n\n---\nThis PR was generated with [Release\nPlease](https://github.com/googleapis/release-please). See\n[documentation](https://github.com/googleapis/release-please#release-please).\n\nCo-authored-by: brepkit[bot] <265643962+brepkit[bot]@users.noreply.github.com>",
+          "timestamp": "2027-01-01T07:36:07Z",
+          "tree_id": "d361ee17ad40ca292b18b8309867d8127583f7a5",
+          "url": "https://github.com/andymai/brepkit/commit/412d03daf9822d54fb02c8b1b97954ffb07d3aca"
+        },
+        "date": 1798789283476,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1260157,
+            "range": "± 17919",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1368031,
+            "range": "± 74153",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 18033,
+            "range": "± 183",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 807618,
+            "range": "± 4224",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 26571830,
+            "range": "± 427875",
             "unit": "ns/iter"
           }
         ]
