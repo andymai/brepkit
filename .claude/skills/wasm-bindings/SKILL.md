@@ -91,7 +91,7 @@ Cheap path first: brepjs already aliases `'brepkit-wasm'` in `~/Git/brepjs/vites
 
 ## Binary size
 
-Small wasm size is a headline competitive property of this kernel (several times smaller than the reference kernel's wasm). The `wasm-size` CI job only posts a PR comment ("WASM Binary Size") and never fails, so read that comment as a review item on every wasm-touching PR. Rule: an unexplained increase above roughly 1% needs a justification sentence in the PR body; a new dependency in the wasm graph always does. Measurement details and the twiggy diagnosis recipe: [reference.md](reference.md) section 6.
+Small wasm size is a headline competitive property of this kernel (several times smaller than the reference kernel's wasm). CI does not report the size, so measure it yourself on every wasm-touching PR. Rule: an unexplained increase above roughly 1% needs a justification sentence in the PR body; a new dependency in the wasm graph always does. Measurement details and the twiggy diagnosis recipe: [reference.md](reference.md) section 6.
 
 ## Related skills
 
