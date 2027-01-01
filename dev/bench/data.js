@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798802155208,
+  "lastUpdate": 1798804426487,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -87857,6 +87857,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 23597532,
             "range": "± 63563",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "265643962+brepkit[bot]@users.noreply.github.com",
+            "name": "brepkit[bot]",
+            "username": "brepkit[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c3a01c6be5426e14f17f45061bce921bb01e1d1d",
+          "message": "chore(main): release 4.13.6 (#3195)\n\n:robot: I have created a release *beep* *boop*\n---\n\n\n##\n[4.13.6](https://github.com/andymai/brepkit/compare/v4.13.5...v4.13.6)\n(2027-01-01)\n\n\n### Bug Fixes\n\n* **blend:** round a straight edge whose corner is stored off its faces\n([#3181](https://github.com/andymai/brepkit/issues/3181))\n([070b00f](https://github.com/andymai/brepkit/commit/070b00f0e89c922e0f2fee84edd17320faebef44))\n* **blend:** round two splines that turn by a hair at their join\n([#3183](https://github.com/andymai/brepkit/issues/3183))\n([7711d83](https://github.com/andymai/brepkit/commit/7711d8371f9067474012a9a32c06ee70eec5b494))\n* **math:** run a section on along a patch side to where it leaves\n([#3176](https://github.com/andymai/brepkit/issues/3176))\n([f204f9f](https://github.com/andymai/brepkit/commit/f204f9f075b400b29b7854f6eb25a954eaf5311d))\n\n---\nThis PR was generated with [Release\nPlease](https://github.com/googleapis/release-please). See\n[documentation](https://github.com/googleapis/release-please#release-please).\n\nCo-authored-by: brepkit[bot] <265643962+brepkit[bot]@users.noreply.github.com>",
+          "timestamp": "2027-01-01T11:48:31Z",
+          "tree_id": "3356938e40a0d2183a93807bb85ecdd46de8b205",
+          "url": "https://github.com/andymai/brepkit/commit/c3a01c6be5426e14f17f45061bce921bb01e1d1d"
+        },
+        "date": 1798804409061,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1281890,
+            "range": "± 23306",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1354495,
+            "range": "± 3284",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 19580,
+            "range": "± 48",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 796577,
+            "range": "± 6430",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 28825655,
+            "range": "± 96296",
             "unit": "ns/iter"
           }
         ]
