@@ -1,0 +1,23 @@
+crates/operations/src/blend_ops.rs
+  s_cafa1b29eba7d6::t_bcb957f9a1b654 185,428,441
+crates/operations/src/fillet_swallowed_wall.rs
+  s_cafa1b29eba7d6::t_7fea5e44a6fe08 21-22,31,39,56,66,68,72-75,82-84,90-91,93-95,107-112,179-206,402-406,422-426,438-440,496,546-576,579-580,584-686,704,737-738,740-747,750-752
+crates/operations/tests/fillet_over_a_swallowed_wall.rs
+  s_cafa1b29eba7d6::t_a44731224ba19f 18,20,22-23,30,259-404
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1521671ceacebef973a19a20383b8306185458ab",
+  "prompts": {},
+  "sessions": {
+    "s_cafa1b29eba7d6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a32ef1b1-d640-4058-a083-975798c4f72a",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
