@@ -1,0 +1,87 @@
+.claude/skills/module-map/blend.md
+  s_cafa1b29eba7d6::t_0be89d44d27ddc 25
+.claude/skills/module-map/operations.md
+  s_cafa1b29eba7d6::t_0a7565ef63c5c5 53
+.release-please-manifest.json
+  s_cafa1b29eba7d6::t_549ed21e2b9817 2
+CHANGELOG.md
+  s_cafa1b29eba7d6::t_15d015297e5f06 3-35
+Cargo.toml
+  s_cafa1b29eba7d6::t_41c72e43c9a5e9 15,58-68
+crates/algo/src/pave_filler/phase_ff.rs
+  s_cafa1b29eba7d6::t_68874b7e01ff2f 3469-3473,3536-3540,4458,4472,4516-4542,4567-4574,4628-4643
+crates/algo/src/pave_filler/phase_ff_coplanar.rs
+  s_cafa1b29eba7d6::t_652894eed320b8 1639-1645
+crates/blend/src/analytic.rs
+  s_cafa1b29eba7d6::t_e8d22dce54dd89 474-511,521-541
+crates/blend/src/corner.rs
+  s_cafa1b29eba7d6::t_44c7ab9e90186d 457-470,474,649-651,654-655,7368-7401,8353-8381,8394-8396,8432-8438,8444-8449,8460,8477-8522,8568,8589-8602,8605-8607,8611-8612,8648-8794,8897-8899,8914,8930-8940
+crates/blend/src/fillet_builder.rs
+  s_cafa1b29eba7d6::t_4c1e4abb2bcefe 42,92-94,107,453,517,545-572,1765,2260,3480-3486,3491-3496,5068-5103,5106-5117,5123-5127,5135,6420-6422,6498-6506,6557,6968-6970,6983-6984,6987-6988,7117-7129,7147-7167,7173-7178,7218-7222,7227-7228,7231,7242,7245
+crates/blend/src/fillet_builder/junction_carry.rs
+  s_cafa1b29eba7d6::t_dd561a769adb8c 9-19,22-23,36,39,43,49,122-152,158,165,169,222,231-236,331-335,338,343,358,383,385-386,389-406,409-416,419-420,424,428-429,435,478,489-496,498-572,587-592,640-641,651-656,658-659,682-686,689-696,699-719,736-740,808,814
+crates/blend/src/fillet_builder/off_face.rs
+  s_cafa1b29eba7d6::t_ed8a78cb0328b5 1-148
+crates/blend/src/fillet_builder/tangent_hand_over.rs
+  s_cafa1b29eba7d6::t_5393f5e86057b1 31-32,68-74,385-387,393,426,485,552-570,586-587,686-696
+crates/blend/src/fillet_plan.rs
+  s_cafa1b29eba7d6::t_a688dfec94d201 342-365
+crates/blend/src/spine.rs
+  s_cafa1b29eba7d6::t_bb8dbb93767824 8-9,13,17-51,66-68,116,186,190-220
+crates/blend/src/trimmer.rs
+  s_cafa1b29eba7d6::t_940706907e2f6c 2339-2342,2345,2351-2352,2360,2393-2406,2408-2421,2423-2435,2987,2993-2995,3198-3201,3232-3233,3302
+crates/blend/src/walker.rs
+  s_cafa1b29eba7d6::t_caf7ffacc14d42 404-407
+crates/io/tests/fillet_walked_round_meets_a_round.rs
+  s_cafa1b29eba7d6::t_80d4b4b1d74304 347-354,358,360-364,397-399,421,428,432,434-438
+crates/math/src/nurbs/intersection/surface_marching.rs
+  s_cafa1b29eba7d6::t_9e483dae621830 871-874,879-937
+crates/math/src/nurbs/intersection/tests.rs
+  s_cafa1b29eba7d6::t_6d421df21bbffd 3779-3840
+crates/operations/src/blend_ops.rs
+  s_cafa1b29eba7d6::t_083cf3b675df02 153-155,181-236,439-452
+crates/operations/src/lib.rs
+  s_cafa1b29eba7d6::t_2262022493e0a9 139
+crates/operations/src/redrawn_edges.rs
+  s_cafa1b29eba7d6::t_2cc7d5ab503896 1-186
+crates/operations/tests/fillet_corner_edge_bowed_off_its_walls.rs
+  s_cafa1b29eba7d6::t_eb26e1929ba1f0 1-218
+crates/operations/tests/fillet_corner_far_from_a_hole.rs
+  s_cafa1b29eba7d6::t_6fec895e7c9f11 1-181
+crates/operations/tests/fillet_corner_off_its_planes.rs
+  s_cafa1b29eba7d6::t_9a3e366511c9ea 1-297
+crates/operations/tests/fillet_hole_rim_across_its_seam.rs
+  s_cafa1b29eba7d6::t_410f55ad59364f 1-376
+crates/operations/tests/fillet_line_and_spline_on_an_aslant_wall.rs
+  s_cafa1b29eba7d6::t_68fd50fb7192e4 1-201
+crates/operations/tests/fillet_line_and_spline_on_leaning_walls.rs
+  s_cafa1b29eba7d6::t_3fcdf19d5cd14d 1-320
+crates/operations/tests/fillet_outline_turning_by_a_hair.rs
+  s_cafa1b29eba7d6::t_120eebdcec9098 1-301
+crates/operations/tests/fillet_round_past_a_tip.rs
+  s_cafa1b29eba7d6::t_2fe37acd2f2fae 14-18,39,41-44,48,81-124,126,129-132,137,142-158,160-161
+crates/operations/tests/fillet_walked_tilted_caps.rs
+  s_cafa1b29eba7d6::t_2b682101567436 27,33,35,55-60,65-67,114-115,127-129,133,135,145-146,150,163,165-169,171-175,193,203-214
+crates/operations/tests/fillet_wider_than_a_wedge.rs
+  s_cafa1b29eba7d6::t_466a369e15be73 1-145
+crates/operations/tests/rounds_crossing_under_a_slope.rs
+  s_cafa1b29eba7d6::t_7c3650a4df79a1 1-236
+crates/operations/tests/spline_floor_meets_a_bowed_top_near_its_end.rs
+  s_cafa1b29eba7d6::t_f96f7a44df156e 1-111
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "77ecb8ff70e5cebf63ae1b7fbfd9cc4bea5af42a",
+  "prompts": {},
+  "sessions": {
+    "s_cafa1b29eba7d6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a32ef1b1-d640-4058-a083-975798c4f72a",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
