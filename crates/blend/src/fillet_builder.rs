@@ -3444,7 +3444,8 @@ fn drop_contact_slivers(
 /// A stored closed edge may turn slightly at its vertex, its two ends' planes
 /// apart by the kink: the ball's last place is then its first moved along the
 /// spine by a radius of the kink, a small part of the step before it. Sections
-/// further apart than that are left.
+/// further apart than that are left, and those of an edge that turns by more
+/// than a thousandth: a band closed over such a corner folds there.
 fn close_sections(sections: &mut [crate::section::CircSection]) {
     let (Some(first), Some(last)) = (sections.first(), sections.last()) else {
         return;
@@ -3454,7 +3455,7 @@ fn close_sections(sections: &mut [crate::section::CircSection]) {
         .checked_sub(2)
         .and_then(|before| sections.get(before))
         .map_or(0.0, |before| (last.center - before.center).length());
-    let tol = (1e-6 * first.radius.max(1.0)).max((1e-2 * first.radius).min(5e-2 * step));
+    let tol = (1e-6 * first.radius.max(1.0)).max((1e-3 * first.radius).min(5e-2 * step));
     if sections.len() < 3
         || (first.center - last.center).length() > tol
         || (first.p1 - last.p1).length() > tol

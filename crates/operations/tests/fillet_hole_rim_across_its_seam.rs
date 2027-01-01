@@ -18,7 +18,8 @@ use brepkit_math::vec::{Point3, Vec3};
 use brepkit_operations::blend_ops::fillet_v2;
 use brepkit_operations::measure::solid_volume;
 use brepkit_operations::mirror::mirror;
-use brepkit_operations::primitives::make_cylinder;
+use brepkit_operations::primitives::{make_box, make_cylinder};
+use brepkit_operations::tessellate::{is_watertight, tessellate_solid};
 use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
@@ -227,6 +228,134 @@ fn check(pose: &str) {
                     "{at}: took {per_square} for {small}"
                 );
             }
+        }
+    }
+}
+
+/// A closed cubic of `pieces` pieces about `size` across, turning by `kink`
+/// at its ends and smooth elsewhere, at the height `z`.
+fn kinked(pieces: usize, size: (f64, f64), turn: f64, kink: f64, z: f64) -> Vec<Point3> {
+    let guide: Vec<Vec3> = (0..pieces)
+        .map(|k| {
+            let angle = turn + TAU * k as f64 / pieces as f64;
+            let swell = 1.0 + 0.06 * (3.0 * angle).cos();
+            Vec3::new(
+                size.0 * swell * angle.cos(),
+                size.1 * swell * angle.sin(),
+                z,
+            )
+        })
+        .collect();
+    let at = |k: usize| guide[k % pieces];
+    let mut control = Vec::new();
+    for k in 0..pieces {
+        let (before, here, next) = (at(k + pieces - 1), at(k), at(k + 1));
+        control.push((before + here * 4.0 + next) * (1.0 / 6.0));
+        control.push((here * 2.0 + next) * (1.0 / 3.0));
+        control.push((here + next * 2.0) * (1.0 / 3.0));
+    }
+    control.push(control[0]);
+    let (first, last) = (control[0], control.len() - 1);
+    for (k, part) in [(1, 0.5), (2, 0.25), (last - 1, -0.5), (last - 2, -0.25)] {
+        let arm = control[k] - first;
+        let (sin, cos) = (part * kink).sin_cos();
+        control[k] = first
+            + Vec3::new(
+                arm.x() * cos - arm.y() * sin,
+                arm.x() * sin + arm.y() * cos,
+                arm.z(),
+            );
+    }
+    control
+        .into_iter()
+        .map(|v| Point3::new(v.x(), v.y(), v.z()))
+        .collect()
+}
+
+/// A blind hole in a block, its rim turning by more than a stored curve does
+/// at its vertex: its round is sound, or it is refused.
+#[test]
+fn a_rim_with_a_corner_at_its_vertex() {
+    for (pieces, size, turn, kink, points, r) in [
+        (8, (13.8466, 14.4312), 2.897_72, -9.9e-3, 24, 1.4866),
+        (16, (30.5399, 27.8599), 1.282_85, -2e-3, 200, 1.374_235),
+    ] {
+        let at = format!("kink {kink}, r {r}");
+        let (top, foot) = (
+            kinked(pieces, size, turn, kink, 12.0),
+            kinked(pieces, size, turn, kink, 0.0),
+        );
+        let mut knots = vec![0.0; 4];
+        for k in 1..=pieces {
+            knots.extend([k as f64; 3]);
+        }
+        knots.push(pieces as f64);
+        let ones = vec![1.0; top.len()];
+        let exact = NurbsCurve::new(3, knots.clone(), top.clone(), ones.clone()).unwrap();
+        let floor = NurbsCurve::new(3, knots.clone(), foot.clone(), ones).unwrap();
+        let rows = top.iter().zip(&foot).map(|(&a, &b)| vec![a, b]).collect();
+        let weights = vec![vec![1.0; 2]; top.len()];
+        let wall = NurbsSurface::new(3, 1, knots, vec![0.0, 0.0, 1.0, 1.0], rows, weights).unwrap();
+        let rim: Vec<Point3> = (0..=points)
+            .map(|k| exact.evaluate(pieces as f64 * (k % points) as f64 / points as f64))
+            .collect();
+
+        let mut topo = Topology::new();
+        let side = 80.0;
+        let block = make_box(&mut topo, 2.0 * side, 2.0 * side, 14.0).unwrap();
+        transform_solid(&mut topo, block, &Mat4::translation(-side, -side, -2.0)).unwrap();
+        let mut faces = solid_faces(&topo, block).unwrap();
+        let upper = topo.add_vertex(Vertex::new(top[0], 1e-7));
+        let lower = topo.add_vertex(Vertex::new(foot[0], 1e-7));
+        let rim = EdgeCurve::NurbsCurve(interpolate(&rim, 3).unwrap());
+        let rim = topo.add_edge(Edge::new(upper, upper, rim));
+        let seam = topo.add_edge(Edge::new(upper, lower, EdgeCurve::Line));
+        let floor = topo.add_edge(Edge::new(lower, lower, EdgeCurve::NurbsCurve(floor)));
+        let (on, normal) = (wall.evaluate(0.4, 0.5), wall.normal(0.4, 0.5).unwrap());
+        let outward = normal.dot(Vec3::new(on.x(), on.y(), 0.0)) > 0.0;
+        let mut wire = |edges: &[(EdgeId, bool)]| {
+            let edges = edges.iter().map(|&(e, way)| OrientedEdge::new(e, way));
+            topo.add_wire(Wire::new(edges.collect(), true).unwrap())
+        };
+        let opening = wire(&[(rim, false)]);
+        let round = if outward {
+            wire(&[(seam, true), (floor, true), (seam, false), (rim, false)])
+        } else {
+            wire(&[(rim, true), (seam, true), (floor, false), (seam, false)])
+        };
+        let bottom = wire(&[(floor, true)]);
+        let lid = faces
+            .iter()
+            .copied()
+            .find(|&f| {
+                matches!(topo.face(f).unwrap().surface(),
+                    FaceSurface::Plane { normal, .. } if normal.z() > 0.9)
+            })
+            .unwrap();
+        topo.face_mut(lid).unwrap().inner_wires_mut().push(opening);
+        let surface = FaceSurface::Nurbs(wall);
+        faces.push(topo.add_face(if outward {
+            Face::new_reversed(round, vec![], surface)
+        } else {
+            Face::new(round, vec![], surface)
+        }));
+        let plane = FaceSurface::Plane {
+            normal: Vec3::new(0.0, 0.0, 1.0),
+            d: 0.0,
+        };
+        faces.push(topo.add_face(Face::new(bottom, vec![], plane)));
+        let shell = topo.add_shell(Shell::new(faces).unwrap());
+        let solid = topo.add_solid(Solid::new(shell, vec![]));
+        assert!(validate_solid(&topo, solid).unwrap().is_valid(), "{at}");
+
+        let Ok(made) = fillet_v2(&mut topo, solid, &[rim], r) else {
+            continue;
+        };
+        if made.failed.is_empty() {
+            let valid = validate_solid(&topo, made.solid).unwrap();
+            assert!(valid.is_valid(), "{at}");
+            let mesh = tessellate_solid(&topo, made.solid, 0.02).unwrap();
+            assert!(is_watertight(&mesh), "{at}: open mesh");
         }
     }
 }
