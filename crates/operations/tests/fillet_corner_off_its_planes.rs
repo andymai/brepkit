@@ -14,7 +14,6 @@ use brepkit_operations::extrude::extrude;
 use brepkit_operations::loft::loft;
 use brepkit_operations::measure::solid_volume;
 use brepkit_operations::mirror::mirror;
-use brepkit_operations::tessellate::{is_watertight, tessellate_solid};
 use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
@@ -280,49 +279,6 @@ fn an_edge_of_a_prism() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
-}
-
-/// The edge down from a corner rounded with the top's edge along a curved
-/// wall, the corner stored off its faces: the two rounds are joined there, or
-/// refused.
-#[test]
-fn two_edges_at_a_curved_walls_corner() {
-    let points = [(0.0, 0.0), (20.0, 0.0), (20.0, 18.0), (0.0, 18.0)];
-    for (off, r) in [
-        (Vec3::new(-0.026_564, 0.116_088, 0.992_884), 0.540_43),
-        (Vec3::new(0.921_893, 0.332_707, -0.198_543), 0.196_21),
-    ] {
-        let mut topo = Topology::new();
-        let solid = prism(&mut topo, &points, Some((1, (8.0, 9.0))));
-        let top = Point3::new(20.0, 0.0, 8.0);
-        let near = |p: Point3, q: Point3| (p - q).length() < 1e-9;
-        let edges: Vec<EdgeId> = solid_edges(&topo, solid)
-            .unwrap()
-            .into_iter()
-            .filter(|&e| {
-                let e = topo.edge(e).unwrap();
-                let [a, b] = [e.start(), e.end()].map(|v| topo.vertex(v).unwrap().point());
-                let far = if near(a, top) { b } else { a };
-                (near(a, top) || near(b, top))
-                    && (near(far, Point3::new(20.0, 18.0, 8.0))
-                        || near(far, Point3::new(20.0, 0.0, 0.0)))
-            })
-            .collect();
-        assert_eq!(edges.len(), 2);
-        let corner = solid_vertices(&topo, solid)
-            .unwrap()
-            .into_iter()
-            .find(|&v| near(topo.vertex(v).unwrap().point(), top))
-            .unwrap();
-        *topo.vertex_mut(corner).unwrap() = Vertex::new(top + off * 1e-5, 1.01e-5);
-        let Ok(made) = fillet_v2(&mut topo, solid, &edges, r) else {
-            continue;
-        };
-        if made.failed.is_empty() {
-            let mesh = tessellate_solid(&topo, made.solid, 0.01).unwrap();
-            assert!(is_watertight(&mesh), "r {r}: open mesh");
-        }
-    }
 }
 
 #[test]

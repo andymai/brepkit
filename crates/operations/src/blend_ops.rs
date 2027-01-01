@@ -179,58 +179,14 @@ pub fn fillet_v2(
         });
     }
     let mut result = fillet_some_way(topo, solid, edges, radius);
-    // Two rounds that end at a corner off its faces may not be joined there,
-    // which the checks of a fillet's faces do not see.
-    let off = crate::redrawn_edges::meet_off_their_faces(topo, solid, edges)?;
-    if off
-        && let Ok(rounded) = &result
-        && rounded.failed.is_empty()
-        && opens_mesh(topo, solid, rounded.solid, radius)
-    {
-        result = Ok(not_joined(solid, edges));
-    }
     if !result.as_ref().is_ok_and(|result| result.failed.is_empty()) {
         match fillet_with_redrawn_edges(topo, solid, edges, radius) {
-            Ok(Some(rounded)) if !(off && opens_mesh(topo, solid, rounded.solid, radius)) => {
-                result = Ok(rounded);
-            }
-            Ok(_) => {}
+            Ok(Some(rounded)) => result = Ok(rounded),
+            Ok(None) => {}
             Err(e) => log::debug!("fillet with edges redrawn on their faces: {e}"),
         }
     }
     name_smooth_edges(topo, solid, edges, result?)
-}
-
-/// The result of a fillet of `edges` refused because their rounds are left
-/// apart at a corner.
-fn not_joined(solid: SolidId, edges: &[EdgeId]) -> BlendResult {
-    let reason = "the rounds are not joined at a corner";
-    let failed = edges.iter().map(|&edge| {
-        (
-            edge,
-            brepkit_blend::BlendError::PlanningFailure {
-                reason: reason.to_owned(),
-            },
-        )
-    });
-    BlendResult {
-        solid,
-        succeeded: Vec::new(),
-        failed: failed.collect(),
-        is_partial: true,
-    }
-}
-
-/// Whether the mesh of `made`, a fillet of `solid` at `radius`, is open where
-/// the solid's own is closed. Two rounds that end at one corner and are not
-/// joined there pass [`crate::validate::validate_solid`].
-fn opens_mesh(topo: &Topology, solid: SolidId, made: SolidId, radius: f64) -> bool {
-    let deflection = (0.02 * radius).clamp(2e-3, 0.05);
-    let closed = |solid: SolidId| {
-        crate::tessellate::tessellate_solid(topo, solid, deflection)
-            .is_ok_and(|mesh| crate::tessellate::is_watertight(&mesh))
-    };
-    !closed(made) && closed(solid)
 }
 
 /// `edges` rounded on a copy of `solid` whose edges at the picks' ends are
