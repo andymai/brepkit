@@ -6389,6 +6389,9 @@ fn line_meets_surface(
     None
 }
 
+/// How far a file's corner edge may stand off a face it bounds.
+const CORNER_EDGE_OFF_FACE: f64 = 1e-4;
+
 /// The curve where a cylinder band meets a curved cap between the contact
 /// ends `a` and `b`, and a cubic through points along it.
 ///
@@ -6464,6 +6467,15 @@ fn cylinder_meets_cap(
     if span <= tol {
         return None;
     }
+    // An end on a corner edge a file's digits off the cap is off it by as
+    // much, and draws the cubic beside it off too.
+    let ends = off(a)?.max(off(b)?);
+    let near = if ends > tol && ends <= CORNER_EDGE_OFF_FACE && !crate::spine::as_drawn() {
+        crate::spine::note_allowance();
+        tol + ends
+    } else {
+        tol
+    };
     let mut steps = FIRST;
     loop {
         #[allow(clippy::cast_precision_loss)]
@@ -6514,7 +6526,7 @@ fn cylinder_meets_cap(
         'check: for pair in lengths.windows(2) {
             for quarter in [0.25, 0.5, 0.75] {
                 let along = (pair[1] - pair[0]).madd(quarter, pair[0]) / total;
-                if off(curve.evaluate((t1 - t0).madd(along, t0)))? > tol {
+                if off(curve.evaluate((t1 - t0).madd(along, t0)))? > near {
                     on = false;
                     break 'check;
                 }
@@ -6940,6 +6952,8 @@ fn run_stripes_to_tilted_caps(
     const SQUARE: f64 = 1e-9;
     // A cap this oblique to the axis is left to the runout.
     const OBLIQUE: f64 = 0.05;
+    // Two faces this near to tangent at a corner run on into each other.
+    const SMOOTH: f64 = 1e-3;
     carry_walked_rounds(topo, plan, faces, stripe_results)?;
     if let Some(flag) = wall_carry {
         *carried =
@@ -7072,6 +7086,19 @@ fn run_stripes_to_tilted_caps(
         }
         let cap_surface = topo.face(*cap)?.surface().clone();
         let vertex = topo.vertex(junction.vertex)?.point();
+        // A curved face that carries a side on smoothly past the corner is no
+        // cap: the contacts' lines cross it only where it has turned away.
+        if plane.is_none() {
+            let out = |face: FaceId| crate::rim_roll_over::outward(topo, face, vertex).ok();
+            let smooth = |side: FaceId| {
+                out(*cap)
+                    .zip(out(side))
+                    .is_some_and(|(a, b)| a.cross(b).length() < SMOOTH && a.dot(b) > 0.0)
+            };
+            if smooth(contour.side1) || smooth(contour.side2) {
+                continue;
+            }
+        }
         let end = usize::from(spine_ends_at(topo, stripe, vertex)?);
         let section = stripe.sections[end].clone();
         // The cap's two edges at the corner: straight on a plane, any curve
@@ -7089,9 +7116,35 @@ fn run_stripes_to_tilted_caps(
         }
         let scale = (stripe.sections[0].p1 - stripe.sections[0].p2).length();
         let tol = 1e-6 * scale.max(1.0);
-        let on_corner = |point: Point3| -> Result<bool, BlendError> {
+        // A file's corner edge may stand off the contact's own face, or a
+        // curved cap, by its digits, and the contact ends off it by as much.
+        let slack = |edge: EdgeId, support: FaceId| -> Result<f64, BlendError> {
+            if crate::spine::as_drawn() {
+                return Ok(tol);
+            }
+            let data = topo.edge(edge)?;
+            let (a, b) = (
+                topo.vertex(data.start())?.point(),
+                topo.vertex(data.end())?.point(),
+            );
+            let mut slack = tol;
+            for surface in [topo.face(support)?.surface(), &cap_surface] {
+                let off = edge_off_surface(data.curve(), a, b, surface);
+                if off <= CORNER_EDGE_OFF_FACE {
+                    slack += off;
+                }
+            }
+            Ok(slack)
+        };
+        let on_corner = |point: Point3, support: FaceId| -> Result<bool, BlendError> {
             for &edge in &corner_edges {
                 if point_on_edge(topo, edge, point, tol)? {
+                    return Ok(true);
+                }
+            }
+            for &edge in &corner_edges {
+                if point_on_edge(topo, edge, point, slack(edge, support)?)? {
+                    crate::spine::note_allowance();
                     return Ok(true);
                 }
             }
@@ -7134,15 +7187,20 @@ fn run_stripes_to_tilted_caps(
                 },
             };
             let mut reached = far + run * fraction;
-            if plane.is_none() && !on_corner(reached)? {
+            let mut on_edge = false;
+            for &edge in &corner_edges {
+                on_edge |= point_on_edge(topo, edge, reached, 1e-6)?;
+            }
+            if plane.is_none() && !on_edge {
                 // A curved cap may cross the contact's line more than once
                 // (an extruded profile curling back across it beyond the
                 // face): the crossing the run-on wants is the one on the
                 // cap's corner edge with the contact's face, the nearest to
-                // the end section.
+                // the end section. The trim splits that edge, so where the
+                // edge stands off the cap the contact ends on the edge.
                 let mut best: Option<f64> = None;
                 for &edge in &corner_edges {
-                    if let Some(s) = line_meets_edge(topo, edge, far, run, tol)?
+                    if let Some(s) = line_meets_edge(topo, edge, far, run, slack(edge, support)?)?
                         && s > 0.05
                         && best.is_none_or(|b| (s - 1.0).abs() < (b - 1.0).abs())
                     {
@@ -7153,10 +7211,10 @@ fn run_stripes_to_tilted_caps(
                     reached = far + run * s;
                 }
             }
-            if fraction <= 0.05 && !retried[slot] && on_corner(reached)? {
+            if fraction <= 0.05 && !retried[slot] && on_corner(reached, support)? {
                 short = true;
             }
-            if fraction <= 0.05 || !(past_step || on_corner(reached)?) {
+            if fraction <= 0.05 || !(past_step || on_corner(reached, support)?) {
                 break;
             }
             let points = if at_end {

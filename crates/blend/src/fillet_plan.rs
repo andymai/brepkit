@@ -339,6 +339,30 @@ impl FilletPlan {
                     ),
                 });
             }
+            // A round between two planes takes its ends from its edge, so two
+            // of them meet at a corner only as the edges do. One with a curved
+            // side is found on the faces, and the plane one must be as well.
+            if matches!(
+                classification,
+                CornerClassification::Terminal | CornerClassification::Junction
+            ) {
+                let mut flat = Vec::new();
+                for &index in &incident_contours {
+                    let contour = &contours[index];
+                    let plane = |face: FaceId| -> Result<bool, BlendError> {
+                        Ok(matches!(
+                            topo.face(face)?.surface(),
+                            FaceSurface::Plane { .. }
+                        ))
+                    };
+                    if plane(contour.side1)? && plane(contour.side2)? {
+                        flat.push(index);
+                    }
+                }
+                if let &[index] = flat.as_slice() {
+                    contours[index].spine.ends_on_faces_at(topo, vertex)?;
+                }
+            }
             let face_fan = ordered_face_fan(topo, vertex, &vertex_faces[&vertex_index])?;
             junctions.push(VertexJunction {
                 vertex,
