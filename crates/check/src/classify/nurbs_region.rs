@@ -193,17 +193,24 @@ impl NurbsFaceRegion {
     /// which a file can have wrong.
     #[must_use]
     pub fn may_contain_at(&self, surface: &NurbsSurface, at: (f64, f64)) -> bool {
-        matches!(self.reading, Reading::Sides { .. }) || self.contains_at(at) || {
-            let q = self.chart.share(at);
-            let p = self.chart.point(surface, q);
-            self.chords.iter().any(|chord| {
-                (p - chord.middle).length() <= chord.radius
-                    && self
-                        .chart
-                        .off_chord(surface, (q, p), chord.from, chord.step)
-                        <= ROOM * chord.stray
-            })
-        }
+        matches!(self.reading, Reading::Sides { .. })
+            || self.contains_at(at)
+            || self.beside_edge_at(surface, at)
+    }
+
+    /// Whether the surface's point at `(u, v)` lies so near an edge that the
+    /// edge can run on its other side from the chord it is read by.
+    #[must_use]
+    pub fn beside_edge_at(&self, surface: &NurbsSurface, at: (f64, f64)) -> bool {
+        let q = self.chart.share(at);
+        let p = self.chart.point(surface, q);
+        self.chords.iter().any(|chord| {
+            (p - chord.middle).length() <= chord.radius
+                && self
+                    .chart
+                    .off_chord(surface, (q, p), chord.from, chord.step)
+                    <= ROOM * chord.stray
+        })
     }
 }
 

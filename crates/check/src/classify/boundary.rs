@@ -1652,6 +1652,20 @@ struct NurbsUvBoundary {
     holes: Vec<UvLoop>,
 }
 
+/// Whether a face's outline runs out along an edge and straight back at two
+/// places: a wall closed round on itself that shrinks to a point at both ends,
+/// its seam run out to each. Its outline drawn as a polygon in `(u, v)` has no
+/// side there that the surface's own side would close.
+fn turns_back_twice(topo: &Topology, face_id: FaceId) -> Result<bool, CheckError> {
+    let edges = topo.wire(topo.face(face_id)?.outer_wire())?.edges();
+    let next = edges.iter().cycle().skip(1);
+    let turns = edges
+        .iter()
+        .zip(next)
+        .filter(|(out, back)| out.edge() == back.edge() && out.is_forward() != back.is_forward());
+    Ok(edges.len() > 2 && turns.count() > 1)
+}
+
 /// Count ray crossings for a NURBS face using ray-surface intersection.
 ///
 /// The ray is tested against each Bezier patch's control hull, so a
@@ -1687,6 +1701,19 @@ fn ray_crossings_nurbs(
     };
     if hits.is_empty() {
         return Ok(0);
+    }
+
+    if turns_back_twice(topo, face_id)?
+        && let Some(region) = cache
+            .nurbs_region
+            .get_or_init(|| NurbsFaceRegion::of(topo, face_id, surface).ok())
+    {
+        let mut crossings = 0;
+        for &(_, u, v) in &hits {
+            crossings += u32::from(region.contains_at((u, v)));
+            *unsure |= region.beside_edge_at(surface, (u, v));
+        }
+        return Ok(crossings);
     }
 
     let periods = *cache.nurbs_periods.get_or_init(|| nurbs_periods(surface));
