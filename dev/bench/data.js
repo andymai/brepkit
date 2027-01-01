@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798793761884,
+  "lastUpdate": 1798794490236,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -87425,6 +87425,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 28943350,
             "range": "± 113193",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d62bb2b73d9bbf5d56bf0a22adc0cb5cacbf7f06",
+          "message": "fix(blend): do not repeat the last section past a round's end (#3180)\n\nA round along a B-spline edge was left with a patch at its end, or\nrefused, at some radii only: 0.3, for one, but not 0.25.\n\n## Cause\n\nWhere such a round stops short of an oblique end face, the ball is\nrolled on past the end of the edge, in steps of a quarter radius up to\nfour radii. For about a third of radii those steps add up to a hair less\nthan four radii. The walk then took one more step of that hair alone, so\nits last two sections were the same. No band can be fitted through two\nequal sections, and the round was not carried on.\n\nIt shows only where the end face is met more than three and a half radii\npast the end, since the last sections are not used otherwise.\n\n## Change\n\n`walk_past_end` stops once what is left is under a millionth of a step.\n\n## Tests\n\n`a_walked_round_runs_on_to_a_far_crossing` rounds a prism's B-spline\nedge that meets one side about 3.6 radii past its end, at four radii, as\nbuilt, turned and mirrored. The volume taken off is compared with an\nintegral, within 3e-4. It fails without the change.\n\nThe integral now follows the spline's own curve past its ends, as the\nball does. It followed the end tangent before, which is 5e-4 off at this\ndistance.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nRounds now continue to far end faces when the walk’s steps fall just\nshort of their reach, instead of stopping after creating a duplicate\nfinal section.\n\n**Tests**\n- Adds coverage for four radii in as-built, turned, and mirrored poses,\nchecking removed volume against an integral that follows the spline past\nits ends.\n\n<sup>Written for commit 2c0b02f8bd26537a501f9f91214953b87d4ca97c.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3180?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T01:02:44-08:00",
+          "tree_id": "ba45d323e702d710d45ca205c4381abc978a5ef7",
+          "url": "https://github.com/andymai/brepkit/commit/d62bb2b73d9bbf5d56bf0a22adc0cb5cacbf7f06"
+        },
+        "date": 1798794476657,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1267253,
+            "range": "± 9646",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1320154,
+            "range": "± 10273",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 18401,
+            "range": "± 48",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 807568,
+            "range": "± 9676",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 26496944,
+            "range": "± 214623",
             "unit": "ns/iter"
           }
         ]
