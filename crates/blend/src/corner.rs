@@ -7354,6 +7354,40 @@ fn holes_clear(topo: &Topology, face: FaceId, clear: &[&dyn Fn(Point3) -> bool])
     Some(true)
 }
 
+/// Whether each hole of `face` lies clear of what a crossing at `corner`
+/// changes, which lies among `points`: wholly past them all along one of
+/// `directions`, by `margin` or more.
+fn holes_clear_of_corner(
+    topo: &Topology,
+    face: FaceId,
+    (corner, points): (Point3, &[Point3]),
+    directions: &[Vec3],
+    margin: f64,
+) -> Option<bool> {
+    let past: Vec<_> = directions
+        .iter()
+        .filter_map(|direction| direction.normalize().ok())
+        .map(|direction| {
+            let along = move |p: Point3| direction.dot(p - corner);
+            let reach = points.iter().map(|&p| along(p)).fold(0.0, f64::max) + margin;
+            move |p: Point3| along(p) >= reach
+        })
+        .collect();
+    let clear: Vec<&dyn Fn(Point3) -> bool> = past
+        .iter()
+        .map(|test| test as &dyn Fn(Point3) -> bool)
+        .collect();
+    holes_clear(topo, face, &clear)
+}
+
+/// The direction `stripe`'s edges leave `corner` in.
+fn stripe_away_from(topo: &Topology, stripe: &Stripe, corner: VertexId) -> Option<Vec3> {
+    stripe.spine_edges().iter().find_map(|&edge| {
+        let data = topo.edge(edge).ok()?;
+        edge_direction_away_from(topo, data, corner)
+    })
+}
+
 /// Work out the crossing of two rounds across a stub (see [`StubCrossing`]):
 /// `A` ends at `ja`, `B` at `jb`.
 #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
@@ -8355,12 +8389,6 @@ fn plan_walked_junction_crossing(
     if pick(ib, b, f_source)? != f || f == f_source || wa == wa_source || wb == wb_source {
         return None;
     }
-    // Holes of `F` or `WB` near the corner are not read here.
-    for face in [f, wb] {
-        if !topo.face(face).ok()?.inner_wires().is_empty() {
-            return None;
-        }
-    }
     let (n, level) = outward_plane_of(topo, wb)?;
     let section_a = contact_section_at_vertex(junction.vertex, a, topo)?;
     let section_b = contact_section_at_vertex(junction.vertex, b, topo)?;
@@ -8473,10 +8501,17 @@ fn plan_walked_junction_crossing(
     let (to_r, _) = brepkit_math::nurbs::knot_ops::curve_split(&across, at_r.parameter).ok()?;
     let notch = EdgeCurve::NurbsCurve(to_r);
     let notch_reversed = true;
-    let b_away = b.spine_edges().iter().find_map(|&edge| {
-        let data = topo.edge(edge).ok()?;
-        edge_direction_away_from(topo, data, junction.vertex)
-    })?;
+    let b_away = stripe_away_from(topo, b, junction.vertex)?;
+    // Holes of `F` or `WB` near the corner are not read here.
+    let corner = topo.vertex(junction.vertex).ok()?.point();
+    let a_away = stripe_away_from(topo, a, junction.vertex)?;
+    let on_f = (corner, &[af_end, bf_end, f_end, q][..]);
+    let on_wb = (corner, &[bw_end, s, f_end, r][..]);
+    if !holes_clear_of_corner(topo, f, on_f, &[q - corner, a_away, b_away], radius)?
+        || !holes_clear_of_corner(topo, wb, on_wb, &[bw_end - corner, b_away], radius)?
+    {
+        return None;
+    }
     let crease = fitted_crease(
         |count| {
             let points = crease_points(&a.surface, &b.surface, q, r_vertex, count)?;

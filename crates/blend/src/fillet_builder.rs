@@ -5027,6 +5027,10 @@ fn build_in_place(
         }
         .build_in_place();
         if flag.get() && !result.as_ref().is_ok_and(|made| made.failed.is_empty()) {
+            match &result {
+                Ok(made) => log::debug!("rounds carried on to walls fail: {:?}", made.failed),
+                Err(error) => log::debug!("rounds carried on to walls fail: {error}"),
+            }
             return Err(());
         }
         Ok(result)
