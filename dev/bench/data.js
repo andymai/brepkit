@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798796251777,
+  "lastUpdate": 1798798071778,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -87587,6 +87587,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 29709546,
             "range": "± 123038",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8e5c765c071488945a0134f56b16088252b34752",
+          "message": "fix(blend): round a freeform hole's rim across its wall's seam (#3182)\n\nThe rim of a freeform hole could not be rounded where the hole's wall is\none B-spline face closed on itself. The fillet was refused by the\nincidence audit (\"result edge has 1 uses\") or with a trimming failure.\n\n## Cause\n\nThree things, each enough to refuse the round:\n\n- The round's contact is cut where it crosses the wall's seam, but only\nfor walls that close in `u`. A B-spline wall that closes in `v` kept its\nseam whole beside the contact.\n- A rim read from a file is an interpolated curve and turns slightly at\nits vertex. The round's last section then lands a few microns from its\nfirst, and the contact was taken for an open one.\n- The search for the crossing looked on one side of the contact's start\nonly, and wanted the seam within 1e-4 of the contact. A small round can\ncross the seam just before the contact's end, and a stored seam can\nstand a few microns off its own wall.\n\n## Change\n\n- A contact is cut at the seam of a wall that closes in either\ndirection.\n- A closed round's last section is made its first where the two are\napart by no more than a hundredth of the radius and a twentieth of the\nstep before it.\n- The crossing is looked for on both sides of a closed contact's start.\nThe seam may stand off the contact by twice what it stands off its own\nsurface, up to 1e-2.\n\n## Tests\n\n`fillet_hole_rim_across_its_seam.rs` rounds the rim of a freeform hole\nin the side of a rod, straight and tapered, with the seam in three\nplaces and the rim stored exactly or 2e-3 off its faces, as built,\nturned and mirrored. The volume taken off at two radii gives the limit\nfor a small round, which is compared with the corner's section\nintegrated along the rim. All three tests fail without the change.\n\nNot fixed: a rim that turns by more than about half a degree at its\nvertex. Most are refused, but on one such rim a round of radius 2 comes\nback as an invalid solid, as it did before this change.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes rounding a freeform hole's rim where the wall is one B-spline face\nclosed on itself. The round was previously refused by the incidence\naudit or failed to trim.\n\n- Contacts are now cut at the seam of a wall closing in either\ndirection, not just `u`.\n- A closed round's last section is made its first when the two are apart\nby no more than 1e-3 of the radius and 5e-2 of the previous step,\ncovering rims that turn slightly at their vertex. Closing stops at a\nthousandth of a turn, so a rim with a real corner there is left open.\n- The seam crossing search looks on both sides of a closed contact's\nstart and tolerates a seam stored off its surface by up to 1e-2.\n\nAdds `fillet_hole_rim_across_its_seam.rs`, rounding the rim of a\nstraight and a tapered rod hole with the seam in three places and the\nrim stored exact or 2e-3 off, as built, turned, and mirrored. Not fixed:\nrims turning by more than about a thousandth at their vertex; such a\nround is refused or comes back sound, never an invalid solid.\n\n<sup>Written for commit 9775fd49c4394467e566abbb47a9e078bf9cc79c.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3182?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2027-01-01T02:02:45-08:00",
+          "tree_id": "280036e498178df06fb01ebaeff9b4ffc0a9e550",
+          "url": "https://github.com/andymai/brepkit/commit/8e5c765c071488945a0134f56b16088252b34752"
+        },
+        "date": 1798798058292,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 952037,
+            "range": "± 15690",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1021158,
+            "range": "± 11071",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 14619,
+            "range": "± 1334",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 605481,
+            "range": "± 3559",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 21170931,
+            "range": "± 104118",
             "unit": "ns/iter"
           }
         ]
