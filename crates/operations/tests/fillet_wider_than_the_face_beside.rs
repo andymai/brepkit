@@ -109,6 +109,18 @@ fn domed(topo: &mut Topology) -> SolidId {
 /// A plate 30 long, 20 deep and ten high whose front is a freeform wall,
 /// its top sloping off at `degrees` from a straight crease `y0` back.
 fn open_plate(topo: &mut Topology, y0: f64, degrees: f64) -> SolidId {
+    open_plate_with(topo, [4.0, -4.0], y0, degrees, None)
+}
+
+/// The same, its front bent to the poles at the heights `bend`, and with what
+/// `left` makes left standing where the slope takes the plate off.
+fn open_plate_with(
+    topo: &mut Topology,
+    bend: [f64; 2],
+    y0: f64,
+    degrees: f64,
+    left: Option<Tool>,
+) -> SolidId {
     let prism = |topo: &mut Topology, points: &[Point3], front: Option<NurbsCurve>, by: Vec3| {
         let corners: Vec<_> = points
             .iter()
@@ -129,7 +141,7 @@ fn open_plate(topo: &mut Topology, y0: f64, degrees: f64) -> SolidId {
         let length = by.length();
         extrude(topo, face, by.normalize().unwrap(), length).unwrap()
     };
-    let front = [(0.0, 0.0), (10.0, 4.0), (20.0, -4.0), (30.0, 0.0)];
+    let front = [(0.0, 0.0), (10.0, bend[0]), (20.0, bend[1]), (30.0, 0.0)];
     let front = front.map(|(x, y)| Point3::new(x, y, 0.0)).to_vec();
     let corners = [
         front[0],
@@ -150,7 +162,11 @@ fn open_plate(topo: &mut Topology, y0: f64, degrees: f64) -> SolidId {
         (y0, 30.0),
     ]
     .map(|(y, z)| Point3::new(-5.0, y, z));
-    let tool = prism(topo, &slope, None, Vec3::new(40.0, 0.0, 0.0));
+    let mut tool = prism(topo, &slope, None, Vec3::new(40.0, 0.0, 0.0));
+    if let Some(left) = left {
+        let left = left(topo);
+        tool = boolean(topo, BooleanOp::Cut, tool, left).unwrap();
+    }
     boolean(topo, BooleanOp::Cut, plate, tool).unwrap()
 }
 
@@ -507,6 +523,40 @@ fn a_pin_or_a_dimple_is_not_taken_off_whole() {
             let want = solid_volume(&exact, want, 1e-3).unwrap();
             let got = solid_volume(&topo, result.solid, 1e-3).unwrap();
             assert!((got - want).abs() < 1e-3, "r {radius}: {got}, not {want}");
+        }
+    }
+}
+
+/// A pin and a dome on the slope by its crest, where the round ends: the
+/// round leaves no gap between its faces, or is refused.
+#[test]
+fn a_round_by_a_pin_or_a_dome_on_the_slope_leaves_no_gap() {
+    let lean = Mat4::rotation_x(-TAU / 6.0);
+    let pin = |topo: &mut Topology| {
+        let pin = make_cylinder(topo, 0.48, 2.8).unwrap();
+        let up = Mat4::translation(7.109_618_12, 0.644, 9.923_789_76);
+        transform_solid(topo, pin, &(up * lean * Mat4::translation(0.0, 0.0, -2.0))).unwrap();
+        pin
+    };
+    let dome = |topo: &mut Topology| {
+        let ball = make_sphere(topo, 0.2, 32).unwrap();
+        let up = Mat4::translation(0.4, 2.496, 9.833_723_12);
+        transform_solid(topo, ball, &(up * lean)).unwrap();
+        ball
+    };
+    let cases: [(f64, Tool); 2] = [(0.6, &pin), (2.4, &dome)];
+    for (y0, left) in cases {
+        let mut topo = Topology::new();
+        let bend = [-8.0 / 3.0; 2];
+        let solid = open_plate_with(&mut topo, bend, y0, 60.0, Some(left));
+        let edges = front_edge(&topo, solid);
+        assert_eq!(edges.len(), 1);
+        let Ok(result) = fillet_v2(&mut topo, solid, &edges, 4.0) else {
+            continue;
+        };
+        if result.failed.is_empty() {
+            let mesh = tessellate_solid(&topo, result.solid, 0.006).unwrap();
+            assert!(is_watertight(&mesh), "crest at {y0}: a gap");
         }
     }
 }

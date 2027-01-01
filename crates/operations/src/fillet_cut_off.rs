@@ -23,7 +23,7 @@ use brepkit_topology::vertex::VertexId;
 use crate::OperationsError;
 use crate::copy::copy_solid;
 use crate::mesh_boolean::triangles_meet;
-use crate::tessellate::tessellate;
+use crate::tessellate::{is_watertight, tessellate, tessellate_solid};
 use crate::validate::validate_solid;
 
 /// About how many places are looked at on one face.
@@ -35,6 +35,9 @@ const MESH: f64 = 5e-3;
 /// The same where two faces' meshes are held against each other: one that
 /// runs into the other by less than twice this can go unseen.
 const FINE: f64 = 1e-3;
+
+/// The same where the whole solid's mesh is looked at for a gap.
+const WHOLE: f64 = 1.5e-3;
 
 /// How far, for each unit of the radius, a place on a face that went whole
 /// may lie from what the round takes off: more than its mesh lies off it.
@@ -127,6 +130,14 @@ fn unsound(
                 }
             }
         }
+    }
+    // A solid that validates can still have a gap between two faces.
+    let open = |solid: SolidId| -> Result<bool, OperationsError> {
+        let mesh = tessellate_solid(topo, solid, WHOLE * radius)?;
+        Ok(!is_watertight(&mesh))
+    };
+    if open(rounded.solid)? && !open(solid)? {
+        return Ok(Some("a gap between its faces"));
     }
     Ok(None)
 }
