@@ -1,0 +1,21 @@
+crates/operations/src/blend_ops.rs
+  s_cafa1b29eba7d6::t_3ce377a1e352cc 184-185
+crates/operations/src/redrawn_edges.rs
+  s_cafa1b29eba7d6::t_628f23f1782e68 83,89-92
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2d3bb3aacf005bd149ef4fd14a54ec355f211049",
+  "prompts": {},
+  "sessions": {
+    "s_cafa1b29eba7d6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a32ef1b1-d640-4058-a083-975798c4f72a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
