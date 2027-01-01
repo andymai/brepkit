@@ -50,6 +50,7 @@ Paths are under `crates/operations/src/`.
 | Round edges a recess's mouth reaches under: fill the recess, round the filled part, and cut the recess out again | `fillet_over_recess.rs` |
 | Round a rim that ends on two tighter rounds, with the edges at its ends: a torus, and a tangent patch at each end | `fillet_between_rounds.rs` |
 | Round the mitred corners of a rim rounded tighter before, its round run on round each corner as a torus | `fillet_mitred_rim.rs` |
+| Edges a file stored off the faces they bound, redrawn on a copy where those faces cross | `redrawn_edges.rs` |
 | Cavities that an offset closes up, and walls that it moves past each other | `offset_walls.rs` |
 | Shared winding utilities | `winding.rs` |
 | Edge projection with hidden-line removal | `projection.rs` |
