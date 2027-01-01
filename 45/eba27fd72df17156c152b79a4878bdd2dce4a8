@@ -1,0 +1,41 @@
+CLAUDE.md
+  s_4cb6d67e106d02::t_78d98e98a5b3ff 190
+crates/blend/src/fillet_builder.rs
+  s_4cb6d67e106d02::t_664fd98314d2ef 4392-4395,4402-4421
+crates/blend/src/lib.rs
+  s_41b62f23fdb57f::t_8ac9febb8ebe95 27
+crates/blend/src/tight_tip.rs
+  s_41b62f23fdb57f::t_f286b36b9165b8 1-1178
+crates/blend/src/kinked_rim.rs
+  s_41b62f23fdb57f::t_5d73cf598c5f7f 38,42,49,71-75,88,90,100,218,333-347,371-379,381
+crates/io/tests/data/tight_tip_plate.step
+  s_41b62f23fdb57f::t_495264f0d9ee1b 1-502
+crates/io/tests/fillet_tight_tip_plate.rs
+  s_41b62f23fdb57f::t_4b2fc1adcace89 1-107
+crates/operations/tests/fillet_tight_tip.rs
+  s_41b62f23fdb57f::t_c0ff3379f8fdc7 1-529
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "45eba27fd72df17156c152b79a4878bdd2dce4a8",
+  "prompts": {},
+  "sessions": {
+    "s_41b62f23fdb57f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "09e606c1-53dd-4a44-bc95-1ef463bb26e2",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_4cb6d67e106d02": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "24d3956a-0a32-44a7-b6f0-5d9ce8576495",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
