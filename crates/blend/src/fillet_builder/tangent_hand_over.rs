@@ -28,6 +28,8 @@
 //! ball touches the edge with its centre along the walls' mean normal, and
 //! both rounds may run past it, each then cut back to it.
 
+use std::cell::Cell;
+
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
 use brepkit_topology::edge::EdgeId;
@@ -66,6 +68,9 @@ fn kink_cos(kink_degrees: f64) -> f64 {
 /// How far off the walls' crossing, in radii, rounds along walls tangent
 /// within [`TANGENT_COS`] may both end and be moved on to it.
 const HAIR: f64 = 2e-3;
+
+/// Rounds whose end sections stand no farther apart than this end together.
+const TOGETHER: f64 = 1e-7;
 
 /// How many radii out along the edge the crossing is looked for: walls
 /// leaving it at a shallow angle cross the ball's path far from the corner.
@@ -377,11 +382,15 @@ fn rebuilt(
 /// Two rounds that end alike along walls bent by a hair move only once the
 /// corners are set back (`set_back`): the section they come to share leans
 /// off square, and a round cut back at its other end is read as square.
+///
+/// Rounds ending a hair off the crossing move on to it only where `hairs`
+/// is given, which is set when any does.
 pub(super) fn hand_over_at_tangent_walls(
     topo: &Topology,
     plan: &FilletPlan,
     stripe_results: &mut [StripeResult],
     kink_degrees: f64,
+    hairs: Option<&Cell<bool>>,
     set_back: bool,
 ) -> Result<usize, BlendError> {
     let mut moved = 0;
@@ -414,6 +423,7 @@ pub(super) fn hand_over_at_tangent_walls(
             &stripe_results[i].stripe,
             &stripe_results[j].stripe,
             kink_degrees,
+            hairs,
             set_back,
         )? {
             log::debug!(
@@ -472,6 +482,7 @@ fn hand_over(
     a: &Stripe,
     b: &Stripe,
     kink_degrees: f64,
+    hairs: Option<&Cell<bool>>,
     set_back: bool,
 ) -> Result<Option<[Stripe; 2]>, BlendError> {
     let limit = kink_cos(kink_degrees);
@@ -546,11 +557,15 @@ fn hand_over(
     // on it: farther apart than the contacts' ends are matched at, or
     // joined by a face that thin. Both end sections are put on the crossing.
     // Exact cylinders between planes slide to it instead, below.
-    let hair = !kinked
+    let hair = hairs.is_some()
+        && !kinked
         && !straight(a)
         && !straight(b)
         && past_a.abs().max(past_b.abs()) <= HAIR * radius
-        && past_a.abs().max(past_b.abs()) > 0.1 * on_section;
+        && (ea.section.center - eb.section.center).length() > TOGETHER;
+    if let Some(moved) = hairs.filter(|_| hair) {
+        moved.set(true);
+    }
     if !hair && (past_a.abs() <= on_section || past_b.abs() <= on_section) {
         return Ok(None);
     }

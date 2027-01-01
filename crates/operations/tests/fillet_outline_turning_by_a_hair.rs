@@ -13,6 +13,7 @@ use brepkit_math::nurbs::curve::NurbsCurve;
 use brepkit_math::nurbs::fitting::interpolate;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_operations::blend_ops::fillet_v2;
+use brepkit_operations::extrude::extrude;
 use brepkit_operations::loft::loft;
 use brepkit_operations::measure::solid_volume;
 use brepkit_operations::mirror::mirror;
@@ -188,6 +189,99 @@ fn check(pose: &str) {
                 );
             }
         }
+    }
+}
+
+/// A prism on two splines that close on each other, turning by little more
+/// than a thousandth at the first's start, its bottom rounded whole. Moved on
+/// to their walls' crossing there, the two rounds leave a corner that does not
+/// close; ended on the sections they were walked to, they round it.
+#[test]
+fn two_splines_closing_on_each_other() {
+    let point = |(x, y): (f64, f64)| Point3::new(x, y, 0.0);
+    let wide = [
+        [
+            (34.565_716_713, 9.265_784_871),
+            (17.770_335_698, 53.550_465_859),
+            (-42.935_388_730, 43.087_181_773),
+        ],
+        [
+            (-36.002_759_888, -3.765_314_969),
+            (-29.070_131_046, -50.617_811_712),
+            (51.303_513_468, -35.040_692_685),
+        ],
+    ];
+    let narrow = [
+        [
+            (36.593_138_672, 7.510_650_249),
+            (18.326_916_187, 53.223_186_090),
+            (-30.549_696_993, 51.573_122_767),
+        ],
+        [
+            (-37.849_889_340, 2.890_497_442),
+            (-45.089_222_718, -45.801_215_088),
+            (54.745_022_854, -38.247_408_249),
+        ],
+    ];
+    let turn = Mat4::translation(-31.0, 12.0, 45.0) * Mat4::rotation_x(0.7) * Mat4::rotation_z(1.9);
+    let over = Mat4::scale(-1.0, 1.0, 1.0);
+    for (outline, height, r, pose) in [
+        (wide, 23.637_499, 10.744_318, over),
+        (narrow, 15.0, 0.155_160_6, turn),
+    ] {
+        let curves = [0, 1].map(|k| {
+            let [a, b, c] = outline[k].map(point);
+            let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+            let d = point(outline[1 - k][0]);
+            NurbsCurve::new(3, knots, vec![a, b, c, d], vec![1.0; 4]).unwrap()
+        });
+        let mut topo = Topology::new();
+        let ends = curves
+            .each_ref()
+            .map(|curve| topo.add_vertex(Vertex::new(curve.control_points()[0], 1e-7)));
+        let edges = [0, 1].map(|k| {
+            let curve = EdgeCurve::NurbsCurve(curves[k].clone());
+            let edge = topo.add_edge(Edge::new(ends[k], ends[1 - k], curve));
+            OrientedEdge::new(edge, true)
+        });
+        let wire = topo.add_wire(Wire::new(edges.to_vec(), true).unwrap());
+        let base = make_planar_face_from_wire(&mut topo, wire).unwrap();
+        let solid = extrude(&mut topo, base, Vec3::new(0.0, 0.0, 1.0), height).unwrap();
+        let low: Vec<EdgeId> = solid_edges(&topo, solid)
+            .unwrap()
+            .into_iter()
+            .filter(|&edge| {
+                let edge = topo.edge(edge).unwrap();
+                [edge.start(), edge.end()]
+                    .iter()
+                    .all(|&v| topo.vertex(v).unwrap().point().z().abs() < 1e-9)
+            })
+            .collect();
+        assert_eq!(low.len(), 2);
+        transform_solid(&mut topo, solid, &pose).unwrap();
+        let whole = solid_volume(&topo, solid, 1e-3).unwrap();
+        let made = fillet_v2(&mut topo, solid, &low, r).unwrap_or_else(|e| panic!("r {r}: {e}"));
+        assert!(made.failed.is_empty(), "r {r}: {:?}", made.failed);
+        let valid = validate_solid(&topo, made.solid).unwrap();
+        assert!(valid.is_valid(), "r {r}: {:?}", valid.issues);
+        // The corner less its arc, carried once round inside the outline.
+        let length: f64 = curves
+            .iter()
+            .flat_map(|curve| {
+                (0..8000).map(|k| {
+                    let [a, b] = [k, k + 1].map(|k| curve.evaluate(f64::from(k) / 8000.0));
+                    (b - a).length()
+                })
+            })
+            .sum();
+        let quarter = std::f64::consts::FRAC_PI_4;
+        let want = r * r * ((1.0 - quarter) * length)
+            - std::f64::consts::TAU * r.powi(3) * (5.0 / 6.0 - quarter);
+        let took = whole - solid_volume(&topo, made.solid, 1e-3).unwrap();
+        assert!(
+            (took - want).abs() < 1e-3 * want,
+            "r {r}: took {took}, not {want}"
+        );
     }
 }
 
