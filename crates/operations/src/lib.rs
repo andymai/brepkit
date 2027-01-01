@@ -160,6 +160,7 @@ mod fillet_over_recess;
 mod fillet_prism;
 mod fillet_rim_ring;
 mod fillet_short_wall;
+mod fillet_swallowed_wall;
 
 pub mod offset_face;
 pub mod offset_trim;

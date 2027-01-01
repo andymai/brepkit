@@ -176,6 +176,21 @@ pub fn fillet_v2(
             reason: "no edges specified".into(),
         });
     }
+    // Rounds wider than a wall beside them is tall, rolled on to the face
+    // past the wall. The walking engine keeps to the wall's plane, and leaves
+    // a fin standing off that face, so it is not asked first.
+    match crate::fillet_swallowed_wall::fillet_swallowed_wall(topo, solid, edges, radius) {
+        Ok(Some(rounded)) => {
+            return Ok(BlendResult {
+                solid: rounded,
+                succeeded: edges.to_vec(),
+                failed: Vec::new(),
+                is_partial: false,
+            });
+        }
+        Ok(None) => {}
+        Err(e) => log::debug!("fillet over a swallowed wall: {e}"),
+    }
     let result = fillet_some_way(topo, solid, edges, radius)?;
     name_smooth_edges(topo, solid, edges, result)
 }
@@ -361,7 +376,7 @@ pub(crate) fn rounded_with_kinks(
 
 /// `edges` of `solid` rounded together by the walking engine, where it
 /// rounds them all.
-fn rounded_directly(
+pub(crate) fn rounded_directly(
     topo: &mut Topology,
     solid: SolidId,
     edges: &[EdgeId],
