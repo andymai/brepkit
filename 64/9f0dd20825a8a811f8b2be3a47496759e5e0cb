@@ -1,0 +1,27 @@
+crates/blend/src/fillet_builder.rs
+  s_cafa1b29eba7d6::t_ff322dfa06f549 10156-10161
+crates/blend/src/fillet_builder/cut_off.rs
+  s_cafa1b29eba7d6::t_b8325fcaceef9e 153-155,163,319,321,326-328,1002-1033,1138-1143,1744-1916,1966,2006-2007,2074-2077,2092-2094,2097,2099-2107,2145-2148
+crates/operations/tests/fillet_curved_cap_hole_in_the_notch.rs
+  s_cafa1b29eba7d6::t_44f14add56a2b3 14-17,337-365,367,375-387,421,434
+crates/operations/tests/fillet_low_boss_on_a_rod.rs
+  s_cafa1b29eba7d6::t_f5914edf8bde7c 1-114
+crates/operations/tests/fillet_rim_rings_refused.rs
+  s_cafa1b29eba7d6::t_7b7793afc2288d 9-10,14,16,18,64-78,80-81,83,98-119
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "649f0dd20825a8a811f8b2be3a47496759e5e0cb",
+  "prompts": {},
+  "sessions": {
+    "s_cafa1b29eba7d6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a32ef1b1-d640-4058-a083-975798c4f72a",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
