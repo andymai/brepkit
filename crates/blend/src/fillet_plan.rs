@@ -339,6 +339,11 @@ impl FilletPlan {
                     ),
                 });
             }
+            if classification == CornerClassification::Terminal {
+                contours[incident_contours[0]]
+                    .spine
+                    .ends_alone_at(topo, vertex)?;
+            }
             let face_fan = ordered_face_fan(topo, vertex, &vertex_faces[&vertex_index])?;
             junctions.push(VertexJunction {
                 vertex,

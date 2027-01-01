@@ -522,10 +522,16 @@ fn plane_plane_fillet(
         spine.evaluate(topo, 0.0)?,
         spine.evaluate(topo, spine.length())?,
     );
-    let (p_start, p_end) = (
-        onto_both_planes(topo, face1, face2, from)?,
-        onto_both_planes(topo, face1, face2, to)?,
-    );
+    // Rounds that end at one vertex meet there, each where the others do; and
+    // one end moved without the other would turn the round.
+    let end = |point: Point3| {
+        if spine.alone() == [true, true] {
+            onto_both_planes(topo, face1, face2, point)
+        } else {
+            Ok(point)
+        }
+    };
+    let (p_start, p_end) = (end(from)?, end(to)?);
     // Not read again off a line left as it was.
     let tangent = if p_start == from && p_end == to {
         spine.tangent(topo, 0.0)?
