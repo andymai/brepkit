@@ -6,11 +6,16 @@
 //! round of the part.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::f64::consts::PI;
+
 use brepkit_math::mat::Mat4;
 use brepkit_operations::blend_ops::fillet_v2;
 use brepkit_operations::boolean::{BooleanOp, boolean};
+use brepkit_operations::measure::solid_volume;
 use brepkit_operations::primitives::{make_box, make_cylinder};
+use brepkit_operations::tessellate::{is_watertight, tessellate_solid};
 use brepkit_operations::transform::transform_solid;
+use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{EdgeCurve, EdgeId};
 use brepkit_topology::explorer::solid_edges;
@@ -56,10 +61,26 @@ fn a_rim_s_round_under_a_post_is_refused() {
     assert!(refused(&mut topo, part, &rim, 5.0));
 }
 
+/// The area two discs cover together, the second `apart` from the first.
+fn covered(a: f64, b: f64, apart: f64) -> f64 {
+    if apart + b <= a {
+        return PI * a * a;
+    }
+    if apart + a <= b {
+        return PI * b * b;
+    }
+    let x = (apart * apart + a * a - b * b) / (2.0 * apart);
+    let y = apart - x;
+    let lens = a * a * (x / a).acos() - x * (a * a - x * x).sqrt() + b * b * (y / b).acos()
+        - y * (b * b - y * y).sqrt();
+    PI * (a * a + b * b) - lens
+}
+
 /// A shaft off a drum's axis: the ledge round it is narrower than the round
-/// on one side only, where the round's ring would cut under the shaft.
+/// on one side only. The round's ring cut there would undercut the shaft: its
+/// wall runs on down to the round instead.
 #[test]
-fn a_rim_s_round_under_part_of_a_shaft_is_refused() {
+fn a_rim_s_round_under_part_of_a_shaft_leaves_the_shaft_whole() {
     for (offset, radius) in [(2.0, 3.0), (0.4, 3.2)] {
         let mut topo = Topology::new();
         let drum = make_cylinder(&mut topo, 11.0, 20.0).unwrap();
@@ -74,7 +95,28 @@ fn a_rim_s_round_under_part_of_a_shaft_is_refused() {
             })
             .collect();
         assert_eq!(rim.len(), 1, "offset {offset}");
-        assert!(refused(&mut topo, part, &rim, radius), "offset {offset}");
+        let before = solid_volume(&topo, part, 0.01).unwrap();
+        let result = fillet_v2(&mut topo, part, &rim, radius).unwrap();
+        assert!(result.failed.is_empty(), "offset {offset}");
+        let report = validate_solid(&topo, result.solid).unwrap();
+        assert!(report.is_valid(), "offset {offset}: {:?}", report.issues);
+        let mesh = tessellate_solid(&topo, result.solid, 0.05).unwrap();
+        assert!(is_watertight(&mesh), "offset {offset}");
+        // At each depth the round leaves a disc, and the shaft stands.
+        let slices = 4000;
+        let slice = radius / f64::from(slices);
+        let expected: f64 = (0..slices)
+            .map(|k| {
+                let up = radius - (f64::from(k) + 0.5) * slice;
+                let left = 11.0 - radius + (radius * radius - up * up).sqrt();
+                (PI * 121.0 - covered(left, 8.0, offset)) * slice
+            })
+            .sum();
+        let taken = before - solid_volume(&topo, result.solid, 0.01).unwrap();
+        assert!(
+            (taken - expected).abs() < 1e-4 * expected,
+            "offset {offset}: took off {taken}, expected {expected}"
+        );
     }
 }
 
