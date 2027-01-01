@@ -1,0 +1,27 @@
+crates/operations/src/chamfer.rs
+  s_be435f458ce2bf::t_2c2d106e53d9cf 256,262,264-271
+crates/operations/src/chamfer_prism.rs
+  s_be435f458ce2bf::t_714a392ef059f7 345-598
+crates/operations/tests/chamfer_blind_pocket_rim.rs
+  s_be435f458ce2bf::t_e8efc2a4e9a9a8 1-86
+crates/operations/tests/chamfer_hole_rim_beside_a_boss.rs
+  s_be435f458ce2bf::t_f4a575851d6e14 1-78
+crates/operations/tests/chamfer_hole_rim_two_distances.rs
+  s_be435f458ce2bf::t_6e615b05d85901 1-132
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0476945ef5ccfcb39fcc59281bb569850ecf7ee1",
+  "prompts": {},
+  "sessions": {
+    "s_be435f458ce2bf": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2a33ada1-42c7-4d20-be13-e33a2e0505a4",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
