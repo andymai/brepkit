@@ -1,0 +1,29 @@
+crates/algo/src/pave_filler/make_blocks.rs
+  s_be435f458ce2bf::t_c669c0de406b79 9,15-16,22-25,30-31,34-43,45,47-48
+crates/algo/src/pave_filler/mod.rs
+  s_be435f458ce2bf::t_c54ebc045a107c 1051,1089,1468-1471,1474,1500-1502,1520-1521,1568,1572-1577
+crates/algo/src/pave_filler/tests.rs
+  s_be435f458ce2bf::t_20bee975d64609 3250-3251,3254-3259,3271-3272,3274-3277,3313-3357
+crates/io/tests/data/rail_corner_wedge.step
+  s_be435f458ce2bf::t_ade6e60ce33e98 1-141
+crates/io/tests/data/rail_spline_corner.step
+  s_be435f458ce2bf::t_b1a9593ab1a13c 1-442
+crates/io/tests/wedge_cut_at_a_spline_corner.rs
+  s_be435f458ce2bf::t_5143da26372c5c 1-42
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0632a3dba6f8234b7837b33a574f23b81c552d0e",
+  "prompts": {},
+  "sessions": {
+    "s_be435f458ce2bf": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2a33ada1-42c7-4d20-be13-e33a2e0505a4",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
