@@ -562,6 +562,7 @@ fn hand_over(
         && !straight(a)
         && !straight(b)
         && past_a.abs().max(past_b.abs()) <= HAIR * radius
+        && past_a.abs().max(past_b.abs()) > 0.1 * on_section
         && (ea.section.center - eb.section.center).length() > TOGETHER;
     if let Some(moved) = hairs.filter(|_| hair) {
         moved.set(true);

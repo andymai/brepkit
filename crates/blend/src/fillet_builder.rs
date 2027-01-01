@@ -5109,10 +5109,10 @@ fn build_in_place(
     // through the walls' edge, kept only where that rounds every edge.
     let picks: Vec<EdgeId> = laws.iter().flat_map(|(edges, _)| edges.clone()).collect();
     if kinks <= 0.0 && !whole(&result) && run_on_at_a_kink(topo, &picks)? {
-        let steps = [true, false]
+        let steps = KINK_STEPS
             .into_iter()
-            .filter(|&hairs| hairs || hair.get())
-            .flat_map(|hairs| KINK_STEPS.map(|degrees| (hairs, degrees)));
+            .flat_map(|degrees| [(true, degrees), (false, degrees)])
+            .filter(|&(hairs, _)| hairs || hair.get());
         for (hairs, degrees) in steps {
             let again = topo.transaction(|topo| {
                 let made = FilletBuilder {
