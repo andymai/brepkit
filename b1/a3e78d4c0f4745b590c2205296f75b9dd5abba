@@ -1,0 +1,73 @@
+.claude/skills/module-map/blend.md
+  s_dd1a7a8eded205::t_49ee6665790b4b 25
+.claude/skills/module-map/operations.md
+  s_dd1a7a8eded205::t_147a0834d50c0f 53
+.release-please-manifest.json
+  s_dd1a7a8eded205::t_f88a2b701149b2 2
+CHANGELOG.md
+  s_dd1a7a8eded205::t_2c2b2a4e04a8eb 3-19
+Cargo.toml
+  s_dd1a7a8eded205::t_35ce59bc802c2c 15,58-68
+crates/algo/src/builder/fill_images_faces.rs
+  s_dd1a7a8eded205::t_9b7927542dd39c 6267-6272,6276
+crates/algo/src/pave_filler/phase_ff.rs
+  s_dd1a7a8eded205::t_3f2450b2005f66 3469-3473,3536-3540,4458,4472,4516-4542,4567-4574,4628-4643
+crates/blend/src/corner.rs
+  s_dd1a7a8eded205::t_f990bde87227ec 457-470,474,649-651,654-655,7368-7401,8353-8381,8394-8396,8432-8438,8444-8449,8460,8477-8522,8568,8589-8602,8605-8607,8611-8612,8648-8794,8897-8899,8914,8930-8940
+crates/blend/src/fillet_builder.rs
+  s_dd1a7a8eded205::t_d4978128a4de3b 12,42,545-572,1765,2260,5074-5077,6945-6947,6962-6963,10478-10484,10520-10555,10557-10564,10590-10664
+crates/blend/src/fillet_builder/junction_carry.rs
+  s_dd1a7a8eded205::t_153ce67318809d 9-19,22-23,36,39,43,49,122-152,158,165,169,222,231-236,331-335,338,343,358,383,385-386,389-406,409-416,419-420,424,428-429,435,478,489-496,498-572,587-592,640-641,651-656,658-659,682-686,689-696,699-719,736-740,808,814
+crates/blend/src/fillet_builder/off_face.rs
+  s_dd1a7a8eded205::t_85f6161642edac 1-148
+crates/blend/src/trimmer.rs
+  s_dd1a7a8eded205::t_3c23c1bffb3c8c 2658-2660,2663,2677-2680,3041-3042,3134-3137
+crates/blend/src/walker.rs
+  s_dd1a7a8eded205::t_69089aa985c658 404-407
+crates/io/tests/fillet_walked_round_meets_a_round.rs
+  s_dd1a7a8eded205::t_74ad54daf591f5 347-354,358,360-364,397-399,421,428,432,434-438
+crates/operations/src/blend_ops.rs
+  s_dd1a7a8eded205::t_b73c982ab7bf5a 153-155,181-236
+crates/operations/src/lib.rs
+  s_dd1a7a8eded205::t_e6c668de29fe8a 139
+crates/operations/src/redrawn_edges.rs
+  s_dd1a7a8eded205::t_3237ea8ba41f46 1-186
+crates/operations/tests/disc_cut_along_its_diameter.rs
+  s_dd1a7a8eded205::t_05f83e0e13ea60 1-103
+crates/operations/tests/fillet_corner_edge_bowed_off_its_walls.rs
+  s_dd1a7a8eded205::t_c47d08dfb6e9de 1-218
+crates/operations/tests/fillet_corner_far_from_a_hole.rs
+  s_dd1a7a8eded205::t_f2f222291ac969 1-181
+crates/operations/tests/fillet_ledge_round_is_a_cylinder.rs
+  s_dd1a7a8eded205::t_6e952859c268f8 1-156
+crates/operations/tests/fillet_line_and_spline_on_an_aslant_wall.rs
+  s_dd1a7a8eded205::t_54e6493413a3ca 1-201
+crates/operations/tests/fillet_line_and_spline_on_leaning_walls.rs
+  s_dd1a7a8eded205::t_4a267dd691c43c 1-320
+crates/operations/tests/fillet_round_past_a_tip.rs
+  s_dd1a7a8eded205::t_c8ab76abeff351 14-18,39,41-44,48,81-124,126,129-132,137,142-158,160-161
+crates/operations/tests/fillet_rounds_share_a_seam.rs
+  s_dd1a7a8eded205::t_380f2e0976250e 1-145
+crates/operations/tests/fillet_walked_tilted_caps.rs
+  s_dd1a7a8eded205::t_ba68bfc49262d8 27,33,35,55-60,65-67,114-115,127-129,133,135,145-146,150,163,165-169,171-175,193,203-214
+crates/operations/tests/fillet_wider_than_a_wedge.rs
+  s_dd1a7a8eded205::t_66a8f6111ade73 1-145
+crates/operations/tests/rounds_crossing_under_a_slope.rs
+  s_dd1a7a8eded205::t_44b5f2c5dd0607 1-236
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b1a3e78d4c0f4745b590c2205296f75b9dd5abba",
+  "prompts": {},
+  "sessions": {
+    "s_dd1a7a8eded205": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9ce5c5c1-f4b9-4914-b06c-125ebb43235e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
