@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798801625323,
+  "lastUpdate": 1798801878431,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -87749,6 +87749,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 25705707,
             "range": "± 274441",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "070b00f0e89c922e0f2fee84edd17320faebef44",
+          "message": "fix(blend): round a straight edge whose corner is stored off its faces (#3181)\n\nA straight edge between two planes could not be rounded where its corner\non a B-spline wall is stored a few 1e-6 off the planes. STEP files store\ncorners like that. The fillet was refused with \"wire crosses itself\" or\na trimming failure.\n\n## Cause\n\n- The round was drawn along the edge as stored, from corner to corner,\nso it leaned off both planes and its contacts missed the edges it should\nend on.\n- Where a round ends on a curved wall, each contact had to end within\n1e-6 of the corner edge there. An edge that starts at such a corner\nstands farther off than that. The round was then closed square at the\ncorner instead of run on to the wall.\n\n## Change\n\n- The round between two planes follows the line the planes meet in,\nwhere the edge's stored ends are within 1e-4 of it. Two such rounds that\nshare a corner are left where they are and go on meeting at the stored\none, so `corner_beside_its_planes.rs` passes as before. A round with a\ncurved side is found on the faces themselves, so a straight one that\nmeets it is moved like one that ends alone.\n- A contact may end off the corner edge by as much as that edge stands\noff the faces it bounds, up to 1e-4, the allowance the trim already has.\n- Where the corner edge stands off the curved wall, the contact ends\nwhere it crosses the edge, as a torus round's contact does, since the\ntrim splits that edge.\n\n## Tests\n\n`fillet_corner_off_its_planes.rs` rounds a plate's straight edge that\nends on a leaning B-spline wall, its corner moved by 2e-6 in five\ndirections, at three radii, as built, turned and mirrored. The volume\ntaken off is compared with an integral over the round's section. All\nthree tests fail without the change.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2027-01-01T03:02:13-08:00",
+          "tree_id": "99ffdd1af14f657f6d5bae97266246205e86b18a",
+          "url": "https://github.com/andymai/brepkit/commit/070b00f0e89c922e0f2fee84edd17320faebef44"
+        },
+        "date": 1798801862616,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 778987,
+            "range": "± 4741",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 824832,
+            "range": "± 4102",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 12175,
+            "range": "± 116",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 493660,
+            "range": "± 4307",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 17833390,
+            "range": "± 302539",
             "unit": "ns/iter"
           }
         ]
