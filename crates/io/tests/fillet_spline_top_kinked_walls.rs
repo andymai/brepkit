@@ -13,6 +13,11 @@
 //! otherwise the rounds hand over at kinks of up to 2 degrees and then 12,
 //! after the corners are set back, with sections bridging each round's
 //! last walked one to the common section.
+//!
+//! Those sections lay far closer together than the walk's, and the cubic
+//! through both swung off the ball among the walk's: the centres read from
+//! its two contacts were up to 0.7 apart. Now each step towards the common
+//! section is at most twice the one before.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use brepkit_io::step::reader::read_step;
@@ -22,7 +27,8 @@ use brepkit_operations::measure::solid_volume;
 use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
 use brepkit_topology::edge::EdgeId;
-use brepkit_topology::explorer::solid_edges;
+use brepkit_topology::explorer::{solid_edges, solid_faces};
+use brepkit_topology::face::FaceSurface;
 use brepkit_topology::solid::SolidId;
 
 const BODY: &str = include_str!("data/body_with_spline_top_and_kinked_walls.step");
@@ -66,6 +72,42 @@ fn edge_near(topo: &Topology, solid: SolidId, p: Point3) -> EdgeId {
         .0
 }
 
+/// Each walked round of `solid`, past `CLEAR` from its ends, has one ball
+/// resting on both walls at its contacts: the points a radius in from the two
+/// along the band's normal are one.
+fn check_rounds_keep_to_the_ball(topo: &Topology, solid: SolidId, radius: f64) {
+    const CLEAR: f64 = 45.0;
+    let mut read = 0;
+    for face in solid_faces(topo, solid).unwrap() {
+        let FaceSurface::Nurbs(band) = topo.face(face).unwrap().surface() else {
+            continue;
+        };
+        if band.degree_u() != 2 || band.control_points().len() != 3 {
+            continue;
+        }
+        let ((u0, u1), (v0, v1)) = (band.domain_u(), band.domain_v());
+        let ends = [v0, v1].map(|v| [band.evaluate(u0, v), band.evaluate(u1, v)]);
+        for i in 0..=400 {
+            let v = v0 + (v1 - v0) * f64::from(i) / 400.0;
+            let (p, q) = (band.evaluate(u0, v), band.evaluate(u1, v));
+            if ends
+                .iter()
+                .any(|[a, b]| (p - *a).length().max((q - *b).length()) < CLEAR)
+            {
+                continue;
+            }
+            let (n, m) = (band.normal(u0, v).unwrap(), band.normal(u1, v).unwrap());
+            let gap = [radius, -radius]
+                .map(|r| ((p + n * r) - (q + m * r)).length())
+                .into_iter()
+                .fold(f64::INFINITY, f64::min);
+            assert!(gap < 0.1, "the round at {p:?} is {gap} off its ball");
+            read += 1;
+        }
+    }
+    assert!(read > 400, "read {read} sections");
+}
+
 #[test]
 fn a_round_over_a_spline_top_and_kinked_walls_builds() {
     let mut topo = Topology::new();
@@ -84,4 +126,5 @@ fn a_round_over_a_spline_top_and_kinked_walls_builds() {
         (volume - 162_425_493.2).abs() < 1e-4 * 162_425_493.2,
         "volume {volume}, a reference kernel's 162425493.2"
     );
+    check_rounds_keep_to_the_ball(&topo, result.solid, 140.0);
 }
