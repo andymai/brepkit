@@ -1,0 +1,35 @@
+crates/io/tests/plane_face_samples.rs
+  s_be435f458ce2bf::t_d028f59157dd0a 159-174
+crates/topology/src/edge.rs
+  s_be435f458ce2bf::t_95576fc5d1f6ab 292-325,507-630
+crates/io/tests/data/rib_on_spline_part_part.step
+  s_0eaada1aff8e6a::t_17d0e30a1c466d 1-2419
+crates/io/tests/data/rib_on_spline_part_rib.step
+  s_0eaada1aff8e6a::t_bbfac457c231e0 1-93
+crates/operations/tests/spline_wall_cut_beside_its_curve_end.rs
+  s_0eaada1aff8e6a::t_4e5b711afc55e5 1-118
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e1b8440983a9aa528bd94aecf4cd020afbaa2612",
+  "prompts": {},
+  "sessions": {
+    "s_0eaada1aff8e6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18064946-4471-43f0-a5e5-f15b03b56205",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_be435f458ce2bf": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2a33ada1-42c7-4d20-be13-e33a2e0505a4",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
