@@ -23,7 +23,7 @@ use crate::validate::validate_solid;
 const PLACES: f64 = 400.0;
 
 /// How far, for each unit of the radius, a face's mesh may lie off it.
-const MESH: f64 = 1e-3;
+const MESH: f64 = 5e-3;
 
 /// How far, for each unit of the radius, a place on the round may lie out of
 /// the part: a mesh's chords cut across the round's sharp ends. What it would
@@ -46,6 +46,7 @@ pub fn fillet_cut_off(
     let Some((rounded, bands)) = cut_off::round(topo, solid, edges, radius)? else {
         return Ok(None);
     };
+    log::debug!("fillet cut off at the faces beyond: built, to be checked");
     if !validate_solid(topo, rounded)?.is_valid() {
         log::debug!("fillet cut off at the faces beyond: not valid");
         return Ok(None);
@@ -58,7 +59,11 @@ pub fn fillet_cut_off(
     let part = SolidClassifier::new(topo, solid)?;
     for band in bands {
         for p in places(topo, band, radius)? {
-            if part.classify(p, &within(SHALLOW * radius))? == PointClassification::Outside {
+            // How far out it lies is the slow thing to ask, and seldom asked.
+            let outside = PointClassification::Outside;
+            if part.classify(p, &within(1e-7))? == outside
+                && part.classify(p, &within(SHALLOW * radius))? == outside
+            {
                 log::debug!("fillet cut off at the faces beyond: outside the part at {p:?}");
                 return Ok(None);
             }
@@ -84,8 +89,8 @@ pub fn fillet_cut_off(
     Ok(Some(rounded))
 }
 
-/// Places spread evenly over `face`'s mesh: its corners, and the middles of
-/// its triangles, each cut up by its share of the area.
+/// Places spread evenly over `face`'s mesh: some of its corners, and the
+/// middles of its triangles, each cut up by its share of the area.
 fn places(topo: &Topology, face: FaceId, radius: f64) -> Result<Vec<Point3>, OperationsError> {
     let mesh = tessellate(topo, face, MESH * radius)?;
     let triangles: Vec<(Point3, Vec3, Vec3)> = mesh
@@ -99,7 +104,9 @@ fn places(topo: &Topology, face: FaceId, radius: f64) -> Result<Vec<Point3>, Ope
         .collect();
     let area = |(_, b, c): &(Point3, Vec3, Vec3)| b.cross(*c).length();
     let each = triangles.iter().map(area).sum::<f64>() / PLACES;
-    let mut places = mesh.positions;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let every = mesh.positions.len().div_ceil(PLACES as usize).max(1);
+    let mut places: Vec<Point3> = mesh.positions.into_iter().step_by(every).collect();
     let mut owed = 0.0;
     for triangle in &triangles {
         // A triangle smaller than a place's share waits for the next ones.

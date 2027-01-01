@@ -286,9 +286,11 @@ fn an_open_edge() {
 /// as a file may hold it.
 #[test]
 fn a_crease_stored_off_its_faces() {
-    for (rim, degrees, radius, off, faces) in [
-        (11.5, 60.0, 2.0, 69.826_77, 13),
-        (12.3, 30.0, 1.0, 17.392_69, 13),
+    for (rim, degrees, radius, off, faces, stray) in [
+        (11.5, 60.0, 2.0, 69.826_77, 13, 1e-4),
+        (12.3, 30.0, 1.0, 17.392_69, 13, 1e-4),
+        (11.5, 60.0, 2.0, 69.826_77, 13, 1e-3),
+        (12.3, 30.0, 2.0, 65.181_54, 13, 1e-3),
     ] {
         let build = |topo: &mut Topology| {
             let solid = with_cone(topo, rim, degrees);
@@ -303,20 +305,24 @@ fn a_crease_stored_off_its_faces() {
                 let loose = Circle3D::new_with_ref(
                     circle.center(),
                     circle.normal(),
-                    rim + 1e-4,
+                    rim + stray,
                     circle.u_axis(),
                 )
                 .unwrap();
                 let (start, end) = (data.start(), data.end());
                 let loose = EdgeCurve::Circle(loose);
-                *topo.edge_mut(edge).unwrap() = Edge::with_tolerance(start, end, loose, Some(2e-4));
+                *topo.edge_mut(edge).unwrap() =
+                    Edge::with_tolerance(start, end, loose, Some(2.0 * stray));
             }
             solid
         };
         for (before, after) in rounded(build, outer_edges, radius, faces) {
             let gone = before - after;
             // The edge's stray moves the measured areas either side of it.
-            assert!((gone - off).abs() < 3e-2, "took off {gone}, not {off}");
+            assert!(
+                (gone - off).abs() < 300.0 * stray,
+                "took off {gone}, not {off}"
+            );
         }
     }
 }

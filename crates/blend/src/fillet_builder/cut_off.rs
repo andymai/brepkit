@@ -66,6 +66,10 @@ const LOOSE_FIT: f64 = 5e-5;
 /// contact it crosses: an edge read from a file can lie off its faces.
 const LOOSE: f64 = 2e-3;
 
+/// How far past a band's end, for its whole width or length, a crossing with
+/// a face is looked for.
+const PAST: f64 = 1e-2;
+
 /// How far back, for each run of the chain, the free side may step from one
 /// edge it crosses to the next: two that meet near it can cross it a little
 /// out of order.
@@ -654,22 +658,33 @@ fn fit(
 ) -> Result<(EdgeCurve, Option<f64>), BlendError> {
     let mut tried: Vec<(f64, NurbsCurve)> = Vec::new();
     let mut count = 16_u32;
+    let mut points = vec![p0];
+    for k in 1..count {
+        points.push(on(f64::from(k) / f64::from(count))?);
+    }
+    points.push(p1);
     while count <= 512 {
-        let mut points = vec![p0];
-        for k in 1..count {
-            points.push(on(f64::from(k) / f64::from(count))?);
-        }
-        points.push(p1);
         let curve = interpolate(&points, 3)?;
         let mut worst = 0.0_f64;
-        for k in 0..count {
-            let p = on((f64::from(k) + 0.5) / f64::from(count))?;
-            worst = worst.max(project_point_to_curve(&curve, p, 1e-10)?.distance);
+        // The points halfway, which the next curve goes through too.
+        let mut finer = Vec::with_capacity(2 * points.len());
+        for (k, &p) in (0..count).zip(&points) {
+            let half = on((f64::from(k) + 0.5) / f64::from(count))?;
+            worst = worst.max(project_point_to_curve(&curve, half, 1e-10)?.distance);
+            finer.extend([p, half]);
         }
         if worst <= FIT {
             return Ok((EdgeCurve::NurbsCurve(curve), None));
         }
+        finer.push(p1);
+        points = finer;
         tried.push((worst, curve));
+        // Twice the points twice over, and no closer for it.
+        if let [.., (before, _), _, (now, _)] = tried.as_slice()
+            && *now > 0.5 * before
+        {
+            break;
+        }
         count *= 2;
     }
     // The part itself is no closer: as few points as come near the best.
@@ -1184,24 +1199,35 @@ fn near(
     let mut bracket = None;
     while bracket.is_none() && step <= 1.0 {
         for x in [x0 - step, x0 + step] {
-            if (0.0..=1.0).contains(&x) && (f(x)? > 0.0) != (f0 > 0.0) {
-                bracket = Some(x);
-                break;
+            // At an end, an edge that lies off its faces crosses the
+            // band a little short of where they do.
+            if (-PAST..=1.0 + PAST).contains(&x) {
+                let h = f(x)?;
+                if (h > 0.0) != (f0 > 0.0) {
+                    bracket = Some((x, h));
+                    break;
+                }
             }
         }
         step *= 1.3;
     }
     let far = bracket.ok_or_else(|| failure("a band that does not meet a face it runs over"))?;
-    let (mut lo, mut hi) = (x0, far);
-    for _ in 0..55 {
-        let mid = f64::midpoint(lo, hi);
-        if (f(mid)? > 0.0) == (f0 > 0.0) {
-            lo = mid;
-        } else {
-            hi = mid;
+    // False position, the end that stays put weighed down.
+    let (mut lo, mut hi) = ((x0, f0), far);
+    for _ in 0..60 {
+        let x = (hi.0 - lo.0).madd(lo.1 / (lo.1 - hi.1), lo.0);
+        let h = f(x)?;
+        if h.abs() < 1e-12 || (x - hi.0).abs() < 1e-14 || (hi.0 - lo.0).abs() < 1e-13 {
+            return Ok(at(x));
         }
+        if (h > 0.0) == (hi.1 > 0.0) {
+            lo.1 *= 0.5;
+        } else {
+            lo = hi;
+        }
+        hi = (x, h);
     }
-    Ok(at(f64::midpoint(lo, hi)))
+    Ok(at(hi.0))
 }
 
 /// A piece of the band's outline: its curve and that one's tolerance, two points on from one another
@@ -1241,7 +1267,23 @@ fn cross_by(
         near(topo, face, run, base, along)
     };
     let on = |t: f64| point(t).map(|(a, s)| run.at(a, s));
-    let (curve, off) = fit(on, (p0, p1))?;
+    // The ends are on edges of the part, which can lie off its faces: the
+    // side goes over from the one to the other all along.
+    let stray = |t: f64, p: Point3| -> Result<Vec3, BlendError> {
+        let stray = on(t).map_or_else(|_| Vec3::new(0.0, 0.0, 0.0), |q| p - q);
+        if stray.length() > 2.0 * LOOSE * run.section(from.1).radius() {
+            return Err(failure("a side that ends off its faces"));
+        }
+        Ok(stray)
+    };
+    let (d0, d1) = (stray(0.0, p0)?, stray(1.0, p1)?);
+    let (curve, off) = fit(|t| Ok(on(t)? + d0 * (1.0 - t) + d1 * t), (p0, p1))?;
+    let most = d0.length().max(d1.length());
+    let off = if most > FIT {
+        Some(off.unwrap_or(FIT) + most)
+    } else {
+        off
+    };
     Ok((curve, off, [on(0.5)?, on(0.501)?], point(0.5)?.1))
 }
 
