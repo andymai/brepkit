@@ -1,0 +1,21 @@
+crates/operations/src/fillet_by_turns.rs
+  s_cafa1b29eba7d6::t_523a9641d9372b 11,13,17,24,68,148-150,156,172,228-230,232-234,236-251
+crates/operations/tests/fillet_two_sides_of_a_tapered_plate.rs
+  s_cafa1b29eba7d6::t_8b0ca7d1048e55 7-8,17,21,197-260
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "496991aef43fa415507939cff2a60d652b82e4ad",
+  "prompts": {},
+  "sessions": {
+    "s_cafa1b29eba7d6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a32ef1b1-d640-4058-a083-975798c4f72a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
