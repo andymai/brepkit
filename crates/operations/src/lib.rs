@@ -136,6 +136,7 @@ pub mod loft;
 pub mod pipe;
 pub mod primitives;
 pub mod projection;
+mod redrawn_edges;
 pub mod revolve;
 pub mod sweep;
 
@@ -153,9 +154,14 @@ mod chamfer_arcs;
 pub mod chamfer_chain;
 mod chamfer_prism;
 pub mod fillet;
+mod fillet_between_rounds;
+mod fillet_mitred_rim;
+mod fillet_over_mouth;
+mod fillet_over_recess;
 mod fillet_prism;
 mod fillet_rim_ring;
 mod fillet_short_wall;
+mod fillet_swallowed_wall;
 
 pub mod offset_face;
 pub mod offset_trim;

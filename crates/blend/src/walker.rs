@@ -401,7 +401,10 @@ impl<'a, F: BlendFunction> Walker<'a, F> {
         let mut params = from;
         let mut past = 0.0;
         #[allow(clippy::while_float)]
-        while past < reach {
+        // Steps that add up to `reach` can fall short of it by their rounding:
+        // a last step of that alone would repeat the section before it, and
+        // no band can be fitted through the two.
+        while reach - past > 1e-6 * step {
             past = (past + step).min(reach);
             let ctx = BlendContext {
                 guide_point: point + outward * past,
@@ -1021,7 +1024,7 @@ pub fn interpolate_chamfer_band(sections: &[CircSection]) -> Result<NurbsSurface
 /// farthest the centre or a contact moves (a ball pivoting on its centre,
 /// rounding a round's rim at the round's own radius, keeps its centre
 /// still). `None` where the sections do not move.
-fn chord_params(sections: &[CircSection]) -> Option<Vec<f64>> {
+pub fn chord_params(sections: &[CircSection]) -> Option<Vec<f64>> {
     let mut params = Vec::with_capacity(sections.len());
     params.push(0.0);
     for pair in sections.windows(2) {

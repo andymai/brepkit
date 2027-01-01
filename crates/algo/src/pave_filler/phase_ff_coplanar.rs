@@ -1636,6 +1636,13 @@ fn clip_to_region(
                     (q.x() - p.x()).hypot(q.y() - p.y())
                 };
                 ss.dedup_by(|x, y| dist(*x, *y) < tol);
+                // Of two equal places the first stays: a crossing a rounding
+                // short of the end would leave a whole run read as a part.
+                if let Some(end) = ss.last_mut()
+                    && dist(*end, nf) < tol
+                {
+                    *end = nf;
+                }
                 for w in ss.windows(2) {
                     let (sa, sb) = (w[0], w[1]);
                     if dist(sa, sb) < tol {
