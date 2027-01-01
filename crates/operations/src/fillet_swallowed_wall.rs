@@ -18,6 +18,8 @@
 use std::collections::HashMap;
 use std::f64::consts::TAU;
 
+use brepkit_blend::BlendResult;
+use brepkit_math::aabb::Aabb3;
 use brepkit_math::curves::Circle3D;
 use brepkit_math::madd::Madd;
 use brepkit_math::nurbs::knot_ops::curve_split;
@@ -26,7 +28,7 @@ use brepkit_math::surfaces::CylindricalSurface;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{Edge, EdgeCurve, EdgeId};
-use brepkit_topology::explorer::{edge_to_face_map, solid_edges};
+use brepkit_topology::explorer::{edge_to_face_map, solid_edges, solid_faces};
 use brepkit_topology::face::{Face, FaceId, FaceSurface};
 use brepkit_topology::shell::Shell;
 use brepkit_topology::solid::{Solid, SolidId};
@@ -34,7 +36,7 @@ use brepkit_topology::vertex::{Vertex, VertexId};
 use brepkit_topology::wire::{OrientedEdge, Wire};
 
 use crate::OperationsError;
-use crate::blend_ops::rounded_directly;
+use crate::blend_ops::fillet_directly;
 
 /// How far a line may stand off a face it is taken to lie on.
 const ON_FACE: f64 = 1e-6;
@@ -51,6 +53,7 @@ const TOL: f64 = 1e-7;
 /// `edges` of `solid` rounded at `radius`, those over a wall lower than the
 /// round as cylinders that take the whole wall, and the others after them.
 /// `None` where no edge stands by such a wall, or the others do not round.
+/// An edge with no angle to round is in neither list of the result.
 ///
 /// # Errors
 ///
@@ -60,27 +63,36 @@ pub fn fillet_swallowed_wall(
     solid: SolidId,
     edges: &[EdgeId],
     radius: f64,
-) -> Result<Option<SolidId>, OperationsError> {
+) -> Result<Option<BlendResult>, OperationsError> {
     let mut rounded = solid;
+    let mut succeeded = Vec::new();
     let mut others = Vec::new();
     for &edge in edges {
         match over_wall(topo, rounded, edge, radius)? {
-            Some(next) => rounded = next,
+            Some(next) => {
+                rounded = next;
+                succeeded.push(edge);
+            }
             None => others.push(edge),
         }
     }
     if rounded == solid {
         return Ok(None);
     }
+    // An edge inside one surface has no angle to round, and is passed over.
+    let inside = crate::query::edges_in_one_surface(topo, rounded, &others)?;
+    others.retain(|edge| !inside.contains(&edge.index()));
     if !others.is_empty() {
         let left = solid_edges(topo, rounded)?;
         if !others.iter().all(|edge| left.contains(edge)) {
             return Ok(None);
         }
-        let Some(next) = rounded_directly(topo, rounded, &others, radius) else {
+        let next = fillet_directly(topo, rounded, &others, radius)?;
+        if !next.failed.is_empty() {
             return Ok(None);
-        };
-        rounded = next;
+        }
+        rounded = next.solid;
+        succeeded.extend(next.succeeded);
     }
     // Its own edges and faces, the part's left as they were.
     let rounded = crate::copy::copy_solid(topo, rounded)?;
@@ -92,7 +104,12 @@ pub fn fillet_swallowed_wall(
         );
         return Ok(None);
     }
-    Ok(Some(rounded))
+    Ok(Some(BlendResult {
+        solid: rounded,
+        succeeded,
+        failed: Vec::new(),
+        is_partial: false,
+    }))
 }
 
 /// One of the two flat ends of the round.
@@ -157,6 +174,34 @@ impl Run {
             .normalize()
             .ok()?;
         Some(if self.forward { way } else { -way })
+    }
+
+    /// Shares to look at the run at: even ones up to the share `near`, even
+    /// ones over the whole of it, and some in each span of a spline, which
+    /// can bend off and back within a short one.
+    fn places(&self, near: f64) -> impl Iterator<Item = f64> + '_ {
+        const IN_SPAN: u32 = 16;
+        let even = (0..=STEPS).map(|k| f64::from(k) / f64::from(STEPS));
+        let spans = match &self.curve {
+            EdgeCurve::NurbsCurve(spline) => spline.knots(),
+            EdgeCurve::Line | EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_) => &[],
+        };
+        let in_spans = spans
+            .windows(2)
+            .filter(|span| span[1] > span[0])
+            .flat_map(|span| {
+                let step = (span[1] - span[0]) / f64::from(IN_SPAN);
+                (0..IN_SPAN).map(move |k| step.madd(f64::from(k), span[0]))
+            })
+            .map(|t| {
+                let along = (t - self.domain.0) / (self.domain.1 - self.domain.0);
+                if self.forward { along } else { 1.0 - along }
+            })
+            .filter(|along| (0.0..=1.0).contains(along));
+        even.clone()
+            .map(move |s| s * near)
+            .chain(even)
+            .chain(in_spans)
     }
 
     /// The share of the run at `p`, a point on its curve. `None` where the
@@ -354,7 +399,11 @@ fn outward(topo: &Topology, face: FaceId, p: Point3) -> Result<Option<Vec3>, Ope
     let face = topo.face(face)?;
     let normal = match face.surface() {
         FaceSurface::Plane { normal, .. } => *normal,
-        surface => {
+        surface @ (FaceSurface::Nurbs(_)
+        | FaceSurface::Cylinder(_)
+        | FaceSurface::Cone(_)
+        | FaceSurface::Sphere(_)
+        | FaceSurface::Torus(_)) => {
             let Some((u, v)) = surface.project_point(p) else {
                 return Ok(None);
             };
@@ -370,7 +419,11 @@ fn off(surface: &FaceSurface, p: Point3) -> f64 {
         FaceSurface::Plane { normal, d } => {
             (normal.dot(Vec3::new(p.x(), p.y(), p.z())) - d).abs() / normal.length()
         }
-        surface => surface
+        surface @ (FaceSurface::Nurbs(_)
+        | FaceSurface::Cylinder(_)
+        | FaceSurface::Cone(_)
+        | FaceSurface::Sphere(_)
+        | FaceSurface::Torus(_)) => surface
             .project_point(p)
             .and_then(|(u, v)| surface.evaluate(u, v))
             .map_or(f64::INFINITY, |q| (q - p).length()),
@@ -382,6 +435,9 @@ struct Touch {
     centre: Point3,
     on_root: Point3,
     on_flank: Point3,
+    /// The outline of what the round fills: the root, the round, the flank
+    /// and the wall.
+    filled: Vec<Point3>,
 }
 
 /// The circle outside the part that touches the root and the flank. `None` where it touches the wall itself, or misses.
@@ -437,7 +493,7 @@ fn touch(
                     about + n * circle.radius(),
                 ))
             }
-            _ => None,
+            EdgeCurve::NurbsCurve(_) | EdgeCurve::Ellipse(_) => None,
         }
     };
     let gap = |along: f64| centre(along).and_then(clear).map(|(gap, _)| gap);
@@ -487,17 +543,145 @@ fn touch(
     }
     // What goes keeps out of the circle: it touches nothing else on the way.
     let apart = |p: Point3| (p - c).length() >= radius - ON_FACE;
-    let all_apart = (0..=STEPS).all(|k| {
-        let s = f64::from(k) / f64::from(STEPS);
-        apart(root.at(s * on_root_at))
-            && apart(flank.at(s * along))
-            && apart(corner + (top - corner) * s)
-    });
-    Ok(all_apart.then(|| Touch {
+    let all_apart = (0..=STEPS)
+        .all(|k| apart(corner + (top - corner) * (f64::from(k) / f64::from(STEPS))))
+        && root.places(on_root_at).all(|s| apart(root.at(s)))
+        && flank.places(along).all(|s| apart(flank.at(s)));
+    if !all_apart {
+        return Ok(None);
+    }
+    // And at the far cap, where the two can run otherwise.
+    let [far_corner, far_top] = place.ends[1].corners;
+    let shift = topo.vertex(far_corner)?.point() - corner;
+    for (edge, from, near) in [
+        (place.ends[1].edges[0], far_corner, on_root_at),
+        (place.ends[1].edges[2], far_top, along),
+    ] {
+        let run = Run::of(topo, edge, from)?;
+        if !run.places(near).all(|s| apart(run.at(s) - shift)) {
+            return Ok(None);
+        }
+    }
+    let on_flank = flank.at(along);
+    let shares = || (0..=STEPS).map(|k| f64::from(k) / f64::from(STEPS));
+    let mut filled: Vec<Point3> = shares().map(|s| root.at(s * on_root_at)).collect();
+    for s in shares() {
+        let arm = (on_root - c) * (1.0 - s) + (on_flank - c) * s;
+        let Ok(arm) = arm.normalize() else {
+            return Ok(None);
+        };
+        filled.push(c + arm * radius);
+    }
+    filled.extend(shares().map(|s| flank.at((1.0 - s) * along)));
+    Ok(Some(Touch {
         centre: c,
         on_root,
-        on_flank: flank.at(along),
+        on_flank,
+        filled,
     }))
+}
+
+/// Whether another part of the solid stands in what the round fills, or the
+/// root or the flank comes through the round between the caps or at the far
+/// one. What stands on the root or the flank there crosses their new
+/// outlines, which the check of the result reads. A bar that comes from
+/// elsewhere and ends short of both touches no face that changes.
+fn in_the_way(
+    topo: &Topology,
+    solid: SolidId,
+    place: &Place,
+    touch: &Touch,
+    (way, length): (Vec3, f64),
+    radius: f64,
+) -> Result<bool, OperationsError> {
+    const SAMPLES: u32 = 32;
+    let from = touch.centre;
+    let Ok(across) = (touch.on_root - from).normalize() else {
+        return Ok(true);
+    };
+    let up = way.cross(across);
+    // A point in the cap's plane, and how far along the edge it lies.
+    let flat = |p: Point3| [across, up, way].map(|axis| (p - from).dot(axis));
+    let outline: Vec<[f64; 3]> = touch.filled.iter().map(|&p| flat(p)).collect();
+    let mut low = [f64::INFINITY, f64::INFINITY, ON_FACE];
+    let mut high = [f64::NEG_INFINITY, f64::NEG_INFINITY, length - ON_FACE];
+    for p in &outline {
+        for k in 0..2 {
+            low[k] = low[k].min(p[k]);
+            high[k] = high[k].max(p[k]);
+        }
+    }
+    let filled = Aabb3::from_points(touch.filled.iter().flat_map(|&p| [p, p + way * length]));
+    let sides = || (0..outline.len()).map(|i| (outline[i], outline[(i + 1) % outline.len()]));
+    // Within the outline, and off it.
+    let within = |p: [f64; 3]| {
+        let mut inside = false;
+        for (a, b) in sides() {
+            let run = [b[0] - a[0], b[1] - a[1]];
+            let arm = [p[0] - a[0], p[1] - a[1]];
+            let square = run[0].madd(run[0], run[1] * run[1]);
+            let share = if square > 0.0 {
+                (arm[0].madd(run[0], arm[1] * run[1]) / square).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            if (arm[0] - share * run[0]).hypot(arm[1] - share * run[1]) <= ON_FACE {
+                return false;
+            }
+            if (a[1] > p[1]) != (b[1] > p[1]) && arm[0] < run[0] * arm[1] / run[1] {
+                inside = !inside;
+            }
+        }
+        inside
+    };
+    let gone = [place.wall, place.ends[0].cap, place.ends[1].cap];
+    for face in solid_faces(topo, solid)? {
+        if gone.contains(&face)
+            || !crate::measure::face_set_bounding_box(topo, &[face])?.intersects(filled)
+        {
+            continue;
+        }
+        let mesh = crate::tessellate::tessellate(topo, face, 1e-2 * radius)?;
+        let corners: Vec<[f64; 3]> = mesh.positions.iter().map(|&p| flat(p)).collect();
+        // These two bound what is filled: they only keep off the round.
+        if face == place.root || face == place.flank {
+            if corners.iter().any(|p| {
+                (-ON_FACE..=length + ON_FACE).contains(&p[2]) && p[0].hypot(p[1]) < radius - ON_FACE
+            }) {
+                return Ok(true);
+            }
+            continue;
+        }
+        for side in mesh.indices.chunks_exact(3) {
+            for (i, j) in [(0, 1), (1, 2), (2, 0)] {
+                let (a, b) = (corners[side[i] as usize], corners[side[j] as usize]);
+                // The stretch of it in the outline's box.
+                let (mut s, mut t) = (0.0_f64, 1.0_f64);
+                for k in 0..3 {
+                    let run = b[k] - a[k];
+                    if run.abs() <= f64::EPSILON * radius {
+                        if a[k] < low[k] || a[k] > high[k] {
+                            t = -1.0;
+                        }
+                        continue;
+                    }
+                    let (one, two) = ((low[k] - a[k]) / run, (high[k] - a[k]) / run);
+                    s = s.max(one.min(two));
+                    t = t.min(one.max(two));
+                }
+                if s > t {
+                    continue;
+                }
+                if (0..=SAMPLES).any(|n| {
+                    let at = (t - s).madd(f64::from(n) / f64::from(SAMPLES), s);
+                    within([0, 1, 2].map(|k| (b[k] - a[k]).madd(at, a[k])))
+                }) {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// `edge` cut back to run from the new vertex `to` at `p` instead of its
@@ -517,7 +701,7 @@ fn cut_back(
             let (before, after) = curve_split(spline, run.param(along))?;
             EdgeCurve::NurbsCurve(if run.forward { after } else { before })
         }
-        curve => curve.clone(),
+        curve @ (EdgeCurve::Line | EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_)) => curve.clone(),
     };
     let data = topo.edge(edge)?;
     let mut cut = Edge::new(
@@ -550,12 +734,21 @@ fn round(
     let Some(touch) = touch(topo, place, way, radius)? else {
         return Ok(None);
     };
-    // The root and the flank run straight along the edge where it touches.
+    // The root and the flank run straight along the edge where it touches,
+    // and face the round's axis all the way.
     for (face, p) in [(place.root, touch.on_root), (place.flank, touch.on_flank)] {
-        let surface = topo.face(face)?.surface();
-        if (0..=8).any(|k| off(surface, p + way * (length * f64::from(k) / 8.0)) > ON_FACE) {
-            return Ok(None);
+        for k in 0..=8 {
+            let p = p + way * (length * f64::from(k) / 8.0);
+            let to_axis = touch.centre + way * (length * f64::from(k) / 8.0) - p;
+            let faces_it = outward(topo, face, p)?
+                .is_some_and(|n| n.dot(to_axis) >= (1.0 - 1e-8) * n.length() * radius);
+            if !faces_it || off(topo.face(face)?.surface(), p) > ON_FACE {
+                return Ok(None);
+            }
         }
+    }
+    if in_the_way(topo, solid, place, &touch, (way, length), radius)? {
+        return Ok(None);
     }
     let arc = (touch.on_root - touch.centre).cross(touch.on_flank - touch.centre);
     let Ok(about) = arc.normalize() else {

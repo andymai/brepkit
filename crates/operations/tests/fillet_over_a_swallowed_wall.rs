@@ -15,15 +15,19 @@ use brepkit_math::mat::Mat4;
 use brepkit_math::nurbs::curve::NurbsCurve;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_operations::blend_ops::fillet_v2;
+use brepkit_operations::boolean::{BooleanOp, boolean};
 use brepkit_operations::extrude::extrude;
+use brepkit_operations::loft::loft;
 use brepkit_operations::measure::solid_volume;
+use brepkit_operations::primitives::{make_box, make_cylinder, make_sphere};
+use brepkit_operations::query::edges_in_one_surface;
 use brepkit_operations::tessellate::{boundary_edge_count, tessellate_solid};
 use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{Edge, EdgeCurve, EdgeId};
 use brepkit_topology::explorer::{solid_edges, solid_faces};
-use brepkit_topology::face::{Face, FaceSurface};
+use brepkit_topology::face::{Face, FaceId, FaceSurface};
 use brepkit_topology::solid::SolidId;
 use brepkit_topology::vertex::{Vertex, VertexId};
 use brepkit_topology::wire::{OrientedEdge, Wire};
@@ -250,5 +254,151 @@ fn a_round_over_a_low_wall_turned_and_mirrored() {
         for place in [turned, mirrored] {
             check(flank, 2.0, &place);
         }
+    }
+}
+
+/// The edge at the origin, in a part made of more than its section.
+fn picked(topo: &Topology, solid: SolidId) -> EdgeId {
+    solid_edges(topo, solid)
+        .unwrap()
+        .into_iter()
+        .find(|&e| {
+            let e = topo.edge(e).unwrap();
+            let ends = [e.start(), e.end()].map(|v| topo.vertex(v).unwrap().point());
+            e.start() != e.end() && ends.iter().all(|q| q.x().hypot(q.y()) < 1e-9)
+        })
+        .unwrap()
+}
+
+/// A box from `low` to `high`.
+fn block(topo: &mut Topology, low: [f64; 3], high: [f64; 3]) -> SolidId {
+    let solid = make_box(topo, high[0] - low[0], high[1] - low[1], high[2] - low[2]).unwrap();
+    transform_solid(topo, solid, &Mat4::translation(low[0], low[1], low[2])).unwrap();
+    solid
+}
+
+/// A post far off on the root holds an arm, or a ball, that ends in the air
+/// the round fills and touches neither the root nor the flank.
+#[test]
+fn a_round_does_not_run_through_an_arm_held_over_the_root() {
+    for ball in [false, true] {
+        let mut topo = Topology::new();
+        let (solid, _) = part(&mut topo, Flank::Line);
+        let post = block(&mut topo, [7.0, -2.0, 4.0], [8.0, 5.0, 6.0]);
+        let (tip, held) = if ball {
+            let tip = make_sphere(&mut topo, 1.5, 32).unwrap();
+            transform_solid(&mut topo, tip, &Mat4::translation(1.75, 1.75, 5.0)).unwrap();
+            (tip, 1.75)
+        } else {
+            (block(&mut topo, [0.3, 0.8, 4.5], [1.5, 1.1, 5.5]), 1.0)
+        };
+        let arm = block(&mut topo, [held, 0.85, 4.6], [7.5, 1.05, 5.4]);
+        let mut whole = solid;
+        for more in [post, arm, tip] {
+            whole = boolean(&mut topo, BooleanOp::Fuse, whole, more).unwrap();
+        }
+        let edge = picked(&topo, whole);
+        let result = fillet_v2(&mut topo, whole, &[edge], 3.0);
+        assert!(
+            !result.is_ok_and(|result| result.failed.is_empty()),
+            "ball {ball}: the round runs through the arm"
+        );
+    }
+}
+
+/// A section at the height `z` with a flat root, a wall 1 high and a flank
+/// whose spline stands `bump` off its line, halfway to where a round of
+/// radius 2 touches it.
+fn bumped(topo: &mut Topology, z: f64, bump: f64) -> FaceId {
+    let p = |(x, y): P2| Point3::new(x, y, z);
+    let outline = [
+        (0.0, 0.0),
+        (0.0, 1.0),
+        (0.0, 7.0),
+        (-12.0, 7.0),
+        (-12.0, -5.0),
+        (10.0, -5.0),
+        (10.0, 0.0),
+    ];
+    let corners = outline.map(|at| topo.add_vertex(Vertex::new(p(at), 1e-7)));
+    // The round touches a sixth of the way up the flank.
+    let (at, half) = (1.0 / 12.0, 1.0 / 24.0);
+    let mut knots = vec![0.0; 4];
+    knots.extend([-1.0, -0.5, 0.0, 0.5, 1.0].map(|k: f64| k.mul_add(half, at)));
+    knots.extend([1.0; 4]);
+    let points = (0..9)
+        .map(|k| {
+            let along = (knots[k + 1] + knots[k + 2] + knots[k + 3]) / 3.0;
+            p((if k == 4 { bump } else { 0.0 }, along.mul_add(6.0, 1.0)))
+        })
+        .collect();
+    let flank = NurbsCurve::new(3, knots, points, vec![1.0; 9]).unwrap();
+    let edges = (0..7)
+        .map(|k| {
+            let curve = if k == 1 {
+                EdgeCurve::NurbsCurve(flank.clone())
+            } else {
+                EdgeCurve::Line
+            };
+            let edge = topo.add_edge(Edge::new(corners[k], corners[(k + 1) % 7], curve));
+            OrientedEdge::new(edge, true)
+        })
+        .collect();
+    let wire = topo.add_wire(Wire::new(edges, true).unwrap());
+    let normal = Vec3::new(0.0, 0.0, 1.0);
+    topo.add_face(Face::new(wire, vec![], FaceSurface::Plane { normal, d: z }))
+}
+
+/// The flank is straight at the one cap, and stands out through the round at
+/// the other: a round there would cut the flank's bump off.
+#[test]
+fn a_round_does_not_cut_off_a_flank_that_stands_out_at_one_end() {
+    for [near, far] in [[0.0, 1.5], [1.5, 0.0]] {
+        let mut topo = Topology::new();
+        let ends = [(0.0, near), (LENGTH, far)].map(|(z, bump)| bumped(&mut topo, z, bump));
+        let solid = loft(&mut topo, &ends).unwrap();
+        let before = solid_volume(&topo, solid, 1e-4).unwrap();
+        let edge = picked(&topo, solid);
+        let result = fillet_v2(&mut topo, solid, &[edge], 2.0);
+        if let Ok(result) = result
+            && result.failed.is_empty()
+        {
+            let change = solid_volume(&topo, result.solid, 1e-4).unwrap() - before;
+            panic!("bumps {near} and {far}: a round that changes {change}");
+        }
+    }
+}
+
+/// A bore's seam picked with the edge has no angle to round: it is in
+/// neither list.
+#[test]
+fn a_seam_picked_with_the_edge_is_passed_over() {
+    let mut topo = Topology::new();
+    let (solid, _) = part(&mut topo, Flank::Line);
+    let bore = make_cylinder(&mut topo, 1.0, 30.0).unwrap();
+    let place = Mat4::translation(-6.0, 15.0, 5.0) * Mat4::rotation_x(std::f64::consts::FRAC_PI_2);
+    transform_solid(&mut topo, bore, &place).unwrap();
+    let bored = boolean(&mut topo, BooleanOp::Cut, solid, bore).unwrap();
+    let edge = picked(&topo, bored);
+    let edges = solid_edges(&topo, bored).unwrap();
+    let inside = edges_in_one_surface(&topo, bored, &edges).unwrap();
+    let seam = *edges.iter().find(|e| inside.contains(&e.index())).unwrap();
+    // The foot of the part's side, far off.
+    let far = *edges
+        .iter()
+        .find(|&&e| {
+            let e = topo.edge(e).unwrap();
+            [e.start(), e.end()].iter().all(|&v| {
+                let p = topo.vertex(v).unwrap().point();
+                (p.x() - 10.0).abs() < 1e-9 && (p.y() + 5.0).abs() < 1e-9
+            })
+        })
+        .unwrap();
+    for others in [vec![seam], vec![far, seam]] {
+        let picks = [vec![edge], others].concat();
+        let mut topo = topo.clone();
+        let result = fillet_v2(&mut topo, bored, &picks, 2.0).unwrap();
+        assert!(result.failed.is_empty());
+        assert_eq!(result.succeeded, picks[..picks.len() - 1]);
     }
 }

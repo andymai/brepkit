@@ -182,14 +182,7 @@ pub fn fillet_v2(
     // past the wall. The walking engine keeps to the wall's plane, and leaves
     // a fin standing off that face, so it is not asked first.
     match crate::fillet_swallowed_wall::fillet_swallowed_wall(topo, solid, edges, radius) {
-        Ok(Some(rounded)) => {
-            return Ok(BlendResult {
-                solid: rounded,
-                succeeded: edges.to_vec(),
-                failed: Vec::new(),
-                is_partial: false,
-            });
-        }
+        Ok(Some(result)) => return name_smooth_edges(topo, solid, edges, result),
         Ok(None) => {}
         Err(e) => log::debug!("fillet over a swallowed wall: {e}"),
     }
@@ -432,7 +425,7 @@ pub(crate) fn rounded_with_kinks(
 
 /// `edges` of `solid` rounded together by the walking engine, where it
 /// rounds them all.
-pub(crate) fn rounded_directly(
+fn rounded_directly(
     topo: &mut Topology,
     solid: SolidId,
     edges: &[EdgeId],
@@ -445,7 +438,7 @@ pub(crate) fn rounded_directly(
 }
 
 /// `edges` of `solid` rounded by the walking engine as they are.
-fn fillet_directly(
+pub(crate) fn fillet_directly(
     topo: &mut Topology,
     solid: SolidId,
     edges: &[EdgeId],
