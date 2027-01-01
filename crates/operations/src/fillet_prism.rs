@@ -45,13 +45,15 @@ enum Trace {
     },
 }
 
+/// A section's outline: points and, for each, the arc centre and radius of
+/// the piece that ends there (`None` for a straight piece).
+pub type Outline = Vec<(Point3, Option<(Point3, f64)>)>;
+
 /// One edge's prism: its section's corners at the edge's start, the
 /// section's outline (the round's arc and the faces' sides), and its run.
 struct Prism {
-    /// The outline at the section through the edge's start: points and,
-    /// for each, the arc centre and radius of the piece that ends there
-    /// (`None` for a straight piece).
-    outline: Vec<(Point3, Option<(Point3, f64)>)>,
+    /// The outline at the section through the edge's start.
+    outline: Outline,
     along: Vec3,
     /// Where the cut starts, back along the edge from its start, and how
     /// far it runs.
@@ -85,7 +87,7 @@ struct Clip {
 type ContactLine = (FaceId, Point3, Vec3, [f64; 2]);
 
 /// The outward normal of `face` at the foot of `p` on its surface.
-fn outward(topo: &Topology, face: FaceId, p: Point3) -> Option<Vec3> {
+pub fn outward(topo: &Topology, face: FaceId, p: Point3) -> Option<Vec3> {
     let data = topo.face(face).ok()?;
     let surface = data.surface();
     let n = if let FaceSurface::Plane { normal, .. } = surface {
@@ -610,7 +612,7 @@ fn prism(
 const FINE_SAMPLES: usize = 1024;
 
 /// The section's outline as points, each arc drawn in `samples` chords.
-fn ring_of(
+pub fn ring_of(
     outline: &[(Point3, Option<(Point3, f64)>)],
     along: Vec3,
     samples: usize,
@@ -639,7 +641,7 @@ fn ring_of(
 }
 
 /// The area of a ring of points in a section square to `along`.
-fn ring_area(ring: &[Point3], along: Vec3) -> f64 {
+pub fn ring_area(ring: &[Point3], along: Vec3) -> f64 {
     let Some(&o) = ring.first() else {
         return 0.0;
     };
@@ -653,7 +655,7 @@ fn ring_area(ring: &[Point3], along: Vec3) -> f64 {
 
 /// The part of a ring on the material side of the plane through `point`
 /// with outward `normal`.
-fn clip_ring(ring: &[Point3], normal: Vec3, point: Point3) -> Vec<Point3> {
+pub fn clip_ring(ring: &[Point3], normal: Vec3, point: Point3) -> Vec<Point3> {
     let side = |p: Point3| (p - point).dot(normal);
     let mut kept = Vec::new();
     for (i, &p) in ring.iter().enumerate() {
@@ -928,10 +930,19 @@ fn walls_under_contact(
     Ok(clips)
 }
 
-/// The prism's section as a face, moved back along the edge by its `back`.
-fn section_face(topo: &mut Topology, p: &Prism) -> Result<FaceId, crate::OperationsError> {
-    let shift = p.along * (-p.back);
-    let points: Vec<Point3> = p.outline.iter().map(|&(q, _)| q + shift).collect();
+/// A section's outline as a face, moved `back` against `along`.
+///
+/// # Errors
+///
+/// Returns an error where the outline closes no plane face.
+pub fn section_face(
+    topo: &mut Topology,
+    outline: &Outline,
+    along: Vec3,
+    back: f64,
+) -> Result<FaceId, crate::OperationsError> {
+    let shift = along * (-back);
+    let points: Vec<Point3> = outline.iter().map(|&(q, _)| q + shift).collect();
     let vertices: Vec<_> = points
         .iter()
         .map(|&q| topo.add_vertex(Vertex::new(q, 1e-7)))
@@ -940,16 +951,16 @@ fn section_face(topo: &mut Topology, p: &Prism) -> Result<FaceId, crate::Operati
     let mut edges = Vec::with_capacity(n);
     for i in 0..n {
         let j = (i + 1) % n;
-        let curve = match p.outline[j].1 {
+        let curve = match outline[j].1 {
             None => EdgeCurve::Line,
             Some((centre, radius)) => {
                 let centre = centre + shift;
                 // The arc from `i` to `j` the short way, counter-clockwise
                 // about its normal.
-                let normal = if (points[i] - centre).cross(points[j] - centre).dot(p.along) >= 0.0 {
-                    p.along
+                let normal = if (points[i] - centre).cross(points[j] - centre).dot(along) >= 0.0 {
+                    along
                 } else {
-                    -p.along
+                    -along
                 };
                 EdgeCurve::Circle(Circle3D::new(centre, normal, radius)?)
             }
@@ -1054,7 +1065,7 @@ pub fn fillet_by_prisms(
     let mut result = solid;
     let mut left = before;
     for p in &prisms {
-        let base = section_face(topo, p)?;
+        let base = section_face(topo, &p.outline, p.along, p.back)?;
         let mut tool = crate::extrude::extrude(topo, base, p.along, p.run)?;
         // The prism stops at each wall's plane, over the wall's stretch.
         for clip in &p.clips {
