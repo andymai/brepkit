@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798807310110,
+  "lastUpdate": 1798809164526,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -88073,6 +88073,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 23028431,
             "range": "± 85474",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "265643962+brepkit[bot]@users.noreply.github.com",
+            "name": "brepkit[bot]",
+            "username": "brepkit[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2e05162037a9521a2dc31abd026e6bea0ac0bfbc",
+          "message": "chore(main): release 4.13.7 (#3198)\n\n:robot: I have created a release *beep* *boop*\n---\n\n\n##\n[4.13.7](https://github.com/andymai/brepkit/compare/v4.13.6...v4.13.7)\n(2027-01-01)\n\n\n### Bug Fixes\n\n* **blend:** cut a closed edge exactly where a contact splits it\n([#3190](https://github.com/andymai/brepkit/issues/3190))\n([8907997](https://github.com/andymai/brepkit/commit/89079977e5d5f0fc5dbe7c179ddd5e21ef535014))\n* **math:** cast rays at a surface whose knots are not clamped patch by\npatch ([#3192](https://github.com/andymai/brepkit/issues/3192))\n([e9ec1f7](https://github.com/andymai/brepkit/commit/e9ec1f7331e1002be6ac6414da55a2caf376be57))\n* **operations:** roll a hollow edge's round over a lower wall on to the\nnext face ([#3193](https://github.com/andymai/brepkit/issues/3193))\n([c44939c](https://github.com/andymai/brepkit/commit/c44939c61bd6dd96cc89199b25d6011637bfaf07))\n\n---\nThis PR was generated with [Release\nPlease](https://github.com/googleapis/release-please). See\n[documentation](https://github.com/googleapis/release-please#release-please).\n\nCo-authored-by: brepkit[bot] <265643962+brepkit[bot]@users.noreply.github.com>",
+          "timestamp": "2027-01-01T13:08:12Z",
+          "tree_id": "be176e2e766e508726ff84527a481666384d36d8",
+          "url": "https://github.com/andymai/brepkit/commit/2e05162037a9521a2dc31abd026e6bea0ac0bfbc"
+        },
+        "date": 1798809151253,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1053952,
+            "range": "± 28086",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 998170,
+            "range": "± 31648",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 13413,
+            "range": "± 27",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 598477,
+            "range": "± 2630",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 20027231,
+            "range": "± 54942",
             "unit": "ns/iter"
           }
         ]
