@@ -536,7 +536,25 @@ impl<'a> FilletBuilder<'a> {
             TiltedCaps::new()
         };
         for sr in &stripe_results {
-            if let Some(face) = off_face::contact_off_its_face(topo, &original_faces, &sr.stripe)? {
+            // Where another round ends at the same corner the two trim each
+            // other, and a contact this long is not the one that is left.
+            let alone = sr.stripe.spine.is_closed()
+                || plan.as_ref().is_some_and(|plan| {
+                    let of = plan
+                        .contours
+                        .iter()
+                        .position(|contour| contour.edges.as_slice() == sr.stripe.spine_edges());
+                    of.is_some_and(|of| {
+                        plan.junctions
+                            .iter()
+                            .filter(|junction| junction.incident_contours.contains(&of))
+                            .all(|junction| junction.incident_contours.len() == 1)
+                    })
+                });
+            if alone
+                && let Some(face) =
+                    off_face::contact_off_its_face(topo, &original_faces, &sr.stripe)?
+            {
                 return Err(BlendError::PlanningFailure {
                     reason: format!(
                         "a round wider than face {}: its contact lies all off it",
