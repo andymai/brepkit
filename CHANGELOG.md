@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.13.5](https://github.com/andymai/brepkit/compare/v4.13.4...v4.13.5) (2027-01-01)
+
+
+### Bug Fixes
+
+* **blend:** round a freeform hole's rim across its wall's seam ([#3182](https://github.com/andymai/brepkit/issues/3182)) ([8e5c765](https://github.com/andymai/brepkit/commit/8e5c765c071488945a0134f56b16088252b34752))
+
 ## [4.13.4](https://github.com/andymai/brepkit/compare/v4.13.3...v4.13.4) (2027-01-01)
 
 

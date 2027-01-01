@@ -503,7 +503,7 @@ fn stripes(
             topo, &adjacency, contour,
         )?);
     }
-    tangent_hand_over::hand_over_at_tangent_walls(topo, &plan, &mut stripes, 0.0, true)?;
+    tangent_hand_over::hand_over_at_tangent_walls(topo, &plan, &mut stripes, 0.0, None, true)?;
     for sr in &mut stripes {
         if sr.stripe.spine.is_closed() {
             let vertex = topo.edge(sr.stripe.spine_edges()[0])?.start();

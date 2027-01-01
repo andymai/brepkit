@@ -465,7 +465,20 @@ fn fillet_directly(
     edges: &[EdgeId],
     radius: f64,
 ) -> Result<BlendResult, OperationsError> {
-    fillet_built(topo, solid, edges, radius, 0.0)
+    let (built, allowed) =
+        brepkit_blend::spine::with_ends(false, || fillet_built(topo, solid, edges, radius, 0.0));
+    if !allowed || built.as_ref().is_ok_and(|result| result.failed.is_empty()) {
+        return built;
+    }
+    // A file's corner can stand off its faces, and the edges there end at the
+    // corner. Where the trim does not find on them a round made with an
+    // allowance for that, one made with the corner as drawn is kept.
+    let (drawn, _) =
+        brepkit_blend::spine::with_ends(true, || fillet_built(topo, solid, edges, radius, 0.0));
+    match drawn {
+        Ok(result) if result.failed.is_empty() => Ok(result),
+        _ => built,
+    }
 }
 
 /// [`fillet_directly`], with rounds meeting along walls at a slight kink

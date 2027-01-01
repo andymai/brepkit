@@ -28,6 +28,8 @@
 //! ball touches the edge with its centre along the walls' mean normal, and
 //! both rounds may run past it, each then cut back to it.
 
+use std::cell::Cell;
+
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
 use brepkit_topology::edge::EdgeId;
@@ -62,6 +64,13 @@ fn kink_cos(kink_degrees: f64) -> f64 {
         TANGENT_COS
     }
 }
+
+/// How far off the walls' crossing, in radii, rounds along walls tangent
+/// within [`TANGENT_COS`] may both end and be moved on to it.
+const HAIR: f64 = 2e-3;
+
+/// Rounds whose end sections stand no farther apart than this end together.
+const TOGETHER: f64 = 1e-7;
 
 /// How many radii out along the edge the crossing is looked for: walls
 /// leaving it at a shallow angle cross the ball's path far from the corner.
@@ -373,11 +382,15 @@ fn rebuilt(
 /// Two rounds that end alike along walls bent by a hair move only once the
 /// corners are set back (`set_back`): the section they come to share leans
 /// off square, and a round cut back at its other end is read as square.
+///
+/// Rounds ending a hair off the crossing move on to it only where `hairs`
+/// is given, which is set when any does.
 pub(super) fn hand_over_at_tangent_walls(
     topo: &Topology,
     plan: &FilletPlan,
     stripe_results: &mut [StripeResult],
     kink_degrees: f64,
+    hairs: Option<&Cell<bool>>,
     set_back: bool,
 ) -> Result<usize, BlendError> {
     let mut moved = 0;
@@ -410,6 +423,7 @@ pub(super) fn hand_over_at_tangent_walls(
             &stripe_results[i].stripe,
             &stripe_results[j].stripe,
             kink_degrees,
+            hairs,
             set_back,
         )? {
             log::debug!(
@@ -468,6 +482,7 @@ fn hand_over(
     a: &Stripe,
     b: &Stripe,
     kink_degrees: f64,
+    hairs: Option<&Cell<bool>>,
     set_back: bool,
 ) -> Result<Option<[Stripe; 2]>, BlendError> {
     let limit = kink_cos(kink_degrees);
@@ -534,7 +549,25 @@ fn hand_over(
     // A crossing on the corner's own section (to rounding) leaves the
     // rounds ending together already.
     let on_section = 1e-6 * radius.max(1.0);
-    if past_a.abs() <= on_section || past_b.abs() <= on_section {
+    let straight =
+        |s: &Stripe| matches!(s.surface, FaceSurface::Cylinder(_)) && s.sections.len() == 2;
+    // Along walls tangent to the eye the spines may still turn by a hair (up
+    // to 1.4e-3), and each round, square to its own, ends up to a radius of
+    // that off the crossing, both short of it as well as both past it, or one
+    // on it: farther apart than the contacts' ends are matched at, or
+    // joined by a face that thin. Both end sections are put on the crossing.
+    // Exact cylinders between planes slide to it instead, below.
+    let hair = hairs.is_some()
+        && !kinked
+        && !straight(a)
+        && !straight(b)
+        && past_a.abs().max(past_b.abs()) <= HAIR * radius
+        && past_a.abs().max(past_b.abs()) > 0.1 * on_section
+        && (ea.section.center - eb.section.center).length() > TOGETHER;
+    if let Some(moved) = hairs.filter(|_| hair) {
+        moved.set(true);
+    }
+    if !hair && (past_a.abs() <= on_section || past_b.abs() <= on_section) {
         return Ok(None);
     }
     // Rounds along walls meeting at a slight kink may both end past the
@@ -545,14 +578,13 @@ fn hand_over(
     // which each move along their own axis to it. The section leans half the
     // bend off square to each, so it stands off them by `r bend^2 / 8`; where
     // that is more than rounding the bend is wide enough to close as it is.
-    let straight =
-        |s: &Stripe| matches!(s.surface, FaceSurface::Cylinder(_)) && s.sections.len() == 2;
     let slides = set_back
         && !kinked
         && radius * bend * bend / 8.0 <= SECTION_OFF
         && straight(a)
         && straight(b);
-    if (past_a > 0.0) == (past_b > 0.0) && !(kinked && past_a < 0.0) && !slides {
+    let meet = hair || slides || (kinked && past_a < 0.0);
+    if (past_a > 0.0) == (past_b > 0.0) && !meet {
         return Ok(None);
     }
     let section_for =
@@ -651,7 +683,17 @@ fn hand_over(
         if e.which == 0 {
             sections.reverse();
         }
-        if past < 0.0 {
+        if hair {
+            // The end section moves by a hair, far less than a step.
+            let Some(last) = section_for(s, wall, e.section.t)? else {
+                return Ok(None);
+            };
+            sections.pop();
+            if sections.last().is_none_or(|before| ahead(before) >= -tol) {
+                return Ok(None);
+            }
+            sections.push(last);
+        } else if past < 0.0 {
             // Cut back: the sections past the crossing go to the run-on.
             let keep = sections.iter().rposition(|c| ahead(c) < -tol);
             let Some(keep) = keep else {
