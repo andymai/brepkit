@@ -1,0 +1,57 @@
+.claude/skills/module-map/operations.md
+  s_cafa1b29eba7d6::t_e89ced075414df 53
+.release-please-manifest.json
+  s_cafa1b29eba7d6::t_6f444014a36a1d 2
+CHANGELOG.md
+  s_cafa1b29eba7d6::t_d1a57d5df778cb 3-11
+Cargo.toml
+  s_cafa1b29eba7d6::t_1c24f42c953ef5 15,58-68
+crates/algo/src/builder/fill_images_faces.rs
+  s_cafa1b29eba7d6::t_ec2ccd9169c957 6267-6272,6276
+crates/algo/src/pave_filler/phase_ff.rs
+  s_cafa1b29eba7d6::t_3aec13b3d1654c 3469-3473,3536-3540,4458,4472,4516-4542,4567-4574,4628-4643
+crates/blend/src/corner.rs
+  s_cafa1b29eba7d6::t_1678be574d414b 457-470,474,649-651,654-655,8353-8381,8394-8396,8432-8438,8444-8449,8460,8477-8522,8568,8600-8602,8605-8607,8611-8612,8648-8794,8897-8899,8914,8930-8940
+crates/blend/src/fillet_builder.rs
+  s_cafa1b29eba7d6::t_617e62f45883f5 12,1730,6887-6889,6904-6905,10420-10426,10462-10497,10499-10506,10532-10606
+crates/blend/src/fillet_builder/junction_carry.rs
+  s_cafa1b29eba7d6::t_6f9f6529693566 9-19,22-23,36,39,43,49,122-152,158,165,169,222,231-236,331-335,338,343,358,383,385-386,389-406,409-416,419-420,424,428-429,435,478,489-496,498-572,587-592,640-641,651-656,658-659,682-686,689-696,699-719,736-740,808,814
+crates/blend/src/trimmer.rs
+  s_cafa1b29eba7d6::t_7efd68f72090ca 2658-2660,2663,2677-2680,3041-3042,3134-3137
+crates/operations/src/blend_ops.rs
+  s_cafa1b29eba7d6::t_14ae5802b0e226 153-155,181-236
+crates/operations/src/lib.rs
+  s_cafa1b29eba7d6::t_4015f9ff4489f0 139
+crates/operations/src/redrawn_edges.rs
+  s_cafa1b29eba7d6::t_a49649c7a684ac 1-186
+crates/operations/tests/disc_cut_along_its_diameter.rs
+  s_cafa1b29eba7d6::t_839defdc5b5930 1-103
+crates/operations/tests/fillet_corner_edge_bowed_off_its_walls.rs
+  s_cafa1b29eba7d6::t_8241f5dc3b6a3e 1-218
+crates/operations/tests/fillet_ledge_round_is_a_cylinder.rs
+  s_cafa1b29eba7d6::t_225136d664df94 1-156
+crates/operations/tests/fillet_line_and_spline_on_an_aslant_wall.rs
+  s_cafa1b29eba7d6::t_70ea7e224004db 1-201
+crates/operations/tests/fillet_line_and_spline_on_leaning_walls.rs
+  s_cafa1b29eba7d6::t_362106eb396482 1-320
+crates/operations/tests/fillet_rounds_share_a_seam.rs
+  s_cafa1b29eba7d6::t_7039fa39302fa0 1-145
+crates/operations/tests/rounds_crossing_under_a_slope.rs
+  s_cafa1b29eba7d6::t_b78219aacaa183 1-236
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "45657450130bc756817c08a4bd2ce9f40cdf51f9",
+  "prompts": {},
+  "sessions": {
+    "s_cafa1b29eba7d6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a32ef1b1-d640-4058-a083-975798c4f72a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
