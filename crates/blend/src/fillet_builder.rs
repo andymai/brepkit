@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use brepkit_math::aabb::Aabb3;
 use brepkit_math::curves::Circle3D;
+use brepkit_math::nurbs::curve::NurbsCurve;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{Edge, EdgeCurve, EdgeId};
@@ -10426,6 +10427,13 @@ fn compute_stripe_for_spine(
     } else {
         None
     };
+    let square_ends = match (&swallowed, adjacency) {
+        (Some(found), Some(adjacency)) if !closed => {
+            let ledge = if found.side == 0 { face1 } else { face2 };
+            ends_square_to_round(topo, adjacency, ledge, found, &spine, &walk_result.sections)?
+        }
+        _ => false,
+    };
     let (face1, face2) = match &swallowed {
         Some(found) if found.side == 0 => (found.beyond, face2),
         Some(found) => (face1, found.beyond),
@@ -10461,40 +10469,52 @@ fn compute_stripe_for_spine(
     if closed {
         close_sections(&mut walk_result.sections);
     }
-    // The band passes through its walked sections, so its boundary rows pass
-    // through the walked contacts. Where the interpolation is refused, the
-    // band takes the sections as its control points.
-    // A round with its contact's crossing cut out is three bands end to end:
-    // up to the cut, across it, and on from it, joined at the cut's bounds.
-    let blend_surface = match crossing_cut.filter(|_| swallowed.is_none()) {
-        Some([first, last]) => {
-            let all = &walk_result.sections;
-            let pieces = [&all[..=first], &all[first..=last], &all[last..]];
-            let mut bands = Vec::with_capacity(3);
-            let mut lengths = Vec::with_capacity(3);
-            for piece in pieces {
-                bands.push(interpolate_blend_surface(piece)?);
-                lengths.push(
-                    piece
-                        .windows(2)
-                        .map(|w| {
-                            (w[1].p1 - w[0].p1)
-                                .length()
-                                .max((w[1].p2 - w[0].p2).length())
-                        })
-                        .sum::<f64>(),
-                );
-            }
-            join_bands(&bands, &lengths)?
-        }
-        None => interpolate_blend_surface(&walk_result.sections)
-            .or_else(|_| approximate_blend_surface(&walk_result.sections))?,
+    // A pivoted round along a straight edge and a far run parallel to it is
+    // one arc carried along a line: the cylinder the arcs lie on. Only where
+    // the round ends on faces square to it: a band ending on faces that lean
+    // is walked on past its ends and cut back to them.
+    let carried = match law {
+        RadiusLaw::Constant(radius) if square_ends => carried_arc(&walk_result.sections, *radius)?,
+        _ => None,
     };
-    // The band's sides are its own boundary rows: between two sections, a
-    // polyline through the contacts leaves the band.
-    let contact1 = band_side(&blend_surface, 0)?;
-    let contact2 = band_side(&blend_surface, blend_surface.control_points().len() - 1)?;
-    let blend_face_surface = brepkit_topology::face::FaceSurface::Nurbs(blend_surface);
+    let (blend_face_surface, contact1, contact2) = if let Some(exact) = carried {
+        exact
+    } else {
+        // The band passes through its walked sections, so its boundary rows pass
+        // through the walked contacts. Where the interpolation is refused, the
+        // band takes the sections as its control points.
+        // A round with its contact's crossing cut out is three bands end to end:
+        // up to the cut, across it, and on from it, joined at the cut's bounds.
+        let blend_surface = match crossing_cut.filter(|_| swallowed.is_none()) {
+            Some([first, last]) => {
+                let all = &walk_result.sections;
+                let pieces = [&all[..=first], &all[first..=last], &all[last..]];
+                let mut bands = Vec::with_capacity(3);
+                let mut lengths = Vec::with_capacity(3);
+                for piece in pieces {
+                    bands.push(interpolate_blend_surface(piece)?);
+                    lengths.push(
+                        piece
+                            .windows(2)
+                            .map(|w| {
+                                (w[1].p1 - w[0].p1)
+                                    .length()
+                                    .max((w[1].p2 - w[0].p2).length())
+                            })
+                            .sum::<f64>(),
+                    );
+                }
+                join_bands(&bands, &lengths)?
+            }
+            None => interpolate_blend_surface(&walk_result.sections)
+                .or_else(|_| approximate_blend_surface(&walk_result.sections))?,
+        };
+        // The band's sides are its own boundary rows: between two sections, a
+        // polyline through the contacts leaves the band.
+        let contact1 = band_side(&blend_surface, 0)?;
+        let contact2 = band_side(&blend_surface, blend_surface.control_points().len() - 1)?;
+        (FaceSurface::Nurbs(blend_surface), contact1, contact2)
+    };
 
     let pcurve1 = build_pcurve_from_contact(ps1, &contact1, period1)?;
     let pcurve2 = build_pcurve_from_contact(ps2, &contact2, period2)?;
@@ -10517,6 +10537,81 @@ fn compute_stripe_for_spine(
         stripe,
         new_edges: Vec::new(),
     })
+}
+
+/// Whether an open round over the narrow face `ledge` ends on plane faces
+/// square to it at both ends: those across the ledge's edges that run neither
+/// along the round nor along its far rim.
+fn ends_square_to_round(
+    topo: &Topology,
+    adjacency: &brepkit_topology::adjacency::AdjacencyIndex,
+    ledge: FaceId,
+    found: &SwallowedFace,
+    spine: &Spine,
+    sections: &[crate::section::CircSection],
+) -> Result<bool, BlendError> {
+    let [first, .., last] = sections else {
+        return Ok(false);
+    };
+    let Ok(axis) = (last.center - first.center).normalize() else {
+        return Ok(false);
+    };
+    let mut ends = 0;
+    for oriented in topo.wire(topo.face(ledge)?.outer_wire())?.edges() {
+        let edge = oriented.edge();
+        if spine.edges().contains(&edge) || found.far.contains(&edge) {
+            continue;
+        }
+        for &face in adjacency.faces_for_edge(edge) {
+            if face == ledge {
+                continue;
+            }
+            let FaceSurface::Plane { normal, .. } = topo.face(face)?.surface() else {
+                return Ok(false);
+            };
+            if normal.cross(axis).length() > 1e-9 * normal.length() {
+                return Ok(false);
+            }
+            ends += 1;
+        }
+    }
+    Ok(ends == 2)
+}
+
+/// The cylinder that `sections` lie on and their contacts' lines, where every
+/// section is the first one moved along the line its centre runs on, square
+/// to the arcs. `None` where one turns, tilts or stands off that line.
+fn carried_arc(
+    sections: &[crate::section::CircSection],
+    radius: f64,
+) -> Result<Option<(FaceSurface, NurbsCurve, NurbsCurve)>, BlendError> {
+    let tolerance = brepkit_math::tolerance::Tolerance::new().linear;
+    let [first, .., last] = sections else {
+        return Ok(None);
+    };
+    let Ok(axis) = (last.center - first.center).normalize() else {
+        return Ok(None);
+    };
+    let moved = |section: &crate::section::CircSection| {
+        let way = section.center - first.center;
+        let along = axis * way.dot(axis);
+        (way - along).length() <= tolerance
+            && (section.p1 - first.p1 - along).length() <= tolerance
+            && (section.p2 - first.p2 - along).length() <= tolerance
+    };
+    let square = [first.p1, first.p2].iter().all(|&p| {
+        let arm = p - first.center;
+        arm.dot(axis).abs() <= tolerance && (arm.length() - radius).abs() <= tolerance
+    });
+    if !square || !sections.iter().all(moved) {
+        return Ok(None);
+    }
+    let cylinder = brepkit_math::surfaces::CylindricalSurface::new(first.center, axis, radius)?;
+    Ok(Some((
+        FaceSurface::Cylinder(cylinder),
+        analytic::nurbs_line(first.p1, last.p1)?,
+        analytic::nurbs_line(first.p2, last.p2)?,
+    )))
 }
 
 /// A narrow face a round swallows (see
