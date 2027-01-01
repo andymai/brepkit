@@ -1045,7 +1045,8 @@ impl Base {
     }
 }
 
-fn dehomogenised(h: [f64; 4]) -> Point3 {
+/// The point of homogeneous coordinates.
+pub fn dehomogenised(h: [f64; 4]) -> Point3 {
     Point3::new(h[0] / h[3], h[1] / h[3], h[2] / h[3])
 }
 
@@ -1059,7 +1060,7 @@ fn transposed(net: &[Vec<[f64; 4]>]) -> Vec<Vec<[f64; 4]>> {
 /// polynomial unchanged: the points over the last knots become its blossom at
 /// the new ones. Returns the new knots, or `None` for a curve not clamped
 /// there.
-fn run_on(points: &mut [[f64; 4]], knots: &[f64], degree: usize, end: f64) -> Option<Vec<f64>> {
+pub fn run_on(points: &mut [[f64; 4]], knots: &[f64], degree: usize, end: f64) -> Option<Vec<f64>> {
     let n = points.len();
     if degree == 0 || n <= degree || knots.len() != n + degree + 1 {
         return None;

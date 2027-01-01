@@ -1533,6 +1533,10 @@ fn polyline_fraction(along: &[Point3], q: Point3) -> f64 {
 /// pin's seam on its section round a bore's mouth), and at its middle when
 /// none does: a middle split beside a crossing would leave a sliver of the
 /// section between the two.
+///
+/// A section that runs along another boundary edge of the pair is a piece of
+/// that edge (a prism's cap standing right on the seam between a wall and a
+/// round on it), and stays whole to be linked with it.
 fn split_lens_off_boundary_edge(
     topo: &Topology,
     arena: &GfaArena,
@@ -1563,7 +1567,7 @@ fn split_lens_off_boundary_edge(
             })
         })
     });
-    if !lens {
+    if !lens || runs_along_boundary_edge(topo, &[fa, fb], &raw, tol.linear) {
         return vec![raw];
     }
     let (t_mid, p_mid) =
@@ -1584,6 +1588,57 @@ fn split_lens_off_boundary_edge(
             p_end: raw.p_end,
         },
     ]
+}
+
+/// Whether a section lies on one boundary edge of the faces, at its ends and
+/// between them: within `linear`, or the tolerance the edge records up to
+/// the junction band.
+fn runs_along_boundary_edge(
+    topo: &Topology,
+    faces: &[FaceId],
+    raw: &RawCurve,
+    linear: f64,
+) -> bool {
+    use brepkit_math::nurbs::projection::project_point_to_curve;
+    let (t0, t1) = raw.t_range;
+    let points: Vec<Point3> = (0..=8)
+        .map(|k| {
+            let t = (t1 - t0).madd(f64::from(k) / 8.0, t0);
+            raw.curve.evaluate_with_endpoints(t, raw.p_start, raw.p_end)
+        })
+        .collect();
+    faces.iter().any(|&face| {
+        face_boundary_edges(topo, face).any(|edge| {
+            let near = edge
+                .tolerance()
+                .unwrap_or(0.0)
+                .min(crate::ds::shape_store::MAX_WIDEN)
+                .max(linear);
+            if !edge_hull_box(topo, edge).is_some_and(|hull| {
+                let hull = hull.expanded(near);
+                points.iter().all(|&p| hull.contains_point(p))
+            }) {
+                return false;
+            }
+            let (Ok(a), Ok(b)) = (topo.vertex(edge.start()), topo.vertex(edge.end())) else {
+                return false;
+            };
+            let (a, b) = (a.point(), b.point());
+            match edge.curve() {
+                EdgeCurve::Line => points.iter().all(|&p| polyline_gap(&[a, b], p) <= near),
+                EdgeCurve::NurbsCurve(curve) => {
+                    let (s0, s1) = edge.curve().domain_with_endpoints(a, b);
+                    let past = 1e-6 * (s1 - s0);
+                    points.iter().all(|&p| {
+                        project_point_to_curve(curve, p, 1e-12).is_ok_and(|hit| {
+                            hit.distance <= near && (s0 - past..=s1 + past).contains(&hit.parameter)
+                        })
+                    })
+                }
+                EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_) => false,
+            }
+        })
+    })
 }
 
 /// Runs a marched section's ends on to the corners of the face pair it
@@ -4615,10 +4670,6 @@ fn emit_curve_windows(
     // the same section then OVERLAP by that much instead of chaining at the
     // shared boundary, and the overlap span triples the edge use (the lite
     // diagonal pad's east-slope windows).
-    let strict_inside = |t: f64| {
-        let p = point_at(t);
-        ext_a.contains_strict(p, 0.0) && ext_b.contains_strict(p, 0.0)
-    };
     let lenient_inside = |t: f64| {
         let p = point_at(t);
         ext_a.contains(p) && ext_b.contains(p)
@@ -4650,6 +4701,33 @@ fn emit_curve_windows(
         // the window arbitrarily, so such a run keeps the margin-inclusive
         // predicate (the pre-strict behavior; the boundary-coincident
         // re-trace class is handled downstream).
+        //
+        // A run along one face's own B-spline edge (a prism's cap standing
+        // right on a wall's rim) is strictly inside that face or not by its
+        // rounding alone, at every sample: there that face keeps its margin
+        // and the other one, which ends the run, is read strictly.
+        let along = matches!(raw.curve, EdgeCurve::NurbsCurve(_)) && r1 <= n;
+        let [hugs_a, hugs_b] = [fa, fb].map(|face| {
+            along && {
+                let run = RawCurve {
+                    t_range: (t_at(r0), t_at(r1)),
+                    ..raw.clone()
+                };
+                runs_along_boundary_edge(topo, &[face], &run, tol.linear)
+            }
+        });
+        let (ease_a, ease_b) = (hugs_a && !hugs_b, hugs_b && !hugs_a);
+        let strict_inside = |t: f64| {
+            let p = point_at(t);
+            let held = |ext: &FaceExtent, ease: bool| {
+                if ease {
+                    ext.contains(p)
+                } else {
+                    ext.contains_strict(p, 0.0)
+                }
+            };
+            held(ext_a, ease_a) && held(ext_b, ease_b)
+        };
         let anchor = (r0..=r1.min(n)).find(|&i| strict_inside(t_at(i)));
         let inside: &dyn Fn(f64) -> bool = if anchor.is_some() {
             &strict_inside
@@ -4678,8 +4756,8 @@ fn emit_curve_windows(
         // bracket would stop short of it.
         let exact_rejects = |i: usize| {
             let p = point_at(t_at(i));
-            (ext_a.is_exact() || ext_a.contains_strict(p, 0.0))
-                && (ext_b.is_exact() || ext_b.contains_strict(p, 0.0))
+            (ease_a || ext_a.is_exact() || ext_a.contains_strict(p, 0.0))
+                && (ease_b || ext_b.is_exact() || ext_b.contains_strict(p, 0.0))
         };
         let (first_in, last_in) = match anchor {
             Some(a) => (

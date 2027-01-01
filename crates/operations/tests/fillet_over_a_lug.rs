@@ -4,9 +4,13 @@
 //!
 //! The plate's side is one B-spline wall closed round the outline, as files
 //! write a plate cut from a spline outline, and runs straight along `y =
-//! -25` where the lug stands. At a depth `t` under the top, the round of
-//! radius `r` stands `w(t) = r - sqrt(r^2 - (r - t)^2)` in from the wall, so
-//! the lug adds to the rounded plate what of it lies outside that line.
+//! -25` where a round or square lug stands. At a depth `t` under the top, the
+//! round of radius `r` stands `w(t) = r - sqrt(r^2 - (r - t)^2)` in from the
+//! wall, so the lug adds to the rounded plate what of it lies outside that
+//! line.
+//!
+//! A pocket of the same outline sunk in the side is the lug's mirror: it takes
+//! from the rounded plate what of it lies inside that line.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::f64::consts::PI;
@@ -17,12 +21,14 @@ use brepkit_math::nurbs::surface::NurbsSurface;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_operations::blend_ops::fillet_v2;
 use brepkit_operations::boolean::{BooleanOp, boolean};
+use brepkit_operations::extrude::extrude;
 use brepkit_operations::measure::solid_volume;
 use brepkit_operations::primitives::{make_box, make_cylinder};
 use brepkit_operations::tessellate::{is_watertight, tessellate_solid};
 use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
+use brepkit_topology::builder::make_planar_face_from_wire;
 use brepkit_topology::edge::{Edge, EdgeCurve, EdgeId};
 use brepkit_topology::explorer::{solid_edges, solid_faces};
 use brepkit_topology::face::{Face, FaceSurface};
@@ -34,31 +40,50 @@ use brepkit_topology::wire::{OrientedEdge, Wire};
 /// The plate's height, and the round's radius.
 const HEIGHT: f64 = 20.0;
 const RADIUS: f64 = 3.0;
-/// The lug's caps.
+/// The lug's lower cap, and where its upper one stands: within the round, or
+/// right where the round starts.
 const LOW: f64 = 4.0;
-const TOP: f64 = 18.0;
+const TOPS: [f64; 2] = [18.0, HEIGHT - RADIUS];
+/// How far along the wall the lug stands from its middle.
+const ASIDE: f64 = 6.5;
 /// The round lug's radius, and how far its axis stands off the wall.
 const ROD: f64 = 6.0;
 const OFF: f64 = 3.0;
+/// The parabola's height over `y = -25`, and half its width there.
+const RISE: f64 = 6.0;
+const HALF: f64 = 5.0;
+/// How the wall bows where the parabola stands: `y = -25 + BOW x^2`.
+const BOW: f64 = 0.005;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Lug {
     Round,
     Square,
+    /// Its side one B-spline, a parabola, standing on a wall that bows.
+    Parabola,
 }
 
-/// The plate's outline, closed at the back and straight along the front for
-/// 12 either side of `x = 0`.
-fn outline(z: f64) -> NurbsCurve {
+impl Lug {
+    fn bow(self) -> f64 {
+        match self {
+            Self::Round | Self::Square => 0.0,
+            Self::Parabola => BOW,
+        }
+    }
+}
+
+/// The plate's outline, closed at the back and `y = -25 + bow x^2` along the
+/// front for 12 either side of `x = 0`.
+fn outline(z: f64, bow: f64) -> NurbsCurve {
     let half = [
         (0.0, 25.0),
         (-20.0, 25.0),
         (-45.0, 22.0),
         (-50.0, 0.0),
         (-40.0, -20.0),
-        (-24.0, -25.0),
-        (-12.0, -25.0),
-        (0.0, -25.0),
+        (-24.0, bow.mul_add(528.0, -25.0)),
+        (-12.0, bow.mul_add(96.0, -25.0)),
+        (0.0, bow.mul_add(-48.0, -25.0)),
     ];
     let other = half[..7].iter().rev().map(|&(x, y)| (-x, y));
     let poles: Vec<Point3> = half
@@ -75,8 +100,8 @@ fn outline(z: f64) -> NurbsCurve {
     NurbsCurve::new(3, knots, poles, weights).unwrap()
 }
 
-fn plate(topo: &mut Topology) -> SolidId {
-    let (low, high) = (outline(0.0), outline(HEIGHT));
+fn plate(topo: &mut Topology, bow: f64) -> SolidId {
+    let (low, high) = (outline(0.0, bow), outline(HEIGHT, bow));
     let sheet = NurbsSurface::new(
         3,
         1,
@@ -128,20 +153,56 @@ fn plate(topo: &mut Topology) -> SolidId {
     topo.add_solid(Solid::new(shell, vec![]))
 }
 
-fn with_lug(topo: &mut Topology, lug: Lug) -> SolidId {
-    let plate = plate(topo);
+/// A parabola from past the wall's far side, closed by a line there, as a
+/// solid between the lug's caps.
+fn parabola(topo: &mut Topology, top: f64, sunk: bool) -> SolidId {
+    let way = if sunk { 1.0 } else { -1.0 };
+    // Where `t` is `reach` either side, and the pole between.
+    let reach = 8.0;
+    let foot = RISE * (1.0 - (reach / HALF) * (reach / HALF));
+    let peak = 2.0 * RISE - foot;
+    let at = |t: f64, rise: f64| Point3::new(ASIDE + t, -25.0 + way * rise, LOW);
+    let curve = NurbsCurve::new(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        vec![at(-reach, foot), at(0.0, peak), at(reach, foot)],
+        vec![1.0; 3],
+    )
+    .unwrap();
+    let a = topo.add_vertex(Vertex::new(at(-reach, foot), 1e-7));
+    let b = topo.add_vertex(Vertex::new(at(reach, foot), 1e-7));
+    let side = topo.add_edge(Edge::new(a, b, EdgeCurve::NurbsCurve(curve)));
+    let back = topo.add_edge(Edge::new(b, a, EdgeCurve::Line));
+    let ring = vec![OrientedEdge::new(side, true), OrientedEdge::new(back, true)];
+    let wire = topo.add_wire(Wire::new(ring, true).unwrap());
+    let face = make_planar_face_from_wire(topo, wire).unwrap();
+    extrude(topo, face, Vec3::new(0.0, 0.0, 1.0), top - LOW).unwrap()
+}
+
+fn with_lug(topo: &mut Topology, lug: Lug, top: f64, sunk: bool) -> SolidId {
+    let plate = plate(topo, lug.bow());
     let (tool, at) = match lug {
+        Lug::Parabola => (parabola(topo, top, sunk), Vec3::new(0.0, 0.0, 0.0)),
+        Lug::Square if sunk => (
+            make_box(topo, 10.0, 14.0, top - LOW).unwrap(),
+            Vec3::new(ASIDE - 5.0, -31.0, LOW),
+        ),
         Lug::Round => (
-            make_cylinder(topo, ROD, TOP - LOW).unwrap(),
-            Vec3::new(0.0, -25.0 - OFF, LOW),
+            make_cylinder(topo, ROD, top - LOW).unwrap(),
+            Vec3::new(ASIDE, -25.0 - OFF, LOW),
         ),
         Lug::Square => (
-            make_box(topo, 10.0, 14.0, TOP - LOW).unwrap(),
-            Vec3::new(-5.0, -33.0, LOW),
+            make_box(topo, 10.0, 14.0, top - LOW).unwrap(),
+            Vec3::new(ASIDE - 5.0, -33.0, LOW),
         ),
     };
     transform_solid(topo, tool, &Mat4::translation(at.x(), at.y(), at.z())).unwrap();
-    boolean(topo, BooleanOp::Fuse, plate, tool).unwrap()
+    let op = if sunk {
+        BooleanOp::Cut
+    } else {
+        BooleanOp::Fuse
+    };
+    boolean(topo, op, plate, tool).unwrap()
 }
 
 /// The top rim: the B-spline edges that lie at the plate's height.
@@ -159,13 +220,74 @@ fn rim(topo: &Topology, solid: SolidId) -> Vec<EdgeId> {
         .collect()
 }
 
-/// What of the lug lies outside the rounded plate.
-fn lug_outside(lug: Lug) -> f64 {
+/// The area between the parabola and the bowed wall's line `inset` in from it.
+fn past_parabola(inset: f64, sunk: bool) -> f64 {
+    let way = if sunk { 1.0 } else { -1.0 };
+    // The parabola, over `y = -25`, and the line `inset` in from the wall.
+    let arch = |t: f64| {
+        let rise = RISE * (1.0 - (t / HALF) * (t / HALF));
+        (ASIDE + t, way * rise)
+    };
+    let line = |s: f64| {
+        let slope = 2.0 * BOW * s;
+        let size = (1.0 + slope * slope).sqrt();
+        (s - inset * slope / size, BOW * s * s + inset / size)
+    };
+    // The wall's point a point stands over, and how far in it stands.
+    let over = |(x, y): (f64, f64)| {
+        let mut s = x;
+        for _ in 0..40 {
+            s = x + 2.0 * BOW * s * (y - BOW * s * s);
+        }
+        let size = (1.0 + 4.0 * BOW * BOW * s * s).sqrt();
+        (s, (y - BOW * s * s) * size)
+    };
+    // Where the parabola crosses the line, from its top to either end.
+    let end = |mut out: f64| {
+        let mut within = 0.0;
+        for _ in 0..60 {
+            let mid = f64::midpoint(within, out);
+            if way * (over(arch(mid)).1 - inset) > 0.0 {
+                within = mid;
+            } else {
+                out = mid;
+            }
+        }
+        within
+    };
+    let (from, to) = (end(-8.0), end(8.0));
+    let (back, start) = (over(arch(to)).0, over(arch(from)).0);
+    let n = 2000;
+    let share = |k: i32| f64::from(k) / f64::from(n);
+    let ring: Vec<(f64, f64)> = (0..n)
+        .map(|k| arch((to - from).mul_add(share(k), from)))
+        .chain((0..n).map(|k| line((start - back).mul_add(share(k), back))))
+        .collect();
+    let twice: f64 = (0..ring.len())
+        .map(|k| {
+            let ((a, b), (c, d)) = (ring[k], ring[(k + 1) % ring.len()]);
+            a * d - c * b
+        })
+        .sum();
+    0.5 * twice.abs()
+}
+
+/// What of the lug lies outside the rounded plate, or of the pocket in it.
+fn lug_outside(lug: Lug, top: f64, sunk: bool) -> f64 {
     let section = |z: f64| {
         let up = (RADIUS - (HEIGHT - z)).max(0.0);
         let inset = RADIUS - (RADIUS * RADIUS - up * up).sqrt();
+        if lug == Lug::Parabola {
+            return past_parabola(inset, sunk);
+        }
+        let inset = if sunk { -inset } else { inset };
         match lug {
             Lug::Square => 10.0 * (8.0 + inset),
+            Lug::Parabola => unreachable!(),
+            Lug::Round if sunk => {
+                let d = OFF - inset;
+                ROD * ROD * (d / ROD).acos() - d * (ROD * ROD - d * d).sqrt()
+            }
             Lug::Round => {
                 let d = OFF + inset;
                 ROD * ROD * (PI - (d / ROD).acos()) + d * (ROD * ROD - d * d).sqrt()
@@ -189,7 +311,7 @@ fn lug_outside(lug: Lug) -> f64 {
             * h
             / 3.0
     };
-    over(LOW, HEIGHT - RADIUS) + over(HEIGHT - RADIUS, TOP)
+    over(LOW, HEIGHT - RADIUS) + over(HEIGHT - RADIUS, top)
 }
 
 fn poses() -> [(&'static str, Mat4); 3] {
@@ -204,46 +326,78 @@ fn poses() -> [(&'static str, Mat4); 3] {
     ]
 }
 
-fn check(lug: Lug) {
-    for (name, pose) in poses() {
+fn check(lug: Lug, sunk: bool) {
+    for (top, (name, pose)) in TOPS
+        .into_iter()
+        .flat_map(|top| poses().map(|pose| (top, pose)))
+    {
         let mut topo = Topology::new();
-        let bare = plate(&mut topo);
+        let bare = plate(&mut topo, lug.bow());
         let edges = rim(&topo, bare);
         transform_solid(&mut topo, bare, &pose).unwrap();
         let bare = fillet_v2(&mut topo, bare, &edges, RADIUS).unwrap().solid;
-        let expected = solid_volume(&topo, bare, 0.01).unwrap() + lug_outside(lug);
+        let sign = if sunk { -1.0 } else { 1.0 };
+        let expected =
+            solid_volume(&topo, bare, 0.01).unwrap() + sign * lug_outside(lug, top, sunk);
 
-        let part = with_lug(&mut topo, lug);
+        let part = with_lug(&mut topo, lug, top, sunk);
         let edges = rim(&topo, part);
-        assert_eq!(edges.len(), 1, "{lug:?} {name}");
+        assert_eq!(edges.len(), 1, "{lug:?} sunk {sunk} top {top} {name}");
         transform_solid(&mut topo, part, &pose).unwrap();
         let rounded = fillet_v2(&mut topo, part, &edges, RADIUS).unwrap();
-        assert!(!rounded.is_partial, "{lug:?} {name}");
+        assert!(!rounded.is_partial, "{lug:?} sunk {sunk} top {top} {name}");
         let report = validate_solid(&topo, rounded.solid).unwrap();
-        assert!(report.is_valid(), "{lug:?} {name}: {:?}", report.issues);
+        assert!(
+            report.is_valid(),
+            "{lug:?} sunk {sunk} top {top} {name}: {:?}",
+            report.issues
+        );
         let mesh = tessellate_solid(&topo, rounded.solid, 0.05).unwrap();
-        assert!(is_watertight(&mesh), "{lug:?} {name}: open");
+        assert!(
+            is_watertight(&mesh),
+            "{lug:?} sunk {sunk} top {top} {name}: open"
+        );
         let faces = solid_faces(&topo, rounded.solid).unwrap().len();
         // The plate's three and the round, and the lug's caps and sides.
         let own = match lug {
-            Lug::Round => 3,
+            Lug::Round | Lug::Parabola => 3,
             Lug::Square => 5,
         };
-        assert_eq!(faces, 4 + own, "{lug:?} {name}");
+        assert_eq!(faces, 4 + own, "{lug:?} sunk {sunk} top {top} {name}");
         let volume = solid_volume(&topo, rounded.solid, 0.01).unwrap();
         assert!(
             (volume - expected).abs() < 0.01,
-            "{lug:?} {name}: volume {volume}, expected {expected}"
+            "{lug:?} sunk {sunk} top {top} {name}: volume {volume}, expected {expected}"
         );
     }
 }
 
 #[test]
 fn a_round_lug() {
-    check(Lug::Round);
+    check(Lug::Round, false);
 }
 
 #[test]
 fn a_square_lug() {
-    check(Lug::Square);
+    check(Lug::Square, false);
+}
+
+#[test]
+fn a_lug_with_a_spline_side() {
+    check(Lug::Parabola, false);
+}
+
+#[test]
+fn a_round_pocket() {
+    check(Lug::Round, true);
+}
+
+#[test]
+fn a_square_pocket() {
+    check(Lug::Square, true);
+}
+
+#[test]
+fn a_pocket_with_a_spline_floor() {
+    check(Lug::Parabola, true);
 }

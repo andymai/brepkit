@@ -990,7 +990,8 @@ fn rebuild_face_with_edge_images<S: BuildHasher>(
         .iter()
         .chain(inner_edges_list.iter().flatten())
         .any(|(eid, _)| {
-            non_degenerate_image_count(topo, *eid, edge_images) > 1 && expands(topo, *eid)
+            non_degenerate_image_count(topo, *eid, edge_images) > 1
+                && expands(topo, *eid, edge_images)
         });
 
     if !has_multi_split {
@@ -1034,10 +1035,21 @@ fn rebuild_face_with_edge_images<S: BuildHasher>(
 
 /// Whether an edge is replaced by its split images in a face no section
 /// crosses: an open edge's images chain from its start to its end whatever
-/// its curve, while a closed curve's wrap its seam and stay whole here.
-fn expands(topo: &Topology, eid: EdgeId) -> bool {
-    topo.edge(eid).is_ok_and(|e| {
-        matches!(e.curve(), brepkit_topology::edge::EdgeCurve::Line) || e.start() != e.end()
+/// its curve, and so do a closed B-spline's from its vertex round to it,
+/// where there are three or more (each way round, two share both their ends).
+/// Other closed curves' images wrap their seam and stay whole here.
+fn expands<S: BuildHasher>(
+    topo: &Topology,
+    eid: EdgeId,
+    edge_images: &HashMap<EdgeId, Vec<EdgeId>, S>,
+) -> bool {
+    use brepkit_topology::edge::EdgeCurve;
+    topo.edge(eid).is_ok_and(|e| match e.curve() {
+        EdgeCurve::Line => true,
+        EdgeCurve::NurbsCurve(_) => {
+            e.start() != e.end() || non_degenerate_image_count(topo, eid, edge_images) > 2
+        }
+        EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_) => e.start() != e.end(),
     })
 }
 
@@ -1074,7 +1086,7 @@ fn expand_edge<S: BuildHasher>(
     fwd: bool,
     edge_images: &HashMap<EdgeId, Vec<EdgeId>, S>,
 ) -> Vec<OrientedEdge> {
-    if !expands(topo, eid) {
+    if !expands(topo, eid, edge_images) {
         return vec![OrientedEdge::new(eid, fwd)];
     }
     let real_imgs: Vec<EdgeId> = match edge_images.get(&eid) {
@@ -3078,12 +3090,27 @@ fn build_section_edges(
                         let along_partner_edge = opposing_face.is_some_and(|of| {
                             runs_along_a_straight_edge_of(topo, of, raw_start, raw_end, tol)
                         });
+                        // An end at a loose boundary edge's vertex lies off
+                        // a B-spline face by up to that edge's tolerance.
+                        let reach = if matches!(face.surface(), FaceSurface::Nurbs(_)) {
+                            [edge.start(), edge.end()]
+                                .into_iter()
+                                .filter_map(|v| {
+                                    crate::pave_filler::section_tolerance::boundary_pave_reach(
+                                        topo, arena, face_id, v,
+                                    )
+                                })
+                                .fold(0.0, f64::max)
+                        } else {
+                            0.0
+                        };
                         let Some(clipped_list) = clip_section_to_face_boundary(
                             topo,
                             face_id,
                             raw_start,
                             raw_end,
                             tol,
+                            reach,
                             face_loops,
                             None,
                             coplanar,
@@ -5415,6 +5442,7 @@ fn clip_line_to_face_boundary(
         line_start,
         line_end,
         tol,
+        0.0,
         face_loops,
         keep_run_along,
         chords_are_edges,
@@ -5450,7 +5478,9 @@ fn runs_along_a_straight_edge_of(
 
 /// [`clip_line_to_face_boundary`], told whether the section runs along a
 /// straight edge of the face it is a section with: such a section is that
-/// face's own outline lying on this one, which the coplanar phase traces.
+/// face's own outline lying on this one, which the coplanar phase traces,
+/// and how far off a B-spline face the section may lie (`reach`: the
+/// tolerance of the boundary edges it ends at).
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn clip_section_to_face_boundary(
     topo: &Topology,
@@ -5458,6 +5488,7 @@ fn clip_section_to_face_boundary(
     line_start: Point3,
     line_end: Point3,
     tol: f64,
+    reach: f64,
     face_loops: &FaceLoopsCache,
     keep_run_along: Option<&dyn Fn(EdgeId) -> bool>,
     chords_are_edges: bool,
@@ -5476,7 +5507,9 @@ fn clip_section_to_face_boundary(
         && let Some(loops) = face_loops.get(topo, face_id)
         && (1..8).all(|k| {
             let p = line_start + (line_end - line_start) * (f64::from(k) / 8.0);
-            loops.distance_to_surface(p).is_some_and(|d| d <= 1e-6)
+            loops
+                .distance_to_surface(p)
+                .is_some_and(|d| d <= reach.max(1e-6))
                 && loops.to_uv(p).is_some_and(|q| loops.contains(q))
         })
     {

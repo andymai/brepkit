@@ -9,16 +9,26 @@
 //! sides run on in behind the wall, by which it meets the round where its own
 //! surfaces do.
 //!
-//! What is carried on lies inside the part as it was, or the lug is left.
+//! A pocket of the same kind, sunk in the wall sideways, is the lug's mirror:
+//! filled, and cut out again with its sides carried on outward.
+//!
+//! What is carried on lies inside the part as it was (a pocket's, outside it),
+//! or the lug is left.
 
 use std::collections::HashSet;
 
 use brepkit_math::curves::Circle3D;
+use brepkit_math::madd::Madd;
+use brepkit_math::nurbs::curve::NurbsCurve;
+use brepkit_math::nurbs::knot_ops::curve_split;
+use brepkit_math::nurbs::projection::project_point_to_surface;
+use brepkit_math::nurbs::surface::NurbsSurface;
+use brepkit_math::tolerance::Tolerance;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
 use brepkit_topology::builder::make_planar_face_from_wire;
 use brepkit_topology::edge::{Edge, EdgeCurve, EdgeId};
-use brepkit_topology::explorer::{edge_to_face_map, face_edges, solid_faces};
+use brepkit_topology::explorer::{edge_to_face_map, face_edges, solid_edges, solid_faces};
 use brepkit_topology::face::{FaceId, FaceSurface};
 use brepkit_topology::shell::Shell;
 use brepkit_topology::solid::{Solid, SolidId};
@@ -28,13 +38,16 @@ use brepkit_topology::wire::{OrientedEdge, Wire, WireId};
 use crate::OperationsError;
 use crate::boolean::{BooleanOp, BooleanOptions, boolean_with_options};
 use crate::classify::PointClassification;
-use crate::fillet_over_recess::{ends, is_whole};
+use crate::fillet_over_recess::{dehomogenised, ends, is_whole, run_on as spline_run_on};
 
 /// More lugs than this are not taken off together.
 const MOST_LUGS: usize = 4;
 
 /// How far a side's direction may lean off the caps': a file's digits.
 const ALIKE: f64 = 1e-7;
+
+/// The farthest off its wall a walked contact counts as a fit of it.
+const MOST_FIT: f64 = 1e-4;
 
 /// How far the sides are carried on past the foot, over the radius, the
 /// farthest first.
@@ -43,13 +56,15 @@ const REACH: [f64; 3] = [2.0, 1.0, 0.5];
 /// Points a side carried on is read at.
 const SAMPLES: u32 = 16;
 
-/// A lug: the wall it stands on, the hole there, and its faces.
+/// A lug or pocket: the wall it stands on, the hole there, and its faces.
 struct Lug {
     host: FaceId,
     foot: WireId,
     faces: HashSet<FaceId>,
     /// Its two caps.
     caps: [FaceId; 2],
+    /// Whether it is a pocket: its caps face each other.
+    sunk: bool,
 }
 
 /// `edges` of `solid` rounded at `radius` with the lugs on the walls beside
@@ -80,7 +95,7 @@ pub fn fillet_over_lugs(
             log::debug!("fillet over lugs: a lug cannot be carried on inward");
             return Ok(None);
         };
-        tools.push(tool);
+        tools.push((tool, lug.sunk));
     }
     let Some(bare) = bare(topo, solid, &lugs)? else {
         log::debug!("fillet over lugs: the part is not whole without them");
@@ -90,16 +105,25 @@ pub fn fillet_over_lugs(
         log::debug!("fillet over lugs: the bare wall does not round");
         return Ok(None);
     };
+    // A contact walked along a B-spline wall is a fit, off the wall by more
+    // than the boolean's tolerance. A cap a radius below the rim cuts the wall
+    // right along it, and the two are one edge within the fit.
+    record_fits(topo, bare, rounded)?;
     let mut result = rounded;
-    for tool in tools {
+    for (tool, sunk) in tools {
         let exact = BooleanOptions {
             mesh_fallback: false,
             ..BooleanOptions::default()
         };
-        result = match boolean_with_options(topo, BooleanOp::Fuse, result, tool, exact) {
-            Ok(fused) => fused,
+        let op = if sunk {
+            BooleanOp::Cut
+        } else {
+            BooleanOp::Fuse
+        };
+        result = match boolean_with_options(topo, op, result, tool, exact) {
+            Ok(joined) => joined,
             Err(e) => {
-                log::debug!("fillet over lugs: a lug does not fuse back: {e}");
+                log::debug!("fillet over lugs: a lug does not go back: {e}");
                 return Ok(None);
             }
         };
@@ -119,6 +143,55 @@ pub fn fillet_over_lugs(
         }
     }
     Ok(is_whole(topo, solid, bare, rounded, result, radius)?.then_some(result))
+}
+
+/// Gives each B-spline edge of `rounded` that `bare` has not, beside a
+/// B-spline face, twice its largest measured distance off those faces as its
+/// tolerance, where that is past the linear tolerance and a fit's (up to
+/// [`MOST_FIT`]).
+fn record_fits(
+    topo: &mut Topology,
+    bare: SolidId,
+    rounded: SolidId,
+) -> Result<(), OperationsError> {
+    /// Places measured over each knot span.
+    const PER_SPAN: u32 = 4;
+    let linear = Tolerance::new().linear;
+    let mut fits: Vec<(EdgeId, f64)> = Vec::new();
+    let old = solid_edges(topo, bare)?;
+    for face in solid_faces(topo, rounded)? {
+        let FaceSurface::Nurbs(wall) = topo.face(face)?.surface() else {
+            continue;
+        };
+        for edge in face_edges(topo, face)? {
+            if old.contains(&edge) {
+                continue;
+            }
+            let EdgeCurve::NurbsCurve(curve) = topo.edge(edge)?.curve() else {
+                continue;
+            };
+            let mut off = 0.0_f64;
+            for span in curve.knots().windows(2) {
+                if span[1] <= span[0] {
+                    continue;
+                }
+                for k in 0..=PER_SPAN {
+                    let along = f64::from(k) / f64::from(PER_SPAN);
+                    let p = curve.evaluate((span[1] - span[0]).madd(along, span[0]));
+                    let foot = project_point_to_surface(wall, p, 1e-10)?;
+                    off = off.max(foot.distance);
+                }
+            }
+            fits.push((edge, 2.0 * off));
+        }
+    }
+    for (edge, off) in fits {
+        let edge = topo.edge_mut(edge)?;
+        if off > edge.tolerance().unwrap_or(linear) && off <= MOST_FIT {
+            edge.set_tolerance(Some(off));
+        }
+    }
+    Ok(())
 }
 
 /// The prisms standing on the faces beside `edges`, each on a hole of its own
@@ -168,12 +241,13 @@ fn lugs(topo: &Topology, solid: SolidId, edges: &[EdgeId]) -> Result<Vec<Lug>, O
             if !apart {
                 continue;
             }
-            if let Some(caps) = caps(topo, &faces)? {
+            if let Some((caps, sunk)) = caps(topo, &faces)? {
                 found.push(Lug {
                     host,
                     foot,
                     faces,
                     caps,
+                    sunk,
                 });
             }
         }
@@ -181,9 +255,13 @@ fn lugs(topo: &Topology, solid: SolidId, edges: &[EdgeId]) -> Result<Vec<Lug>, O
     Ok(found)
 }
 
-/// The two caps of a prism's faces. `None` where they are not two parallel
-/// planes facing apart, with planes and cylinders square to them between.
-fn caps(topo: &Topology, faces: &HashSet<FaceId>) -> Result<Option<[FaceId; 2]>, OperationsError> {
+/// The two caps of a prism's faces, and whether they face each other, as a
+/// pocket's do. `None` where they are not two parallel planes facing opposite
+/// ways, with faces square to them between.
+fn caps(
+    topo: &Topology,
+    faces: &HashSet<FaceId>,
+) -> Result<Option<([FaceId; 2], bool)>, OperationsError> {
     let mut planes = Vec::new();
     for &face in faces {
         if let Some(normal) = topo.face(face)?.effective_plane_normal() {
@@ -203,18 +281,43 @@ fn caps(topo: &Topology, faces: &HashSet<FaceId>) -> Result<Option<[FaceId; 2]>,
                     || match topo.face(face)?.surface() {
                         FaceSurface::Plane { normal, .. } => normal.dot(out).abs() <= ALIKE,
                         FaceSurface::Cylinder(c) => c.axis().cross(out).length() <= ALIKE,
-                        FaceSurface::Nurbs(_)
-                        | FaceSurface::Cone(_)
-                        | FaceSurface::Sphere(_)
-                        | FaceSurface::Torus(_) => false,
+                        FaceSurface::Nurbs(s) => is_swept(s, out),
+                        FaceSurface::Cone(_) | FaceSurface::Sphere(_) | FaceSurface::Torus(_) => {
+                            false
+                        }
                     };
             }
             if square {
-                return Ok(Some([a, b]));
+                let at = |face| -> Result<Point3, OperationsError> {
+                    let first = topo.wire(topo.face(face)?.outer_wire())?.edges()[0];
+                    Ok(topo.vertex(topo.edge(first.edge())?.start())?.point())
+                };
+                let sunk = out.dot(at(a)? - at(b)?) < 0.0;
+                return Ok(Some(([a, b], sunk)));
             }
         }
     }
     Ok(None)
+}
+
+/// Whether a B-spline surface is a curve swept straight along `way`.
+fn is_swept(surface: &NurbsSurface, way: Vec3) -> bool {
+    let (net, weights) = (surface.control_points(), surface.weights());
+    let along = |a: Point3, b: Point3| (b - a).cross(way).length() <= ALIKE * (b - a).length();
+    let same = |a: f64, b: f64| (a - b).abs() <= 1e-12 * a.abs();
+    let by_rows = net.len() == 2
+        && surface.degree_u() == 1
+        && net[0].iter().zip(&net[1]).all(|(&a, &b)| along(a, b))
+        && weights[0]
+            .iter()
+            .zip(&weights[1])
+            .all(|(&a, &b)| same(a, b));
+    by_rows
+        || surface.degree_v() == 1
+            && net
+                .iter()
+                .all(|row| row.len() == 2 && along(row[0], row[1]))
+            && weights.iter().all(|row| same(row[0], row[1]))
 }
 
 /// An end of a cap's outline where it comes down on the foot, run on.
@@ -227,8 +330,8 @@ struct RunOn {
 }
 
 /// The edge `oe`, its outline's last before the foot, carried on by `reach`
-/// past its end there. `None` for an edge that is no line or arc, or an arc
-/// that would come round on itself.
+/// past its end there. `None` for an ellipse, or an arc that would come round
+/// on itself.
 fn run_on(topo: &Topology, oe: OrientedEdge, reach: f64) -> Result<Option<RunOn>, OperationsError> {
     let edge = topo.edge(oe.edge())?;
     let (from, to) = ends(topo, oe)?;
@@ -262,7 +365,71 @@ fn run_on(topo: &Topology, oe: OrientedEdge, reach: f64) -> Result<Option<RunOn>
                 forward: oe.is_forward(),
             })
         }
-        EdgeCurve::NurbsCurve(_) | EdgeCurve::Ellipse(_) => None,
+        EdgeCurve::NurbsCurve(curve) => {
+            let (a, b) = if oe.is_forward() { (p, q) } else { (q, p) };
+            span(curve, a, b).and_then(|own| carried_on(&own, oe.is_forward(), reach))
+        }
+        EdgeCurve::Ellipse(_) => None,
+    })
+}
+
+/// The stretch of a B-spline curve between two points on it, `a` first.
+fn span(curve: &NurbsCurve, a: Point3, b: Point3) -> Option<NurbsCurve> {
+    let (t0, t1) = EdgeCurve::NurbsCurve(curve.clone()).domain_with_endpoints(a, b);
+    let (min, max) = curve.domain();
+    let near = 1e-9 * (max - min);
+    if t1 - t0 <= near || t0 < min - near || t1 > max + near {
+        return None;
+    }
+    let mut own = curve.clone();
+    if t1 < max - near {
+        own = curve_split(&own, t1).ok()?.0;
+    }
+    if t0 > min + near {
+        own = curve_split(&own, t0).ok()?.1;
+    }
+    Some(own)
+}
+
+/// A B-spline curve run on past one end by `reach`, its last polynomials
+/// unchanged. Its points run from the end it had.
+fn carried_on(curve: &NurbsCurve, at_end: bool, reach: f64) -> Option<RunOn> {
+    let (min, max) = curve.domain();
+    let was = if at_end { max } else { min };
+    let speed = curve.derivatives(was, 1).get(1)?.length();
+    if speed <= 0.0 {
+        return None;
+    }
+    let mut net: Vec<[f64; 4]> = curve
+        .control_points()
+        .iter()
+        .zip(curve.weights())
+        .map(|(p, &w)| [p.x() * w, p.y() * w, p.z() * w, w])
+        .collect();
+    let back = |knots: &[f64]| knots.iter().rev().map(|k| -k).collect::<Vec<_>>();
+    let step = reach / speed;
+    let knots = if at_end {
+        spline_run_on(&mut net, curve.knots(), curve.degree(), max + step)?
+    } else {
+        net.reverse();
+        let moved = spline_run_on(&mut net, &back(curve.knots()), curve.degree(), step - min)?;
+        net.reverse();
+        back(&moved)
+    };
+    if net.iter().any(|h| h[3] <= 0.0) {
+        return None;
+    }
+    let weights = net.iter().map(|h| h[3]).collect();
+    let points = net.into_iter().map(dehomogenised).collect();
+    let on = NurbsCurve::new(curve.degree(), knots, points, weights).ok()?;
+    let sign = if at_end { 1.0 } else { -1.0 };
+    let points = (0..=SAMPLES)
+        .map(|k| on.evaluate(was + sign * step * f64::from(k) / f64::from(SAMPLES)))
+        .collect();
+    Some(RunOn {
+        curve: EdgeCurve::NurbsCurve(on),
+        points,
+        forward: at_end,
     })
 }
 
@@ -322,7 +489,7 @@ fn tool(
         |topo: &Topology, v: VertexId| topo.vertex(v).map(brepkit_topology::vertex::Vertex::point);
     let (p, q) = (at(topo, from)?, at(topo, to)?);
     let high = out.dot(p - at(topo, ends(topo, other[0])?.0)?);
-    if high <= 0.0 || from == to {
+    if (high < 0.0) != lug.sunk || high.abs() <= ALIKE * radius || from == to {
         return Ok(None);
     }
     let whole = one_circle(topo, &outline)?;
@@ -333,15 +500,21 @@ fn tool(
         Some(circle) => circle.normal(),
         None => -out,
     };
+    let (down, side) = if lug.sunk {
+        (-down, PointClassification::Outside)
+    } else {
+        (down, PointClassification::Inside)
+    };
     let wire = if let Some(circle) = whole {
-        let Some(ring) = whole_circle(topo, solid, &circle, [p, q], first, out * high)? else {
+        let Some(ring) = whole_circle(topo, solid, side, &circle, [p, q], first, out * high)?
+        else {
             return Ok(None);
         };
         ring
     } else {
         let mut closed = None;
         for reach in REACH {
-            closed = closed_inside(topo, solid, &outline, reach * radius, out * high)?;
+            closed = closed_clear(topo, solid, side, &outline, reach * radius, out * high)?;
             if closed.is_some() {
                 break;
             }
@@ -354,7 +527,7 @@ fn tool(
     let wire = topo.add_wire(Wire::new(wire, true)?);
     let face = make_planar_face_from_wire(topo, wire)?;
     topo.face_mut(face)?.inner_wires_mut().extend(holes);
-    let tool = crate::extrude::extrude(topo, face, down, high)?;
+    let tool = crate::extrude::extrude(topo, face, down, high.abs())?;
     let report = crate::validate::validate_solid(topo, tool)?;
     if !report.is_valid() {
         log::debug!("fillet over lugs: a tool is not valid: {:?}", report.issues);
@@ -387,11 +560,12 @@ fn one_circle(
     Ok(one)
 }
 
-/// Whether each of `points` lies inside `solid` at the cap, the far cap
+/// Whether each of `points` lies on `side` of `solid` at the cap, the far cap
 /// `down` below it and half way.
-fn all_inside(
+fn all_on(
     topo: &Topology,
     solid: SolidId,
+    side: PointClassification,
     points: &[Point3],
     down: Vec3,
 ) -> Result<bool, OperationsError> {
@@ -399,7 +573,7 @@ fn all_inside(
         for share in [0.0, 0.5, 1.0] {
             let at = p - down * share;
             let class = crate::classify::classify_point(topo, solid, at, 0.0, 1e-6)?;
-            if class != PointClassification::Inside {
+            if class != side {
                 return Ok(false);
             }
         }
@@ -408,10 +582,11 @@ fn all_inside(
 }
 
 /// A cap whose one side is the arc `arc` of `circle` from `p` to `q`, as the
-/// whole circle, where the rest of it lies inside `solid`.
+/// whole circle, where the rest of it lies on `side` of `solid`.
 fn whole_circle(
     topo: &mut Topology,
     solid: SolidId,
+    side: PointClassification,
     circle: &Circle3D,
     [p, q]: [Point3; 2],
     arc: OrientedEdge,
@@ -422,7 +597,7 @@ fn whole_circle(
     let rest: Vec<Point3> = (1..SAMPLES)
         .map(|k| circle.evaluate(t0 + (t1 - t0) * f64::from(k) / f64::from(SAMPLES)))
         .collect();
-    if !all_inside(topo, solid, &rest, down)? {
+    if !all_on(topo, solid, side, &rest, down)? {
         return Ok(None);
     }
     // Its one vertex well inside, so no edge of the lug's lies on the wall.
@@ -433,20 +608,28 @@ fn whole_circle(
 }
 
 /// A cap's sides `outline`, its first and last carried on past the foot by
-/// `reach` and joined by a line, where all of that lies inside `solid`.
-fn closed_inside(
+/// `reach` and joined by a line, where all of that lies on `side` of `solid`.
+fn closed_clear(
     topo: &mut Topology,
     solid: SolidId,
+    side: PointClassification,
     outline: &[OrientedEdge],
     reach: f64,
     down: Vec3,
 ) -> Result<Option<Vec<OrientedEdge>>, OperationsError> {
-    if outline.len() < 2 {
-        return Ok(None);
-    }
     let (first, last) = (outline[0], outline[outline.len() - 1]);
     let back = OrientedEdge::new(first.edge(), !first.is_forward());
-    let (Some(a), Some(b)) = (run_on(topo, back, reach)?, run_on(topo, last, reach)?) else {
+    let Some(a) = run_on(topo, back, reach)? else {
+        return Ok(None);
+    };
+    // One edge from foot to foot is run on at its other end as it came out at
+    // the first.
+    let other = match (&a.curve, outline.len()) {
+        (EdgeCurve::NurbsCurve(curve), 1) => carried_on(curve, last.is_forward(), reach),
+        (_, 1) => None,
+        _ => run_on(topo, last, reach)?,
+    };
+    let Some(b) = other else {
         return Ok(None);
     };
     let n = a.points.len() - 1;
@@ -458,7 +641,7 @@ fn closed_inside(
         .copied()
         .chain(join)
         .collect();
-    if cross(&a.points, &b.points) || !all_inside(topo, solid, &inward, down)? {
+    if cross(&a.points, &b.points) || !all_on(topo, solid, side, &inward, down)? {
         return Ok(None);
     }
     // Each of the two sides is one edge through the wall, so no edge of the
@@ -476,11 +659,16 @@ fn closed_inside(
         };
         topo.add_edge(Edge::new(start, end, run.curve.clone()))
     };
-    let (into, on) = (add(&a, from, low), add(&b, to, high));
+    let mut ring = if outline.len() == 1 {
+        vec![OrientedEdge::new(add(&b, low, high), b.forward)]
+    } else {
+        let (into, on) = (add(&a, from, low), add(&b, to, high));
+        let mut ring = vec![OrientedEdge::new(into, !a.forward)];
+        ring.extend_from_slice(&outline[1..outline.len() - 1]);
+        ring.push(OrientedEdge::new(on, b.forward));
+        ring
+    };
     let join = topo.add_edge(Edge::new(high, low, EdgeCurve::Line));
-    let mut ring = vec![OrientedEdge::new(into, !a.forward)];
-    ring.extend_from_slice(&outline[1..outline.len() - 1]);
-    ring.push(OrientedEdge::new(on, b.forward));
     ring.push(OrientedEdge::new(join, true));
     Ok(Some(ring))
 }
