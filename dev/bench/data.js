@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798804426487,
+  "lastUpdate": 1798806664640,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -87911,6 +87911,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 28825655,
             "range": "± 96296",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "89079977e5d5f0fc5dbe7c179ddd5e21ef535014",
+          "message": "fix(blend): cut a closed edge exactly where a contact splits it (#3190)\n\n## Summary\n\nA round taller than a low boss's wall pivots on the wall's far edge, and\nthe band's seam splits that closed edge in two. Where the edge is a\nclosed spline, both parts kept the whole curve. If the curve also starts\naway from the edge's vertex, the two parts read as the same arc, so the\ncontact's direction came out backward. The boss was then built inside\nout with no error: on a rod of radius 10 with a round of 2.5, 123.3 was\ntaken off where 21.7 is right.\n\nEach part now takes its own span. The closed spline is turned to start\nat the edge's vertex and split exactly there and at the contact.\n`rotated`, which the chamfer builder already had for this, moves to\n`builder_utils`.\n\n## Tests\n\n- `crates/operations/tests/fillet_taller_than_a_low_boss.rs` (new):\nbosses on straight and tapered rods, with the volume taken off compared\nwith a numeric integral of the pivoting ball to 1e-3, and with the part\nturned and mirrored. It fails on main.\n- Every crate's tests pass on this branch.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes inside-out fillets when a round taller than a low boss’s wall\nsplits a closed edge, causing 123.3 to be removed instead of 21.7 in the\nradius-10, round-2.5 case. Each piece now follows its own span,\nincluding closed splines with periodic knots extending past the domain.\n\n**Tests**\n- Adds fillet coverage for straight and tapered rods, comparing removed\nvolume with a numeric integral to 1e-3.\n\n<sup>Written for commit 77ecb8ff70e5cebf63ae1b7fbfd9cc4bea5af42a.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3190?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2027-01-01T04:25:40-08:00",
+          "tree_id": "370c521e68b12505a4f539488092c9847c6891bc",
+          "url": "https://github.com/andymai/brepkit/commit/89079977e5d5f0fc5dbe7c179ddd5e21ef535014"
+        },
+        "date": 1798806651034,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1277447,
+            "range": "± 62827",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1363472,
+            "range": "± 44242",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 19790,
+            "range": "± 77",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 791480,
+            "range": "± 3257",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 29024342,
+            "range": "± 302576",
             "unit": "ns/iter"
           }
         ]
