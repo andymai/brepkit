@@ -150,8 +150,9 @@ impl Section {
         (q - self.centre).dot(n) / n.length().max(f64::MIN_POSITIVE)
     }
 
-    /// Whether the round takes off `q`, a point of the part.
-    fn takes(&self, q: Point3) -> bool {
+    /// Whether the round takes off `q`, a point of the part, or one up to
+    /// `slack` under the round.
+    fn takes(&self, q: Point3, slack: f64) -> bool {
         let r = self.radius();
         let cos =
             ((self.held - self.centre).dot(self.free - self.centre) / (r * r)).clamp(-1.0, 1.0);
@@ -159,7 +160,7 @@ impl Section {
         // edge, near enough, for walls that bend little over the round.
         let corner = r / (0.5 * (1.0 + cos)).sqrt().max(0.05);
         let d = (q - self.centre).length();
-        d > r && d < 1.5 * corner && self.inside(q).iter().all(|&x| x > 0.0)
+        d > r - slack && d < 1.5 * corner && self.inside(q).iter().all(|&x| x > 0.0)
     }
 }
 
@@ -303,14 +304,14 @@ impl Chain {
         })
     }
 
-    fn takes(&self, q: Point3) -> bool {
+    fn takes(&self, q: Point3, slack: f64) -> bool {
         if !self.near(q) {
             return false;
         }
         let ((run, s), section) = self.place(q);
         #[allow(clippy::cast_precision_loss)]
         let at = run as f64 + s;
-        section.takes(q)
+        section.takes(q, slack)
             && (self.closed
                 || (at >= self.span.0 && at <= self.span.1 && section.off_plane(q).abs() < 1e-6))
     }
@@ -930,6 +931,38 @@ fn into(
     Ok(outward(topo, face, q)?.cross(step).normalize().ok())
 }
 
+/// Whether `beyond` rises out of `narrow` over a concave crease, read at the
+/// place nearest `p` of the edges they share.
+fn rises(topo: &Topology, narrow: FaceId, beyond: FaceId, p: Point3) -> Result<bool, BlendError> {
+    let edges = |face: FaceId| -> Result<Vec<EdgeId>, BlendError> {
+        Ok(outward_wires(topo, face, false)?
+            .into_iter()
+            .flatten()
+            .map(|oe| oe.edge())
+            .collect())
+    };
+    let own = edges(narrow)?;
+    let mut nearest: Option<(f64, EdgeId, f64, Point3)> = None;
+    for edge in edges(beyond)?.into_iter().filter(|e| own.contains(e)) {
+        let curve = Curve::read(topo, edge)?;
+        for k in 1..ON_EDGE {
+            let along = f64::from(k) / f64::from(ON_EDGE);
+            let q = curve.at(curve.param(along));
+            let off = (q - p).length();
+            if nearest.is_none_or(|(least, ..)| off < least) {
+                nearest = Some((off, edge, along, q));
+            }
+        }
+    }
+    let Some((_, edge, along, q)) = nearest else {
+        return Ok(false);
+    };
+    let Some(way) = into(topo, beyond, edge, along)? else {
+        return Ok(false);
+    };
+    Ok(way.dot(outward(topo, narrow, q)?) > 1e-6)
+}
+
 /// A stretch of a closed chain's free side over one face.
 struct Stretch {
     face: FaceId,
@@ -1034,8 +1067,12 @@ fn route<'a>(
             let on = into(topo, face, edge, along)?.map_or(0.0, |d| d.dot(ahead));
             faces.push((on, face));
         }
-        // Which way the contact crosses the edge of its own face is certain.
-        let own = faces.iter().find(|f| f.1 == run.free).copied();
+        // Which way the contact crosses the edge of its own face is certain,
+        // but for a seam, which has the face on both sides.
+        let own = faces
+            .iter()
+            .find(|f| f.1 == run.free && node.faces.len() > 1)
+            .copied();
         if let Some((on, face)) = own
             && node.side == Side::Free
             && on.abs() > 1e-3
@@ -1636,6 +1673,179 @@ fn rest(
     }
 }
 
+/// The seams of the faces beyond that end at a corner the round takes off,
+/// each carried on along its line to the round's side, which is cut in two
+/// there: the longer edge by the seam's.
+fn carry_seams(
+    topo: &mut Topology,
+    chain: &Chain,
+    nodes: &[Node],
+    beside: &HashMap<EdgeId, Vec<FaceId>>,
+    pieces: &mut Vec<Piece>,
+) -> Result<HashMap<EdgeId, EdgeId>, BlendError> {
+    let mut carried = HashMap::new();
+    let mut faces: Vec<FaceId> = pieces
+        .iter()
+        .filter(|p| !p.held && chain.runs.iter().all(|r| r.free != p.face))
+        .map(|p| p.face)
+        .collect();
+    faces.sort_unstable_by_key(|f| f.index());
+    faces.dedup();
+    for face in faces {
+        let wires = outward_wires(topo, face, false)?;
+        let mut times: HashMap<EdgeId, usize> = HashMap::new();
+        for oe in wires.iter().flatten() {
+            *times.entry(oe.edge()).or_default() += 1;
+        }
+        let mut seams: Vec<EdgeId> = times
+            .iter()
+            .filter(|(edge, times)| **times == 2 && !nodes.iter().any(|n| n.on(**edge)))
+            .map(|(edge, _)| *edge)
+            .collect();
+        seams.sort_unstable_by_key(|e| e.index());
+        for seam in seams {
+            let data = topo.edge(seam)?.clone();
+            if !matches!(data.curve(), EdgeCurve::Line) {
+                continue;
+            }
+            for (near, far) in [(data.start(), data.end()), (data.end(), data.start())] {
+                // Its corner goes where the round crosses an edge that
+                // meets it there and takes off the end at the corner.
+                let q = topo.vertex(near)?.point();
+                if !chain.takes(q, 0.0) || !taken_at(topo, chain, nodes, beside, near)? {
+                    continue;
+                }
+                let Some((k, at, p)) =
+                    ahead_of(topo, chain, face, pieces, (topo.vertex(far)?.point(), q))?
+                else {
+                    continue;
+                };
+                let vertex = topo.add_vertex(Vertex::new(p, 1e-7));
+                let whole = pieces[k].clone();
+                let curve = Curve::read(topo, whole.edge)?;
+                let tolerance = topo.edge(whole.edge)?.tolerance();
+                let mut halves = Vec::with_capacity(2);
+                for (from, to, a, b) in [(whole.from, vertex, 0.0, at), (vertex, whole.to, at, 1.0)]
+                {
+                    let edge = topo.add_edge(Edge::with_tolerance(
+                        from,
+                        to,
+                        curve.piece(a, b)?,
+                        tolerance,
+                    ));
+                    let half = f64::midpoint(a, b);
+                    let middle = curve.at(curve.param(half));
+                    halves.push(Piece {
+                        edge,
+                        from,
+                        to,
+                        middle,
+                        section: chain.place(middle).1,
+                        ahead: curve.at(curve.param((b - a).madd(1e-3, half))) - middle,
+                        ..whole.clone()
+                    });
+                }
+                pieces.splice(k..=k, halves);
+                let (start, end) = if near == data.start() {
+                    (vertex, far)
+                } else {
+                    (far, vertex)
+                };
+                let longer = topo.add_edge(Edge::with_tolerance(
+                    start,
+                    end,
+                    EdgeCurve::Line,
+                    data.tolerance(),
+                ));
+                carried.insert(seam, longer);
+                break;
+            }
+        }
+    }
+    Ok(carried)
+}
+
+/// Whether the round takes off an end at `corner` of an edge beside its
+/// narrow face.
+fn taken_at(
+    topo: &Topology,
+    chain: &Chain,
+    nodes: &[Node],
+    beside: &HashMap<EdgeId, Vec<FaceId>>,
+    corner: VertexId,
+) -> Result<bool, BlendError> {
+    for (&edge, on) in beside {
+        let data = topo.edge(edge)?;
+        let (start, end) = (data.start() == corner, data.end() == corner);
+        if !(start || end) || !on.iter().any(|f| chain.runs.iter().any(|r| r.free == *f)) {
+            continue;
+        }
+        let first = nodes
+            .iter()
+            .filter_map(|n| n.edge.filter(|(e, _)| *e == edge))
+            .map(|(_, at)| if start { at } else { 1.0 - at })
+            .fold(1.0, f64::min);
+        let curve = Curve::read(topo, edge)?;
+        let half = 0.5 * first;
+        let half = if start { half } else { 1.0 - half };
+        if chain.takes(curve.at(curve.param(half)), 0.0) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Where the line from `far` through `q`, a seam of `face`, carried on past
+/// `q` first meets the round's side on the face: the piece, how far along
+/// it, and the point.
+fn ahead_of(
+    topo: &Topology,
+    chain: &Chain,
+    face: FaceId,
+    pieces: &[Piece],
+    (far, q): (Point3, Point3),
+) -> Result<Option<(usize, f64, Point3)>, BlendError> {
+    let line = (q - far).normalize()?;
+    let radius = chain.runs[0].sections[0].radius();
+    let side = outward(topo, face, q)?.cross(line);
+    let mut best: Option<(f64, usize, f64, Point3)> = None;
+    for (k, piece) in pieces.iter().enumerate() {
+        if piece.held || piece.face != face {
+            continue;
+        }
+        let curve = Curve::read(topo, piece.edge)?;
+        let point = |f: f64| curve.at(curve.param(f));
+        let off = |f: f64| (point(f) - q).dot(side);
+        for step in 0..ALONG {
+            let [mut lo, mut hi] = [step, step + 1].map(|i| f64::from(i) / f64::from(ALONG));
+            let below = off(lo) < 0.0;
+            if below == (off(hi) < 0.0) {
+                continue;
+            }
+            for _ in 0..60 {
+                let mid = f64::midpoint(lo, hi);
+                if (off(mid) < 0.0) == below {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            let at = f64::midpoint(lo, hi);
+            let p = point(at);
+            let on = (p - q).dot(line);
+            // On the seam's line, and not the face's other side.
+            if on <= 0.0
+                || (p - q - line * on).length() > LOOSE * radius
+                || best.is_some_and(|(b, ..)| b <= on)
+            {
+                continue;
+            }
+            best = Some((on, k, at, p));
+        }
+    }
+    Ok(best.map(|(_, k, at, p)| (k, at, p)))
+}
+
 #[allow(clippy::too_many_lines)]
 fn make(
     topo: &mut Topology,
@@ -1685,7 +1895,7 @@ fn make(
         nodes.extend(crossings(topo, chain, (edge, on), side, &corners)?);
     }
     log::debug!("cut off: {} crossings", nodes.len());
-    let (pieces, joins) = if chain.closed {
+    let (mut pieces, joins) = if chain.closed {
         closed_sides(topo, chain, &nodes, &beside)?
     } else {
         open_sides(topo, chain, &nodes)?
@@ -1724,6 +1934,8 @@ fn make(
     if !pieces.iter().any(|p| !p.held && !free.contains(&p.face)) {
         return Err(failure("a round no wider than its faces"));
     }
+
+    let carried = carry_seams(topo, chain, &nodes, &beside, &mut pieces)?;
 
     let mut new_faces = Vec::new();
     // The bands.
@@ -1791,6 +2003,10 @@ fn make(
             parts.insert(edge, vec![None]);
             continue;
         }
+        if let Some(&longer) = carried.get(&edge) {
+            parts.insert(edge, vec![Some(longer)]);
+            continue;
+        }
         let curve = Curve::read(topo, edge)?;
         let data = topo.edge(edge)?.clone();
         let mut stops: Vec<(f64, VertexId)> = nodes
@@ -1805,13 +2021,27 @@ fn make(
         let whole = stops.is_empty();
         stops.insert(0, (0.0, data.start()));
         stops.push((1.0, data.end()));
+        let beside_round = beside[&edge]
+            .iter()
+            .any(|f| held.contains(f) || free.contains(f));
         let mut made = Vec::new();
         for pair in stops.windows(2) {
-            let taken = |f: f64| {
-                chain.takes(curve.at(curve.param((pair[1].0 - pair[0].0).madd(f, pair[0].0))))
+            let taken = |f: f64| -> Result<bool, BlendError> {
+                let q = curve.at(curve.param((pair[1].0 - pair[0].0).madd(f, pair[0].0)));
+                let radius = chain.runs[0].sections[0].radius();
+                let loose = LOOSE * radius;
+                // An edge of the round's own faces lies off the ball all
+                // along, but for how loosely it is held.
+                if !chain.takes(q, if beside_round { loose } else { 0.0 }) {
+                    return Ok(false);
+                }
+                // Past a concave crease the part reaches out of both.
+                let run = &chain.runs[chain.place(q).0.0];
+                Ok(beside_round
+                    || (out_of(topo, run.held, q)? < loose && out_of(topo, run.free, q)? < loose))
             };
-            let middle = taken(0.5);
-            if taken(0.25) != middle || taken(0.75) != middle {
+            let middle = taken(0.5)?;
+            if taken(0.25)? != middle || taken(0.75)? != middle {
                 return Err(failure("an edge that crosses the round unseen"));
             }
             // Taken off though it runs on past the band: a bore whose mouth
@@ -1845,6 +2075,10 @@ fn make(
                 piece.section.held - piece.section.free
             } else if free.contains(&face) {
                 piece.section.free - piece.section.held
+            } else if rises(topo, chain.runs[piece.run].free, face, piece.middle)? {
+                // Over a concave crease the face is carried on to the round
+                // from where it is.
+                piece.middle - piece.section.centre
             } else {
                 piece.section.centre - piece.middle
             };
