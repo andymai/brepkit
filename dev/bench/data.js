@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798801878431,
+  "lastUpdate": 1798802155208,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -87803,6 +87803,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 17833390,
             "range": "± 302539",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7711d8371f9067474012a9a32c06ee70eec5b494",
+          "message": "fix(blend): round two splines that turn by a hair at their join (#3183)\n\nTwo splines of a plate's outline that run on into each other could not\nbe rounded together where they turn by a hair (1e-5 to 1e-3 rad) at\ntheir join. The fillet was refused with a trimming failure, or came back\nwith a sliver face a few microns wide between the two rounds.\n\n## Cause\n\n- Each round ends on a section square to its own spline, so the two ends\nlie up to a radius times the turn apart. The trim matches contacts' ends\nwithin 1e-6.\n- The hand-over at tangent walls, which puts both rounds' ends on one\nsection, took such a join for exactly smooth. It then gave up where both\nrounds stop short of the walls' crossing or both run past it, which is\nwhat a small turn does.\n- Where a contact's end lay between 1e-7 and 1e-6 off the walls' shared\nedge, that edge was split without giving each piece its own span. One\npiece could then keep the wrong one, which left an invalid solid.\n\n## Change\n\n- Where two walked rounds end within 2e-3 radii of the crossing, both\nend sections are put on it. Exact cylinders between planes keep the way\nthey had.\n- A spline edge split at a point off it by more than the vertex\ntolerance gets a curve of its own for each piece.\n\n## Tests\n\n`fillet_outline_turning_by_a_hair.rs` rounds the outline of a plate with\nleaning walls, a straight edge and two splines that meet at a tip. It\nrounds the two splines alone and all three edges, at three leans, turns\nfrom -1e-3 to 5e-4, and with the edge below the tip exact or bowed by\n5e-6, as built, turned and mirrored. The volume taken off at two radii\ngives the limit for a small round, which is compared with the corner's\nsection integrated along the edges, within 0.1%. All three tests fail\nwithout the change.\n\nNot covered: with the walls leaning out, the straight edge and a spline\npicked together are refused at their corner. That happens with no turn\nat the tip as well, so it is a separate fault, and the test rounds only\nthe two splines there.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes tiny-turn joins between outline splines that previously caused\ntrimming failures or micron-wide sliver faces. The round ends now align\nat the walls’ crossing when needed, and the fillet retries without that\nadjustment if it prevents closure.\n\n- Aligns only separated spline-round ends near the crossing; exact\ncylinders keep their existing behavior.\n- Gives each spline piece its own curve span when a split point is\nbeyond vertex tolerance.\n- At kinks, tries each wider fallback with and without the alignment\nbefore moving to the next setting.\n- Still does not fix selecting a straight edge and spline together at a\ncorner where the walls lean outward.\n\n<sup>Written for commit b9238f5d71a2e75c7a96007b232df8f6cfa2b9e6.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3183?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2027-01-01T03:09:08-08:00",
+          "tree_id": "6a5b8beeafab89215cb4f9da654e76600d3e2bb5",
+          "url": "https://github.com/andymai/brepkit/commit/7711d8371f9067474012a9a32c06ee70eec5b494"
+        },
+        "date": 1798802137597,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1024980,
+            "range": "± 1730",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1104073,
+            "range": "± 34002",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 16653,
+            "range": "± 150",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 642447,
+            "range": "± 6479",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 23597532,
+            "range": "± 63563",
             "unit": "ns/iter"
           }
         ]
