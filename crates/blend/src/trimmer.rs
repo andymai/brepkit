@@ -2336,13 +2336,20 @@ pub fn nearest_on_edge(curve: &EdgeCurve, (a, b): (Point3, Point3), q: Point3) -
 /// on the seam and the contact curve's parameter there. The seam may be
 /// straight (a ruled or extruded wall's) or curved (a ball's meridian, a
 /// revolved wall's profile).
+///
+/// A stored seam may stand off its own surface (a file's edges are good to
+/// their tolerance, not to the solver's), and the contact, which lies on the
+/// surface, then passes it by as much.
 fn contact_crosses_own_seam(
     topo: &Topology,
+    surface: &FaceSurface,
     wire_ids: &[WireId],
     contact_edge: EdgeId,
 ) -> Result<Option<(Point3, f64)>, BlendError> {
     /// How far a fitted contact may pass from the seam it crosses.
     const ON_SEAM: f64 = 1e-4;
+    /// How far off its surface a stored seam may stand and still be crossed.
+    const SEAM_OFF: f64 = 1e-2;
     let contact = topo.edge(contact_edge)?;
     let (cs, ce) = (
         topo.vertex(contact.start())?.point(),
@@ -2350,6 +2357,7 @@ fn contact_crosses_own_seam(
     );
     let curve = contact.curve();
     let (d0, d1) = curve.domain_with_endpoints(cs, ce);
+    let closed = (cs - ce).length() <= VERTEX_TOL;
     for &wire_id in wire_ids {
         let wire = topo.wire(wire_id)?;
         for (position, oriented) in wire.edges().iter().enumerate() {
@@ -2382,23 +2390,49 @@ fn contact_crosses_own_seam(
                 }
             }
             let (low, high) = (d0.min(d1), d0.max(d1));
-            let mut lo = (best.0 - step.abs()).clamp(low, high);
-            let mut hi = (best.0 + step.abs()).clamp(low, high);
-            for _ in 0..200 {
-                if hi - lo <= f64::EPSILON * lo.abs().max(hi.abs()).max(1.0) {
-                    break;
+            let refined = |about: f64| {
+                let mut lo = (about - step.abs()).clamp(low, high);
+                let mut hi = (about + step.abs()).clamp(low, high);
+                for _ in 0..200 {
+                    if hi - lo <= f64::EPSILON * lo.abs().max(hi.abs()).max(1.0) {
+                        break;
+                    }
+                    let m1 = lo + (hi - lo) / 3.0;
+                    let m2 = hi - (hi - lo) / 3.0;
+                    if off(m1) < off(m2) {
+                        hi = m2;
+                    } else {
+                        lo = m1;
+                    }
                 }
-                let m1 = lo + (hi - lo) / 3.0;
-                let m2 = hi - (hi - lo) / 3.0;
-                if off(m1) < off(m2) {
-                    hi = m2;
-                } else {
-                    lo = m1;
-                }
-            }
-            let t = 0.5 * (lo + hi);
-            if off(t) > ON_SEAM {
+                0.5 * (lo + hi)
+            };
+            // A closed contact's two ends are one point: the crossing may
+            // lie just before the curve's end as well as just past its start.
+            let about: &[f64] = if closed && (best.0 - d0).abs().min((best.0 - d1).abs()) <= 0.0 {
+                &[d0, d1]
+            } else {
+                &[best.0]
+            };
+            let Some(t) = about
+                .iter()
+                .map(|&t| refined(t))
+                .min_by(|&a, &b| off(a).total_cmp(&off(b)))
+            else {
                 continue;
+            };
+            let passes = off(t);
+            if passes > ON_SEAM {
+                let q = curve.evaluate_with_endpoints(t, cs, ce);
+                let stands_off = nearest(q)
+                    .and_then(|on| {
+                        let (u, v) = surface.project_point(on)?;
+                        Some((surface.evaluate(u, v)? - on).length())
+                    })
+                    .unwrap_or(0.0);
+                if passes > SEAM_OFF || passes > 2.0f64.madd(stands_off, ON_SEAM) {
+                    continue;
+                }
             }
             let q = curve.evaluate_with_endpoints(t, cs, ce);
             let Some(point) = nearest(q) else {
@@ -2408,7 +2442,6 @@ fn contact_crosses_own_seam(
             // A closed contact may run through the seam's foot (a round
             // swallowing a ledge, its band meeting the wall beyond along the
             // wall's rim): it is cut there all the same.
-            let closed = (cs - ce).length() <= VERTEX_TOL;
             if (!closed && ((point - a).length() <= clear || (point - b).length() <= clear))
                 || (point - cs).length() <= clear
                 || (point - ce).length() <= clear
@@ -2951,13 +2984,15 @@ fn rebuild_mapped_parametric_face(
     // parameter there.
     let mut closed_seam_splits: std::collections::HashMap<usize, (VertexId, f64)> =
         std::collections::HashMap::new();
-    if surface_u_period(&surface).is_some() {
+    if surface_u_period(&surface).is_some() || surface_v_period(&surface).is_some() {
         for index in 0..contact_edges.len() {
             let contact_edge = contact_edges[index];
             if restrictions[index].source_edges.is_empty() {
                 continue;
             }
-            let Some((point, t)) = contact_crosses_own_seam(topo, &wire_ids, contact_edge)? else {
+            let Some((point, t)) =
+                contact_crosses_own_seam(topo, &surface, &wire_ids, contact_edge)?
+            else {
                 continue;
             };
             let seam_vertex = mapped_vertex_for_point(
@@ -3160,7 +3195,10 @@ fn rebuild_mapped_parametric_face(
                             }
                         }
                         let tt = refined_minimum(miss_at, best_t, step, span);
-                        beside |= open_end && inside(tt);
+                        // An edge being rounded goes with what is cut off.
+                        beside |= open_end
+                            && inside(tt)
+                            && !restriction_for_edge.contains_key(&oriented.edge());
                         if miss_at(tt) > 1e-6 {
                             continue;
                         }
@@ -3191,11 +3229,8 @@ fn rebuild_mapped_parametric_face(
                         EdgeCurve::NurbsCurve(spline) if gap <= 1e-6 && s == t => {
                             Some(closed_spline_pieces(spline, sp, tt, point)?)
                         }
-                        EdgeCurve::NurbsCurve(_) | EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_)
-                            if gap <= 1e-6 =>
-                        {
-                            None
-                        }
+                        EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_) if gap <= 1e-6 => None,
+                        EdgeCurve::NurbsCurve(_) if gap <= VERTEX_TOL => None,
                         EdgeCurve::NurbsCurve(_) => Some(
                             spline_pieces_meeting_at(curve, (d0, tt, d1), point)
                                 .ok_or(BlendError::TrimmingFailure { face: face_id })?,
@@ -3264,7 +3299,7 @@ fn rebuild_mapped_parametric_face(
     // postassembly incidence audit. Reuse the first seam connector for its
     let mut seam_edges: std::collections::HashMap<(u64, u64, u64, u64, u64, u64), EdgeId> =
         std::collections::HashMap::new();
-    let period = surface_u_period(&surface);
+    let period = surface_u_period(&surface).or_else(|| surface_v_period(&surface));
     let mut result_wires = Vec::with_capacity(wire_ids.len());
     let mut new_edges: Vec<EdgeId> = contact_pieces.iter().flatten().copied().collect();
     let mut connector_pcurves = Vec::new();

@@ -5,11 +5,49 @@
 //! A spine represents the guideline along which a fillet or chamfer is
 //! computed. It may consist of multiple edges forming a G1-continuous chain.
 
+use std::cell::Cell;
+
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
 use brepkit_topology::edge::EdgeId;
+use brepkit_topology::vertex::VertexId;
 
 use crate::BlendError;
+
+thread_local! {
+    /// Whether a corner a file stores off its faces by its digits is taken as
+    /// it is: a round between two planes ends where its edge is drawn to, and
+    /// a contact ends on a corner's edge only to rounding.
+    static AS_DRAWN: Cell<bool> = const { Cell::new(false) };
+    /// Whether an allowance was made for such a corner.
+    static ALLOWED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Runs `build` with an allowance for corners a file stores off their faces by
+/// its digits, or with such corners taken as they are if `as_drawn`. Tells as
+/// well whether an allowance was made.
+pub fn with_ends<T>(as_drawn: bool, build: impl FnOnce() -> T) -> (T, bool) {
+    struct Back(bool, bool);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            AS_DRAWN.set(self.0);
+            ALLOWED.set(self.1);
+        }
+    }
+    let _back = Back(AS_DRAWN.replace(as_drawn), ALLOWED.replace(false));
+    let built = build();
+    (built, ALLOWED.get())
+}
+
+/// Notes that an allowance was made for a corner, for [`with_ends`].
+pub(crate) fn note_allowance() {
+    ALLOWED.set(true);
+}
+
+/// Whether corners are taken as they are drawn, see [`with_ends`].
+pub(crate) fn as_drawn() -> bool {
+    AS_DRAWN.get()
+}
 
 /// An ordered chain of edges forming the fillet guideline.
 #[derive(Debug, Clone)]
@@ -25,6 +63,9 @@ pub struct Spine {
     length: f64,
     /// Whether the chain forms a closed loop.
     is_closed: bool,
+    /// Whether no other blend that keeps to its edge ends where this one
+    /// starts, and where it ends.
+    on_faces: [bool; 2],
 }
 
 /// Samples per curved edge when its length is summed from chords.
@@ -72,6 +113,7 @@ impl Spine {
             params: vec![0.0, length],
             length,
             is_closed: topo.edge(edge_id)?.start() == topo.edge(edge_id)?.end(),
+            on_faces: [false; 2],
         })
     }
 
@@ -141,7 +183,39 @@ impl Spine {
             params,
             length: cumulative,
             is_closed: first_start == last_end,
+            on_faces: [false; 2],
         })
+    }
+
+    /// Notes that no other blend that keeps to its edge ends at `vertex`, an
+    /// end of this one: it may be moved there on to the line its faces meet in.
+    pub(crate) fn ends_on_faces_at(
+        &mut self,
+        topo: &Topology,
+        vertex: VertexId,
+    ) -> Result<(), BlendError> {
+        let ends = [(0, true), (self.edges.len() - 1, false)];
+        for (at, (k, first)) in ends.into_iter().enumerate() {
+            let edge = topo.edge(self.edges[k])?;
+            let end = if self.directions[k] == first {
+                edge.start()
+            } else {
+                edge.end()
+            };
+            self.on_faces[at] |= end == vertex;
+        }
+        Ok(())
+    }
+
+    /// Whether this blend's start, and its end, may be moved on to the line
+    /// its faces meet in.
+    #[must_use]
+    pub(crate) fn on_faces(&self) -> [bool; 2] {
+        if as_drawn() {
+            [false; 2]
+        } else {
+            self.on_faces
+        }
     }
 
     /// Total arc length.
