@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798807032043,
+  "lastUpdate": 1798807310110,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -88019,6 +88019,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 16247032,
             "range": "± 694225",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e9ec1f7331e1002be6ac6414da55a2caf376be57",
+          "message": "fix(math): cast rays at a surface whose knots are not clamped patch by patch (#3192)\n\n## Summary\n\n`RaySurface::new` declined a surface whose knot vector is not clamped.\nThe classifier then sampled the surface on a grid, which can step over a\ncrossing. On a turned B-spline end with a periodic knot vector, a ray\nthat crossed 0.25 from the rim was read as not crossing at all, and a\npoint inside the part came back as outside it.\n\nThe guard was there because the Bezier decomposition once read the end\nspans of such a knot vector wrongly. #2506 fixed that, so the guard is\nno longer needed and the patches are now used for these surfaces too.\nSurfaces with a weight that is not positive are still declined.\n\n## Tests\n\n- `rays_out_of_a_band_with_periodic_knots_cross_it_once` (new): a turned\nband of radius 1 on periodic knots. 360 rays from inside each cross it\nonce, on the cylinder to 1e-9. It fails on main, where the band is\ndeclined.\n- `a_ray_through_a_patch_whose_knots_are_not_clamped_is_sure` (new): one\ncrossing, and a count that is not in doubt. The neighbouring test of the\ngrid reading now uses negative weights, since unclamped knots no longer\nreach the grid.\n- `an_unclamped_surface_is_not_ready` is removed: it asserted the old\nguard.\n- Every crate's tests pass on this branch.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes ray casting at surfaces with unclamped knots so crossings and\nclosed faces are no longer missed.\n\n`RaySurface::new` previously declined such surfaces, and rays fell back\nto sampling on a grid that could step over a crossing: a point inside a\npart with a turned end on periodic knots read as outside it. The Bezier\ndecomposition reads these knots correctly, so the guard is removed and\nsurfaces are cast patch by patch. Surfaces with a non-positive weight\nare still declined.\n\nWhere the knots are not clamped, closure and period are now read from\nthe surface itself: periodic knots start and end inside the knot vector,\nleaving the first and last control rows apart, so the surface's two ends\nare compared directly. These periods are cached once per face.\n\n**Tests**\n- New test casts 360 rays through a band on periodic knots, each\ncrossing once on the cylinder; it fails on main.\n- New test casts rays out of a wall on periodic knots and sees its face\nacross the seam.\n- The grid-sampling test now uses negative weights, since unclamped\nknots no longer reach that path.\n\n<sup>Written for commit 4fc9ad92223a4adad24251ee12ca05c879002e32.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3192?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2027-01-01T04:33:12-08:00",
+          "tree_id": "7a23e1871ca81b41b671315812cb71befa663bf2",
+          "url": "https://github.com/andymai/brepkit/commit/e9ec1f7331e1002be6ac6414da55a2caf376be57"
+        },
+        "date": 1798807296273,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1021358,
+            "range": "± 3193",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1085368,
+            "range": "± 4020",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 16487,
+            "range": "± 45",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 635911,
+            "range": "± 2358",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 23028431,
+            "range": "± 85474",
             "unit": "ns/iter"
           }
         ]
