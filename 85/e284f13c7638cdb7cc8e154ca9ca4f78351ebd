@@ -1,0 +1,21 @@
+crates/operations/src/tessellate/nonplanar.rs
+  s_cafa1b29eba7d6::t_f5d1bb00f01a81 3080,3082-3083,4490-4513,4565,4594-4599,6751,6777-6778,6781
+crates/operations/tests/wall_with_a_stepped_seam.rs
+  s_cafa1b29eba7d6::t_9d33cb665a4a5d 9,12,14-15,17,21,165-214
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "85e284f13c7638cdb7cc8e154ca9ca4f78351ebd",
+  "prompts": {},
+  "sessions": {
+    "s_cafa1b29eba7d6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a32ef1b1-d640-4058-a083-975798c4f72a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
