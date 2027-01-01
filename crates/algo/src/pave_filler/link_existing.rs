@@ -693,12 +693,19 @@ fn try_link(
     };
     let boundary_curve = boundary_edge.curve();
 
-    let within = if let (EdgeCurve::NurbsCurve(_), EdgeCurve::NurbsCurve(_)) =
+    let within = if let (
+        EdgeCurve::NurbsCurve(_),
+        EdgeCurve::NurbsCurve(_) | EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_),
+    )
+    | (EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_), EdgeCurve::NurbsCurve(_)) =
         (section_curve, boundary_curve)
     {
         // A B-spline section and a B-spline boundary edge are both fits: they
         // are one edge where they are proved one curve within the section's
-        // proved distance from its faces and the edge's own tolerance.
+        // proved distance from its faces and the edge's own tolerance. So are
+        // a conic and a B-spline, which can store one arc (a round's rim, and
+        // the circle a plane cuts there). Left apart, they lie on each other
+        // in the round's own face, and rounding picks the one walked first.
         let section_tol = arena
             .pave_blocks
             .get(section_pb_id)
