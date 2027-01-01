@@ -868,8 +868,71 @@ fn finish_chain(
             None if (end.point - seed.point).length() > tolerance => points.push(end),
             None => {}
         }
+    } else if let Some(&last) = points.last() {
+        let before = points.iter().rev().nth(1).unwrap_or(seed);
+        let heading = last.point - before.point;
+        points.extend(run_out_along_edge(s1, s2, &last, heading, tolerance));
     }
     points
+}
+
+/// Carry a chain that stalled beside a domain edge on along it, to the edge
+/// the curve leaves through.
+///
+/// A curve can enter the clamp margin beside one edge, run along it without
+/// reaching it, and leave through another edge farther off than the margin
+/// (a tool's section grazing its cap on the way to a corner). The march
+/// stalls where the curve enters. From there each other edge is tried: its
+/// parameter is stepped to the edge's value, the rest solved at each step,
+/// the curve kept in the margin and running on the way it came. The shortest
+/// run found is returned, ending on its edge; none if no edge is reached so.
+fn run_out_along_edge(
+    s1: &NurbsSurface,
+    s2: &NurbsSurface,
+    last: &IntersectionPoint,
+    heading: Vec3,
+    tolerance: f64,
+) -> Vec<IntersectionPoint> {
+    const STEPS: u32 = 16;
+    let start = [last.param1.0, last.param1.1, last.param2.0, last.param2.1];
+    if !in_clamp_band(&start, s1, s2) {
+        return Vec::new();
+    }
+    let domains = [s1.domain_u(), s1.domain_v(), s2.domain_u(), s2.domain_v()];
+    let periodic = [
+        s1.is_periodic_u(),
+        s1.is_periodic_v(),
+        s2.is_periodic_u(),
+        s2.is_periodic_v(),
+    ];
+    let run = |i: usize, edge: f64| -> Option<(f64, Vec<IntersectionPoint>)> {
+        let mut out: Vec<IntersectionPoint> = Vec::new();
+        let (mut state, mut at, mut heading) = (start, last.point, heading);
+        let mut length = 0.0;
+        for k in 1..=STEPS {
+            let share = f64::from(k) / f64::from(STEPS);
+            let pin = (i, (edge - start[i]).madd(share, start[i]));
+            let next = solve_pinned(s1, s2, state, &[pin], domains, periodic, tolerance)?;
+            let step = next.point - at;
+            if step.dot(heading) <= 0.0 {
+                return None;
+            }
+            state = [next.param1.0, next.param1.1, next.param2.0, next.param2.1];
+            if k < STEPS && !in_clamp_band(&state, s1, s2) {
+                return None;
+            }
+            length += step.length();
+            (at, heading) = (next.point, step);
+            out.push(next);
+        }
+        Some((length, out))
+    };
+    (0..4)
+        .filter(|&i| !periodic[i])
+        .flat_map(|i| [(i, domains[i].0), (i, domains[i].1)])
+        .filter_map(|(i, edge)| run(i, edge))
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map_or_else(Vec::new, |(_, points)| points)
 }
 
 /// Refine a margin-stalled chain end onto the exact domain boundary.
