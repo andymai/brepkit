@@ -302,6 +302,56 @@ fn a_ring_with_a_hidden_hole_in_its_round_is_refused() {
     }
 }
 
+/// A bore whose wall bows out from the rim, with a closed cavity between the
+/// wall and the chord from the rim to the round's contact: the round takes
+/// that part off, so it is refused. Without the cavity it is made.
+#[test]
+fn a_cavity_behind_a_bowed_wall_is_refused() {
+    for cavity in [false, true] {
+        let mut topo = Topology::new();
+        let at = |rho: f64, depth: f64| Point3::new(rho, 0.0, 20.0 - depth);
+        let corners = [at(7.0, 0.0), at(6.4, 15.0), at(10.0, 15.0), at(10.0, 0.0)]
+            .map(|p| topo.add_vertex(Vertex::new(p, 1e-7)));
+        let wall = NurbsCurve::new(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![at(7.0, 0.0), at(4.0, 6.0), at(6.4, 15.0)],
+            vec![1.0; 3],
+        )
+        .unwrap();
+        let curves = [
+            EdgeCurve::NurbsCurve(wall),
+            EdgeCurve::Line,
+            EdgeCurve::Line,
+            EdgeCurve::Line,
+        ];
+        let edges = curves
+            .into_iter()
+            .enumerate()
+            .map(|(k, curve)| {
+                let edge = Edge::new(corners[k], corners[(k + 1) % 4], curve);
+                OrientedEdge::new(topo.add_edge(edge), true)
+            })
+            .collect();
+        let wire = topo.add_wire(Wire::new(edges, true).unwrap());
+        let face = make_planar_face_from_wire(&mut topo, wire).unwrap();
+        let (origin, axis) = (Point3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0));
+        let mut part = revolve(&mut topo, face, origin, axis, std::f64::consts::TAU).unwrap();
+        if cavity {
+            // The wall stands 5.94 from the axis there, and the chord 6.31.
+            let room = make_box(&mut topo, 0.14, 0.14, 0.14).unwrap();
+            let room = moved(&mut topo, room, 6.05, -0.07, 17.13);
+            part = boolean(&mut topo, BooleanOp::Cut, part, room).unwrap();
+            let inner = topo.solid(part).unwrap().inner_shells().len();
+            assert_eq!(inner, 1, "the cavity is closed");
+        }
+        let edge = rim(&topo, part, 7.0, 20.0);
+        let made = fillet_v2(&mut topo, part, &[edge], 7.5);
+        let made = made.is_ok_and(|made| made.failed.is_empty());
+        assert_eq!(made, !cavity, "cavity: {cavity}");
+    }
+}
+
 /// A hole drilled across under the ring opens into the round: refused.
 #[test]
 fn a_ring_with_a_hole_under_it_is_refused() {

@@ -17,6 +17,7 @@ use brepkit_math::curves::Circle3D;
 use brepkit_math::madd::Madd;
 use brepkit_math::nurbs::knot_ops::curve_split;
 use brepkit_math::nurbs::projection::project_point_to_curve;
+use brepkit_math::nurbs::surface::NurbsSurface;
 use brepkit_math::surfaces::ToroidalSurface;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
@@ -35,6 +36,10 @@ const ON_AXIS: f64 = 1e-6;
 
 /// How far a file's edges and vertices may stand off the ring's other circle.
 const FILE_SLACK: f64 = 1e-4;
+
+/// The most triangles a part's faces near the round are read by, which a
+/// B-spline face takes half a second for.
+const MOST_TRIANGLES: usize = 20_000;
 
 /// The half-planes through the rim's axis: a point is its distance from the
 /// axis and its depth under the ring.
@@ -335,46 +340,82 @@ fn is_all_material(
         }
     }
     // Between the angles, by every other face.
-    let deflection = 1e-4 * radius;
-    let slack = 2.0f64.madd(deflection, FILE_SLACK);
     let (cx, cy) = (ball.contact.0 - corner.0, ball.contact.1 - corner.1);
     let across = |x: f64, y: f64| cx.madd(y - corner.1, -(cy * (x - corner.0))) / cx.hypot(cy);
     let side = across(ring.held, 0.0).signum();
+    // How far the wall bows out past the chord from the corner to the
+    // contact: the round takes off what lies between the two as well.
+    let bow = match topo.face(ring.wall)?.surface() {
+        FaceSurface::Cylinder(_) | FaceSurface::Cone(_) => 0.0,
+        FaceSurface::Plane { .. }
+        | FaceSurface::Nurbs(_)
+        | FaceSurface::Sphere(_)
+        | FaceSurface::Torus(_) => {
+            let deflection = 1e-2 * radius;
+            let mesh = crate::tessellate::tessellate(topo, ring.wall, deflection)?;
+            let mut bow = 0.0_f64;
+            for t in mesh.indices.chunks_exact(3) {
+                let [a, b, c] = [0, 1, 2].map(|k| ring.frame.read(mesh.positions[t[k] as usize]));
+                for (p, q) in [(a, b), (b, c), (c, a)] {
+                    // The part of the side between the ring and the contact.
+                    let (p, q) = if p.1 <= q.1 { (p, q) } else { (q, p) };
+                    if q.1 < 0.0 || p.1 > ball.contact.1 {
+                        continue;
+                    }
+                    for depth in [p.1.max(0.0), q.1.min(ball.contact.1)] {
+                        let t = if q.1 > p.1 {
+                            (depth - p.1) / (q.1 - p.1)
+                        } else {
+                            0.0
+                        };
+                        bow = bow.max(-side * across((q.0 - p.0).madd(t, p.0), depth));
+                    }
+                }
+            }
+            bow + 2.0 * deflection
+        }
+    };
     // How far a point must move at least to come in between the ring, the arc
-    // and the chord from the corner to the contact.
+    // and the wall.
     let off = |p: Point3| {
         let (rho, depth) = ring.frame.read(p);
         [
             radius - (rho - ball.centre.0).hypot(depth - ball.centre.1),
             -depth,
             depth - ball.contact.1,
-            -side * across(rho, depth),
+            (-side).madd(across(rho, depth), -bow),
             (ring.held - rho) * (ring.rim - ring.held).signum(),
         ]
         .into_iter()
         .fold(f64::NEG_INFINITY, f64::max)
-            + slack
     };
-    for face in solid_faces(topo, solid)? {
-        if face == ring.cap || face == ring.wall {
-            continue;
-        }
-        let mesh = crate::tessellate::tessellate(topo, face, deflection)?;
+    // Whether a mesh stays `margin` clear, read down to triangles of `least`;
+    // one that size still in doubt is clear if `lenient`.
+    let clear = |mesh: &crate::tessellate::TriangleMesh, margin: f64, least: f64, lenient: bool| {
         let mut left: Vec<[Point3; 3]> = mesh
             .indices
             .chunks_exact(3)
             .map(|t| [0, 1, 2].map(|k| mesh.positions[t[k] as usize]))
             .collect();
+        if left.iter().flatten().any(|&p| off(p) <= margin) {
+            return false;
+        }
         while let Some([a, b, c]) = left.pop() {
             let middle = a + ((b - a) + (c - a)) * (1.0 / 3.0);
             let reach = [a, b, c].map(|p| (p - middle).length());
             let reach = reach.into_iter().fold(0.0, f64::max);
-            let off = off(middle);
+            let off = off(middle) - margin;
             if off <= 0.0 {
-                return Ok(false);
+                return false;
             }
-            if off > reach || reach < 1e-3 * radius {
+            if off > reach {
                 continue;
+            }
+            if reach < least {
+                if lenient {
+                    continue;
+                }
+                return false;
             }
             let long = [(a, b), (b, c), (c, a)].map(|(p, q)| (q - p).length());
             let (a, b, c) = if long[0] >= long[1] && long[0] >= long[2] {
@@ -386,6 +427,65 @@ fn is_all_material(
             };
             let half = a + (b - a) * 0.5;
             left.extend([[a, half, c], [half, b, c]]);
+        }
+        true
+    };
+    // A B-spline face is clear where the hull of each of its patches is.
+    let hull_clear = |surface: &NurbsSurface| {
+        surface.weights().iter().flatten().all(|&w| w > 0.0)
+            && surface.bezier_patches().is_ok_and(|patches| {
+                patches.iter().all(|patch| {
+                    let hull = patch.aabb();
+                    let middle = hull.min + (hull.max - hull.min) * 0.5;
+                    off(middle) > (hull.max - middle).length()
+                })
+            })
+    };
+    // A face far off is clear by a coarse mesh, which keeps within its
+    // deflection of it. One near the round is read finely: too large for
+    // that, it is taken to be in the way.
+    let mut spent = 0;
+    'faces: for face in solid_faces(topo, solid)? {
+        if face == ring.cap || face == ring.wall {
+            continue;
+        }
+        // A B-spline's mesh is sampled, and a coarse one can miss a bump.
+        // A mesh ten times finer has ten times the triangles on a face that
+        // curves both ways, and about three times on another.
+        let (proves, grows) = match topo.face(face)?.surface() {
+            FaceSurface::Nurbs(surface) => {
+                if hull_clear(surface) {
+                    continue;
+                }
+                (false, 10)
+            }
+            FaceSurface::Plane { .. } | FaceSurface::Cylinder(_) | FaceSurface::Cone(_) => {
+                (true, 4)
+            }
+            FaceSurface::Sphere(_) | FaceSurface::Torus(_) => (true, 10),
+        };
+        for level in [1.0, 1e-1, 1e-2, 1e-3] {
+            let deflection = level * radius;
+            let Ok(mesh) = crate::tessellate::tessellate(topo, face, deflection) else {
+                continue;
+            };
+            let far = proves && !mesh.indices.is_empty();
+            if far && clear(&mesh, 2.0 * deflection, deflection, false) {
+                continue 'faces;
+            }
+            let next = grows * (mesh.indices.len() / 3);
+            if spent + next > MOST_TRIANGLES {
+                return Ok(false);
+            }
+            if level < 5e-3 {
+                spent += next;
+            }
+        }
+        let deflection = 1e-4 * radius;
+        let mesh = crate::tessellate::tessellate(topo, face, deflection)?;
+        let slack = 2.0f64.madd(deflection, FILE_SLACK);
+        if !clear(&mesh, -slack, 1e-3 * radius, true) {
+            return Ok(false);
         }
     }
     Ok(true)
