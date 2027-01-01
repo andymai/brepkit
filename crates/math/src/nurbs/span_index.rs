@@ -438,7 +438,9 @@ impl SpanIndex {
     }
 
     /// Newton's method on `S(u, v) - (origin + dir * t)` from `seed`, given
-    /// up once it leaves the piece `(u, v)` by more than the piece's width.
+    /// up once it leaves the piece `(u, v)` by more than the piece's width. A
+    /// step off the surface is taken to its side: a root on the side (a closed
+    /// surface's seam) is overshot by rounding, or by a step still settling.
     fn solve(
         &self,
         surface: &NurbsSurface,
@@ -448,11 +450,13 @@ impl SpanIndex {
         (pu, pv): ((f64, f64), (f64, f64)),
     ) -> Option<LineHit> {
         const MAX_ITER: usize = 30;
+        // Steps off the surface before the root is taken to lie off it.
+        const MAX_HELD: usize = 6;
         let (u_lo, u_hi) = surface.domain_u();
         let (v_lo, v_hi) = surface.domain_v();
         let (du, dv) = (pu.1 - pu.0, pv.1 - pv.0);
-        let u_win = ((pu.0 - du).max(u_lo), (pu.1 + du).min(u_hi));
-        let v_win = ((pv.0 - dv).max(v_lo), (pv.1 + dv).min(v_hi));
+        let (u_win, v_win) = ((pu.0 - du, pu.1 + du), (pv.0 - dv, pv.1 + dv));
+        let mut held = 0;
         let dd = dir.dot(dir);
         let (mut u, mut v) = seed;
         let p = surface.evaluate(u, v);
@@ -482,6 +486,14 @@ impl SpanIndex {
             t += su.dot(sv.cross(rhs)) / det;
             if u < u_win.0 || u > u_win.1 || v < v_win.0 || v > v_win.1 {
                 return None;
+            }
+            let on = (u.clamp(u_lo, u_hi), v.clamp(v_lo, v_hi));
+            if on != (u, v) {
+                held += 1;
+                if held > MAX_HELD {
+                    return None;
+                }
+                (u, v) = on;
             }
         }
         None
@@ -932,6 +944,47 @@ mod tests {
             Vec3::new(0.0, 0.0, 1.0),
         );
         assert_eq!(hits.len(), 1, "{hits:?}");
+    }
+
+    #[test]
+    fn a_line_through_a_closed_surface_s_seam_meets_it_there() {
+        // A ball of radius 10 whose seam is the half circle in `y = 0`,
+        // `x > 0`: every line along `z` there leaves through the seam.
+        let h = std::f64::consts::FRAC_1_SQRT_2;
+        let round = [
+            (1.0, 0.0),
+            (1.0, 1.0),
+            (0.0, 1.0),
+            (-1.0, 1.0),
+            (-1.0, 0.0),
+            (-1.0, -1.0),
+            (0.0, -1.0),
+            (1.0, -1.0),
+            (1.0, 0.0),
+        ];
+        let up = [(0.0, -1.0), (1.0, -1.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
+        let w = |i: usize| if i % 2 == 1 { h } else { 1.0 };
+        let cps = round
+            .iter()
+            .map(|&(x, y)| {
+                let at = |&(r, z): &(f64, f64)| Point3::new(10.0 * r * x, 10.0 * r * y, 10.0 * z);
+                up.iter().map(at).collect()
+            })
+            .collect();
+        let ws = (0..9)
+            .map(|i| (0..5).map(|j| w(i) * w(j)).collect())
+            .collect();
+        let ku = vec![0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 4.0];
+        let kv = vec![0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 2.0];
+        let ball = NurbsSurface::new(2, 2, ku, kv, cps, ws).unwrap();
+        let index = SpanIndex::new(&ball).unwrap();
+        for k in 1..96 {
+            let x = 0.1 * f64::from(k);
+            let hits = index.line_hits(&ball, Point3::new(x, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0));
+            let want = x.madd(-x, 100.0).sqrt();
+            assert_eq!(hits.len(), 2, "at x = {x}");
+            assert!(hits.iter().all(|h| (h.t.abs() - want).abs() < 1e-9));
+        }
     }
 
     #[test]

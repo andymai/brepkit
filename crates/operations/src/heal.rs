@@ -321,7 +321,8 @@ pub fn remove_degenerate_edges(
 /// the measured volume. Stripping it is always sound — the face region is
 /// unchanged and the edge drops to its correct neighbours. A pointed cone's
 /// seam, which runs up to the apex and straight back, is the cut the cone is
-/// opened along and stays.
+/// opened along and stays, as does the seam at each end of a wall that closes
+/// to a point at both.
 ///
 /// Returns the number of oriented-edge occurrences removed (two per spur).
 ///
@@ -341,7 +342,7 @@ pub fn remove_wire_spurs(
                 .chain(face.inner_wires().iter().copied())
                 .collect()
         };
-        let seam = pointed_cone_seam(topo, fid)?;
+        let seams = pole_seams(topo, fid)?;
 
         for wid in wire_ids {
             let (mut oes, closed) = {
@@ -349,7 +350,7 @@ pub fn remove_wire_spurs(
                 (wire.edges().to_vec(), wire.is_closed())
             };
 
-            let n_removed = strip_wire_spurs(&mut oes, seam);
+            let n_removed = strip_wire_spurs(&mut oes, &seams);
             if n_removed == 0 {
                 continue;
             }
@@ -389,7 +390,7 @@ pub fn remove_wire_spurs(
 /// removing one spur can expose another. Returns the count removed.
 fn strip_wire_spurs(
     oes: &mut Vec<OrientedEdge>,
-    seam: Option<brepkit_topology::edge::EdgeId>,
+    seams: &[brepkit_topology::edge::EdgeId],
 ) -> usize {
     let mut removed = 0;
     loop {
@@ -401,8 +402,8 @@ fn strip_wire_spurs(
             let j = (i + 1) % n;
             (oes[i].edge() == oes[j].edge()
                 && oes[i].is_forward() != oes[j].is_forward()
-                && Some(oes[i].edge()) != seam)
-                .then_some((i, j))
+                && !seams.contains(&oes[i].edge()))
+            .then_some((i, j))
         });
         match spur {
             Some((i, j)) => {
@@ -448,10 +449,12 @@ fn nurbs_poles(surface: &brepkit_math::nurbs::surface::NurbsSurface) -> Vec<Poin
 }
 
 /// A pointed cone face's seam: a line of its outer wire ending at the apex.
-fn pointed_cone_seam(
+/// A sphere's or a B-spline wall's outer wire can run one to each of its two
+/// poles.
+fn pole_seams(
     topo: &Topology,
     fid: FaceId,
-) -> Result<Option<brepkit_topology::edge::EdgeId>, crate::OperationsError> {
+) -> Result<Vec<brepkit_topology::edge::EdgeId>, crate::OperationsError> {
     use brepkit_topology::edge::EdgeCurve;
 
     let face = topo.face(fid)?;
@@ -467,31 +470,34 @@ fn pointed_cone_seam(
         // read from a file: its rim, and its seam run up to the pole and
         // back), whatever curve the seam is.
         FaceSurface::Nurbs(surface) => nurbs_poles(surface),
-        _ => return Ok(None),
+        _ => return Ok(Vec::new()),
     };
     let nurbs = matches!(face.surface(), FaceSurface::Nurbs(_));
-    for oe in topo.wire(face.outer_wire())?.edges() {
-        let edge = topo.edge(oe.edge())?;
-        if !(nurbs || matches!(edge.curve(), EdgeCurve::Line | EdgeCurve::Circle(_)))
-            || edge.start() == edge.end()
-        {
-            continue;
-        }
-        for vid in [edge.start(), edge.end()] {
-            let at = topo.vertex(vid)?.point();
-            if points.iter().any(|&p| (at - p).length() < 1e-7) {
+    let mut seams = Vec::new();
+    for &p in &points {
+        for oe in topo.wire(face.outer_wire())?.edges() {
+            let edge = topo.edge(oe.edge())?;
+            if !(nurbs || matches!(edge.curve(), EdgeCurve::Line | EdgeCurve::Circle(_)))
+                || edge.start() == edge.end()
+            {
+                continue;
+            }
+            let near = |vid| -> Result<bool, crate::OperationsError> {
+                Ok((topo.vertex(vid)?.point() - p).length() < 1e-7)
+            };
+            if near(edge.start())? || near(edge.end())? {
                 // A B-spline dome's seam bounds the face only while the face
                 // reaches the pole. Cut through the pole (a pin drilled down
                 // the dome's axis), the seam is left running out across the
                 // hole round it and back: a spur, which goes.
-                if nurbs && crosses_a_hole(topo, face, oe.edge())? {
-                    return Ok(None);
+                if !(nurbs && crosses_a_hole(topo, face, oe.edge())?) {
+                    seams.push(oe.edge());
                 }
-                return Ok(Some(oe.edge()));
+                break;
             }
         }
     }
-    Ok(None)
+    Ok(seams)
 }
 
 /// Whether one of `face`'s holes crosses the edge `seam`: a point of the
