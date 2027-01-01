@@ -1,0 +1,89 @@
+CLAUDE.md
+  s_4cb6d67e106d02::t_e5f6e4cbdf6f32 341-342
+crates/algo/src/builder/face_splitter/edge_splitting.rs
+  s_be435f458ce2bf::t_79f0186c2a3822 319-341,1482-1537
+crates/algo/src/builder/face_splitter/mod.rs
+  s_41b62f23fdb57f::t_9ae8e1b3756ccb 2125-2131,9596-9599
+crates/algo/src/pave_filler/make_split_edges.rs
+  s_be435f458ce2bf::t_f8d716f289209d 14,157,165-170,176-188,191-277
+crates/algo/src/pave_filler/phase_ee.rs
+  s_be435f458ce2bf::t_bd75ca236f0f91 76-80,343-494
+crates/algo/src/pave_filler/phase_ef.rs
+  s_be435f458ce2bf::t_73bd38118eaa24 580-587,826-835,2144-2244
+crates/algo/src/pave_filler/phase_ff.rs
+  s_4cb6d67e106d02::t_317cdacd1b3561 878-880,896,1633-1904,7737-7745,7792,8019-8032,8049-8114,10273-10295,15909-15952
+crates/io/tests/data/hinge_boss_over_bores.step
+  s_be435f458ce2bf::t_6770a8ec662dbd 1-553
+crates/io/tests/data/rounds_under_boss_feet.step
+  s_be435f458ce2bf::t_1f76f61f352bea 1-6223
+crates/io/tests/data/shell_end_strip.step
+  s_be435f458ce2bf::t_141e6255a1aad1 1-2531
+crates/io/tests/fillet_rim_arc_over_bores.rs
+  s_41b62f23fdb57f::t_142ef6f4eff1a1 1-139
+crates/io/tests/fillet_rounds_under_boss_feet.rs
+  s_be435f458ce2bf::t_fc0a78d854113a 1-80
+crates/io/tests/fillet_shell_end_strip_overlap.rs
+  s_be435f458ce2bf::t_6fe95f691c183c 1-72
+crates/math/src/analytic_intersection.rs
+  s_41b62f23fdb57f::t_76b7dc660dd0e1 6119-6121,6124-6125,6188-6200
+crates/math/src/analytic_intersection/cover.rs
+  s_be435f458ce2bf::t_4486f7c2fd20f1 1040-1042,1044-1066
+crates/operations/src/blend_ops.rs
+  s_41b62f23fdb57f::t_0eef8ead8608eb 203-232
+crates/operations/src/fillet_prism.rs
+  s_be435f458ce2bf::t_66c18b63717479 1-1121
+crates/operations/src/fillet_rim_ring.rs
+  s_be435f458ce2bf::t_f70ab206fc0059 1-576
+crates/operations/src/lib.rs
+  s_41b62f23fdb57f::t_598f0d6a53bf75 156-157
+crates/operations/src/revolve.rs
+  s_2a5bc8ffe28ab3::t_19805dfccd945b 1022-1070,1202,1248-1253,2207-2209,3507-3561,4035
+crates/operations/tests/fillet_over_a_bore.rs
+  s_be435f458ce2bf::t_a8d373e546a736 260-264,287,300-311,313-314
+crates/operations/tests/fillet_prisms_refused.rs
+  s_be435f458ce2bf::t_eeefcdb815db34 1-118
+crates/operations/tests/fillet_rim_rings_refused.rs
+  s_be435f458ce2bf::t_bb27e081419a08 1-101
+crates/operations/tests/fillet_round_past_a_narrowing_floor.rs
+  s_be435f458ce2bf::t_087ce83752a2c1 1-252
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1cf628c5faed0150d15d266a9cf3e26e28fd34f7",
+  "prompts": {},
+  "sessions": {
+    "s_2a5bc8ffe28ab3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2fd2cb7f-4daf-4b12-a29a-581c6914bf32",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_41b62f23fdb57f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "09e606c1-53dd-4a44-bc95-1ef463bb26e2",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_4cb6d67e106d02": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "24d3956a-0a32-44a7-b6f0-5d9ce8576495",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_be435f458ce2bf": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2a33ada1-42c7-4d20-be13-e33a2e0505a4",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
