@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798787168408,
+  "lastUpdate": 1798787456552,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -87155,6 +87155,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 28636549,
             "range": "± 102286",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "fe62b5c449e56a09b7c0b5dce56f41c877a9ab01",
+          "message": "fix(algo): keep a cut along the diameter of a two-arc rim (#3177)\n\n## What was wrong\n\nTake a rod whose rims are two half circles each, as some STEP writers\nstore them, and cut it with a box whose side runs through the rims'\nvertices. The cut fell back to a mesh.\n\nThe section across each end disc is the disc's diameter. It runs between\nthe two vertices that the rim's halves share, so it lies on the chord of\neach half. A section on an arc's chord was read as the arc itself and\ndropped, so the discs stayed whole while the rod's wall was split.\n\n## The change\n\nAn arc's chord now counts as the edge only in two cases: the section is\nthe cutting solid's own straight edge, or its middle lies on the arc.\nThe first case is the one the rule was written for, a D's flat across a\ndisc's rim, where keeping the section split the disc a second time.\n\n## Tests\n\n`disc_cut_along_its_diameter.rs` halves a rod along its axis, cuts half\nof it away from one end, and cuts it with a tool flush with both its\nends. Each is run as built, turned and mirrored, and compared with the\nexact volume. The first two fail without the change. The third passes\nbefore and after, and guards the case the old rule covers.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes an algorithm bug where cutting a rod with two-arc rims along its\ndiameter fell back to a mesh. The section across each end disc lies on\nthe chord of each half-arc; it was previously read as the arc itself and\ndropped, leaving the discs whole while the wall was split.\n\nAn arc's chord now only counts as the edge when the section is the\ncutting solid's own straight edge, or when its middle lies on the arc.\nAdds a test that halves a rod, cuts a half away from one end, and cuts\nwith a tool flush with both ends, each run as built, turned, and\nmirrored.\n\n<sup>Written for commit 55d0b5d515ad614fa8e21b4ef813d00abd1ba466.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3177?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-31T23:00:15-08:00",
+          "tree_id": "8dfd8cd6c9c241f09fc240805a254ff6911cc01a",
+          "url": "https://github.com/andymai/brepkit/commit/fe62b5c449e56a09b7c0b5dce56f41c877a9ab01"
+        },
+        "date": 1798787438134,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 928919,
+            "range": "± 41391",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 996273,
+            "range": "± 33639",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 14555,
+            "range": "± 220",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 581029,
+            "range": "± 11437",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 20930529,
+            "range": "± 34632",
             "unit": "ns/iter"
           }
         ]
