@@ -26,8 +26,9 @@ pub struct Spine {
     length: f64,
     /// Whether the chain forms a closed loop.
     is_closed: bool,
-    /// Whether no other blend ends where this one starts, and where it ends.
-    alone: [bool; 2],
+    /// Whether no other blend that keeps to its edge ends where this one
+    /// starts, and where it ends.
+    on_faces: [bool; 2],
 }
 
 /// Samples per curved edge when its length is summed from chords.
@@ -75,7 +76,7 @@ impl Spine {
             params: vec![0.0, length],
             length,
             is_closed: topo.edge(edge_id)?.start() == topo.edge(edge_id)?.end(),
-            alone: [false; 2],
+            on_faces: [false; 2],
         })
     }
 
@@ -145,12 +146,13 @@ impl Spine {
             params,
             length: cumulative,
             is_closed: first_start == last_end,
-            alone: [false; 2],
+            on_faces: [false; 2],
         })
     }
 
-    /// Notes that no other blend ends at `vertex`, an end of this one.
-    pub(crate) fn ends_alone_at(
+    /// Notes that no other blend that keeps to its edge ends at `vertex`, an
+    /// end of this one: it may be moved there on to the line its faces meet in.
+    pub(crate) fn ends_on_faces_at(
         &mut self,
         topo: &Topology,
         vertex: VertexId,
@@ -163,16 +165,16 @@ impl Spine {
             } else {
                 edge.end()
             };
-            self.alone[at] |= end == vertex;
+            self.on_faces[at] |= end == vertex;
         }
         Ok(())
     }
 
-    /// Whether this blend is known to be the only one ending at its start,
-    /// and at its end.
+    /// Whether this blend's start, and its end, may be moved on to the line
+    /// its faces meet in.
     #[must_use]
-    pub(crate) fn alone(&self) -> [bool; 2] {
-        self.alone
+    pub(crate) fn on_faces(&self) -> [bool; 2] {
+        self.on_faces
     }
 
     /// Total arc length.
