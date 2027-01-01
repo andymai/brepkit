@@ -1,0 +1,21 @@
+crates/blend/src/fillet_builder.rs
+  s_cafa1b29eba7d6::t_2f3355c8a44325 3447-3448,3458
+crates/operations/tests/fillet_hole_rim_across_its_seam.rs
+  s_cafa1b29eba7d6::t_48fbebdd561397 21-22,235-362
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9775fd49c4394467e566abbb47a9e078bf9cc79c",
+  "prompts": {},
+  "sessions": {
+    "s_cafa1b29eba7d6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a32ef1b1-d640-4058-a083-975798c4f72a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
