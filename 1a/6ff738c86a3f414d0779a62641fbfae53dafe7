@@ -1,0 +1,53 @@
+.claude/skills/roadmap/SKILL.md
+  s_2a5bc8ffe28ab3::t_2c40a40bdb3035 207,210
+CLAUDE.md
+  s_4cb6d67e106d02::t_b8c713573ce621 308-309,348
+README.md
+  s_2a5bc8ffe28ab3::t_92c5ce97fd2a0e 117,284
+crates/operations/src/cap.rs
+  s_2a5bc8ffe28ab3::t_39a5d8259671c2 1,3
+crates/operations/src/extrude.rs
+  s_2a5bc8ffe28ab3::t_a63617e23be5b2 817,819,822,828-885,887,893-906,909,923,925-942,945-971,1201
+crates/operations/src/loft/network.rs
+  s_2a5bc8ffe28ab3::t_1897ca05b7c96f 940,1549
+crates/operations/src/pipe.rs
+  s_2a5bc8ffe28ab3::t_2628370bf8b4b2 6,9,11-12,22,24-26,30-31,43-45,47-56,58,61-64,66-72,74-93,95-98,100-101,103-105,107-108,110-140,144,147-158,160-173,175-177,187
+crates/operations/src/revolve.rs
+  s_2a5bc8ffe28ab3::t_641686902b4a22 433-439
+crates/operations/src/sheet.rs
+  s_2a5bc8ffe28ab3::t_de8d2a07271fd6 96,1082
+crates/operations/src/sweep.rs
+  s_2a5bc8ffe28ab3::t_3f73da245bae07 14-16,30-31,42,51-52,73-74,518-520,534-536,560,574-579,602-613,618-620,635,641-643,645-656,658-661,663,668-670,674,680-688,690,696,707-708,720-721,724-727,729,743-744,774-775,782,786,794-796,798-800,802,805-808,818-823,850-864,924,1064,1068-1070,1075,1135-1138,1155-1157,1165,1168,1173,1180-1183,1193-1198,1291-1334
+crates/operations/src/sweep/chain.rs
+  s_2a5bc8ffe28ab3::t_2055938d68e112 1-775
+crates/operations/src/sweep/exact.rs
+  s_2a5bc8ffe28ab3::t_9b3d9f912a20ad 3-12,20-21,23,25-27,29,37-40,45-87,90-100,103-104,108-112,114,116-126,128-158,160-168,170-185,187-188,190-230,232-236,238-239,241-432,437-438,458,460-461,463-473,477,480,488,490-549,551-557,559-645,647,651-662,664-690,692-713,716-754,756-776,778-854,857-908,911-914,916,918-921,923,925-966,968-972,974-987,989-1161,1163-1164,1178,1186,1190,1193-1196,1200,1202,1209,1212-1214,1217,1221-1228,1231,1237-1238,1240-1248,1252-1254,1256-1257,1259,1262-1265,1268,1270,1282-1288,1290-1311,1313,1315,1317-1321,1323-1326,1328-1333,1338-1409,1411-1412,1414,1429-1432
+crates/operations/src/sweep/tests.rs
+  s_2a5bc8ffe28ab3::t_ac40d9fb91b44e 10-11,13-14,730-731,741-743,761-762,764,2625-2642
+crates/operations/tests/sweep_curved_profiles.rs
+  s_2a5bc8ffe28ab3::t_217d5f2af2f2e9 1-1550
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1a6ff738c86a3f414d0779a62641fbfae53dafe7",
+  "prompts": {},
+  "sessions": {
+    "s_2a5bc8ffe28ab3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2fd2cb7f-4daf-4b12-a29a-581c6914bf32",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_4cb6d67e106d02": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "24d3956a-0a32-44a7-b6f0-5d9ce8576495",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
