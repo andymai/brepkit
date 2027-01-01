@@ -3195,11 +3195,8 @@ fn rebuild_mapped_parametric_face(
                     // walked out to its far end and back.
                     let pieces = match curve {
                         EdgeCurve::Line => None,
-                        EdgeCurve::NurbsCurve(_) | EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_)
-                            if gap <= 1e-6 =>
-                        {
-                            None
-                        }
+                        EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_) if gap <= 1e-6 => None,
+                        EdgeCurve::NurbsCurve(_) if gap <= VERTEX_TOL => None,
                         EdgeCurve::NurbsCurve(_) => Some(
                             spline_pieces_meeting_at(curve, (d0, tt, d1), point)
                                 .ok_or(BlendError::TrimmingFailure { face: face_id })?,

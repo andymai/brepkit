@@ -89,6 +89,9 @@ pub struct FilletBuilder<'a> {
     /// (`tangent_hand_over`); `0` for none. Tried only when the fillet is not
     /// made whole without it.
     kink_hand_over: f64,
+    /// Whether rounds along walls turning by a hair are moved on to the walls'
+    /// crossing (`tangent_hand_over`), set when any is.
+    hair_hand_over: Option<std::rc::Rc<std::cell::Cell<bool>>>,
 }
 
 impl<'a> FilletBuilder<'a> {
@@ -101,6 +104,7 @@ impl<'a> FilletBuilder<'a> {
             edge_sets: Vec::new(),
             wall_carry: None,
             kink_hand_over: 0.0,
+            hair_hand_over: Some(std::rc::Rc::default()),
         }
     }
 
@@ -446,6 +450,7 @@ impl<'a> FilletBuilder<'a> {
                 plan,
                 &mut stripe_results,
                 0.0,
+                self.hair_hand_over.as_deref(),
                 false,
             )?;
         }
@@ -509,6 +514,7 @@ impl<'a> FilletBuilder<'a> {
                 plan,
                 &mut stripe_results,
                 self.kink_hand_over,
+                self.hair_hand_over.as_deref(),
                 true,
             )?;
         }
@@ -5059,45 +5065,66 @@ fn build_in_place(
             .map(|(edges, law)| (edges.clone(), read_law(law)))
             .collect()
     };
-    let flag = std::rc::Rc::new(std::cell::Cell::new(false));
-    let carried = topo.transaction(|topo| {
-        let result = FilletBuilder {
-            topo,
-            solid,
-            edge_sets: edge_sets_again(),
-            wall_carry: Some(std::rc::Rc::clone(&flag)),
-            kink_hand_over: kinks,
-        }
-        .build_in_place();
-        if flag.get() && !result.as_ref().is_ok_and(|made| made.failed.is_empty()) {
-            match &result {
-                Ok(made) => log::debug!("rounds carried on to walls fail: {:?}", made.failed),
-                Err(error) => log::debug!("rounds carried on to walls fail: {error}"),
+    let whole =
+        |r: &Result<BlendResult, BlendError>| r.as_ref().is_ok_and(|made| made.failed.is_empty());
+    let hair = std::rc::Rc::new(std::cell::Cell::new(false));
+    let build = |topo: &mut Topology, hairs: bool| {
+        let flag = std::rc::Rc::new(std::cell::Cell::new(false));
+        let hair_hand_over = hairs.then(|| std::rc::Rc::clone(&hair));
+        let carried = topo.transaction(|topo| {
+            let result = FilletBuilder {
+                topo,
+                solid,
+                edge_sets: edge_sets_again(),
+                wall_carry: Some(std::rc::Rc::clone(&flag)),
+                kink_hand_over: kinks,
+                hair_hand_over: hair_hand_over.clone(),
             }
-            return Err(());
+            .build_in_place();
+            if flag.get() && !whole(&result) {
+                match &result {
+                    Ok(made) => log::debug!("rounds carried on to walls fail: {:?}", made.failed),
+                    Err(error) => log::debug!("rounds carried on to walls fail: {error}"),
+                }
+                return Err(());
+            }
+            Ok(result)
+        });
+        match carried {
+            Ok(result) => result,
+            Err(()) => FilletBuilder {
+                topo,
+                solid,
+                edge_sets: edge_sets_again(),
+                wall_carry: None,
+                kink_hand_over: kinks,
+                hair_hand_over,
+            }
+            .build_in_place(),
         }
-        Ok(result)
-    });
-    let result = match carried {
-        Ok(result) => result,
-        Err(()) => FilletBuilder {
-            topo,
-            solid,
-            edge_sets: edge_sets_again(),
-            wall_carry: None,
-            kink_hand_over: kinks,
-        }
-        .build_in_place(),
     };
+    let mut result = build(topo, true);
+    // Rounds moved by a hair on to their walls' crossing can leave a corner
+    // that closes only on the sections they were walked to.
+    if hair.get() && !whole(&result) {
+        let again = topo.transaction(|topo| {
+            let made = build(topo, false);
+            if whole(&made) { Ok(made) } else { Err(()) }
+        });
+        if let Ok(made) = again {
+            result = made;
+        }
+    }
     // Rounds along walls meeting at a slight kink, where the fillet is not
     // made whole as it is: made again with them handed over on one section
     // through the walls' edge, kept only where that rounds every edge.
-    let whole =
-        |r: &Result<BlendResult, BlendError>| r.as_ref().is_ok_and(|made| made.failed.is_empty());
-    let mut result = result;
     let picks: Vec<EdgeId> = laws.iter().flat_map(|(edges, _)| edges.clone()).collect();
     if kinks <= 0.0 && !whole(&result) && run_on_at_a_kink(topo, &picks)? {
-        for &degrees in &KINK_STEPS {
+        let steps = KINK_STEPS
+            .into_iter()
+            .flat_map(|degrees| [(true, degrees), (false, degrees)])
+            .filter(|&(hairs, _)| hairs || hair.get());
+        for (hairs, degrees) in steps {
             let again = topo.transaction(|topo| {
                 let made = FilletBuilder {
                     topo,
@@ -5105,6 +5132,7 @@ fn build_in_place(
                     edge_sets: edge_sets_again(),
                     wall_carry: None,
                     kink_hand_over: degrees,
+                    hair_hand_over: hairs.then(|| std::rc::Rc::clone(&hair)),
                 }
                 .build_in_place();
                 if whole(&made) { Ok(made) } else { Err(()) }
