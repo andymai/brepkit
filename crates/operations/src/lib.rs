@@ -136,6 +136,7 @@ pub mod loft;
 pub mod pipe;
 pub mod primitives;
 pub mod projection;
+mod redrawn_edges;
 pub mod revolve;
 pub mod sweep;
 

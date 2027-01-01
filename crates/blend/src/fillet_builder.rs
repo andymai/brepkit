@@ -39,6 +39,7 @@ mod concave_first;
 mod end_past_corner;
 mod foot_across_outline;
 mod junction_carry;
+mod off_face;
 mod one_sphere;
 mod support_switch;
 mod tangent_hand_over;
@@ -535,6 +536,34 @@ impl<'a> FilletBuilder<'a> {
         } else {
             TiltedCaps::new()
         };
+        for sr in &stripe_results {
+            // Where another round ends at the same corner the two trim each
+            // other, and a contact this long is not the one that is left.
+            let alone = sr.stripe.spine.is_closed()
+                || plan.as_ref().is_some_and(|plan| {
+                    let of = plan
+                        .contours
+                        .iter()
+                        .position(|contour| contour.edges.as_slice() == sr.stripe.spine_edges());
+                    of.is_some_and(|of| {
+                        plan.junctions
+                            .iter()
+                            .filter(|junction| junction.incident_contours.contains(&of))
+                            .all(|junction| junction.incident_contours.len() == 1)
+                    })
+                });
+            if alone
+                && let Some(face) =
+                    off_face::contact_off_its_face(topo, &original_faces, &sr.stripe)?
+            {
+                return Err(BlendError::PlanningFailure {
+                    reason: format!(
+                        "a round wider than face {}: its contact lies all off it",
+                        face.index()
+                    ),
+                });
+            }
+        }
         // Running a round on to a tilted cap carries its contacts past where
         // the cavity check above read them.
         if !tilted_caps.is_empty() && !inner_shells.is_empty() {
@@ -1727,6 +1756,7 @@ impl<'a> FilletBuilder<'a> {
                 &stripe_support_faces,
                 &stripe_faces,
                 &carried_to_walls,
+                &miter_vertices,
                 &mut boundary_registry,
             )?;
             if carried_to_walls.iter().any(|vertex| !met.contains(vertex)) {
@@ -2221,6 +2251,7 @@ impl<'a> FilletBuilder<'a> {
         let result_faces =
             wall_run_up::run_walls_up_over_runouts(topo, result_faces, &input_edges)?;
         let result_faces = foot_across_outline::run_legs_on(topo, result_faces, &input_edges)?;
+        off_face::turn_right_side_out(topo, &result_faces, &original_faces)?;
         let new_shell = match Shell::new(result_faces) {
             Ok(shell) => shell,
             Err(error) => {
@@ -3440,12 +3471,23 @@ fn drop_contact_slivers(
 /// A closed round's last section is its first, walked or pivoted apart
 /// only by the solve (by up to about 1e-7): made one, the band through
 /// them closes on itself and reads as periodic, which its mesher and trim
-/// rely on. Sections further apart than a millionth of the radius are left.
+/// rely on.
+///
+/// A stored closed edge may turn slightly at its vertex, its two ends' planes
+/// apart by the kink: the ball's last place is then its first moved along the
+/// spine by a radius of the kink, a small part of the step before it. Sections
+/// further apart than that are left, and those of an edge that turns by more
+/// than a thousandth: a band closed over such a corner folds there.
 fn close_sections(sections: &mut [crate::section::CircSection]) {
     let (Some(first), Some(last)) = (sections.first(), sections.last()) else {
         return;
     };
-    let tol = 1e-6 * first.radius.max(1.0);
+    let step = sections
+        .len()
+        .checked_sub(2)
+        .and_then(|before| sections.get(before))
+        .map_or(0.0, |before| (last.center - before.center).length());
+    let tol = (1e-6 * first.radius.max(1.0)).max((1e-3 * first.radius).min(5e-2 * step));
     if sections.len() < 3
         || (first.center - last.center).length() > tol
         || (first.p1 - last.p1).length() > tol
@@ -5028,6 +5070,10 @@ fn build_in_place(
         }
         .build_in_place();
         if flag.get() && !result.as_ref().is_ok_and(|made| made.failed.is_empty()) {
+            match &result {
+                Ok(made) => log::debug!("rounds carried on to walls fail: {:?}", made.failed),
+                Err(error) => log::debug!("rounds carried on to walls fail: {error}"),
+            }
             return Err(());
         }
         Ok(result)
@@ -6879,9 +6925,9 @@ fn pivot_walked_round(
 /// intersection with that surface, each of the band's rulings cut by it.
 ///
 /// Where `wall_carry` is given, a walked round meeting a round along a
-/// plane wall is carried on to that wall first (`junction_carry`), unless
-/// an end of it was carried on past a cap just before; the corners carried
-/// on go in `carried`, and `wall_carry` is set when there are any.
+/// plane wall is carried on, or back, to that wall first
+/// (`junction_carry`); the corners it is carried to go in `carried`, and
+/// `wall_carry` is set when there are any.
 fn run_stripes_to_tilted_caps(
     topo: &Topology,
     plan: &crate::fillet_plan::FilletPlan,
@@ -6894,25 +6940,10 @@ fn run_stripes_to_tilted_caps(
     const SQUARE: f64 = 1e-9;
     // A cap this oblique to the axis is left to the runout.
     const OBLIQUE: f64 = 0.05;
-    let sections_before: Vec<usize> = stripe_results
-        .iter()
-        .map(|result| result.stripe.sections.len())
-        .collect();
     carry_walked_rounds(topo, plan, faces, stripe_results)?;
     if let Some(flag) = wall_carry {
-        let past_caps: HashSet<usize> = stripe_results
-            .iter()
-            .zip(&sections_before)
-            .enumerate()
-            .filter(|(_, (result, before))| result.stripe.sections.len() != **before)
-            .map(|(index, _)| index)
-            .collect();
-        *carried = junction_carry::carry_walked_rounds_to_junction_walls(
-            topo,
-            plan,
-            stripe_results,
-            &past_caps,
-        )?;
+        *carried =
+            junction_carry::carry_walked_rounds_to_junction_walls(topo, plan, stripe_results)?;
         if !carried.is_empty() {
             flag.set(true);
         }
