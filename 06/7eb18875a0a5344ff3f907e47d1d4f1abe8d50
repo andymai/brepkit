@@ -1,0 +1,33 @@
+crates/io/tests/data/rim_touching_hole.step
+  s_be435f458ce2bf::t_5bdb67cfb92588 1-1476
+crates/io/tests/rim_touching_a_hole_meshes.rs
+  s_be435f458ce2bf::t_533937ed720831 1-33
+crates/operations/src/tessellate/solid.rs
+  s_41b62f23fdb57f::t_2d615912e9017b 1443,1445,1448,1451,1466-1470,1472-1477,1479
+crates/operations/src/tessellate/tests.rs
+  s_be435f458ce2bf::t_3ebce514d75a92 4053-4100
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "067eb18875a0a5344ff3f907e47d1d4f1abe8d50",
+  "prompts": {},
+  "sessions": {
+    "s_41b62f23fdb57f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "09e606c1-53dd-4a44-bc95-1ef463bb26e2",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_be435f458ce2bf": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2a33ada1-42c7-4d20-be13-e33a2e0505a4",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
