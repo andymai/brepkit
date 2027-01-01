@@ -1785,27 +1785,8 @@ pub fn rotated(
     if t - t0 <= 1e-12 * (t1 - t0) || t1 - t <= 1e-12 * (t1 - t0) {
         return Ok(curve.clone());
     }
-    let (left, right) = brepkit_math::nurbs::knot_ops::curve_split(curve, t)?;
-    let p = curve.degree();
-    let (lk, rk) = (left.knots(), right.knots());
-    let (lw, rw) = (left.weights(), right.weights());
-    let (Some(&end_weight), Some(&start_weight)) = (rw.last(), lw.first()) else {
-        return Err(BlendError::Math(brepkit_math::MathError::EmptyInput));
-    };
-    if rk.len() < p + 1 || lk.len() < p + 1 || start_weight <= 0.0 {
-        return Err(BlendError::Math(brepkit_math::MathError::EmptyInput));
-    }
-    let shift = t1 - t0;
-    let mut knots = rk[..rk.len() - (p + 1)].to_vec();
-    knots.extend(std::iter::repeat_n(t1, p));
-    knots.extend(lk[p + 1..].iter().map(|k| k + shift));
-    let mut points = right.control_points().to_vec();
-    points.extend_from_slice(&left.control_points()[1..]);
-    let scale = end_weight / start_weight;
-    let mut weights = rw.to_vec();
-    weights.extend(lw[1..].iter().map(|w| w * scale));
-    Ok(brepkit_math::nurbs::curve::NurbsCurve::new(
-        p, knots, points, weights,
+    Ok(brepkit_math::nurbs::knot_ops::closed_curve_span(
+        curve, t, t,
     )?)
 }
 
@@ -1837,6 +1818,39 @@ mod tests {
     fn along(curve: &EdgeCurve, a: Point3, b: Point3, f: f64, center: Point3) -> f64 {
         let (t0, t1) = curve.domain_with_endpoints(a, b);
         (curve.evaluate_with_endpoints((t1 - t0).madd(f, t0), a, b) - center).length()
+    }
+
+    /// A closed curve whose knots run on past its ends, as a file may hold
+    /// it, started elsewhere is the same curve all along.
+    #[test]
+    fn a_closed_curve_with_knots_past_its_ends_starts_elsewhere() {
+        for p in 1..=4_usize {
+            let n = 7;
+            let point = |k: usize| {
+                let turn = std::f64::consts::TAU * (k % n) as f64 / n as f64;
+                Point3::new(5.0 * turn.cos(), 3.0 * turn.sin(), (2.0 * turn).sin())
+            };
+            let curve = brepkit_math::nurbs::curve::NurbsCurve::new(
+                p,
+                (0..=n + 2 * p).map(|k| k as f64).collect(),
+                (0..n + p).map(point).collect(),
+                (0..n + p).map(|k| 1.0 + 0.1 * (k % n) as f64).collect(),
+            )
+            .unwrap();
+            let (t0, t1) = curve.domain();
+            for share in [0.05, 0.3, 3.0 / 7.0, 0.9] {
+                let t = (t1 - t0).madd(share, t0);
+                let turned = rotated(&curve, t).unwrap();
+                let (s0, s1) = turned.domain();
+                assert!((s0 - t).abs() < 1e-12 && (s1 - t - (t1 - t0)).abs() < 1e-12);
+                for k in 0..=64 {
+                    let s = (s1 - s0).madd(f64::from(k) / 64.0, s0);
+                    let on = if s > t1 { s - (t1 - t0) } else { s };
+                    let off = (turned.evaluate(s) - curve.evaluate(on)).length();
+                    assert!(off < 1e-11, "degree {p}, from {share}: {off:e} off at {k}");
+                }
+            }
+        }
     }
 
     /// A plane square to a cylinder cuts it in a circle, whichever two of the
