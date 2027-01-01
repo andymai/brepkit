@@ -10,6 +10,7 @@
 
 use std::f64::consts::TAU;
 
+use brepkit_check::classify::{ClassifyOptions, PointClassification, classify_point};
 use brepkit_math::curves::Circle3D;
 use brepkit_math::mat::Mat4;
 use brepkit_math::nurbs::curve::NurbsCurve;
@@ -20,7 +21,8 @@ use brepkit_operations::extrude::extrude;
 use brepkit_operations::loft::loft;
 use brepkit_operations::measure::solid_volume;
 use brepkit_operations::mirror::mirror;
-use brepkit_operations::primitives::{make_cone, make_cylinder};
+use brepkit_operations::primitives::{make_cone, make_cylinder, make_sphere};
+use brepkit_operations::tessellate::{is_watertight, tessellate_solid};
 use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
@@ -194,6 +196,39 @@ fn outer_edges(topo: &Topology, solid: SolidId) -> Vec<EdgeId> {
         .collect()
 }
 
+/// Places by the middle of each of `edges`, a part's edges rounded at
+/// `radius`: a little in from the edge, where the round takes the part off,
+/// and a little inside the wall past the round, where it leaves it.
+fn probes(topo: &Topology, solid: SolidId, edges: &[EdgeId], radius: f64) -> Vec<(Point3, bool)> {
+    let adjacency = topo.build_adjacency(solid).unwrap();
+    let mut probes = Vec::new();
+    for &edge in edges {
+        let data = topo.edge(edge).unwrap();
+        let a = topo.vertex(data.start()).unwrap().point();
+        let b = topo.vertex(data.end()).unwrap().point();
+        let (t0, t1) = data.curve().domain_with_endpoints(a, b);
+        let at = data
+            .curve()
+            .evaluate_with_endpoints(0.45f64.mul_add(t1 - t0, t0), a, b);
+        let mut wall = Vec3::new(0.0, 0.0, 0.0);
+        let mut top = wall;
+        for &face in adjacency.faces_for_edge(edge) {
+            let face = topo.face(face).unwrap();
+            let (u, v) = face.surface().project_point(at).unwrap_or((0.0, 0.0));
+            let normal = face.surface().normal(u, v);
+            let out = if face.is_reversed() { -normal } else { normal };
+            if matches!(face.surface(), FaceSurface::Nurbs(_)) {
+                wall = out;
+            } else {
+                top = out;
+            }
+        }
+        probes.push((at - (wall + top) * (0.05 * radius), false));
+        probes.push((at - top * (1.2 * radius) - wall * (0.05 * radius), true));
+    }
+    probes
+}
+
 /// Rounds the edges `pick` gives of `build`'s part as built, turned and mirrored:
 /// each time the part has `faces` faces. Gives the volumes before and after.
 fn rounded(
@@ -222,9 +257,26 @@ fn rounded(
         };
         let before = solid_volume(&topo, solid, 1e-3).unwrap();
         let result = fillet_v2(&mut topo, solid, &edges, radius).unwrap();
+        let own = solid_edges(&topo, result.solid).unwrap();
+        let input = solid_edges(&topo, solid).unwrap();
+        assert!(!own.iter().any(|e| input.contains(e)), "{pose}: shared");
         assert!(result.failed.is_empty(), "{pose}: {:?}", result.failed);
         let report = validate_solid(&topo, result.solid).unwrap();
         assert!(report.is_valid(), "{pose}: {:?}", report.issues);
+        for deflection in [0.05, 0.5] {
+            let mesh = tessellate_solid(&topo, result.solid, deflection).unwrap();
+            assert!(is_watertight(&mesh), "{pose}: open at {deflection}");
+        }
+        for (at, left) in probes(&topo, solid, &edges, radius) {
+            let options = ClassifyOptions::default();
+            let found = classify_point(&topo, result.solid, at, &options).unwrap();
+            let expected = if left {
+                PointClassification::Inside
+            } else {
+                PointClassification::Outside
+            };
+            assert_eq!(found, expected, "{pose}: at {at:?}");
+        }
         volumes.push((before, solid_volume(&topo, result.solid, 1e-3).unwrap()));
         assert_eq!(solid_faces(&topo, result.solid).unwrap().len(), faces);
     }
@@ -325,4 +377,85 @@ fn a_crease_stored_off_its_faces() {
             );
         }
     }
+}
+
+/// The open plate with `tool` cut from it, which breaks into the round: the
+/// round is refused, and the part left alone.
+fn check_refused(tool: impl Fn(&mut Topology) -> SolidId) {
+    let mut topo = Topology::new();
+    let plate = open_plate(&mut topo, 3.0, 60.0);
+    let tool = tool(&mut topo);
+    let solid = boolean(&mut topo, BooleanOp::Cut, plate, tool).unwrap();
+    let edges = front_edge(&topo, solid);
+    assert_eq!(edges.len(), 1);
+    if let Ok(result) = fillet_v2(&mut topo, solid, &edges, 3.0) {
+        assert!(!result.failed.is_empty(), "rounded through the tool");
+    }
+}
+
+/// A bore along the open plate, its mouths clear of a round at three and its
+/// middle where the front bulges out furthest: there its axis lies `under`
+/// the round's top.
+fn bore(topo: &mut Topology, size: f64, under: f64) -> SolidId {
+    let bulge = 4.0 / 12.0f64.sqrt();
+    let to = (3.0 - under) * 0.5f64.sqrt();
+    let rod = make_cylinder(topo, size, 40.0).unwrap();
+    let lay = Mat4::translation(-5.0, bulge + 3.0 - to, 7.0 + to) * Mat4::rotation_y(TAU / 4.0);
+    transform_solid(topo, rod, &lay).unwrap();
+    rod
+}
+
+/// No edge of the part tells that the round breaks into the bore.
+#[test]
+fn a_fine_bore_the_round_breaks_into_is_refused() {
+    for size in [0.01, 0.03, 0.1] {
+        check_refused(|topo| bore(topo, size, 0.6 * size));
+    }
+}
+
+#[test]
+fn a_fine_bore_just_under_the_round_stays() {
+    let build = |topo: &mut Topology| {
+        let plate = open_plate(topo, 3.0, 60.0);
+        let rod = bore(topo, 0.03, 0.06);
+        boolean(topo, BooleanOp::Cut, plate, rod).unwrap()
+    };
+    for (before, after) in rounded(build, front_edge, 3.0, 10) {
+        let gone = before - after;
+        assert!((gone - 58.333_90).abs() < 1e-4, "took off {gone}");
+    }
+}
+
+/// A cavity the round runs into, wide or hardly at all.
+#[test]
+fn a_cavity_the_round_runs_into_is_refused() {
+    for (size, into) in [(0.03, 0.03), (0.5, 0.05), (0.5, 0.01)] {
+        check_refused(|topo| {
+            let ball = make_sphere(topo, size, 32).unwrap();
+            // The round's top, over the middle of the edge.
+            let deep = 3.0 - (3.0 - size + into) * 0.5f64.sqrt();
+            let place = Mat4::translation(15.0, deep, 10.0 - deep);
+            transform_solid(topo, ball, &place).unwrap();
+            ball
+        });
+    }
+}
+
+/// An edge with no angle picked with the others: it is left alone.
+#[test]
+fn with_a_smooth_edge_picked_too() {
+    let mut topo = Topology::new();
+    let solid = with_cone(&mut topo, 11.5, 60.0);
+    let mut edges = outer_edges(&topo, solid);
+    let upright = solid_edges(&topo, solid).unwrap().into_iter().find(|&e| {
+        let data = topo.edge(e).unwrap();
+        let [a, b] = [data.start(), data.end()].map(|v| topo.vertex(v).unwrap().point());
+        a.x().hypot(a.y()) > 12.45 && (a.z() - b.z()).abs() > 9.0
+    });
+    edges.push(upright.unwrap());
+    let before = solid_volume(&topo, solid, 1e-3).unwrap();
+    let result = fillet_v2(&mut topo, solid, &edges, 2.0).unwrap();
+    assert!(!result.succeeded.contains(&upright.unwrap()));
+    let gone = before - solid_volume(&topo, result.solid, 1e-3).unwrap();
+    assert!((gone - 69.826_77).abs() < 1e-3, "took off {gone}");
 }

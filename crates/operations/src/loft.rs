@@ -2295,7 +2295,7 @@ pub fn loft_sides(
 }
 
 /// How far `p` lies from the edge of `curve` between `a` and `b`.
-fn edge_distance(curve: &EdgeCurve, a: Point3, b: Point3, p: Point3) -> f64 {
+pub(crate) fn edge_distance(curve: &EdgeCurve, a: Point3, b: Point3, p: Point3) -> f64 {
     match curve {
         EdgeCurve::Line => {
             let (ab, ap) = (b - a, p - a);

@@ -10327,6 +10327,7 @@ fn compute_stripe_for_spine(
     // plane is swallowed.
     let mut outline_only = false;
     let off_faces = match check_contacts_on_faces(topo, face1, face2, &walk_result.sections) {
+        Err(error @ BlendError::Topology(_)) => return Err(error),
         _ if cut_off::past_faces() => None,
         Err(error) => Some(error),
         Ok(())

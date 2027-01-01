@@ -9,9 +9,9 @@
 //!
 //! The arc bows past the straight line from the corner to the contact's
 //! end, so the notch reaches past it too: a bore through the end walls in
-//! that sliver is in the round's way, and the round is refused. So it is
-//! where each end wall's edge on the vault is a B-spline that traces the
-//! arc.
+//! that sliver goes with the corner, as if the box were rounded with no bore
+//! in it. So it does where each end wall's edge on the vault is a B-spline
+//! that traces the arc.
 //!
 //! The round along an end wall's arc is a torus band about the vault's
 //! axis; its contacts run on to the side walls, which it notches.
@@ -640,6 +640,10 @@ fn bore_between_the_arc_and_its_chord(splines: bool) {
         let result = fillet_v2(&mut topo, solid, &[edge], r).and_then(all_blended);
         let rounded = result.unwrap();
         assert!(validate_solid(&topo, rounded).unwrap().is_valid());
+        for deflection in [0.05, 0.5] {
+            let mesh = tessellate_solid(&topo, rounded, deflection).unwrap();
+            assert!(is_watertight(&mesh), "open at {deflection}");
+        }
         assert_eq!(solid_faces(&topo, rounded).unwrap().len(), 7);
         solid_volume(&topo, rounded, 1e-3).unwrap()
     });

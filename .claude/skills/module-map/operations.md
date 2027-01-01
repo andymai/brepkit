@@ -48,6 +48,7 @@ Paths are under `crates/operations/src/`.
 | Round a convex circular rim (whole or an arc, a plane cap on a coaxial wall) by cutting the ring its section sweeps, less the ring's pieces the part keeps apart from the rim | `fillet_rim_ring.rs` |
 | Round edges a straight-walled hole's mouth reaches under: fill the hole just under its mouth, round, and cut the slice out again | `fillet_over_mouth.rs` |
 | Round edges a recess's mouth reaches under: fill the recess, round the filled part, and cut the recess out again | `fillet_over_recess.rs` |
+| Rounds that leave nothing of the face between them in places, built one after another so they meet in a ridge | `fillet_by_turns.rs` |
 | A round cut off past a narrow face, checked to run through the part's material and clear of its cavities | `fillet_cut_off.rs` |
 | Round a rim that ends on two tighter rounds, with the edges at its ends: a torus, and a tangent patch at each end | `fillet_between_rounds.rs` |
 | Round the mitred corners of a rim rounded tighter before, its round run on round each corner as a torus | `fillet_mitred_rim.rs` |

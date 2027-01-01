@@ -176,8 +176,24 @@ pub fn fillet_v2(
             reason: "no edges specified".into(),
         });
     }
-    let result = fillet_some_way(topo, solid, edges, radius)?;
-    name_smooth_edges(topo, solid, edges, result)
+    let mut result = fillet_some_way(topo, solid, edges, radius);
+    // Rounds that leave nothing of the face between them in places: one after
+    // another, each cut off at the ones before.
+    if !result.as_ref().is_ok_and(|result| result.failed.is_empty()) {
+        match crate::fillet_by_turns::fillet_by_turns(topo, solid, edges, radius) {
+            Ok(Some(rounded)) => {
+                result = Ok(BlendResult {
+                    solid: rounded,
+                    succeeded: edges.to_vec(),
+                    failed: Vec::new(),
+                    is_partial: false,
+                });
+            }
+            Ok(None) => {}
+            Err(e) => log::debug!("fillet by turns: {e}"),
+        }
+    }
+    name_smooth_edges(topo, solid, edges, result?)
 }
 
 /// `result`, a fillet of `edges` of `solid`, with each edge it names nowhere
@@ -323,10 +339,10 @@ fn fillet_some_way(
     }
     // A round wider than a face beside it, cut off at the faces beyond.
     match crate::fillet_cut_off::fillet_cut_off(topo, solid, edges, radius) {
-        Ok(Some(rounded)) => {
+        Ok(Some((rounded, succeeded))) => {
             return Ok(BlendResult {
                 solid: rounded,
-                succeeded: edges.to_vec(),
+                succeeded,
                 failed: Vec::new(),
                 is_partial: false,
             });
@@ -374,7 +390,7 @@ pub(crate) fn rounded_with_kinks(
 
 /// `edges` of `solid` rounded together by the walking engine, where it
 /// rounds them all.
-fn rounded_directly(
+pub(crate) fn rounded_directly(
     topo: &mut Topology,
     solid: SolidId,
     edges: &[EdgeId],
