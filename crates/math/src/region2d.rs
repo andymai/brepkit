@@ -59,6 +59,192 @@ pub fn point_in_region(pieces: &[Boundary2], p: Point2, tol: f64) -> Option<bool
     None
 }
 
+/// How wide a gap a loop may run on across from one piece to the next, over
+/// the length of the shorter of the two.
+const GAP: f64 = 0.01;
+
+/// The segments that close the `pieces` of one wire where it is left open.
+///
+/// There is one between each two ends, over `tol` apart, that no other
+/// piece's end meets. A ray that runs out through such a gap would miss a
+/// crossing. Pieces in any order whose ends all meet need none. Close each
+/// wire of a region on its own: an end can lie nearer to another wire than to
+/// the end it runs on from.
+#[must_use]
+pub fn closing_segments(pieces: &[Boundary2], tol: f64) -> Vec<Boundary2> {
+    // So few ends are tried against each other sooner than they are sorted.
+    const FEW: usize = 8;
+    if pieces.len() <= FEW {
+        return closed_by_nearest(pieces, tol);
+    }
+    closed_in_order(pieces, tol)
+        .filter(|closing| {
+            closing.is_empty() || joins_nearest(closing, &open_ends(pieces, tol), tol)
+        })
+        .unwrap_or_else(|| closed_by_nearest(pieces, tol))
+}
+
+/// How far along a slant `p` lies: one that no row of corners is likely to run
+/// square to, so that few ends share a place on it.
+fn along_slant(p: Point2) -> f64 {
+    let (sin, cos) = DIRECTIONS[0].sin_cos();
+    p.x() * cos + p.y() * sin
+}
+
+/// The pieces' ends that no other piece's end meets, in order along the slant.
+fn open_ends(pieces: &[Boundary2], tol: f64) -> Vec<(f64, Point2)> {
+    let mut ends: Vec<(f64, Point2)> = pieces
+        .iter()
+        .flat_map(ends)
+        .map(|end| (along_slant(end), end))
+        .collect();
+    ends.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut met = vec![false; ends.len()];
+    for i in 0..ends.len() {
+        if met[i] {
+            continue;
+        }
+        let other = (i + 1..ends.len())
+            .take_while(|&j| ends[j].0 - ends[i].0 <= tol)
+            .find(|&j| !met[j] && (ends[j].1 - ends[i].1).length() <= tol);
+        if let Some(j) = other {
+            met[i] = true;
+            met[j] = true;
+        }
+    }
+    let mut met = met.into_iter();
+    ends.retain(|_| met.next() == Some(false));
+    ends
+}
+
+/// Whether `closing` joins the `open` ends alone, each to the nearest one.
+/// Pieces out of order leave a join that is longer, or one between ends that
+/// others meet.
+fn joins_nearest(closing: &[Boundary2], open: &[(f64, Point2)], tol: f64) -> bool {
+    2 * closing.len() == open.len()
+        && closing.iter().map(ends).all(|[a, b]| {
+            let gap = (b - a).length();
+            [a, b].into_iter().all(|end| {
+                let at = along_slant(end);
+                let from = open.partition_point(|&(place, _)| place < at - gap);
+                open[from..]
+                    .iter()
+                    .take_while(|&&(place, _)| place <= at + gap)
+                    .map(|&(_, other)| (other - end).length())
+                    .all(|off| off <= tol || off >= gap)
+            })
+        })
+}
+
+/// [`closing_segments`] between the nearest ends, whatever the order.
+fn closed_by_nearest(pieces: &[Boundary2], tol: f64) -> Vec<Boundary2> {
+    let meet = |a: Point2, b: Point2| (a - b).length() <= tol;
+    let mut open: Vec<Point2> = Vec::new();
+    for end in pieces.iter().flat_map(ends) {
+        if let Some(met) = open.iter().position(|&q| meet(q, end)) {
+            open.swap_remove(met);
+        } else {
+            open.push(end);
+        }
+    }
+    let mut closing = Vec::new();
+    while let Some(end) = open.pop() {
+        let nearest = (0..open.len()).min_by(|&i, &j| {
+            (open[i] - end)
+                .length()
+                .total_cmp(&(open[j] - end).length())
+        });
+        if let Some(i) = nearest {
+            closing.push(Boundary2::Segment(end, open.swap_remove(i)));
+        }
+    }
+    closing
+}
+
+/// A loop's pieces so far.
+struct Run {
+    home: Point2,
+    at: Point2,
+    /// The gap that the first and the last of them can stand off another.
+    gaps: [f64; 2],
+}
+
+/// [`closing_segments`] in one pass, where each piece runs on from the one
+/// before it until the loop is back home. `None` where a gap is too wide to
+/// tell that the pieces are in order: a file can leave every corner of a face
+/// of a thousand edges open, and the ends must not each be tried against all.
+fn closed_in_order(pieces: &[Boundary2], tol: f64) -> Option<Vec<Boundary2>> {
+    let mut closing = Vec::new();
+    let mut run: Option<Run> = None;
+    for (i, piece) in pieces.iter().enumerate() {
+        let [a, b] = ends(piece);
+        let gap = GAP * length(piece);
+        let next = pieces.get(i + 1).map(ends);
+        let to_next = |p: Point2| {
+            next.map_or(f64::INFINITY, |[c, d]| {
+                (c - p).length().min((d - p).length())
+            })
+        };
+        let (home, first, at) = match run {
+            Some(run) => {
+                let near_a = (a - run.at).length() <= (b - run.at).length();
+                let (from, to) = if near_a { (a, b) } else { (b, a) };
+                let off = (from - run.at).length();
+                if off > tol.max(gap.min(run.gaps[1])) {
+                    return None;
+                }
+                if off > tol {
+                    closing.push(Boundary2::Segment(run.at, from));
+                }
+                (run.home, run.gaps[0], to)
+            }
+            None if to_next(a) < to_next(b) => (b, gap, a),
+            None => (a, gap, b),
+        };
+        let off = (home - at).length();
+        if off <= tol {
+            run = None;
+        } else if off <= first.min(gap) && off <= to_next(at) {
+            closing.push(Boundary2::Segment(at, home));
+            run = None;
+        } else {
+            run = Some(Run {
+                home,
+                at,
+                gaps: [first, gap],
+            });
+        }
+    }
+    run.is_none().then_some(closing)
+}
+
+/// A length that a piece is no shorter than.
+fn length(piece: &Boundary2) -> f64 {
+    match *piece {
+        Boundary2::Segment(a, b) => (b - a).length(),
+        Boundary2::Arc { a, b, t0, t1, .. } => (t1 - t0) * a.min(b),
+    }
+}
+
+/// A piece's two ends.
+fn ends(piece: &Boundary2) -> [Point2; 2] {
+    match *piece {
+        Boundary2::Segment(a, b) => [a, b],
+        Boundary2::Arc {
+            center,
+            u,
+            v,
+            a,
+            b,
+            t0,
+            t1,
+        } => [t0, t1].map(|t| {
+            let (sin, cos) = t.sin_cos();
+            center + u * (a * cos) + v * (b * sin)
+        }),
+    }
+}
+
 /// Whether `p` lies within `tol` of one of the region's boundary pieces.
 #[must_use]
 pub fn on_boundary(pieces: &[Boundary2], p: Point2, tol: f64) -> bool {
@@ -320,6 +506,124 @@ mod tests {
             t0,
             t1,
         }
+    }
+
+    /// A square whose sides each end `gap` short of the next one's start.
+    fn square(gap: f64) -> Vec<Boundary2> {
+        let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
+        let corners = corners.map(|(x, y)| Point2::new(x, y));
+        (0..4)
+            .map(|i| {
+                let (a, b) = (corners[i], corners[(i + 1) % 4]);
+                Boundary2::Segment(a, b + (a - b) * gap)
+            })
+            .collect()
+    }
+
+    /// The first ray from a point runs out through the gap at a corner, and
+    /// misses the one crossing that would tell the side.
+    #[test]
+    fn a_ray_through_a_gap_at_a_corner_meets_its_closing_segment() {
+        let (tol, gap) = (1e-7, 1e-5);
+        let first = Vec2::new(DIRECTIONS[0].cos(), DIRECTIONS[0].sin());
+        let from = Point2::new(1.0, 1.0 - 0.5 * gap) + first * -0.4;
+        let mut pieces = square(gap);
+        assert_eq!(point_in_region(&pieces, from, tol), Some(false));
+        let closing = closing_segments(&pieces, tol);
+        assert_eq!(closing.len(), 4);
+        pieces.extend(closing);
+        assert_eq!(point_in_region(&pieces, from, tol), Some(true));
+        pieces.rotate_left(3);
+        pieces.swap(0, 5);
+        assert!(closing_segments(&pieces, tol).is_empty());
+    }
+
+    /// Slots in a plate, each corner between a side and an end open by the
+    /// rounding of a file, are closed corner by corner, and so are they out of
+    /// order.
+    #[test]
+    fn a_plate_of_slots_with_open_corners_is_closed_at_each() {
+        let (tol, off) = (1e-7, 1e-6);
+        let mut pieces = square(0.0);
+        for (i, j) in (0..4).flat_map(|i| (0..4).map(move |j| (i, j))) {
+            let (x, y) = (
+                0.24f64.madd(f64::from(i), 0.1),
+                0.24f64.madd(f64::from(j), 0.1),
+            );
+            let (r, long) = (0.02, 0.05);
+            let at = |x: f64, y: f64| Point2::new(x, y);
+            pieces.push(Boundary2::Segment(
+                at(x, y - r - off),
+                at(x + long, y - r - off),
+            ));
+            pieces.push(circle((x + long, y), r, -0.5 * PI, 0.5 * PI));
+            pieces.push(Boundary2::Segment(
+                at(x + long, y + r + off),
+                at(x, y + r + off),
+            ));
+            pieces.push(circle((x, y), r, 0.5 * PI, 1.5 * PI));
+        }
+        let closing = closed_in_order(&pieces, tol).unwrap();
+        assert_eq!(closing.len(), 64);
+        assert!(closing.iter().all(|piece| length(piece) < 2.0 * off));
+        assert_eq!(closed_by_nearest(&pieces, tol).len(), 64);
+        let whole: Vec<_> = pieces.iter().chain(&closing).copied().collect();
+        assert_eq!(
+            point_in_region(&whole, Point2::new(0.12, 0.1), tol),
+            Some(false)
+        );
+        assert_eq!(
+            point_in_region(&whole, Point2::new(0.12, 0.2), tol),
+            Some(true)
+        );
+        let n = pieces.len();
+        let mixed: Vec<_> = (0..n).map(|k| pieces[(k * 29) % n]).collect();
+        assert!(closed_in_order(&mixed, tol).is_none());
+        assert_eq!(closing_segments(&mixed, tol).len(), 64);
+    }
+
+    /// A plus sign of four thin arms, stored out of order: an arm's open end
+    /// is as wide as a gap that its long sides could leave.
+    #[test]
+    fn thin_arms_out_of_order_are_not_closed_across_their_open_ends() {
+        let tol = 1e-7;
+        let arm = |k: u8, off: f64| {
+            let (sin, cos) = (f64::from(k) * 0.5 * PI).sin_cos();
+            let at = |x: f64, y: f64| Point2::new(x * cos - y * sin, x * sin + y * cos);
+            [
+                Boundary2::Segment(at(0.5, -0.5), at(150.0, -0.5)),
+                Boundary2::Segment(at(150.0, -0.5), at(150.0, 0.5)),
+                Boundary2::Segment(at(150.0, 0.5), at(0.5 + off, 0.5)),
+            ]
+        };
+        for (off, gaps) in [(0.0, 0), (1e-6, 4)] {
+            for order in [[0, 1, 2, 3], [0, 2, 1, 3], [0, 1, 3, 2], [0, 3, 1, 2]] {
+                let mut pieces: Vec<_> = order.iter().flat_map(|&k| arm(k, off)).collect();
+                let closing = closing_segments(&pieces, tol);
+                assert_eq!(closing.len(), gaps, "{order:?}");
+                assert!(closing.iter().all(|piece| length(piece) < 2e-6));
+                pieces.extend(closing);
+                for (x, y) in [(0.0, 0.0), (0.2, 0.1), (-0.3, 0.3)] {
+                    let p = Point2::new(x, y);
+                    assert_eq!(point_in_region(&pieces, p, tol), Some(true), "{order:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_loop_whose_ends_meet_needs_no_closing_segment() {
+        let mut pieces = square(0.0);
+        pieces.push(circle((0.5, 0.5), 0.2, 0.0, TAU));
+        pieces.push(circle((0.5, 0.5), 0.1, 0.0, PI));
+        pieces.push(circle((0.5, 0.5), 0.1, PI, TAU));
+        assert!(closing_segments(&pieces, 1e-7).is_empty());
+        if let Boundary2::Segment(a, b) = pieces[1] {
+            pieces[1] = Boundary2::Segment(b, a);
+        }
+        assert!(closing_segments(&pieces, 1e-7).is_empty());
+        pieces.swap(0, 2);
+        assert!(closing_segments(&pieces, 1e-7).is_empty());
     }
 
     /// A unit disc bounded by one whole circle: a point a sagitta inside its

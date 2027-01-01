@@ -264,7 +264,11 @@ fn three_contact(
         };
         let f = [da.0 - radius, db.0 - radius, dc.0 - radius];
         if f.iter().all(|v| v.abs() <= 1e-10 * radius.max(1.0)) {
-            return Ok(Some((x, da.1, db.1, dc.1)));
+            // A foot at the edge of a face's patch is no contact: the depth
+            // along the normal there is the radius, the distance is more.
+            let touches = |at: Point3| ((at - x).length() - radius).abs() <= 1e-6 * radius.max(1.0);
+            let on = [da.1, db.1, dc.1];
+            return Ok(on.into_iter().all(touches).then_some((x, da.1, db.1, dc.1)));
         }
         // d(depth)/dx = -n (the outward normal): rows -n_a, -n_b, -n_c.
         let rows = [-da.2, -db.2, -dc.2];
@@ -905,4 +909,71 @@ pub(super) fn switched_stripe(
     };
     crate::analytic::plane_plane_fillet_between(spine, n1, n2, c_start, c_end, radius, face1, face2)
         .map(Some)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use brepkit_math::nurbs::surface::NurbsSurface;
+    use brepkit_topology::builder::make_planar_face;
+    use brepkit_topology::face::FaceSurface;
+
+    use super::*;
+
+    /// A flat B-spline patch in the plane x = 0 over y and z from `lo` to
+    /// `hi`, facing -x.
+    fn patch(topo: &mut Topology, lo: f64, hi: f64) -> FaceId {
+        let at = |y: f64, z: f64| Point3::new(0.0, y, z);
+        let ring = [at(lo, lo), at(lo, hi), at(hi, hi), at(hi, lo)];
+        let face = make_planar_face(topo, &ring, 1e-7).unwrap();
+        let ends = vec![0.0, 0.0, 1.0, 1.0];
+        let net = vec![vec![ring[0], ring[3]], vec![ring[1], ring[2]]];
+        let flat = NurbsSurface::new(1, 1, ends.clone(), ends, net, vec![vec![1.0; 2]; 2]).unwrap();
+        assert!(flat.normal(0.5, 0.5).unwrap().x() < 0.0);
+        topo.face_mut(face)
+            .unwrap()
+            .set_surface(FaceSurface::Nurbs(flat));
+        face
+    }
+
+    /// The ball of radius 10 in the corner of three planes touches the third
+    /// at (0, 10, 10). A patch of that plane holding the point takes the
+    /// contact. One that ends 10 short of it has its nearest point at its
+    /// corner, 10 deep along its normal and 17.3 from the centre: no contact.
+    #[test]
+    fn a_ball_past_the_edge_of_a_patch_does_not_touch_it() {
+        let mut topo = Topology::new();
+        let p = Point3::new;
+        let square =
+            |topo: &mut Topology, ring: [Point3; 4]| make_planar_face(topo, &ring, 1e-7).unwrap();
+        // Facing -z and -y: the ball lies inside both.
+        let below = square(
+            &mut topo,
+            [
+                p(0.0, 0.0, 0.0),
+                p(0.0, 50.0, 0.0),
+                p(50.0, 50.0, 0.0),
+                p(50.0, 0.0, 0.0),
+            ],
+        );
+        let behind = square(
+            &mut topo,
+            [
+                p(0.0, 0.0, 0.0),
+                p(50.0, 0.0, 0.0),
+                p(50.0, 0.0, 50.0),
+                p(0.0, 0.0, 50.0),
+            ],
+        );
+        let whole = patch(&mut topo, 0.0, 50.0);
+        let short = patch(&mut topo, 20.0, 50.0);
+        let guess = p(11.0, 9.0, 10.5);
+        let (centre, _, _, on) = three_contact(&topo, below, behind, whole, guess, 10.0)
+            .unwrap()
+            .expect("the ball touches the whole patch");
+        assert!((centre - p(10.0, 10.0, 10.0)).length() < 1e-8);
+        assert!((on - p(0.0, 10.0, 10.0)).length() < 1e-6);
+        let off = three_contact(&topo, below, behind, short, guess, 10.0).unwrap();
+        assert!(off.is_none(), "{off:?}");
+    }
 }

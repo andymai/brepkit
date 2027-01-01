@@ -150,7 +150,9 @@ fn pcurve_off_its_edge(
 /// faces over one area) is refused: the solid comes back with each edge
 /// named in `failed`. Where the fillet fails on a solid that keeps flat
 /// seams at the picked edges (faces of one plane left in pieces by a
-/// boolean), it is made again on a copy with those faces merged.
+/// boolean), it is made again on a copy with those faces merged; and where an
+/// edge at a pick's end stands off its faces by a file's tolerance, on a copy
+/// with that edge redrawn where the faces cross.
 ///
 /// An edge inside one surface ([`crate::query::edges_in_one_surface`]), such
 /// as a wall's seam, is passed over: picked with an edge that has an angle, it
@@ -176,8 +178,70 @@ pub fn fillet_v2(
             reason: "no edges specified".into(),
         });
     }
-    let result = fillet_some_way(topo, solid, edges, radius)?;
-    name_smooth_edges(topo, solid, edges, result)
+    // Rounds wider than a wall beside them is tall, rolled on to the face
+    // past the wall. The walking engine keeps to the wall's plane, and leaves
+    // a fin standing off that face, so it is not asked first.
+    match crate::fillet_swallowed_wall::fillet_swallowed_wall(topo, solid, edges, radius) {
+        Ok(Some(result)) => return name_smooth_edges(topo, solid, edges, result),
+        Ok(None) => {}
+        Err(e) => log::debug!("fillet over a swallowed wall: {e}"),
+    }
+    let mut result = fillet_some_way(topo, solid, edges, radius);
+    if !result.as_ref().is_ok_and(|result| result.failed.is_empty()) {
+        match fillet_with_redrawn_edges(topo, solid, edges, radius) {
+            Ok(Some(rounded)) => result = Ok(rounded),
+            Ok(None) => {}
+            Err(e) => log::debug!("fillet with edges redrawn on their faces: {e}"),
+        }
+    }
+    name_smooth_edges(topo, solid, edges, result?)
+}
+
+/// `edges` rounded on a copy of `solid` whose edges at the picks' ends are
+/// redrawn where their faces cross (see [`crate::redrawn_edges`]). `None`
+/// where no such edge stands off its faces, or where a pick is still not
+/// rounded.
+fn fillet_with_redrawn_edges(
+    topo: &mut Topology,
+    solid: SolidId,
+    edges: &[EdgeId],
+    radius: f64,
+) -> Result<Option<BlendResult>, OperationsError> {
+    let Some((copy, on_copy)) = crate::redrawn_edges::with_redrawn_edges(topo, solid, edges)?
+    else {
+        return Ok(None);
+    };
+    let targets: Option<Vec<EdgeId>> = edges.iter().map(|e| on_copy.get(e).copied()).collect();
+    let Some(targets) = targets else {
+        return Ok(None);
+    };
+    let result = fillet_some_way(topo, copy, &targets, radius)?;
+    Ok(all_rounded(copy, edges, &targets, result))
+}
+
+/// `result`, a fillet of the edges `targets` of `copy`, as a fillet of the
+/// edges `edges` they copy. `None` where one was not rounded.
+fn all_rounded(
+    copy: SolidId,
+    edges: &[EdgeId],
+    targets: &[EdgeId],
+    result: BlendResult,
+) -> Option<BlendResult> {
+    if result.solid == copy || !result.failed.is_empty() {
+        return None;
+    }
+    let rounded: HashSet<EdgeId> = result.succeeded.into_iter().collect();
+    Some(BlendResult {
+        solid: result.solid,
+        succeeded: edges
+            .iter()
+            .zip(targets)
+            .filter(|(_, target)| rounded.contains(target))
+            .map(|(&edge, _)| edge)
+            .collect(),
+        failed: Vec::new(),
+        is_partial: false,
+    })
 }
 
 /// `result`, a fillet of `edges` of `solid`, with each edge it names nowhere
@@ -222,6 +286,35 @@ fn fillet_some_way(
         Ok(None) => {}
         Err(e) => log::debug!("fillet over bores: {e}"),
     }
+    // The corners of a rim rounded tighter before, their mitres with them:
+    // the rim's round is run on round each corner. A ball of the wider
+    // radius fits nowhere in the rim's rounds, so the walk is not asked.
+    match crate::fillet_mitred_rim::fillet_under_mitres(topo, solid, edges, radius) {
+        Ok(Some(rounded)) => {
+            return Ok(BlendResult {
+                solid: rounded,
+                succeeded: edges.to_vec(),
+                failed: Vec::new(),
+                is_partial: false,
+            });
+        }
+        Ok(None) => {}
+        Err(e) => log::debug!("fillet under a rim's mitres: {e}"),
+    }
+    // A rim that ends on two tighter rounds, with the edges at its ends: no
+    // ball of the wider radius rolls along those.
+    match crate::fillet_between_rounds::fillet_between_rounds(topo, solid, edges, radius) {
+        Ok(Some(rounded)) => {
+            return Ok(BlendResult {
+                solid: rounded,
+                succeeded: edges.to_vec(),
+                failed: Vec::new(),
+                is_partial: false,
+            });
+        }
+        Ok(None) => {}
+        Err(e) => log::debug!("fillet between rounds: {e}"),
+    }
     let direct = fillet_directly(topo, solid, edges, radius);
     if direct.as_ref().is_ok_and(|result| result.failed.is_empty()) {
         return direct;
@@ -231,17 +324,8 @@ fn fillet_some_way(
         Ok(None) => {}
         Err(e) => log::debug!("fillet across flat seams: {e}"),
     }
-    // Rounds along walls meeting at a slight kink, each ended on its own
-    // section, can leave a face whose outline crosses itself; made again
-    // ending on one section through the walls' edge, kept where it is whole.
-    if brepkit_blend::fillet_builder::run_on_at_a_kink(topo, edges)? {
-        for &degrees in &brepkit_blend::fillet_builder::KINK_STEPS {
-            if let Ok(result) = fillet_built(topo, solid, edges, radius, degrees)
-                && result.failed.is_empty()
-            {
-                return Ok(result);
-            }
-        }
+    if let Some(result) = fillet_at_kinks(topo, solid, edges, radius)? {
+        return Ok(result);
     }
     // Straight edges between planes and cylinders along them, rounded by
     // cutting each one's prism in turn: rounds the walking engine refuses as
@@ -273,17 +357,107 @@ fn fillet_some_way(
         Ok(None) => {}
         Err(e) => log::debug!("fillet rim by ring: {e}"),
     }
+    // A hole with straight walls whose mouth reaches under the rounds: filled
+    // just under its mouth, the edges rounded, and the filling cut out again.
+    match crate::fillet_over_mouth::fillet_over_mouths(topo, solid, edges, radius) {
+        Ok(Some(rounded)) => {
+            return Ok(BlendResult {
+                solid: rounded,
+                succeeded: edges.to_vec(),
+                failed: Vec::new(),
+                is_partial: false,
+            });
+        }
+        Ok(None) => {}
+        Err(e) => log::debug!("fillet over mouths: {e}"),
+    }
+    // A recess whose mouth reaches under the rounds: filled, the edges
+    // rounded, and the recess cut out again.
+    match crate::fillet_over_recess::fillet_over_recess(topo, solid, edges, radius) {
+        Ok(Some(rounded)) => {
+            return Ok(BlendResult {
+                solid: rounded,
+                succeeded: edges.to_vec(),
+                failed: Vec::new(),
+                is_partial: false,
+            });
+        }
+        Ok(None) => {}
+        Err(e) => log::debug!("fillet over a recess: {e}"),
+    }
     direct
 }
 
+/// Rounds along walls meeting at a slight kink, each ended on its own
+/// section, can leave a face whose outline crosses itself. This makes them
+/// again ending on one section through the walls' edge, where that rounds
+/// every edge.
+fn fillet_at_kinks(
+    topo: &mut Topology,
+    solid: SolidId,
+    edges: &[EdgeId],
+    radius: f64,
+) -> Result<Option<BlendResult>, OperationsError> {
+    if brepkit_blend::fillet_builder::run_on_at_a_kink(topo, edges)? {
+        for &degrees in &brepkit_blend::fillet_builder::KINK_STEPS {
+            if let Ok(result) = fillet_built(topo, solid, edges, radius, degrees)
+                && result.failed.is_empty()
+            {
+                return Ok(Some(result));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// [`rounded_directly`], or with rounds handed over at slight kinks.
+pub(crate) fn rounded_with_kinks(
+    topo: &mut Topology,
+    solid: SolidId,
+    edges: &[EdgeId],
+    radius: f64,
+) -> Result<Option<SolidId>, OperationsError> {
+    if let Some(rounded) = rounded_directly(topo, solid, edges, radius) {
+        return Ok(Some(rounded));
+    }
+    Ok(fillet_at_kinks(topo, solid, edges, radius)?.map(|result| result.solid))
+}
+
+/// `edges` of `solid` rounded together by the walking engine, where it
+/// rounds them all.
+fn rounded_directly(
+    topo: &mut Topology,
+    solid: SolidId,
+    edges: &[EdgeId],
+    radius: f64,
+) -> Option<SolidId> {
+    fillet_directly(topo, solid, edges, radius)
+        .ok()
+        .filter(|result| result.failed.is_empty())
+        .map(|result| result.solid)
+}
+
 /// `edges` of `solid` rounded by the walking engine as they are.
-fn fillet_directly(
+pub(crate) fn fillet_directly(
     topo: &mut Topology,
     solid: SolidId,
     edges: &[EdgeId],
     radius: f64,
 ) -> Result<BlendResult, OperationsError> {
-    fillet_built(topo, solid, edges, radius, 0.0)
+    let (built, allowed) =
+        brepkit_blend::spine::with_ends(false, || fillet_built(topo, solid, edges, radius, 0.0));
+    if !allowed || built.as_ref().is_ok_and(|result| result.failed.is_empty()) {
+        return built;
+    }
+    // A file's corner can stand off its faces, and the edges there end at the
+    // corner. Where the trim does not find on them a round made with an
+    // allowance for that, one made with the corner as drawn is kept.
+    let (drawn, _) =
+        brepkit_blend::spine::with_ends(true, || fillet_built(topo, solid, edges, radius, 0.0));
+    match drawn {
+        Ok(result) if result.failed.is_empty() => Ok(result),
+        _ => built,
+    }
 }
 
 /// [`fillet_directly`], with rounds meeting along walls at a slight kink
@@ -667,12 +841,16 @@ pub(crate) fn without_flat_seams(
 }
 
 /// A copy's faces and edges, keyed by those of the solid they copy.
-type CopyMaps = (HashMap<FaceId, FaceId>, HashMap<EdgeId, EdgeId>);
+pub(crate) type CopyMaps = (HashMap<FaceId, FaceId>, HashMap<EdgeId, EdgeId>);
 
 /// The faces and edges of `copy`, a [`crate::copy::copy_solid`] of `solid`,
 /// by those of `solid` they copy: the copy keeps the order of the shells,
 /// faces, wires and edges.
-fn copy_maps(topo: &Topology, solid: SolidId, copy: SolidId) -> Result<CopyMaps, OperationsError> {
+pub(crate) fn copy_maps(
+    topo: &Topology,
+    solid: SolidId,
+    copy: SolidId,
+) -> Result<CopyMaps, OperationsError> {
     let lost = || OperationsError::InvalidInput {
         reason: "the copy does not match its solid".into(),
     };
@@ -1087,7 +1265,7 @@ const CONVEXITY_SAMPLES: u32 = 8;
 /// Whether the solid is convex all along `edge_id` between its faces `a`
 /// and `b`: at each sample, each face runs off the edge to the material's
 /// side of the other's tangent plane.
-fn is_convex(
+pub(crate) fn is_convex(
     topo: &Topology,
     edge_id: EdgeId,
     a: FaceId,

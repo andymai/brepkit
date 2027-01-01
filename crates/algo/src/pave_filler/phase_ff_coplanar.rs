@@ -1727,12 +1727,12 @@ fn clip_to_region(
                     (q.x() - p.x()).hypot(q.y() - p.y())
                 };
                 ss.dedup_by(|x, y| dist(*x, *y) < tol);
-                // A crossing a hair before the edge's end took the end's
-                // place: the run to it is the run to the end, not a chord.
-                if let Some(last) = ss.last_mut()
-                    && dist(*last, nf) < tol
+                // Of two equal places the first stays: a crossing a rounding
+                // short of the end would leave a whole run read as a part.
+                if let Some(end) = ss.last_mut()
+                    && dist(*end, nf) < tol
                 {
-                    *last = nf;
+                    *end = nf;
                 }
                 for w in ss.windows(2) {
                     let (sa, sb) = (w[0], w[1]);
