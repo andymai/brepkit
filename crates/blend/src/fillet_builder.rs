@@ -39,6 +39,7 @@ mod concave_first;
 mod end_past_corner;
 mod foot_across_outline;
 mod junction_carry;
+mod off_face;
 mod one_sphere;
 mod support_switch;
 mod tangent_hand_over;
@@ -535,6 +536,34 @@ impl<'a> FilletBuilder<'a> {
         } else {
             TiltedCaps::new()
         };
+        for sr in &stripe_results {
+            // Where another round ends at the same corner the two trim each
+            // other, and a contact this long is not the one that is left.
+            let alone = sr.stripe.spine.is_closed()
+                || plan.as_ref().is_some_and(|plan| {
+                    let of = plan
+                        .contours
+                        .iter()
+                        .position(|contour| contour.edges.as_slice() == sr.stripe.spine_edges());
+                    of.is_some_and(|of| {
+                        plan.junctions
+                            .iter()
+                            .filter(|junction| junction.incident_contours.contains(&of))
+                            .all(|junction| junction.incident_contours.len() == 1)
+                    })
+                });
+            if alone
+                && let Some(face) =
+                    off_face::contact_off_its_face(topo, &original_faces, &sr.stripe)?
+            {
+                return Err(BlendError::PlanningFailure {
+                    reason: format!(
+                        "a round wider than face {}: its contact lies all off it",
+                        face.index()
+                    ),
+                });
+            }
+        }
         // Running a round on to a tilted cap carries its contacts past where
         // the cavity check above read them.
         if !tilted_caps.is_empty() && !inner_shells.is_empty() {
@@ -2222,6 +2251,7 @@ impl<'a> FilletBuilder<'a> {
         let result_faces =
             wall_run_up::run_walls_up_over_runouts(topo, result_faces, &input_edges)?;
         let result_faces = foot_across_outline::run_legs_on(topo, result_faces, &input_edges)?;
+        off_face::turn_right_side_out(topo, &result_faces, &original_faces)?;
         let new_shell = match Shell::new(result_faces) {
             Ok(shell) => shell,
             Err(error) => {
