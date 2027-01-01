@@ -1595,8 +1595,7 @@ struct NurbsUvBoundary {
 /// The ray is tested against each Bezier patch's control hull, so a
 /// crossing inside a knot span however narrow is found; a grid of the
 /// whole domain passes over a feature that spans a sliver of it. A surface
-/// the patches cannot hold (a weight not positive, knots not clamped) is
-/// sampled on that grid, and the ray is unsure of its count there.
+/// the patches cannot hold (a weight not positive) is sampled on that grid, and the ray is unsure of its count there.
 fn ray_crossings_nurbs(
     topo: &Topology,
     face_id: FaceId,
@@ -1922,11 +1921,10 @@ mod tests {
         assert!(unsure, "a ray along the ridge at {top:?}");
     }
 
-    /// A flat patch at z = 1 whose `u` knots are not clamped, which the
-    /// Bezier patches cannot hold: its grid of samples could pass over a
-    /// crossing, so a ray up through it is unsure of its count.
-    #[test]
-    fn a_ray_through_a_patch_read_on_its_grid_is_unsure() {
+    /// How many times a ray up through the middle of a flat patch at z = 1,
+    /// its `u` knots not clamped and its weights all `weight`, crosses it,
+    /// and whether the count is unsure.
+    fn up_through_a_flat_patch(weight: f64) -> (u32, bool) {
         use brepkit_math::nurbs::surface::NurbsSurface;
         use brepkit_topology::edge::{Edge, EdgeCurve};
         use brepkit_topology::face::Face;
@@ -1943,10 +1941,9 @@ mod tests {
                 vec![p(0.5, 0.0, 1.0), p(0.5, 1.0, 1.0)],
                 vec![p(1.0, 0.0, 1.0), p(1.0, 1.0, 1.0)],
             ],
-            vec![vec![1.0; 2]; 3],
+            vec![vec![weight; 2]; 3],
         )
         .unwrap();
-        assert!(brepkit_math::nurbs::intersection::RaySurface::new(&surface).is_none());
         let (u0, u1) = surface.domain_u();
         let corners =
             [(u0, 0.0), (u1, 0.0), (u1, 1.0), (u0, 1.0)].map(|(u, v)| surface.evaluate(u, v));
@@ -1966,7 +1963,7 @@ mod tests {
         let wire = topo.add_wire(Wire::new(edges, true).unwrap());
         let face = topo.add_face(Face::new(wire, vec![], FaceSurface::Nurbs(surface)));
         let mut unsure = false;
-        count_face_ray_crossings(
+        let count = count_face_ray_crossings(
             &topo,
             face,
             p(0.5, 0.5, 0.0),
@@ -1975,7 +1972,20 @@ mod tests {
             &mut unsure,
         )
         .unwrap();
-        assert!(unsure);
+        (count, unsure)
+    }
+
+    /// A surface whose weights are not positive is not cut into Bezier
+    /// patches: its grid of samples could pass over a crossing, so a ray
+    /// through it is unsure of its count.
+    #[test]
+    fn a_ray_through_a_patch_read_on_its_grid_is_unsure() {
+        assert!(up_through_a_flat_patch(-1.0).1);
+    }
+
+    #[test]
+    fn a_ray_through_a_patch_whose_knots_are_not_clamped_is_sure() {
+        assert_eq!(up_through_a_flat_patch(1.0), (1, false));
     }
 
     /// A NURBS face's region, built once, answers as `face_contains` does,
