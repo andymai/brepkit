@@ -38,6 +38,7 @@ mod concave_first;
 mod end_past_corner;
 mod foot_across_outline;
 mod junction_carry;
+mod off_face;
 mod one_sphere;
 mod support_switch;
 mod tangent_hand_over;
@@ -534,6 +535,16 @@ impl<'a> FilletBuilder<'a> {
         } else {
             TiltedCaps::new()
         };
+        for sr in &stripe_results {
+            if let Some(face) = off_face::contact_off_its_face(topo, &original_faces, &sr.stripe)? {
+                return Err(BlendError::PlanningFailure {
+                    reason: format!(
+                        "a round wider than face {}: its contact lies all off it",
+                        face.index()
+                    ),
+                });
+            }
+        }
         // Running a round on to a tilted cap carries its contacts past where
         // the cavity check above read them.
         if !tilted_caps.is_empty() && !inner_shells.is_empty() {
@@ -2220,6 +2231,7 @@ impl<'a> FilletBuilder<'a> {
         let result_faces =
             wall_run_up::run_walls_up_over_runouts(topo, result_faces, &input_edges)?;
         let result_faces = foot_across_outline::run_legs_on(topo, result_faces, &input_edges)?;
+        off_face::turn_right_side_out(topo, &result_faces, &original_faces)?;
         let new_shell = match Shell::new(result_faces) {
             Ok(shell) => shell,
             Err(error) => {
