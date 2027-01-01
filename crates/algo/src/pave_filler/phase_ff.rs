@@ -2884,13 +2884,18 @@ impl FaceExtent {
                 poly,
                 holes,
                 margin,
+                region,
                 ..
             } => {
                 let uv = frame.project(p);
                 let in_outer = crate::builder::classify_2d::point_in_polygon_2d(uv, poly)
                     || point_to_polygon_dist(uv, poly) <= *margin;
                 if !in_outer {
-                    return false;
+                    // Sixteen chords cut a long edge's tight bend off the
+                    // polygon, and the face's own region still holds it.
+                    return region
+                        .as_ref()
+                        .is_some_and(|r| r.contains_clear(uv, Tolerance::new().linear));
                 }
                 // A point strictly inside a hole (beyond the boundary margin)
                 // is not on the trimmed face.
@@ -11214,6 +11219,17 @@ fn emit_split_circle_arcs(
     };
     let loops_a = planar_loops(face_a);
     let loops_b = planar_loops(face_b);
+    // A plane face with a B-spline edge is read by its exact region: sixteen
+    // samples of a long edge cut off its tight bends, and the arcs in them.
+    // Not along the other face's own rim: there its cap lies on the plane
+    // face, and the coplanar phase draws the arc whole, as the rim runs.
+    let exact = |plane: FaceId, other: FaceId| {
+        (!runs_along_rim(topo, other, circle, side_eps))
+            .then(|| SplineEdgedRegion::of(topo, plane, side_eps))
+            .flatten()
+    };
+    let exact_a = exact(face_a, face_b);
+    let exact_b = exact(face_b, face_a);
     // A cylinder or cone face's region read against its own wires: its box
     // holds the arc of a wall's circle that runs above an oblique rim.
     let lateral = |fid: FaceId| {
@@ -11234,8 +11250,14 @@ fn emit_split_circle_arcs(
     // be one of a rim arc's sixteen samples on this circle: a straight side
     // (a turned box face's ten-unit edge) would otherwise widen the band by
     // its own sagitta, several units.
-    let in_region = |loops: &Option<crate::classifier::FaceLoops2d>, p: Point3| -> bool {
+    let in_region = |loops: &Option<crate::classifier::FaceLoops2d>,
+                     exact: &Option<SplineEdgedRegion>,
+                     p: Point3|
+     -> bool {
         use crate::builder::classify_2d::{boundary_eps, distance_to_polygon_boundary};
+        if let Some(exact) = exact {
+            return exact.holds(p);
+        }
         let radius = circle.radius();
         loops.as_ref().is_none_or(|l| {
             l.to_uv(p).is_none_or(|q| {
@@ -11281,9 +11303,11 @@ fn emit_split_circle_arcs(
     let in_both = |p: Point3| -> bool {
         let a_ok = trim_a.is_some()
             || torus_a.is_some()
+            || exact_a.is_some()
             || bbox_a.as_ref().is_none_or(|b| b.contains_point(p));
         let b_ok = trim_b.is_some()
             || torus_b.is_some()
+            || exact_b.is_some()
             || bbox_b.as_ref().is_none_or(|b| b.contains_point(p));
         let side_ok = |side: &Option<(Point3, Vec3)>| {
             side.as_ref()
@@ -11295,8 +11319,8 @@ fn emit_split_circle_arcs(
         a_ok && b_ok
             && (ball_a.is_some() || side_ok(&side_a))
             && (ball_b.is_some() || side_ok(&side_b))
-            && in_region(&loops_a, p)
-            && in_region(&loops_b, p)
+            && in_region(&loops_a, &exact_a, p)
+            && in_region(&loops_b, &exact_b, p)
             && trim_a.as_ref().is_none_or(|t| t.holds(p, side_eps))
             && trim_b.as_ref().is_none_or(|t| t.holds(p, side_eps))
             && ball_a.as_ref().is_none_or(|t| t.holds(p, side_eps))
@@ -11490,6 +11514,79 @@ fn emit_split_circle_arcs(
     }
 
     log::debug!("FF: emitted {emitted}/{n} arcs after AABB filter for {face_a:?}/{face_b:?}");
+}
+
+/// Whether an edge of `face` runs along `circle`, within `near` of it.
+fn runs_along_rim(
+    topo: &Topology,
+    face: FaceId,
+    circle: &brepkit_math::curves::Circle3D,
+    near: f64,
+) -> bool {
+    let Ok(edges) = brepkit_topology::explorer::face_edges(topo, face) else {
+        return false;
+    };
+    edges.into_iter().any(|edge| {
+        topo.edge(edge).is_ok_and(|edge| match edge.curve() {
+            EdgeCurve::Circle(rim) => {
+                (rim.center() - circle.center()).length() <= near
+                    && (rim.radius() - circle.radius()).abs() <= near
+                    && rim.normal().cross(circle.normal()).length() * circle.radius() <= near
+            }
+            EdgeCurve::Line | EdgeCurve::Ellipse(_) | EdgeCurve::NurbsCurve(_) => false,
+        })
+    })
+}
+
+/// A plane face with a B-spline edge, read by its exact region.
+struct SplineEdgedRegion {
+    frame: crate::builder::plane_frame::PlaneFrame,
+    region: brepkit_topology::planar::PlanarRegion,
+    /// How near its outline a point is taken to lie on it.
+    near: f64,
+}
+
+impl SplineEdgedRegion {
+    /// The region of `face`. `None` for a face that is not plane or has no
+    /// B-spline edge, or one whose weights leave its region unread.
+    fn of(topo: &Topology, face: FaceId, near: f64) -> Option<Self> {
+        let data = topo.face(face).ok()?;
+        let FaceSurface::Plane { normal, .. } = data.surface() else {
+            return None;
+        };
+        let mut on = None;
+        let mut near = near;
+        for wire in std::iter::once(data.outer_wire()).chain(data.inner_wires().iter().copied()) {
+            for oe in topo.wire(wire).ok()?.edges() {
+                let edge = topo.edge(oe.edge()).ok()?;
+                if matches!(edge.curve(), EdgeCurve::NurbsCurve(_)) {
+                    on = Some(edge.start());
+                    near = near.max(edge.tolerance().unwrap_or(0.0));
+                }
+            }
+        }
+        let origin = topo.vertex(on?).ok()?.point();
+        let frame = crate::builder::plane_frame::PlaneFrame::from_normal_and_point(*normal, origin);
+        let region = brepkit_topology::planar::face_region_2d(
+            topo,
+            face,
+            frame.origin(),
+            frame.u_axis(),
+            frame.v_axis(),
+            0.1 * near,
+        )
+        .ok()??;
+        Some(Self {
+            frame,
+            region,
+            near,
+        })
+    }
+
+    /// Whether `p`, a point of the plane, lies in the face or on its outline.
+    fn holds(&self, p: Point3) -> bool {
+        self.region.side(self.frame.project(p), self.near) != Some(false)
+    }
 }
 
 /// A ring torus face read in its own angles: the arc of the tube its

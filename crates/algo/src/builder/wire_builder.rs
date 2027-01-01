@@ -206,6 +206,7 @@ fn trace_loops(
                     current_edge.source_edge_idx.is_some() && leaving.source_edge_idx.is_some();
                 if !sections && continues_straight(incoming_exact, entry.exact)
                     || continues_one_conic(current_edge, leaving, incoming_angle, entry.angle)
+                    || continues_one_spline(current_edge, leaving, tol)
                 {
                     TAU + turn
                 } else {
@@ -1259,6 +1260,65 @@ fn continues_one_conic(
     !(std::f64::consts::FRAC_PI_2..=TAU - std::f64::consts::FRAC_PI_2).contains(&off_travel)
 }
 
+/// Whether a boundary piece leaving a vertex runs on along the B-spline the
+/// arriving boundary piece lies on.
+///
+/// The pieces an edge is cut into keep its curve, so their headings at the
+/// cut are one. Their pcurves, fitted piece by piece, can lie off their ends
+/// far enough to be read by their chords: a piece round a tight bend then
+/// left 42 degrees off the curve, and the walk took it for a turn.
+///
+/// `false` at a knot where the curve may kink, and at the curve's own ends.
+fn continues_one_spline(
+    arriving: &OrientedPCurveEdge,
+    leaving: &OrientedPCurveEdge,
+    tol: f64,
+) -> bool {
+    use brepkit_topology::edge::EdgeCurve;
+    if arriving.source_edge_idx.is_some()
+        || leaving.source_edge_idx.is_some()
+        || arriving.forward != leaving.forward
+    {
+        return false;
+    }
+    let (EdgeCurve::NurbsCurve(a), EdgeCurve::NurbsCurve(b)) =
+        (&arriving.curve_3d, &leaving.curve_3d)
+    else {
+        return false;
+    };
+    let same = |x: f64, y: f64| x.to_bits() == y.to_bits();
+    let all_same =
+        |x: &[f64], y: &[f64]| x.len() == y.len() && x.iter().zip(y).all(|(&x, &y)| same(x, y));
+    if a.degree() != b.degree()
+        || !all_same(a.knots(), b.knots())
+        || !all_same(a.weights(), b.weights())
+        || a.control_points().len() != b.control_points().len()
+        || !a
+            .control_points()
+            .iter()
+            .zip(b.control_points())
+            .all(|(p, q)| same(p.x(), q.x()) && same(p.y(), q.y()) && same(p.z(), q.z()))
+    {
+        return false;
+    }
+    let Ok(at) =
+        brepkit_math::nurbs::projection::project_point_to_curve(a, arriving.end_3d, 0.1 * tol)
+    else {
+        return false;
+    };
+    let (from, to) = a.domain();
+    let near = 1e-9 * (to - from);
+    let knots_here = a
+        .knots()
+        .iter()
+        .filter(|&&k| (k - at.parameter).abs() <= near)
+        .count();
+    at.distance <= 10.0 * tol
+        && at.parameter - from > near
+        && to - at.parameter > near
+        && knots_here < a.degree()
+}
+
 /// Compute the clockwise sweep angle from `angle_in` to `angle_out`.
 ///
 /// `angle_in` is the incoming edge's angle at the vertex (points back along
@@ -1398,6 +1458,58 @@ mod tests {
             0,
         ));
         let loops = build_wire_loops(&edges, 1e-7, false, false);
+        let mut sizes: Vec<usize> = loops.iter().map(Vec::len).collect();
+        sizes.sort_unstable();
+        assert_eq!(sizes, vec![3, 5], "{loops:?}");
+    }
+
+    /// The same side cut from one B-spline edge, its second piece's pcurve a
+    /// hair off the piece's ends, so that the piece is headed by its chord, 22
+    /// degrees to the right: it still runs on along the edge it was cut from.
+    #[test]
+    fn a_spline_edge_runs_on_through_its_cut_where_a_piece_is_read_by_its_chord() {
+        use brepkit_math::curves2d::{Curve2D, NurbsCurve2D};
+        use brepkit_math::nurbs::curve::NurbsCurve;
+        let side = NurbsCurve::new(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![
+                Point3::new(10.0, 0.0, 0.0),
+                Point3::new(6.0, 5.0, 0.0),
+                Point3::new(10.0, 10.0, 0.0),
+            ],
+            vec![1.0; 3],
+        )
+        .unwrap();
+        let piece = |points: [Point2; 3], off: f64| {
+            let mut e = make_bezier_edge(points);
+            e.curve_3d = EdgeCurve::NurbsCurve(side.clone());
+            e.pcurve = Curve2D::Nurbs(
+                NurbsCurve2D::new(
+                    2,
+                    vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                    points
+                        .iter()
+                        .map(|p| Point2::new(p.x() + off, p.y()))
+                        .collect(),
+                    vec![1.0; 3],
+                )
+                .unwrap(),
+            );
+            e
+        };
+        let (cut, top) = (Point2::new(8.0, 5.0), Point2::new(7.5, 10.0));
+        let edges = vec![
+            make_line_edge(Point2::new(0.0, 0.0), Point2::new(10.0, 0.0)),
+            piece([Point2::new(10.0, 0.0), Point2::new(8.0, 2.5), cut], 0.0),
+            piece([cut, Point2::new(8.0, 7.5), Point2::new(10.0, 10.0)], 1e-4),
+            make_line_edge(Point2::new(10.0, 10.0), top),
+            make_line_edge(top, Point2::new(0.0, 10.0)),
+            make_line_edge(Point2::new(0.0, 10.0), Point2::new(0.0, 0.0)),
+            make_section_edge(cut, top, 0),
+            make_section_edge(top, cut, 0),
+        ];
+        let loops = build_wire_loops_flat(&edges, 1e-7, false);
         let mut sizes: Vec<usize> = loops.iter().map(Vec::len).collect();
         sizes.sort_unstable();
         assert_eq!(sizes, vec![3, 5], "{loops:?}");
