@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798789297579,
+  "lastUpdate": 1798789529861,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -87263,6 +87263,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 26571830,
             "range": "± 427875",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "edc2c4f946cb01aaf21f18a75c08aff2fef19c63",
+          "message": "fix(blend): round two edges meeting at a leaning wall (#3179)\n\n## What was wrong\n\nTake a lofted plate and round two of its top edges together, leaving the\nedge between their walls sharp. If one of the walls is a B-spline that\nleans, even slightly, the fillet was refused with \"trimming failure\" or\n\"wire crosses itself\". Each edge rounded fine alone.\n\nOn a leaning wall a round touches lower or higher than on an upright\none, so the two rounds reach the sharp edge at different depths. The\nexisting code only handled the walked round reaching farther, and only\nwhere the other wall was a plane.\n\n## The change\n\n- **The deeper round notches the other wall.** Whichever round reaches\nfarther down the sharp edge runs on to the other's wall, and the other\nround ends on it. A straight round can now be the deeper one.\n- **Both walls may be curved.** Two walked rounds are each carried on to\nthe other's wall.\n- **Rounds that reach the edge at one point** meet along a single crease\nfrom there, with no notch.\n- **Nearly upright walls.** The crease is fitted to the point where the\nrounds cross, not to the vertex beside it, which may be up to 1e-7 off.\n- **Bulging walls.** A wall can lean out at the top edge and in below\nit. The straight round is always ended on the wall, run on or back to\nit.\n- **Walls whose patch runs aslant.** Where the patch runs along the edge\nas it goes down, the walked round does not stand square to the front.\nIts contact on the shared face may lie past the front, and the crease\nmay run a little back past its end.\n- **A sharp edge stored slightly off its walls.** STEP files hold fitted\nedges with exact ends that bow a few 1e-6 off a wall in between. The\nrounds end where the walls cross, which is then off the edge. When a\nfillet fails, `fillet_v2` tries again on a copy where such edges are\nredrawn where their two faces cross (`redrawn_edges.rs`). This applies\nto unpicked edges at the ends of the picked ones that stand 1e-7 to 1e-4\noff. A fillet that succeeds the first time is not affected.\n- **The trim** no longer refuses a contact that ends beside an edge\nwhich is itself being rounded.\n\nIf a carried round does not meet the other one, the fillet is still\nbuilt again without the carry, as before.\n\n## Tests\n\n`fillet_line_and_spline_on_leaning_walls.rs` rounds a lofted plate with\none straight and two B-spline sides:\n\n- the straight edge and a B-spline one, at 12 leans from 0.0005 to 2\nover a height of 5, both ways;\n- the two B-spline edges, with their walls leaning alike and\ndifferently, and then all three edges;\n- the straight edge and a B-spline one whose wall bulges, at nine\nshapes.\n\nEach runs at two to four radii, as built, turned and mirrored. The\nvolume the two rounds share is compared with an integral over depth:\nwithin 1% for the straight edge's corner and 2% at the tip. The bulging\nwalls stay close to upright and are compared with an upright wall's,\nwith room for their slope. `fillet_line_and_spline_on_an_aslant_wall.rs`\ndoes the same for five plates whose B-spline wall runs aslant, at four\nradii.\n\n`fillet_corner_edge_bowed_off_its_walls.rs` bows the sharp edge 2.8e-6\noff either wall, four ways, at three leans and three radii. The volume\nleft is compared with the exact plate's rounds, taken one at a time, and\nthe integral for the part they share.\n\nAll fifteen tests fail without the change.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-31T23:38:03-08:00",
+          "tree_id": "8afcbc85d1ca7b82144269576adb275b24469a43",
+          "url": "https://github.com/andymai/brepkit/commit/edc2c4f946cb01aaf21f18a75c08aff2fef19c63"
+        },
+        "date": 1798789512281,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 776349,
+            "range": "± 39816",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 823628,
+            "range": "± 6713",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 12005,
+            "range": "± 114",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 488843,
+            "range": "± 14674",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 17429981,
+            "range": "± 60455",
             "unit": "ns/iter"
           }
         ]
