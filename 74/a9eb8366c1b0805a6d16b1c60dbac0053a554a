@@ -1,0 +1,31 @@
+crates/algo/src/pave_filler/phase_ff.rs
+  s_4cb6d67e106d02::t_b82aad50333b81 905-908,1038-1040,1554-1725,16523-16613
+crates/io/tests/data/hinge_boss_over_bores_rebuilt.step
+  s_41b62f23fdb57f::t_0bca3145b17832 1-888
+crates/io/tests/fillet_rim_arc_over_bores.rs
+  s_41b62f23fdb57f::t_685f78267c3616 22,28,39-45,51-55,152-197
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "74a9eb8366c1b0805a6d16b1c60dbac0053a554a",
+  "prompts": {},
+  "sessions": {
+    "s_41b62f23fdb57f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "09e606c1-53dd-4a44-bc95-1ef463bb26e2",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_4cb6d67e106d02": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "24d3956a-0a32-44a7-b6f0-5d9ce8576495",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
