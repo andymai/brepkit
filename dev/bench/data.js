@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798791567948,
+  "lastUpdate": 1798793761884,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -87371,6 +87371,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 16699294,
             "range": "± 223057",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a4f6719962b83ccc9ee4d607f0e85f55603e8fad",
+          "message": "fix(blend): a round that runs off a thin face was built wrong (#3186)\n\n## What\n\nA round that runs off a thin face could be built wrong and still pass as\nvalid. Two cases, both in the walking engine:\n\n- **Part of the contact is on the face.** On a wedge 100 long and 2.55\nwide at its blunt end, one long side rounded at 2 took off 189 instead\nof 70.8, and the mesh was open.\n- **None of the contact is on the face.** At 2.56 and more on the same\nwedge, the result had a strip of the top's plane lying beside the part.\n\n## Cause\n\n- Where the wall beyond cuts the round off, a piece of the face is left\npast it. The trim reads that piece's outline backward, and the\norientation pass made it agree with its neighbours by turning its side\nover. Its plane then faced into the part.\n- A contact that lies all off its face gives the trim nothing to cut.\nContacts of open rounds were only checked against the face's bounding\nbox.\n\n## Change\n\n- A new plane face wound against its normal has its outline and its side\nboth turned, which keeps it matched to its neighbours. Nothing is turned\nif a face of the input is wound that way itself.\n- A round whose contact lies all off its plane face, and off every other\nface in that plane, is refused with a planning failure. Only a round\nthat ends alone is judged so: where rounds meet at a corner they trim\neach other, and the whole contact is not what is left.\n\n## Tests\n\n- `fillet_wider_than_a_wedge.rs` rounds each long side of the wedge at\nfour radii, as built, turned and mirrored, and compares the volume taken\noff with an integral of the round's height over the triangle. Wider than\nthe whole wedge, the round must be right or refused.\n- `fillet_round_past_a_tip.rs` changes. Its slab was too shallow for\nthese radii: the contact lay outside the slab, and the accepted result\nhad a strip of the top's plane up to 16 outside it, with 12 to 17% too\nmuch taken off. The test compared growth rates only, so it did not show.\nIt now uses a deeper slab, where the rounds past the tip's bend match\nthe known volume, and asks that the shallow one be right or refused.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes rounds that run off a thin face so they're built correctly or\nrefused instead of passing as valid with wrong geometry.\n\nOn a wedge, a round whose contact was partly on the face took off 189\ninstead of 70.8 and left an open mesh; one whose contact lay all off the\nface built a strip of the face's plane beside the part. Both passed\nvalidation.\n\nThe piece of the face left past the round is now turned with its\noutline, so it stays matched to its neighbors and faces out of the part.\nA round whose contact lies all off its plane face is refused with a\nplanning failure, but only where it ends alone—where rounds meet at a\ncorner they trim each other, so the whole contact is not what is left.\n\nTests now compare the round's removed volume against a known integral,\nchecking the round as built, turned, and mirrored; a round wider than\nthe whole face must be right or refused.\n\n<sup>Written for commit 2a6dade8c44853718b9649ee323a836e0d42fc62.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3186?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T00:50:32-08:00",
+          "tree_id": "93aaa3408029e3efd8c51d0e5dd25e32f10217d3",
+          "url": "https://github.com/andymai/brepkit/commit/a4f6719962b83ccc9ee4d607f0e85f55603e8fad"
+        },
+        "date": 1798793746281,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1267144,
+            "range": "± 3691",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1339708,
+            "range": "± 15362",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 19579,
+            "range": "± 12",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 787453,
+            "range": "± 2704",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 28943350,
+            "range": "± 113193",
             "unit": "ns/iter"
           }
         ]
