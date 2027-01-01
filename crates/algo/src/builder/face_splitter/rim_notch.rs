@@ -1,4 +1,4 @@
-//! A closed B-spline wall notched from one of its rims.
+//! A closed B-spline wall notched from one of its rims, or cut from rim to rim.
 //!
 //! A wall that closes on itself (a prism's side on a closed spline, or the
 //! band a round leaves along one) is laid out in its parameters with both
@@ -7,6 +7,10 @@
 //! sections run from a rim into the wall and back to the same rim, where a
 //! boss stands across it. Each such chain cuts the wall's outline in two: the
 //! piece with the seam, and the notch.
+//!
+//! A chain from one rim to the other leaves a copy of the seam on either side
+//! of it, so two of them or more are needed: the pieces beside the two copies
+//! are one piece of the wall, joined again along the seam.
 
 use std::collections::{HashMap, HashSet};
 
@@ -48,8 +52,8 @@ impl Step {
 }
 
 /// The pieces of a closed B-spline wall whose `sections` all join into chains
-/// that leave a rim and come back to it, clear of the seam. `None` for any
-/// other wall or sections.
+/// that leave a rim and come back to it, or run on to the other rim, clear of
+/// the seam. `None` for any other wall or sections.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn split_closed_wall_by_rim_notches<S: std::hash::BuildHasher>(
     topo: &Topology,
@@ -80,6 +84,7 @@ pub(super) fn split_closed_wall_by_rim_notches<S: std::hash::BuildHasher>(
             .iter()
             .any(|s: &Step| !s.seam && (s.from - p).length() <= weld)
     };
+    let mut through = false;
     for chain in chains(sections, rank, &on_outline, weld)? {
         let (from, to) = (chain.first()?.from, chain.last()?.to);
         let (k, (a, b)) = loops.iter().enumerate().find_map(|(k, steps)| {
@@ -99,13 +104,15 @@ pub(super) fn split_closed_wall_by_rim_notches<S: std::hash::BuildHasher>(
             .collect();
         let past: Vec<Step> = run(b, a).chain(chain.iter().cloned()).collect();
         // A chain from one rim to the other parts the two copies of the
-        // seam, which is no notch.
-        let seams = |steps: &[Step]| steps.iter().filter(|s| s.seam).count();
-        if seams(&beside) != 0 && seams(&past) != 0 {
-            return None;
-        }
+        // seam.
+        through |= [&beside, &past]
+            .iter()
+            .all(|steps| steps.iter().any(|s| s.seam));
         loops.push(beside);
         loops.push(past);
+    }
+    if through {
+        loops = joined_at_the_seam(loops)?;
     }
     let whole = outlined(surface, &outline(topo, face.outer_wire(), edge_images)?)?.1;
     let mut pieces = Vec::with_capacity(loops.len());
@@ -142,6 +149,40 @@ pub(super) fn split_closed_wall_by_rim_notches<S: std::hash::BuildHasher>(
     }
     let total = super::signed_area_2d(&whole);
     ((covered - total).abs() <= 1e-3 * total.abs()).then_some(pieces)
+}
+
+/// `loops` with the two that hold one copy of the seam each joined along it.
+/// `None` where the seam is in pieces, and where the two are one piece of the
+/// wall, cut open along a single chain from rim to rim.
+fn joined_at_the_seam(loops: Vec<Vec<Step>>) -> Option<Vec<Vec<Step>>> {
+    let (seamed, mut rest): (Vec<_>, Vec<_>) = loops
+        .into_iter()
+        .partition(|steps| steps.iter().any(|s| s.seam));
+    let [first, second] = seamed.as_slice() else {
+        return None;
+    };
+    let past_seam = |steps: &[Step]| {
+        let at = steps.iter().position(|s| s.seam)?;
+        let once = steps.iter().filter(|s| s.seam).count() == 1;
+        let count = steps.len() - 1;
+        once.then(|| {
+            let run = steps.iter().cycle().skip(at + 1).take(count);
+            run.cloned().collect::<Vec<_>>()
+        })
+    };
+    let mut joined = past_seam(first)?;
+    joined.extend(past_seam(second)?);
+    let cut_open = joined.iter().enumerate().any(|(k, s)| {
+        s.pcurve.is_some()
+            && joined[k + 1..]
+                .iter()
+                .any(|t| t.pcurve.is_some() && t.from == s.to && t.to == s.from)
+    });
+    if cut_open {
+        return None;
+    }
+    rest.push(joined);
+    Some(rest)
 }
 
 /// The face's outer wire in the pieces its edges are cut into.

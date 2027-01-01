@@ -79,6 +79,26 @@ pub fn boundary_pave_reach(
         .max_by(f64::total_cmp)
 }
 
+/// How far off `face_id` a section may end at `vertex`: the reach of the
+/// face's boundary edges there ([`boundary_pave_reach`]), or the vertex's own
+/// tolerance where that is wider and no more than an edge's may be.
+pub fn end_reach(
+    topo: &Topology,
+    arena: &GfaArena,
+    face_id: brepkit_topology::face::FaceId,
+    vertex: brepkit_topology::vertex::VertexId,
+) -> Option<f64> {
+    let own = topo
+        .vertex(arena.resolve_vertex(vertex))
+        .ok()
+        .map(brepkit_topology::vertex::Vertex::tolerance)
+        .filter(|&reach| reach <= crate::ds::shape_store::MAX_WIDEN);
+    [boundary_pave_reach(topo, arena, face_id, vertex), own]
+        .into_iter()
+        .flatten()
+        .max_by(f64::total_cmp)
+}
+
 /// The greater of a B-spline section's proved bounds off its two faces'
 /// surfaces over its range, where both are proved. `None` for any other
 /// section and where a bound is not proved.

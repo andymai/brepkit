@@ -12,10 +12,13 @@
 //! A pocket of the same kind, sunk in the wall sideways, is the lug's mirror:
 //! filled, and cut out again with its sides carried on outward.
 //!
+//! Either may stand across the edge where an older round meets the wall: it is
+//! taken off both faces, and that edge made whole again.
+//!
 //! What is carried on lies inside the part as it was (a pocket's, outside it),
 //! or the lug is left.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use brepkit_math::curves::Circle3D;
 use brepkit_math::madd::Madd;
@@ -30,15 +33,16 @@ use brepkit_topology::builder::make_planar_face_from_wire;
 use brepkit_topology::edge::{Edge, EdgeCurve, EdgeId};
 use brepkit_topology::explorer::{edge_to_face_map, face_edges, solid_edges, solid_faces};
 use brepkit_topology::face::{FaceId, FaceSurface};
-use brepkit_topology::shell::Shell;
-use brepkit_topology::solid::{Solid, SolidId};
+use brepkit_topology::solid::SolidId;
 use brepkit_topology::vertex::{Vertex, VertexId};
-use brepkit_topology::wire::{OrientedEdge, Wire, WireId};
+use brepkit_topology::wire::{OrientedEdge, Wire};
 
 use crate::OperationsError;
 use crate::boolean::{BooleanOp, BooleanOptions, boolean_with_options};
 use crate::classify::PointClassification;
-use crate::fillet_over_recess::{dehomogenised, ends, is_whole, run_on as spline_run_on};
+use crate::fillet_over_recess::{
+    Recess, dehomogenised, ends, fill, is_whole, run_on as spline_run_on, samples,
+};
 
 /// More lugs than this are not taken off together.
 const MOST_LUGS: usize = 4;
@@ -56,10 +60,11 @@ const REACH: [f64; 3] = [2.0, 1.0, 0.5];
 /// Points a side carried on is read at.
 const SAMPLES: u32 = 16;
 
-/// A lug or pocket: the wall it stands on, the hole there, and its faces.
+/// A lug or pocket: the wall it stands on, or the two it stands across the
+/// common edge of, the edges round its foot there, and its faces.
 struct Lug {
-    host: FaceId,
-    foot: WireId,
+    hosts: Vec<FaceId>,
+    foot: HashSet<EdgeId>,
     faces: HashSet<FaceId>,
     /// Its two caps.
     caps: [FaceId; 2],
@@ -97,7 +102,7 @@ pub fn fillet_over_lugs(
         };
         tools.push((tool, lug.sunk));
     }
-    let Some(bare) = bare(topo, solid, &lugs)? else {
+    let Some(bare) = bare(topo, solid, &lugs, edges)? else {
         log::debug!("fillet over lugs: the part is not whole without them");
         return Ok(None);
     };
@@ -131,8 +136,8 @@ pub fn fillet_over_lugs(
     // A round that ends all under a lug leaves none of the face it stands on:
     // the round has no contact there, and is no round of the part.
     let left = solid_faces(topo, result)?;
-    for lug in &lugs {
-        let wall = topo.face(lug.host)?.surface();
+    for &host in lugs.iter().flat_map(|lug| &lug.hosts) {
+        let wall = topo.face(host)?.surface();
         let mut stays = false;
         for &face in &left {
             stays |= crate::cavities::same_surface(topo.face(face)?.surface(), wall);
@@ -206,53 +211,92 @@ fn lugs(topo: &Topology, solid: SolidId, edges: &[EdgeId]) -> Result<Vec<Lug>, O
             }
         }
     }
-    let mut found = Vec::new();
+    let mut found: Vec<Lug> = Vec::new();
     for &host in &beside {
-        for &foot in topo.face(host)?.inner_wires() {
-            // What stands on the hole, reached without crossing the host.
-            let mut faces: HashSet<FaceId> = HashSet::new();
-            let mut open = Vec::new();
-            for oe in topo.wire(foot)?.edges() {
-                open.extend(uses.get(&oe.edge().index()).into_iter().flatten());
-            }
-            while let Some(face) = open.pop() {
-                if face == host || !faces.insert(face) {
+        let face = topo.face(host)?;
+        for &foot in face.inner_wires() {
+            let foot = topo.wire(foot)?.edges();
+            found.extend(standing(topo, &uses, &beside, &[host], foot)?);
+        }
+        // One that bites into the outline too, across the edge to a face that
+        // edge's two pieces still join the host to.
+        let outline = topo.wire(face.outer_wire())?.edges();
+        let mut pieces: Vec<(FaceId, HashSet<EdgeId>)> = Vec::new();
+        for oe in outline {
+            for &next in uses.get(&oe.edge().index()).into_iter().flatten() {
+                if next == host {
                     continue;
                 }
-                for edge in face_edges(topo, face)? {
-                    open.extend(uses.get(&edge.index()).into_iter().flatten());
+                match pieces.iter_mut().find(|(face, _)| *face == next) {
+                    Some((_, shared)) => {
+                        shared.insert(oe.edge());
+                    }
+                    None => pieces.push((next, HashSet::from([oe.edge()]))),
                 }
             }
-            if beside.iter().any(|face| faces.contains(face)) {
-                continue;
-            }
-            // Nothing else of the host's outline leads to it.
-            let on_foot: HashSet<EdgeId> = topo
-                .wire(foot)?
-                .edges()
-                .iter()
-                .map(OrientedEdge::edge)
-                .collect();
-            let mut apart = true;
-            for edge in face_edges(topo, host)? {
-                let others = uses.get(&edge.index()).into_iter().flatten();
-                apart &= on_foot.contains(&edge) || others.into_iter().all(|f| !faces.contains(f));
-            }
-            if !apart {
-                continue;
-            }
-            if let Some((caps, sunk)) = caps(topo, &faces)? {
-                found.push(Lug {
-                    host,
-                    foot,
-                    faces,
-                    caps,
-                    sunk,
-                });
+        }
+        for (other, _) in pieces.into_iter().filter(|(_, shared)| shared.len() > 1) {
+            for oe in outline {
+                if found.iter().any(|lug| lug.foot.contains(&oe.edge())) {
+                    continue;
+                }
+                found.extend(standing(topo, &uses, &beside, &[host, other], &[*oe])?);
             }
         }
     }
     Ok(found)
+}
+
+/// What stands on `hosts`, reached from `start` without crossing them, where
+/// it is a prism, no more of the part is joined to it, and none of the faces
+/// `beside` the rounded edges is.
+fn standing<Faces: AsRef<[FaceId]>>(
+    topo: &Topology,
+    uses: &HashMap<usize, Faces>,
+    beside: &[FaceId],
+    hosts: &[FaceId],
+    start: &[OrientedEdge],
+) -> Result<Option<Lug>, OperationsError> {
+    let across = |edge: EdgeId| {
+        let faces = uses.get(&edge.index()).map_or(&[][..], AsRef::as_ref);
+        faces.iter().copied()
+    };
+    let mut faces: HashSet<FaceId> = HashSet::new();
+    let mut open: Vec<FaceId> = start.iter().flat_map(|oe| across(oe.edge())).collect();
+    let mut foot = HashSet::new();
+    while let Some(face) = open.pop() {
+        if hosts.contains(&face) || !faces.insert(face) {
+            continue;
+        }
+        if beside.contains(&face) {
+            return Ok(None);
+        }
+        for edge in face_edges(topo, face)? {
+            if across(edge).any(|f| hosts.contains(&f)) {
+                foot.insert(edge);
+            }
+            open.extend(across(edge));
+        }
+    }
+    // On one wall it stands on the one hole, and nothing else of the wall's
+    // leads to it.
+    let whole = hosts.len() > 1 || start.iter().all(|oe| foot.contains(&oe.edge()));
+    if !whole || (hosts.len() == 1 && foot.len() != start.len()) {
+        return Ok(None);
+    }
+    // Across two, it stands on both.
+    for &host in hosts {
+        if !face_edges(topo, host)?.iter().any(|e| foot.contains(e)) {
+            return Ok(None);
+        }
+    }
+    Ok(caps(topo, &faces)?.map(|(caps, sunk)| Lug {
+        hosts: hosts.to_vec(),
+        foot,
+        faces,
+        caps,
+        sunk,
+    }))
 }
 
 /// The two caps of a prism's faces, and whether they face each other, as a
@@ -462,25 +506,26 @@ fn tool(
     lug: &Lug,
     radius: f64,
 ) -> Result<Option<SolidId>, OperationsError> {
-    let foot: HashSet<EdgeId> = topo
-        .wire(lug.foot)?
-        .edges()
-        .iter()
-        .map(OrientedEdge::edge)
-        .collect();
-    let [cap, far] = lug.caps;
-    let Some(outline) = sides(topo, cap, &foot)? else {
+    let foot = &lug.foot;
+    let [mut cap, mut far] = lug.caps;
+    let (Some(mut outline), Some(mut other)) = (sides(topo, cap, foot)?, sides(topo, far, foot)?)
+    else {
         return Ok(None);
     };
-    let (Some(out), Some(other)) = (
-        topo.face(cap)?.effective_plane_normal(),
-        sides(topo, far, &foot)?,
-    ) else {
+    // Where an older round draws the wall back at one cap, the sides reach the
+    // whole way at the one they are longest at. A boolean that stood the lug
+    // there can leave a side of one cap in pieces: then the other's are whole.
+    let longer = length(topo, &other)? > length(topo, &outline)? + ALIKE * radius;
+    if other.len() < outline.len() || (other.len() == outline.len() && longer) {
+        std::mem::swap(&mut cap, &mut far);
+        std::mem::swap(&mut outline, &mut other);
+    }
+    let Some(out) = topo.face(cap)?.effective_plane_normal() else {
         return Ok(None);
     };
     // Its holes go straight through, so the caps have as many each.
     let holes = topo.face(cap)?.inner_wires().to_vec();
-    if holes.len() != topo.face(far)?.inner_wires().len() || outline.len() != other.len() {
+    if holes.len() != topo.face(far)?.inner_wires().len() {
         return Ok(None);
     }
     let (first, last) = (outline[0], outline[outline.len() - 1]);
@@ -514,7 +559,8 @@ fn tool(
     } else {
         let mut closed = None;
         for reach in REACH {
-            closed = closed_clear(topo, solid, side, &outline, reach * radius, out * high)?;
+            let sides = [&outline[..], &other];
+            closed = closed_clear(topo, solid, side, sides, reach * radius, out * high)?;
             if closed.is_some() {
                 break;
             }
@@ -534,6 +580,19 @@ fn tool(
         return Ok(None);
     }
     Ok(Some(tool))
+}
+
+/// How long a run of edges is, by chords.
+fn length(topo: &Topology, run: &[OrientedEdge]) -> Result<f64, OperationsError> {
+    let mut sum = 0.0;
+    for oe in run {
+        let points = samples(topo, oe.edge())?;
+        sum += points
+            .windows(2)
+            .map(|w| (w[1] - w[0]).length())
+            .sum::<f64>();
+    }
+    Ok(sum)
 }
 
 /// The circle that every edge of a cap's outline runs along, as one arc or in
@@ -608,12 +667,14 @@ fn whole_circle(
 }
 
 /// A cap's sides `outline`, its first and last carried on past the foot by
-/// `reach` and joined by a line, where all of that lies on `side` of `solid`.
+/// `reach` and joined by a line, where all of that lies on `side` of `solid`:
+/// but where the far cap's sides, `below`, reach farther in, it runs along
+/// them first.
 fn closed_clear(
     topo: &mut Topology,
     solid: SolidId,
     side: PointClassification,
-    outline: &[OrientedEdge],
+    [outline, below]: [&[OrientedEdge]; 2],
     reach: f64,
     down: Vec3,
 ) -> Result<Option<Vec<OrientedEdge>>, OperationsError> {
@@ -635,12 +696,12 @@ fn closed_clear(
     let n = a.points.len() - 1;
     let (p, q) = (a.points[n], b.points[n]);
     let join = (1..SAMPLES).map(|k| p + (q - p) * (f64::from(k) / f64::from(SAMPLES)));
-    let inward: Vec<Point3> = a.points[1..]
-        .iter()
-        .chain(&b.points[1..])
-        .copied()
-        .chain(join)
-        .collect();
+    let mut inward: Vec<Point3> = join.collect();
+    for &p in a.points[1..].iter().chain(&b.points[1..]) {
+        if !on_any(topo, below, p - down)? {
+            inward.push(p);
+        }
+    }
     if cross(&a.points, &b.points) || !all_on(topo, solid, side, &inward, down)? {
         return Ok(None);
     }
@@ -673,6 +734,18 @@ fn closed_clear(
     Ok(Some(ring))
 }
 
+/// Whether a point lies on one of `edges`.
+fn on_any(topo: &Topology, edges: &[OrientedEdge], p: Point3) -> Result<bool, OperationsError> {
+    for oe in edges {
+        let edge = topo.edge(oe.edge())?;
+        let (a, b) = (topo.vertex(edge.start())?, topo.vertex(edge.end())?);
+        if crate::loft::edge_distance(edge.curve(), a.point(), b.point(), p) <= ALIKE {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Whether two chains of points from the foot inward cross, or trade sides:
 /// both in one plane.
 fn cross(a: &[Point3], b: &[Point3]) -> bool {
@@ -687,30 +760,24 @@ fn cross(a: &[Point3], b: &[Point3]) -> bool {
     })
 }
 
-/// `solid` without the lugs: their faces gone, and the holes they stood on
-/// filled.
+/// `solid` without the lugs: their faces gone, and the faces they stood on
+/// closed over their feet.
 fn bare(
     topo: &mut Topology,
     solid: SolidId,
     lugs: &[Lug],
+    picked: &[EdgeId],
 ) -> Result<Option<SolidId>, OperationsError> {
-    let mut kept = Vec::new();
-    for face in solid_faces(topo, solid)? {
-        if lugs.iter().any(|lug| lug.faces.contains(&face)) {
-            continue;
-        }
-        let mut data = topo.face(face)?.clone();
-        let holes = data.inner_wires().len();
-        data.inner_wires_mut()
-            .retain(|wire| lugs.iter().all(|lug| lug.foot != *wire));
-        kept.push(if data.inner_wires().len() < holes {
-            topo.add_face(data)
-        } else {
-            face
-        });
+    let mut bare = solid;
+    for lug in lugs {
+        let stood = Recess {
+            faces: lug.faces.clone(),
+            rim: lug.foot.clone(),
+        };
+        let Some(without) = fill(topo, bare, &stood, picked)? else {
+            return Ok(None);
+        };
+        bare = without;
     }
-    let shell = topo.add_shell(Shell::new(kept)?);
-    let bare = topo.add_solid(Solid::new(shell, vec![]));
-    let valid = crate::validate::validate_solid(topo, bare)?.is_valid();
-    Ok(valid.then_some(bare))
+    Ok(Some(bare))
 }

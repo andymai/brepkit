@@ -194,8 +194,11 @@ fn create_split_edge(
 /// read within (1e-4) but within the edge's own tolerance: a crossing a file's
 /// edge passes within its recorded gap is a vertex off the curve, and a piece
 /// keeping the whole curve, its ends read by projection, reads as the whole
-/// edge. Cut to the piece, the curve's own ends are its ends, and it runs from
-/// `a`, also where the span runs down the curve.
+/// edge. So is a piece of a closed curve that ends where it closes and is read
+/// as the rest of it, run backward (one of more than half the curve, whose
+/// end projects to the curve's start). Cut to the piece, the curve's own ends
+/// are its ends, and it runs from `a`, also where the span runs down the
+/// curve.
 fn piece_of_spline(
     n: &brepkit_math::nurbs::curve::NurbsCurve,
     (t0, t1): (f64, f64),
@@ -205,7 +208,9 @@ fn piece_of_spline(
     const READ_BAND: f64 = 1e-4;
     let off = |p: brepkit_math::vec::Point3, t: f64| (n.evaluate(t) - p).length();
     let (oa, ob) = (off(a, t0), off(b, t1));
-    if oa.max(ob) <= READ_BAND || oa.max(ob) > tolerance.max(READ_BAND) {
+    let on_curve = oa.max(ob) <= READ_BAND;
+    if on_curve && !reads_as_the_rest(n, (t0, t1), (a, b)) || oa.max(ob) > tolerance.max(READ_BAND)
+    {
         return None;
     }
     let (lo, hi) = (t0.min(t1), t0.max(t1));
@@ -237,6 +242,21 @@ fn piece_of_spline(
     } else {
         Some(piece)
     }
+}
+
+/// Whether an edge from `a` to `b` keeping the whole of a closed curve is read
+/// the other way round it than from `t0` to `t1`.
+fn reads_as_the_rest(
+    n: &brepkit_math::nurbs::curve::NurbsCurve,
+    (t0, t1): (f64, f64),
+    (a, b): (brepkit_math::vec::Point3, brepkit_math::vec::Point3),
+) -> bool {
+    let (d0, d1) = n.domain();
+    if (n.evaluate(d0) - n.evaluate(d1)).length() > 1e-6 || (a - b).length() <= 1e-9 {
+        return false;
+    }
+    let (s0, s1) = EdgeCurve::NurbsCurve(n.clone()).domain_with_endpoints(a, b);
+    (s1 - s0) * (t1 - t0) < 0.0
 }
 
 #[cfg(test)]
@@ -271,6 +291,38 @@ mod tests {
                     (gap - 1e-3).abs() < 1e-9,
                     "{t0} to {t1}: {gap} off its vertex"
                 );
+            }
+        }
+    }
+
+    /// Each of two pieces of a closed curve cut off its closing point keeps
+    /// its own span, the one over half the curve too.
+    #[test]
+    fn a_piece_of_over_half_a_closed_spline_keeps_its_span() {
+        let ring = [
+            (1.0, 0.0),
+            (1.0, 1.0),
+            (-1.0, 1.0),
+            (-1.0, -1.0),
+            (1.0, -1.0),
+            (1.0, 0.0),
+        ];
+        let curve = NurbsCurve::new(
+            3,
+            vec![0.0, 0.0, 0.0, 0.0, 0.3, 0.7, 1.0, 1.0, 1.0, 1.0],
+            ring.map(|(x, y)| Point3::new(x, y, 0.0)).to_vec(),
+            vec![1.0; 6],
+        )
+        .unwrap();
+        for cut in [0.2, 0.4, 0.6, 0.8] {
+            for (t0, t1) in [(0.0, cut), (cut, 1.0), (cut, 0.0), (1.0, cut)] {
+                let (a, b) = (curve.evaluate(t0), curve.evaluate(t1));
+                let piece = piece_of_spline(&curve, (t0, t1), (a, b), 0.0)
+                    .unwrap_or_else(|| EdgeCurve::NurbsCurve(curve.clone()));
+                let (s0, s1) = piece.domain_with_endpoints(a, b);
+                let middle = piece.evaluate_with_endpoints(0.5 * (s0 + s1), a, b);
+                let gap = (middle - curve.evaluate(0.5 * (t0 + t1))).length();
+                assert!(gap < 1e-9, "{t0} to {t1}: its middle {gap} off");
             }
         }
     }

@@ -3157,6 +3157,9 @@ fn build_section_edges(
                     Some(pb) => pb,
                     None => continue,
                 };
+                if along_own_seam(topo, arena, face, *pb_id) {
+                    continue;
+                }
                 let edge_id = match pb.split_edge {
                     Some(eid) => eid,
                     None => continue,
@@ -3203,12 +3206,13 @@ fn build_section_edges(
                             runs_along_a_straight_edge_of(topo, of, raw_start, raw_end, tol)
                         });
                         // An end at a loose boundary edge's vertex lies off
-                        // a B-spline face by up to that edge's tolerance.
+                        // a B-spline face by up to that edge's tolerance, or
+                        // by the vertex's own where the section was cut there.
                         let reach = if matches!(face.surface(), FaceSurface::Nurbs(_)) {
                             [edge.start(), edge.end()]
                                 .into_iter()
                                 .filter_map(|v| {
-                                    crate::pave_filler::section_tolerance::boundary_pave_reach(
+                                    crate::pave_filler::section_tolerance::end_reach(
                                         topo, arena, face_id, v,
                                     )
                                 })
@@ -4036,6 +4040,30 @@ fn closed_curve_coincides_with_boundary(
         }
     }
     false
+}
+
+/// Whether the block `pb` of a section lies along the seam of `face`, a closed
+/// B-spline wall: two walls flush all round meet in their common seam, which
+/// the outline of each runs both ways already, and which splits neither.
+fn along_own_seam(topo: &Topology, arena: &GfaArena, face: &Face, pb: PaveBlockId) -> bool {
+    if !matches!(face.surface(), FaceSurface::Nurbs(_)) {
+        return false;
+    }
+    let Ok(wire) = topo.wire(face.outer_wire()) else {
+        return false;
+    };
+    arena
+        .pb_to_cb
+        .get(&pb)
+        .and_then(|&cb| arena.common_blocks.get(cb))
+        .is_some_and(|cb| {
+            cb.pave_blocks.iter().any(|&other| {
+                arena.pave_blocks.get(other).is_some_and(|o| {
+                    let runs = wire.edges().iter();
+                    runs.filter(|oe| oe.edge() == o.original_edge).count() > 1
+                })
+            })
+        })
 }
 
 /// The common blocks the pieces of `curve_ds` lie in.

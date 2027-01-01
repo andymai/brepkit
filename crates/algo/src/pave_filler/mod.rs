@@ -1447,7 +1447,9 @@ fn pave_edges_at_section_ends(
 /// rest later. A B-spline section is cut there too, where a projection
 /// proves the crossing within the tolerance of the curve. A line or a
 /// B-spline is cut where an edge of a B-spline wall crosses the plane: it runs
-/// off the wall there, on along the wall's surface.
+/// off the wall there, on along the wall's surface. A B-spline between two
+/// curved faces is cut at such an edge too. An edge a file or a round stored
+/// off its wall is met within twice the distance measured there.
 ///
 /// # Errors
 ///
@@ -1471,6 +1473,8 @@ fn split_sections_at_boundary_crossings(
     /// section: a round's contact, fitted along a B-spline wall, crosses a
     /// plane or a cylinder a few tolerances off the wall's own section there.
     const FITTED: f64 = 10.0;
+    /// A section and an edge that run within this angle of each other touch.
+    const TOUCH: f64 = 1e-3;
     /// What a crossing's edge bounds.
     #[derive(Clone, Copy, PartialEq)]
     enum Bounds {
@@ -1482,8 +1486,15 @@ fn split_sections_at_boundary_crossings(
     }
     /// The vertex a crossing's edge keeps, its rank, what that edge bounds,
     /// and the crossing's own point and tolerance: the vertex kept may stand
-    /// farther off the section.
-    type Crossing = (VertexId, usize, Bounds, brepkit_math::vec::Point3, f64);
+    /// farther off the section. Last, the way the edge runs there.
+    type Crossing = (
+        VertexId,
+        usize,
+        Bounds,
+        brepkit_math::vec::Point3,
+        f64,
+        Option<brepkit_math::vec::Vec3>,
+    );
 
     let pair = |a: FaceId, b: FaceId| (a.index().min(b.index()), a.index().max(b.index()));
     let same = make_blocks::same_vertex;
@@ -1512,11 +1523,25 @@ fn split_sections_at_boundary_crossings(
                 })
         })
     };
+    // How far a B-spline wall's own edge stands off it at a crossing, where
+    // that is no more than an edge's tolerance may be: a round's contact,
+    // fitted along the wall, crosses a plane as far off the wall's section.
+    let off_wall = |topo: &Topology, owner: FaceId, at: brepkit_math::vec::Point3| {
+        let FaceSurface::Nurbs(wall) = topo.face(owner).ok()?.surface() else {
+            return None;
+        };
+        let near =
+            brepkit_math::nurbs::projection::project_point_to_surface(wall, at, 1e-3 * tol.linear);
+        near.ok()
+            .map(|found| found.distance)
+            .filter(|&off| off <= 0.5 * crate::ds::shape_store::MAX_WIDEN)
+    };
     for interf in &arena.interference.ef {
         let Interference::EF {
             edge,
             face,
             new_vertex: Some(vertex),
+            parameter,
             ..
         } = interf
         else {
@@ -1541,6 +1566,14 @@ fn split_sections_at_boundary_crossings(
             })
             .find(|&(v, _)| same(topo, v, vertex))
             .unwrap_or((vertex, 1));
+        let crossed = topo.edge(*edge)?;
+        let (from, to) = (
+            topo.vertex(crossed.start())?.point(),
+            topo.vertex(crossed.end())?.point(),
+        );
+        let way = parameter
+            .map(|t| crossed.curve().tangent_with_endpoints(t, from, to))
+            .and_then(|way| way.normalize().ok());
         for owner in topo.faces_of_edge(*edge) {
             if owner != *face {
                 let bounds = if hole_of_plane(topo, *edge, owner) {
@@ -1550,7 +1583,12 @@ fn split_sections_at_boundary_crossings(
                 } else {
                     Bounds::Other
                 };
-                let entry = (kept.0, kept.1, bounds, at, reach);
+                let reach = if bounds == Bounds::SplineWall {
+                    off_wall(topo, owner, at).map_or(reach, |off| reach.max(2.0 * off))
+                } else {
+                    reach
+                };
+                let entry = (kept.0, kept.1, bounds, at, reach, way);
                 let list = crossings.entry(pair(owner, *face)).or_default();
                 if !list.contains(&entry) {
                     list.push(entry);
@@ -1597,7 +1635,7 @@ fn split_sections_at_boundary_crossings(
         // earliest rank and then the lowest index keeps, as the rim pass
         // does: no piece is shorter than the linear tolerance.
         let mut cuts: Vec<(f64, VertexId, usize)> = Vec::new();
-        for &(vertex, rank, bounds, p, reach) in list {
+        for &(vertex, rank, bounds, p, reach, way) in list {
             // On a plane face a section is cut at a hole's edge, and at an
             // edge bounding a B-spline wall, which cuts the section too.
             let cut_on_plane = match bounds {
@@ -1639,7 +1677,7 @@ fn split_sections_at_boundary_crossings(
                     )
                 }
                 // A B-spline's paves read its own parameter.
-                EdgeCurve::NurbsCurve(nurbs) if on_plane => {
+                EdgeCurve::NurbsCurve(nurbs) if on_plane || bounds == Bounds::SplineWall => {
                     let Ok(found) = brepkit_math::nurbs::projection::project_point_to_curve(
                         nurbs,
                         p,
@@ -1657,6 +1695,15 @@ fn split_sections_at_boundary_crossings(
             // ruling, inside the vertex's tolerance but past the linear one.
             let off = (foot - p).length();
             if off > reach.max(FITTED * tol.linear) || !(lo < at && at < hi) {
+                continue;
+            }
+            // Between two curved faces a section may also run up to the wall's
+            // edge, touch it, and run back: it stays on the wall, and is whole.
+            if let (EdgeCurve::NurbsCurve(nurbs), false, Some(way)) =
+                (&original.curve, on_plane, way)
+                && let Ok(along) = nurbs.tangent(at)
+                && along.cross(way).length() <= TOUCH
+            {
                 continue;
             }
             // The section's pieces end at the vertex, so it reaches them.
