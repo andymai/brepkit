@@ -24,6 +24,7 @@ Paths are under `crates/blend/src/`.
 | A walked round whose end runs past the far end of its cap's corner edge | `fillet_builder/end_past_corner.rs` |
 | A round whose contact lies all off its face refused; the piece of a face left past a round turned right side out | `fillet_builder/off_face.rs` |
 | Two rounds a short step of the outline sets apart, each ended on the step's plane | `corner/step.rs` |
+| A band whose side stands still over a stretch (a cut crossing), cut into a face for each stretch | `standing_band.rs` |
 | Corner set back along its rounds (patches and surgery) | `setback_corner.rs` |
 | Walked rounds set back to their common ball at a convex corner | `walked_setback.rs` |
 | Face trimming along contact curves | `trimmer.rs` |

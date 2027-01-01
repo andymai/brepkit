@@ -26,6 +26,7 @@ pub mod setback_corner;
 pub(crate) mod signed_volume;
 pub(crate) mod spherical_triangle;
 pub mod spine;
+pub mod standing_band;
 pub(crate) mod stripe;
 pub(crate) mod tight_tip;
 pub(crate) mod trimmer;

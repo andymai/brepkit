@@ -155,7 +155,24 @@ impl<'a> FilletBuilder<'a> {
     /// Returns [`BlendError`] if no edges were specified, or if topology
     /// lookups fail. Individual edge failures are recorded in
     /// [`BlendResult::failed`] rather than aborting the whole operation.
-    pub fn build(self) -> Result<BlendResult, BlendError> {
+    pub fn build(mut self) -> Result<BlendResult, BlendError> {
+        let request = FilletBuilder {
+            topo: &mut *self.topo,
+            solid: self.solid,
+            edge_sets: std::mem::take(&mut self.edge_sets),
+            wall_carry: self.wall_carry.take(),
+            hair_hand_over: self.hair_hand_over,
+            kink_hand_over: self.kink_hand_over,
+        };
+        let result = request.build_bands_whole()?;
+        // A band with a side that stands still over a stretch is a face for
+        // each of its stretches.
+        crate::standing_band::split_standing_bands(self.topo, result.solid)?;
+        Ok(result)
+    }
+
+    /// The round of [`Self::build`], each band one face.
+    fn build_bands_whole(self) -> Result<BlendResult, BlendError> {
         if self.edge_sets.iter().all(|(edges, _)| edges.is_empty()) {
             return Err(BlendError::Topology(
                 brepkit_topology::TopologyError::Empty {

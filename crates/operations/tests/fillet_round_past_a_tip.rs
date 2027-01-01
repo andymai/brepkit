@@ -18,16 +18,18 @@
 //! refused, or right: a strip of the top's plane beside the slab was built.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use brepkit_math::mat::Mat4;
 use brepkit_math::nurbs::curve::NurbsCurve;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_operations::blend_ops::fillet_v2;
 use brepkit_operations::extrude::extrude;
 use brepkit_operations::measure::solid_volume;
 use brepkit_operations::tessellate::{is_watertight, tessellate_solid};
+use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{Edge, EdgeCurve, EdgeId};
-use brepkit_topology::explorer::solid_edges;
+use brepkit_topology::explorer::{solid_edges, solid_faces};
 use brepkit_topology::face::{Face, FaceSurface};
 use brepkit_topology::solid::SolidId;
 use brepkit_topology::vertex::Vertex;
@@ -160,5 +162,77 @@ fn a_round_past_the_whole_top_is_right_or_refused() {
             (lost - want).abs() < 1e-3 * want,
             "r = {r}: lost {lost}, not {want}"
         );
+    }
+}
+
+/// Across the cut the band's side on the top is the crossing point alone. That
+/// stretch is a face of its own, with three sides; no face keeps a side that
+/// is a point over part of its length.
+#[test]
+fn a_cut_crossing_s_band_is_three_faces() {
+    let poses = [
+        Mat4::identity(),
+        Mat4::rotation_x(0.7) * Mat4::rotation_z(1.9),
+        Mat4([
+            [-1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]),
+    ];
+    for (past, want) in [(-0.5, 5), (0.5, 7), (3.5, 7)] {
+        let r = BEND + past;
+        for (pose, turn) in poses.iter().enumerate() {
+            let mut topo = Topology::new();
+            let solid = slab(&mut topo, 120.0);
+            let edge = nose_top(&topo, solid);
+            let middle = |topo: &Topology, edge: EdgeId| {
+                let data = topo.edge(edge).unwrap();
+                let [a, b] = [data.start(), data.end()].map(|v| topo.vertex(v).unwrap().point());
+                let (from, to) = data.curve().domain_with_endpoints(a, b);
+                data.curve()
+                    .evaluate_with_endpoints(f64::midpoint(from, to), a, b)
+            };
+            let at = turn.mul_point(middle(&topo, edge));
+            transform_solid(&mut topo, solid, turn).unwrap();
+            let edge = solid_edges(&topo, solid)
+                .unwrap()
+                .into_iter()
+                .find(|&e| (middle(&topo, e) - at).length() < 1e-6)
+                .unwrap();
+            let before = solid_volume(&topo, solid, 1e-3).unwrap();
+            let result = fillet_v2(&mut topo, solid, &[edge], r).unwrap();
+            assert!(result.failed.is_empty(), "r = {r}, pose {pose}");
+            let solid = result.solid;
+            let report = validate_solid(&topo, solid).unwrap();
+            assert!(
+                report.is_valid(),
+                "r = {r}, pose {pose}: {:?}",
+                report.issues
+            );
+            let mesh = tessellate_solid(&topo, solid, 0.05).unwrap();
+            assert!(is_watertight(&mesh), "r = {r}, pose {pose}: open mesh");
+            let lost = before - solid_volume(&topo, solid, 1e-3).unwrap();
+            let known = known(120.0, r);
+            assert!(
+                (lost - known).abs() < 1e-3 * known,
+                "r = {r}, pose {pose}: lost {lost}, not {known}"
+            );
+            assert_eq!(
+                solid_faces(&topo, solid).unwrap().len(),
+                want,
+                "r = {r}, pose {pose}: faces"
+            );
+            for edge in solid_edges(&topo, solid).unwrap() {
+                let EdgeCurve::NurbsCurve(curve) = topo.edge(edge).unwrap().curve() else {
+                    continue;
+                };
+                let still = curve
+                    .control_points()
+                    .windows(curve.degree() + 1)
+                    .any(|run| run.iter().all(|p| (*p - run[0]).length() < 1e-9));
+                assert!(!still, "r = {r}, pose {pose}: an edge stands still");
+            }
+        }
     }
 }
