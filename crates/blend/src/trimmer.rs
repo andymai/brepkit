@@ -2655,11 +2655,12 @@ pub enum BoundarySplitPolicy<'a> {
 
 impl BoundarySplitPolicy<'_> {
     /// Whether the edge from `start` to `end` lies along one of the policy's
-    /// spokes and touches no `unsplit` terminal vertex, whose runout closure
-    /// expects the whole edge: a `straight` edge along a straight spoke, any
-    /// edge with both ends on a curved one.
+    /// spokes, a `straight` edge along a straight spoke or any edge with both
+    /// ends on a curved one, and may be split at `at`: not on the half beside
+    /// an `unsplit` terminal vertex, whose runout closure runs from there.
     fn on_spoke(
         self,
+        at: Point3,
         (start_id, start): (VertexId, Point3),
         (end_id, end): (VertexId, Point3),
         straight: bool,
@@ -2673,7 +2674,10 @@ impl BoundarySplitPolicy<'_> {
         else {
             return false;
         };
-        if unsplit.contains(&start_id) || unsplit.contains(&end_id) {
+        let (from_start, from_end) = ((at - start).length(), (at - end).length());
+        if unsplit.contains(&start_id) && from_start <= from_end
+            || unsplit.contains(&end_id) && from_end <= from_start
+        {
             return false;
         }
         let on = |p: Point3, (a, b): (Point3, Point3)| {
@@ -3034,8 +3038,8 @@ fn rebuild_mapped_parametric_face(
                     let sp = topo.vertex(s)?.point();
                     let tp = topo.vertex(t)?.point();
                     let curve = edge.curve();
-                    let spoke = !single_contact
-                        && split_policy.on_spoke((s, sp), (t, tp), is_straight(curve, sp, tp));
+                    let spoke =
+                        split_policy.on_spoke(point, (s, sp), (t, tp), is_straight(curve, sp, tp));
                     if !(own_seam || spoke || split_policy.allows(single_contact, s, t)) {
                         continue;
                     }
@@ -3127,7 +3131,10 @@ fn rebuild_mapped_parametric_face(
                             }
                         }
                         let tt = refined_minimum(miss_at, best_t, step, span);
-                        beside |= open_end && inside(tt);
+                        // An edge being rounded goes with what is cut off.
+                        beside |= open_end
+                            && inside(tt)
+                            && !restriction_for_edge.contains_key(&oriented.edge());
                         if miss_at(tt) > 1e-6 {
                             continue;
                         }

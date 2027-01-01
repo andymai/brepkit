@@ -344,12 +344,24 @@ fn posed(topo: &mut Topology, solid: SolidId, points: &mut [Point3], pose: usize
     solid
 }
 
+/// The part with a hole drilled into the lobe's end face.
+fn drilled(topo: &mut Topology, peg: SolidId) -> SolidId {
+    let drill = make_cylinder(topo, 0.6, 4.0).unwrap();
+    let place = Mat4::translation(7.8, 27.0, 0.0) * Mat4::rotation_x(-std::f64::consts::FRAC_PI_2);
+    transform_solid(topo, drill, &place).unwrap();
+    boolean(topo, BooleanOp::Cut, peg, drill).unwrap()
+}
+
 /// Rounds the lobe's outline at `r` in `pose` and checks the result: whole,
 /// closed, no face wound against its surface, no loop crossing itself, and
 /// the volume the rolling balls take off within `2e-3` of it.
-fn rounds_the_lobe(r: f64, pose: usize, taken_volume: f64) {
+fn rounds_the_lobe(r: f64, pose: usize, taken_volume: f64, holed: bool) {
     let mut topo = Topology::new();
-    let peg = load(&mut topo, "peg_flat_corner_rounds.step");
+    let mut peg = load(&mut topo, "peg_flat_corner_rounds.step");
+    if holed {
+        peg = drilled(&mut topo, peg);
+    }
+    let whole = solid_faces(&topo, peg).unwrap().len();
     let mut points = picks();
     let peg = posed(&mut topo, peg, &mut points, pose);
     let before = brepkit_check::properties::exact_solid_volume(&topo, peg)
@@ -382,8 +394,9 @@ fn rounds_the_lobe(r: f64, pose: usize, taken_volume: f64) {
         0,
         "r {r} pose {pose}: a loop crosses itself"
     );
-    // The part's thirteen faces and the three rounds: no corner patches.
-    assert_eq!(solid_faces(&topo, result.solid).unwrap().len(), 16);
+    // The part's own faces and the three rounds: no corner patches.
+    assert_eq!(whole, if holed { 15 } else { 13 });
+    assert_eq!(solid_faces(&topo, result.solid).unwrap().len(), whole + 3);
     for deflection in [0.5, 0.05] {
         let bad = welded_bad_edges(&topo, result.solid, deflection);
         assert_eq!(
@@ -405,34 +418,22 @@ fn rounds_the_lobe(r: f64, pose: usize, taken_volume: f64) {
 fn a_walked_round_runs_on_to_the_end_face_past_the_straight_round() {
     let taken_volume = volume_taken(1.0);
     for pose in 0..4 {
-        rounds_the_lobe(1.0, pose, taken_volume);
+        rounds_the_lobe(1.0, pose, taken_volume, false);
     }
 }
 
 #[test]
 fn rounds_of_other_radii_run_on_to_the_end_face() {
     for r in [0.5, 1.6, 2.5] {
-        rounds_the_lobe(r, 0, volume_taken(r));
+        rounds_the_lobe(r, 0, volume_taken(r), false);
     }
 }
 
-/// Where the corner the walked round is carried on to is not met so (the
-/// end face has a hole, which the meeting does not read), the fillet is
-/// made as it was without the carry: here refused, the part kept whole.
+/// A hole in the end face, clear of the rounds, changes nothing of them.
 #[test]
-fn a_corner_not_met_after_the_carry_is_made_as_before() {
-    let mut topo = Topology::new();
-    let peg = load(&mut topo, "peg_flat_corner_rounds.step");
-    let drill = make_cylinder(&mut topo, 0.6, 4.0).unwrap();
-    transform_solid(
-        &mut topo,
-        drill,
-        &(Mat4::translation(7.8, 27.0, 0.0) * Mat4::rotation_x(-std::f64::consts::FRAC_PI_2)),
-    )
-    .unwrap();
-    let holed = boolean(&mut topo, BooleanOp::Cut, peg, drill).unwrap();
-    let picks = picks().map(|p| edge_near(&topo, holed, p, 0.05));
-    let result = fillet_v2(&mut topo, holed, &picks, 1.0).unwrap();
-    assert_eq!(result.solid, holed);
-    assert_eq!(result.failed.len(), 3, "{:?}", result.failed);
+fn a_walked_round_runs_on_to_an_end_face_with_a_hole() {
+    let taken_volume = volume_taken(1.0);
+    for pose in 0..4 {
+        rounds_the_lobe(1.0, pose, taken_volume, true);
+    }
 }

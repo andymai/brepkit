@@ -1,5 +1,22 @@
 # Changelog
 
+## [4.13.3](https://github.com/andymai/brepkit/compare/v4.13.2...v4.13.3) (2027-01-01)
+
+
+### Bug Fixes
+
+* **algo:** keep every short stretch of a section, ended on its corners ([#3172](https://github.com/andymai/brepkit/issues/3172)) ([a7d6860](https://github.com/andymai/brepkit/commit/a7d68601b3e703b75473839c4cb25def23470d72))
+* **blend:** round two edges meeting at a leaning wall ([#3179](https://github.com/andymai/brepkit/issues/3179)) ([edc2c4f](https://github.com/andymai/brepkit/commit/edc2c4f946cb01aaf21f18a75c08aff2fef19c63))
+
+## [4.13.2](https://github.com/andymai/brepkit/compare/v4.13.1...v4.13.2) (2027-01-01)
+
+
+### Bug Fixes
+
+* **algo:** keep a cut along the diameter of a two-arc rim ([#3177](https://github.com/andymai/brepkit/issues/3177)) ([fe62b5c](https://github.com/andymai/brepkit/commit/fe62b5c449e56a09b7c0b5dce56f41c877a9ab01))
+* **blend:** keep the round of a narrow ledge a cylinder ([#3175](https://github.com/andymai/brepkit/issues/3175)) ([fe3ae6a](https://github.com/andymai/brepkit/commit/fe3ae6a7a2be1fcbc0b4c04dd0ebc68bf2479f4b))
+* **blend:** let rounds meet on a seam another round ends at ([#3174](https://github.com/andymai/brepkit/issues/3174)) ([cb6a70c](https://github.com/andymai/brepkit/commit/cb6a70c07f6c868bf6e24af567534fda8888184c))
+
 ## [4.13.1](https://github.com/andymai/brepkit/compare/v4.13.0...v4.13.1) (2026-12-31)
 
 
