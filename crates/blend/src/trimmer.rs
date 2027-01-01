@@ -1961,6 +1961,35 @@ fn spline_pieces_meeting_at(
     Some((moved(&before, true)?, moved(&after, false)?))
 }
 
+/// The closed `spline` of an edge from and to `vertex`, split at `t`: the
+/// piece from the vertex to the split, `point`, and the piece on from there
+/// back to the vertex, wherever along the spline the vertex lies.
+fn closed_spline_pieces(
+    spline: &brepkit_math::nurbs::curve::NurbsCurve,
+    vertex: Point3,
+    t: f64,
+    point: Point3,
+) -> Result<
+    (
+        brepkit_math::nurbs::curve::NurbsCurve,
+        brepkit_math::nurbs::curve::NurbsCurve,
+    ),
+    BlendError,
+> {
+    let (t0, t1) = spline.domain();
+    let from = brepkit_math::nurbs::projection::project_point_to_curve(spline, vertex, 1e-9)?
+        .parameter
+        .clamp(t0, t1);
+    let turned = crate::builder_utils::rotated(spline, from)?;
+    let (a, b) = turned.domain();
+    let t = if t < a { t + (t1 - t0) } else { t };
+    spline_pieces_meeting_at(&EdgeCurve::NurbsCurve(turned), (a, t, b), point).ok_or_else(|| {
+        BlendError::PlanningFailure {
+            reason: "a closed edge a round's contact splits cannot be cut there".into(),
+        }
+    })
+}
+
 fn mapped_surface_uv(
     surface: &FaceSurface,
     point: Point3,
@@ -3195,6 +3224,11 @@ fn rebuild_mapped_parametric_face(
                     // walked out to its far end and back.
                     let pieces = match curve {
                         EdgeCurve::Line => None,
+                        // A closed spline's vertex may lie anywhere along it,
+                        // so its two pieces are not told apart by their ends.
+                        EdgeCurve::NurbsCurve(spline) if gap <= 1e-6 && s == t => {
+                            Some(closed_spline_pieces(spline, sp, tt, point)?)
+                        }
                         EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_) if gap <= 1e-6 => None,
                         EdgeCurve::NurbsCurve(_) if gap <= VERTEX_TOL => None,
                         EdgeCurve::NurbsCurve(_) => Some(
