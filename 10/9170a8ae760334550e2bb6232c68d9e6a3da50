@@ -1,0 +1,41 @@
+.claude/skills/roadmap/SKILL.md
+  s_2a5bc8ffe28ab3::t_b0c7a652692c6a 210
+crates/algo/src/builder/face_splitter/mod.rs
+  s_41b62f23fdb57f::t_b3b4d2ae51ebfc 157-161,172,282,287,316,318-322,374,485,491-565,11203,11237-11240,11419-11424,21090-21225
+crates/algo/src/builder/wire_builder.rs
+  s_b43852124a02ad::t_ee0ee758315825 922
+crates/operations/tests/blind_hole_touching_a_side.rs
+  s_b43852124a02ad::t_1521bae0b594f9 1-143
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "109170a8ae760334550e2bb6232c68d9e6a3da50",
+  "prompts": {},
+  "sessions": {
+    "s_2a5bc8ffe28ab3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2fd2cb7f-4daf-4b12-a29a-581c6914bf32",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_41b62f23fdb57f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "09e606c1-53dd-4a44-bc95-1ef463bb26e2",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    },
+    "s_b43852124a02ad": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d156165e-49ea-4b99-b846-42a2670d9ff9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
