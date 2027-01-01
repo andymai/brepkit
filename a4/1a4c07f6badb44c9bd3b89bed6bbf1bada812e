@@ -1,0 +1,31 @@
+crates/algo/src/builder/builder_solid.rs
+  s_16e4c3aefa66e5::t_66cded74d6301a 5184-5196,5203,5237,7844-7943
+crates/algo/src/builder/face_splitter/special_cases.rs
+  s_16e4c3aefa66e5::t_6483dff47f631c 4698-4720,4990-4991,4993-5005,5035-5038,5040-5043,5046-5048,5051-5054,5065,5069,5170-5171,5173,5175-5183,5378-5380,5390-5396,5602-5611,5614-5626,5634,5636-5637,5641-5642,5645-5647,5651,6051-6052,6058-6060,6106-6166,6424-6437,6439-6469,6471-6531,6533,6537-6575,6590-6632,9814,9851-10106,10171-10194
+crates/algo/src/builder/fill_images_faces.rs
+  s_16e4c3aefa66e5::t_d87267f36336a6 4354-4363,4380,4383-4386,4392-4400,9098-9114
+crates/math/src/polygon_boolean.rs
+  s_16e4c3aefa66e5::t_8920bb2f83e34a 10-18,20,33-35,39-40,144-163,165,167-176,223-242,260,263-275,278-288,290-295,299-313,316-338,397-448,452,455-470,472-481,485-486,488,491-512,514-516,547,551,556-557,560-561,567-571,573-574,576-588,591-592,597-598,606-608,615-618,635-645,647,651-652,656-657,659-672,674,676-678,793-831,911-925,1208-1355
+crates/operations/tests/eccentric_tangent_bores.rs
+  s_16e4c3aefa66e5::t_b4dabba2a06902 1-182
+crates/operations/tests/hole_near_a_pocket_corner.rs
+  s_16e4c3aefa66e5::t_fd17b79c7906ad 1-206
+crates/operations/tests/rings_through_walls.rs
+  s_16e4c3aefa66e5::t_e79374ff4a4f10 1-249
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a41a4c07f6badb44c9bd3b89bed6bbf1bada812e",
+  "prompts": {},
+  "sessions": {
+    "s_16e4c3aefa66e5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d1e0bb5d-a6d5-415e-99cf-262d4d8a7573",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
