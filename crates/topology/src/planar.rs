@@ -5,7 +5,7 @@ use brepkit_math::nurbs::curve::NurbsCurve;
 use brepkit_math::nurbs::decompose::curve_bezier_between;
 use brepkit_math::nurbs::projection::project_point_to_curve;
 use brepkit_math::quadrature;
-use brepkit_math::region2d::{Boundary2, distance_to_boundary, point_in_region};
+use brepkit_math::region2d::{Boundary2, closing_segments, distance_to_boundary, point_in_region};
 use brepkit_math::vec::{Point2, Point3, Vec2, Vec3};
 
 use crate::Topology;
@@ -777,6 +777,9 @@ fn wires_region_2d(
     let mut exact = Vec::new();
     let mut beziers = Vec::new();
     for &wid in wires {
+        // Each edge from end to end, to find the ends that do not meet: a file
+        // can end two edges on a vertex each.
+        let mut run = Vec::new();
         for oe in topo.wire(wid)?.edges() {
             let edge = topo.edge(oe.edge())?;
             let (a, b) = (
@@ -786,13 +789,23 @@ fn wires_region_2d(
             let curve = edge.curve();
             if let Some(piece) = plane.exact_piece(curve, a, b) {
                 exact.push(piece);
+                run.push(piece);
             } else if let EdgeCurve::NurbsCurve(n) = curve {
+                run.push(Boundary2::Segment(plane.point(a), plane.point(b)));
                 let span = curve.domain_with_endpoints(a, b);
+                // A closed edge's vertex can lie anywhere along its curve.
+                let (a, b) = if edge.start() == edge.end() {
+                    let closing = n.evaluate(span.0);
+                    (closing, closing)
+                } else {
+                    (a, b)
+                };
                 if !bezier_pieces(n, span, a, b, plane, &mut beziers) {
                     return Ok(None);
                 }
             }
         }
+        exact.extend(closing_segments(&run, tol));
     }
     Ok(Some(PlanarRegion {
         exact,
@@ -1253,6 +1266,115 @@ mod tests {
             assert!(!clear(c * (1.0 + 1e-6), s * (1.0 + 1e-6)));
             assert!(!clear(c * (1.0 - 1e-10), s * (1.0 - 1e-10)));
             assert!(!clear(0.0, -0.01));
+        }
+    }
+
+    /// The unit circle as one closed rational quadratic from `(1, 0)` round,
+    /// on an edge whose vertex is away from there: the disc reads right on
+    /// the line between the two, which is no part of its boundary.
+    #[test]
+    fn a_closed_nurbs_edge_reads_right_wherever_its_vertex_lies() {
+        let round = [
+            (1.0, 0.0),
+            (1.0, 1.0),
+            (0.0, 1.0),
+            (-1.0, 1.0),
+            (-1.0, 0.0),
+            (-1.0, -1.0),
+            (0.0, -1.0),
+            (1.0, -1.0),
+            (1.0, 0.0),
+        ];
+        let w = std::f64::consts::FRAC_1_SQRT_2;
+        let circle = NurbsCurve::new(
+            2,
+            vec![
+                0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0,
+            ],
+            round
+                .iter()
+                .map(|&(px, py)| Point3::new(px, py, 0.0))
+                .collect(),
+            vec![1.0, w, 1.0, w, 1.0, w, 1.0, w, 1.0],
+        )
+        .unwrap();
+        for angle in [0.3_f64, 2.0, 4.5] {
+            let mut topo = Topology::new();
+            let at = Point3::new(angle.cos(), angle.sin(), 0.0);
+            let vertex = topo.add_vertex(Vertex::new(at, 1e-7));
+            let edge = Edge::new(vertex, vertex, EdgeCurve::NurbsCurve(circle.clone()));
+            let edge = topo.add_edge(edge);
+            let wire = wire_of(&mut topo, &[(edge, true)]);
+            let face = topo.add_face(Face::new(
+                wire,
+                vec![],
+                FaceSurface::Plane {
+                    normal: Vec3::new(0.0, 0.0, 1.0),
+                    d: 0.0,
+                },
+            ));
+            let region = region(&topo, face).unwrap();
+            let across = Vec2::new(-at.y(), at.x() - 1.0);
+            for step in 1..20 {
+                let f = f64::from(step) / 20.0;
+                for off in [0.0, 1e-10, 1e-7, 1e-3] {
+                    let on = Point2::new((at.x() - 1.0).madd(f, 1.0), at.y() * f);
+                    assert_eq!(
+                        region.side(on + across * off, 1e-9),
+                        Some(true),
+                        "vertex at {angle}, {f} of the way to it, {off} off the line"
+                    );
+                }
+            }
+            let outside = Point2::new(1.001 * at.x(), 1.001 * at.y());
+            assert_eq!(region.side(outside, 1e-9), Some(false));
+        }
+    }
+
+    /// A plate whose corners a file leaves open by 1e-5, with a square hole
+    /// whose first corner lies nearer to the end of the rim than the rim's
+    /// start does: each wire closes on its own.
+    #[test]
+    fn a_gap_in_a_rim_is_not_closed_through_a_hole_beside_it() {
+        let gap = 1e-5;
+        let mut topo = Topology::new();
+        let mut square = |at: f64, side: f64| {
+            let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+                .map(|(x, y)| Point3::new(side.madd(x, at), side.madd(y, at), 0.0));
+            let edges: Vec<_> = (0..4)
+                .map(|i| {
+                    let (a, b) = (corners[i], corners[(i + 1) % 4]);
+                    let short = b + (a - b) * (gap / side);
+                    let (a, b) = (
+                        topo.add_vertex(Vertex::new(a, 1e-7)),
+                        topo.add_vertex(Vertex::new(short, 1e-7)),
+                    );
+                    (topo.add_edge(Edge::new(a, b, EdgeCurve::Line)), true)
+                })
+                .collect();
+            wire_of(&mut topo, &edges)
+        };
+        let (rim, hole) = (square(0.0, 1.0), square(4e-6, 0.5));
+        let face = topo.add_face(Face::new(
+            rim,
+            vec![hole],
+            FaceSurface::Plane {
+                normal: Vec3::new(0.0, 0.0, 1.0),
+                d: 0.0,
+            },
+        ));
+        let region = region(&topo, face).unwrap();
+        assert_eq!(region.exact.len(), 16);
+        for (x, y, inside) in [
+            (0.7e-6, 5.7e-6, true),
+            (3.3e-6, 8.3e-6, true),
+            (0.9, 0.3, true),
+            (5e-6, 5e-6, false),
+            (0.25, 0.25, false),
+            (1.1, 0.9, false),
+        ] {
+            let side = region.side(Point2::new(x, y), 1e-9);
+            assert_eq!(side, Some(inside), "({x}, {y})");
         }
     }
 

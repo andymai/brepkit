@@ -6264,15 +6264,16 @@ fn clip_section_to_face_boundary(
             // The chord stands for a straight edge only. A piece between the
             // ends of a spline edge lies on its chord, and across the face
             // (the chord of an aerofoil cap, from its nose to its trailing
-            // edge), unless its middle is on the curve too. A circle's or an
-            // ellipse's chord is still read as the edge: a section along it
-            // runs between the arc's own split vertices, cut there by the
-            // face the section comes from (a D's flat across a disc's rim),
-            // and kept, it split the disc a second time.
+            // edge), unless its middle is on the curve too; so does a
+            // diameter between the two halves of a disc's rim. A circle's or
+            // an ellipse's chord is still read as the edge where the section
+            // is the partner's own straight edge: it runs between the arc's
+            // own split vertices, cut there by the partner (a D's flat across
+            // a disc's rim), and kept, it split the disc a second time.
             let on_edge = || {
                 chords_are_edges
                     || boundary_arcs[k].as_ref().is_none_or(|arc| {
-                        !matches!(arc.curve, EdgeCurve::NurbsCurve(_))
+                        along_partner_edge && !matches!(arc.curve, EdgeCurve::NurbsCurve(_))
                             || arc.holds(clipped_start + (clipped_end - clipped_start) * 0.5, tol)
                     })
             };

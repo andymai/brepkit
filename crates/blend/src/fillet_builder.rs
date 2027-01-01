@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use brepkit_math::aabb::Aabb3;
 use brepkit_math::curves::Circle3D;
+use brepkit_math::nurbs::curve::NurbsCurve;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{Edge, EdgeCurve, EdgeId};
@@ -39,6 +40,7 @@ mod end_past_corner;
 mod foot_across_outline;
 mod foot_run_down;
 mod junction_carry;
+mod off_face;
 mod one_sphere;
 mod support_switch;
 mod tangent_hand_over;
@@ -88,6 +90,9 @@ pub struct FilletBuilder<'a> {
     /// (`tangent_hand_over`); `0` for none. Tried only when the fillet is not
     /// made whole without it.
     kink_hand_over: f64,
+    /// Whether rounds along walls turning by a hair are moved on to the walls'
+    /// crossing (`tangent_hand_over`), set when any is.
+    hair_hand_over: Option<std::rc::Rc<std::cell::Cell<bool>>>,
 }
 
 impl<'a> FilletBuilder<'a> {
@@ -100,6 +105,7 @@ impl<'a> FilletBuilder<'a> {
             edge_sets: Vec::new(),
             wall_carry: None,
             kink_hand_over: 0.0,
+            hair_hand_over: Some(std::rc::Rc::default()),
         }
     }
 
@@ -445,6 +451,7 @@ impl<'a> FilletBuilder<'a> {
                 plan,
                 &mut stripe_results,
                 0.0,
+                self.hair_hand_over.as_deref(),
                 false,
             )?;
         }
@@ -508,6 +515,7 @@ impl<'a> FilletBuilder<'a> {
                 plan,
                 &mut stripe_results,
                 self.kink_hand_over,
+                self.hair_hand_over.as_deref(),
                 true,
             )?;
         }
@@ -535,6 +543,34 @@ impl<'a> FilletBuilder<'a> {
         } else {
             TiltedCaps::new()
         };
+        for sr in &stripe_results {
+            // Where another round ends at the same corner the two trim each
+            // other, and a contact this long is not the one that is left.
+            let alone = sr.stripe.spine.is_closed()
+                || plan.as_ref().is_some_and(|plan| {
+                    let of = plan
+                        .contours
+                        .iter()
+                        .position(|contour| contour.edges.as_slice() == sr.stripe.spine_edges());
+                    of.is_some_and(|of| {
+                        plan.junctions
+                            .iter()
+                            .filter(|junction| junction.incident_contours.contains(&of))
+                            .all(|junction| junction.incident_contours.len() == 1)
+                    })
+                });
+            if alone
+                && let Some(face) =
+                    off_face::contact_off_its_face(topo, &original_faces, &sr.stripe)?
+            {
+                return Err(BlendError::PlanningFailure {
+                    reason: format!(
+                        "a round wider than face {}: its contact lies all off it",
+                        face.index()
+                    ),
+                });
+            }
+        }
         // Running a round on to a tilted cap carries its contacts past where
         // the cavity check above read them.
         if !tilted_caps.is_empty() && !inner_shells.is_empty() {
@@ -1727,6 +1763,7 @@ impl<'a> FilletBuilder<'a> {
                 &stripe_support_faces,
                 &stripe_faces,
                 &carried_to_walls,
+                &miter_vertices,
                 &mut boundary_registry,
             )?;
             if carried_to_walls.iter().any(|vertex| !met.contains(vertex)) {
@@ -2222,6 +2259,7 @@ impl<'a> FilletBuilder<'a> {
             wall_run_up::run_walls_up_over_runouts(topo, result_faces, &input_edges)?;
         let result_faces = foot_across_outline::run_legs_on(topo, result_faces, &input_edges)?;
         let result_faces = foot_run_down::run_feet_down(topo, result_faces, &input_edges)?;
+        off_face::turn_right_side_out(topo, &result_faces, &original_faces)?;
         let new_shell = match Shell::new(result_faces) {
             Ok(shell) => shell,
             Err(error) => {
@@ -3441,12 +3479,23 @@ fn drop_contact_slivers(
 /// A closed round's last section is its first, walked or pivoted apart
 /// only by the solve (by up to about 1e-7): made one, the band through
 /// them closes on itself and reads as periodic, which its mesher and trim
-/// rely on. Sections further apart than a millionth of the radius are left.
+/// rely on.
+///
+/// A stored closed edge may turn slightly at its vertex, its two ends' planes
+/// apart by the kink: the ball's last place is then its first moved along the
+/// spine by a radius of the kink, a small part of the step before it. Sections
+/// further apart than that are left, and those of an edge that turns by more
+/// than a thousandth: a band closed over such a corner folds there.
 fn close_sections(sections: &mut [crate::section::CircSection]) {
     let (Some(first), Some(last)) = (sections.first(), sections.last()) else {
         return;
     };
-    let tol = 1e-6 * first.radius.max(1.0);
+    let step = sections
+        .len()
+        .checked_sub(2)
+        .and_then(|before| sections.get(before))
+        .map_or(0.0, |before| (last.center - before.center).length());
+    let tol = (1e-6 * first.radius.max(1.0)).max((1e-3 * first.radius).min(5e-2 * step));
     if sections.len() < 3
         || (first.center - last.center).length() > tol
         || (first.p1 - last.p1).length() > tol
@@ -5018,41 +5067,66 @@ fn build_in_place(
             .map(|(edges, law)| (edges.clone(), read_law(law)))
             .collect()
     };
-    let flag = std::rc::Rc::new(std::cell::Cell::new(false));
-    let carried = topo.transaction(|topo| {
-        let result = FilletBuilder {
-            topo,
-            solid,
-            edge_sets: edge_sets_again(),
-            wall_carry: Some(std::rc::Rc::clone(&flag)),
-            kink_hand_over: kinks,
+    let whole =
+        |r: &Result<BlendResult, BlendError>| r.as_ref().is_ok_and(|made| made.failed.is_empty());
+    let hair = std::rc::Rc::new(std::cell::Cell::new(false));
+    let build = |topo: &mut Topology, hairs: bool| {
+        let flag = std::rc::Rc::new(std::cell::Cell::new(false));
+        let hair_hand_over = hairs.then(|| std::rc::Rc::clone(&hair));
+        let carried = topo.transaction(|topo| {
+            let result = FilletBuilder {
+                topo,
+                solid,
+                edge_sets: edge_sets_again(),
+                wall_carry: Some(std::rc::Rc::clone(&flag)),
+                kink_hand_over: kinks,
+                hair_hand_over: hair_hand_over.clone(),
+            }
+            .build_in_place();
+            if flag.get() && !whole(&result) {
+                match &result {
+                    Ok(made) => log::debug!("rounds carried on to walls fail: {:?}", made.failed),
+                    Err(error) => log::debug!("rounds carried on to walls fail: {error}"),
+                }
+                return Err(());
+            }
+            Ok(result)
+        });
+        match carried {
+            Ok(result) => result,
+            Err(()) => FilletBuilder {
+                topo,
+                solid,
+                edge_sets: edge_sets_again(),
+                wall_carry: None,
+                kink_hand_over: kinks,
+                hair_hand_over,
+            }
+            .build_in_place(),
         }
-        .build_in_place();
-        if flag.get() && !result.as_ref().is_ok_and(|made| made.failed.is_empty()) {
-            return Err(());
-        }
-        Ok(result)
-    });
-    let result = match carried {
-        Ok(result) => result,
-        Err(()) => FilletBuilder {
-            topo,
-            solid,
-            edge_sets: edge_sets_again(),
-            wall_carry: None,
-            kink_hand_over: kinks,
-        }
-        .build_in_place(),
     };
+    let mut result = build(topo, true);
+    // Rounds moved by a hair on to their walls' crossing can leave a corner
+    // that closes only on the sections they were walked to.
+    if hair.get() && !whole(&result) {
+        let again = topo.transaction(|topo| {
+            let made = build(topo, false);
+            if whole(&made) { Ok(made) } else { Err(()) }
+        });
+        if let Ok(made) = again {
+            result = made;
+        }
+    }
     // Rounds along walls meeting at a slight kink, where the fillet is not
     // made whole as it is: made again with them handed over on one section
     // through the walls' edge, kept only where that rounds every edge.
-    let whole =
-        |r: &Result<BlendResult, BlendError>| r.as_ref().is_ok_and(|made| made.failed.is_empty());
-    let mut result = result;
     let picks: Vec<EdgeId> = laws.iter().flat_map(|(edges, _)| edges.clone()).collect();
     if kinks <= 0.0 && !whole(&result) && run_on_at_a_kink(topo, &picks)? {
-        for &degrees in &KINK_STEPS {
+        let steps = KINK_STEPS
+            .into_iter()
+            .flat_map(|degrees| [(true, degrees), (false, degrees)])
+            .filter(|&(hairs, _)| hairs || hair.get());
+        for (hairs, degrees) in steps {
             let again = topo.transaction(|topo| {
                 let made = FilletBuilder {
                     topo,
@@ -5060,6 +5134,7 @@ fn build_in_place(
                     edge_sets: edge_sets_again(),
                     wall_carry: None,
                     kink_hand_over: degrees,
+                    hair_hand_over: hairs.then(|| std::rc::Rc::clone(&hair)),
                 }
                 .build_in_place();
                 if whole(&made) { Ok(made) } else { Err(()) }
@@ -6344,6 +6419,9 @@ fn line_meets_surface(
     None
 }
 
+/// How far a file's corner edge may stand off a face it bounds.
+const CORNER_EDGE_OFF_FACE: f64 = 1e-4;
+
 /// The curve where a cylinder band meets a curved cap between the contact
 /// ends `a` and `b`, and a cubic through points along it.
 ///
@@ -6419,6 +6497,15 @@ fn cylinder_meets_cap(
     if span <= tol {
         return None;
     }
+    // An end on a corner edge a file's digits off the cap is off it by as
+    // much, and draws the cubic beside it off too.
+    let ends = off(a)?.max(off(b)?);
+    let near = if ends > tol && ends <= CORNER_EDGE_OFF_FACE && !crate::spine::as_drawn() {
+        crate::spine::note_allowance();
+        tol + ends
+    } else {
+        tol
+    };
     let mut steps = FIRST;
     loop {
         #[allow(clippy::cast_precision_loss)]
@@ -6469,7 +6556,7 @@ fn cylinder_meets_cap(
         'check: for pair in lengths.windows(2) {
             for quarter in [0.25, 0.5, 0.75] {
                 let along = (pair[1] - pair[0]).madd(quarter, pair[0]) / total;
-                if off(curve.evaluate((t1 - t0).madd(along, t0)))? > tol {
+                if off(curve.evaluate((t1 - t0).madd(along, t0)))? > near {
                     on = false;
                     break 'check;
                 }
@@ -6880,9 +6967,9 @@ fn pivot_walked_round(
 /// intersection with that surface, each of the band's rulings cut by it.
 ///
 /// Where `wall_carry` is given, a walked round meeting a round along a
-/// plane wall is carried on to that wall first (`junction_carry`), unless
-/// an end of it was carried on past a cap just before; the corners carried
-/// on go in `carried`, and `wall_carry` is set when there are any.
+/// plane wall is carried on, or back, to that wall first
+/// (`junction_carry`); the corners it is carried to go in `carried`, and
+/// `wall_carry` is set when there are any.
 fn run_stripes_to_tilted_caps(
     topo: &Topology,
     plan: &crate::fillet_plan::FilletPlan,
@@ -6895,25 +6982,12 @@ fn run_stripes_to_tilted_caps(
     const SQUARE: f64 = 1e-9;
     // A cap this oblique to the axis is left to the runout.
     const OBLIQUE: f64 = 0.05;
-    let sections_before: Vec<usize> = stripe_results
-        .iter()
-        .map(|result| result.stripe.sections.len())
-        .collect();
+    // Two faces this near to tangent at a corner run on into each other.
+    const SMOOTH: f64 = 1e-3;
     carry_walked_rounds(topo, plan, faces, stripe_results)?;
     if let Some(flag) = wall_carry {
-        let past_caps: HashSet<usize> = stripe_results
-            .iter()
-            .zip(&sections_before)
-            .enumerate()
-            .filter(|(_, (result, before))| result.stripe.sections.len() != **before)
-            .map(|(index, _)| index)
-            .collect();
-        *carried = junction_carry::carry_walked_rounds_to_junction_walls(
-            topo,
-            plan,
-            stripe_results,
-            &past_caps,
-        )?;
+        *carried =
+            junction_carry::carry_walked_rounds_to_junction_walls(topo, plan, stripe_results)?;
         if !carried.is_empty() {
             flag.set(true);
         }
@@ -7042,6 +7116,19 @@ fn run_stripes_to_tilted_caps(
         }
         let cap_surface = topo.face(*cap)?.surface().clone();
         let vertex = topo.vertex(junction.vertex)?.point();
+        // A curved face that carries a side on smoothly past the corner is no
+        // cap: the contacts' lines cross it only where it has turned away.
+        if plane.is_none() {
+            let out = |face: FaceId| crate::rim_roll_over::outward(topo, face, vertex).ok();
+            let smooth = |side: FaceId| {
+                out(*cap)
+                    .zip(out(side))
+                    .is_some_and(|(a, b)| a.cross(b).length() < SMOOTH && a.dot(b) > 0.0)
+            };
+            if smooth(contour.side1) || smooth(contour.side2) {
+                continue;
+            }
+        }
         let end = usize::from(spine_ends_at(topo, stripe, vertex)?);
         let section = stripe.sections[end].clone();
         // The cap's two edges at the corner: straight on a plane, any curve
@@ -7059,9 +7146,35 @@ fn run_stripes_to_tilted_caps(
         }
         let scale = (stripe.sections[0].p1 - stripe.sections[0].p2).length();
         let tol = 1e-6 * scale.max(1.0);
-        let on_corner = |point: Point3| -> Result<bool, BlendError> {
+        // A file's corner edge may stand off the contact's own face, or a
+        // curved cap, by its digits, and the contact ends off it by as much.
+        let slack = |edge: EdgeId, support: FaceId| -> Result<f64, BlendError> {
+            if crate::spine::as_drawn() {
+                return Ok(tol);
+            }
+            let data = topo.edge(edge)?;
+            let (a, b) = (
+                topo.vertex(data.start())?.point(),
+                topo.vertex(data.end())?.point(),
+            );
+            let mut slack = tol;
+            for surface in [topo.face(support)?.surface(), &cap_surface] {
+                let off = edge_off_surface(data.curve(), a, b, surface);
+                if off <= CORNER_EDGE_OFF_FACE {
+                    slack += off;
+                }
+            }
+            Ok(slack)
+        };
+        let on_corner = |point: Point3, support: FaceId| -> Result<bool, BlendError> {
             for &edge in &corner_edges {
                 if point_on_edge(topo, edge, point, tol)? {
+                    return Ok(true);
+                }
+            }
+            for &edge in &corner_edges {
+                if point_on_edge(topo, edge, point, slack(edge, support)?)? {
+                    crate::spine::note_allowance();
                     return Ok(true);
                 }
             }
@@ -7104,15 +7217,20 @@ fn run_stripes_to_tilted_caps(
                 },
             };
             let mut reached = far + run * fraction;
-            if plane.is_none() && !on_corner(reached)? {
+            let mut on_edge = false;
+            for &edge in &corner_edges {
+                on_edge |= point_on_edge(topo, edge, reached, 1e-6)?;
+            }
+            if plane.is_none() && !on_edge {
                 // A curved cap may cross the contact's line more than once
                 // (an extruded profile curling back across it beyond the
                 // face): the crossing the run-on wants is the one on the
                 // cap's corner edge with the contact's face, the nearest to
-                // the end section.
+                // the end section. The trim splits that edge, so where the
+                // edge stands off the cap the contact ends on the edge.
                 let mut best: Option<f64> = None;
                 for &edge in &corner_edges {
-                    if let Some(s) = line_meets_edge(topo, edge, far, run, tol)?
+                    if let Some(s) = line_meets_edge(topo, edge, far, run, slack(edge, support)?)?
                         && s > 0.05
                         && best.is_none_or(|b| (s - 1.0).abs() < (b - 1.0).abs())
                     {
@@ -7123,10 +7241,10 @@ fn run_stripes_to_tilted_caps(
                     reached = far + run * s;
                 }
             }
-            if fraction <= 0.05 && !retried[slot] && on_corner(reached)? {
+            if fraction <= 0.05 && !retried[slot] && on_corner(reached, support)? {
                 short = true;
             }
-            if fraction <= 0.05 || !(past_step || on_corner(reached)?) {
+            if fraction <= 0.05 || !(past_step || on_corner(reached, support)?) {
                 break;
             }
             let points = if at_end {
@@ -10441,6 +10559,13 @@ fn compute_stripe_for_spine(
     } else {
         None
     };
+    let square_ends = match (&swallowed, adjacency) {
+        (Some(found), Some(adjacency)) if !closed => {
+            let ledge = if found.side == 0 { face1 } else { face2 };
+            ends_square_to_round(topo, adjacency, ledge, found, &spine, &walk_result.sections)?
+        }
+        _ => false,
+    };
     let (face1, face2) = match &swallowed {
         Some(found) if found.side == 0 => (found.beyond, face2),
         Some(found) => (face1, found.beyond),
@@ -10476,40 +10601,52 @@ fn compute_stripe_for_spine(
     if closed {
         close_sections(&mut walk_result.sections);
     }
-    // The band passes through its walked sections, so its boundary rows pass
-    // through the walked contacts. Where the interpolation is refused, the
-    // band takes the sections as its control points.
-    // A round with its contact's crossing cut out is three bands end to end:
-    // up to the cut, across it, and on from it, joined at the cut's bounds.
-    let blend_surface = match crossing_cut.filter(|_| swallowed.is_none()) {
-        Some([first, last]) => {
-            let all = &walk_result.sections;
-            let pieces = [&all[..=first], &all[first..=last], &all[last..]];
-            let mut bands = Vec::with_capacity(3);
-            let mut lengths = Vec::with_capacity(3);
-            for piece in pieces {
-                bands.push(interpolate_blend_surface(piece)?);
-                lengths.push(
-                    piece
-                        .windows(2)
-                        .map(|w| {
-                            (w[1].p1 - w[0].p1)
-                                .length()
-                                .max((w[1].p2 - w[0].p2).length())
-                        })
-                        .sum::<f64>(),
-                );
-            }
-            join_bands(&bands, &lengths)?
-        }
-        None => interpolate_blend_surface(&walk_result.sections)
-            .or_else(|_| approximate_blend_surface(&walk_result.sections))?,
+    // A pivoted round along a straight edge and a far run parallel to it is
+    // one arc carried along a line: the cylinder the arcs lie on. Only where
+    // the round ends on faces square to it: a band ending on faces that lean
+    // is walked on past its ends and cut back to them.
+    let carried = match law {
+        RadiusLaw::Constant(radius) if square_ends => carried_arc(&walk_result.sections, *radius)?,
+        _ => None,
     };
-    // The band's sides are its own boundary rows: between two sections, a
-    // polyline through the contacts leaves the band.
-    let contact1 = band_side(&blend_surface, 0)?;
-    let contact2 = band_side(&blend_surface, blend_surface.control_points().len() - 1)?;
-    let blend_face_surface = brepkit_topology::face::FaceSurface::Nurbs(blend_surface);
+    let (blend_face_surface, contact1, contact2) = if let Some(exact) = carried {
+        exact
+    } else {
+        // The band passes through its walked sections, so its boundary rows pass
+        // through the walked contacts. Where the interpolation is refused, the
+        // band takes the sections as its control points.
+        // A round with its contact's crossing cut out is three bands end to end:
+        // up to the cut, across it, and on from it, joined at the cut's bounds.
+        let blend_surface = match crossing_cut.filter(|_| swallowed.is_none()) {
+            Some([first, last]) => {
+                let all = &walk_result.sections;
+                let pieces = [&all[..=first], &all[first..=last], &all[last..]];
+                let mut bands = Vec::with_capacity(3);
+                let mut lengths = Vec::with_capacity(3);
+                for piece in pieces {
+                    bands.push(interpolate_blend_surface(piece)?);
+                    lengths.push(
+                        piece
+                            .windows(2)
+                            .map(|w| {
+                                (w[1].p1 - w[0].p1)
+                                    .length()
+                                    .max((w[1].p2 - w[0].p2).length())
+                            })
+                            .sum::<f64>(),
+                    );
+                }
+                join_bands(&bands, &lengths)?
+            }
+            None => interpolate_blend_surface(&walk_result.sections)
+                .or_else(|_| approximate_blend_surface(&walk_result.sections))?,
+        };
+        // The band's sides are its own boundary rows: between two sections, a
+        // polyline through the contacts leaves the band.
+        let contact1 = band_side(&blend_surface, 0)?;
+        let contact2 = band_side(&blend_surface, blend_surface.control_points().len() - 1)?;
+        (FaceSurface::Nurbs(blend_surface), contact1, contact2)
+    };
 
     let pcurve1 = build_pcurve_from_contact(ps1, &contact1, period1)?;
     let pcurve2 = build_pcurve_from_contact(ps2, &contact2, period2)?;
@@ -10532,6 +10669,81 @@ fn compute_stripe_for_spine(
         stripe,
         new_edges: Vec::new(),
     })
+}
+
+/// Whether an open round over the narrow face `ledge` ends on plane faces
+/// square to it at both ends: those across the ledge's edges that run neither
+/// along the round nor along its far rim.
+fn ends_square_to_round(
+    topo: &Topology,
+    adjacency: &brepkit_topology::adjacency::AdjacencyIndex,
+    ledge: FaceId,
+    found: &SwallowedFace,
+    spine: &Spine,
+    sections: &[crate::section::CircSection],
+) -> Result<bool, BlendError> {
+    let [first, .., last] = sections else {
+        return Ok(false);
+    };
+    let Ok(axis) = (last.center - first.center).normalize() else {
+        return Ok(false);
+    };
+    let mut ends = 0;
+    for oriented in topo.wire(topo.face(ledge)?.outer_wire())?.edges() {
+        let edge = oriented.edge();
+        if spine.edges().contains(&edge) || found.far.contains(&edge) {
+            continue;
+        }
+        for &face in adjacency.faces_for_edge(edge) {
+            if face == ledge {
+                continue;
+            }
+            let FaceSurface::Plane { normal, .. } = topo.face(face)?.surface() else {
+                return Ok(false);
+            };
+            if normal.cross(axis).length() > 1e-9 * normal.length() {
+                return Ok(false);
+            }
+            ends += 1;
+        }
+    }
+    Ok(ends == 2)
+}
+
+/// The cylinder that `sections` lie on and their contacts' lines, where every
+/// section is the first one moved along the line its centre runs on, square
+/// to the arcs. `None` where one turns, tilts or stands off that line.
+fn carried_arc(
+    sections: &[crate::section::CircSection],
+    radius: f64,
+) -> Result<Option<(FaceSurface, NurbsCurve, NurbsCurve)>, BlendError> {
+    let tolerance = brepkit_math::tolerance::Tolerance::new().linear;
+    let [first, .., last] = sections else {
+        return Ok(None);
+    };
+    let Ok(axis) = (last.center - first.center).normalize() else {
+        return Ok(None);
+    };
+    let moved = |section: &crate::section::CircSection| {
+        let way = section.center - first.center;
+        let along = axis * way.dot(axis);
+        (way - along).length() <= tolerance
+            && (section.p1 - first.p1 - along).length() <= tolerance
+            && (section.p2 - first.p2 - along).length() <= tolerance
+    };
+    let square = [first.p1, first.p2].iter().all(|&p| {
+        let arm = p - first.center;
+        arm.dot(axis).abs() <= tolerance && (arm.length() - radius).abs() <= tolerance
+    });
+    if !square || !sections.iter().all(moved) {
+        return Ok(None);
+    }
+    let cylinder = brepkit_math::surfaces::CylindricalSurface::new(first.center, axis, radius)?;
+    Ok(Some((
+        FaceSurface::Cylinder(cylinder),
+        analytic::nurbs_line(first.p1, last.p1)?,
+        analytic::nurbs_line(first.p2, last.p2)?,
+    )))
 }
 
 /// A narrow face a round swallows (see

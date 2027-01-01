@@ -5,20 +5,23 @@
 //! for analytic surfaces and 3D polygon containment for surfaces with
 //! pole singularities (spheres).
 
-use brepkit_math::madd::Madd;
+use std::borrow::Cow;
 use std::f64::consts::{PI, TAU};
 
 use smallvec::SmallVec;
 
+use brepkit_math::madd::Madd;
 use brepkit_math::predicates::point_in_polygon;
 use brepkit_math::traits::ParametricSurface;
 use brepkit_math::vec::{Point2, Point3, Vec3};
 use brepkit_topology::Topology;
 use brepkit_topology::face::{FaceId, FaceSurface};
+use brepkit_topology::wire::WireId;
 
 use crate::CheckError;
 use crate::classify::nurbs_region::NurbsFaceRegion;
 use crate::classify::ray_surface;
+use crate::outline::{FlatOutline, Reader, UvLoop, wire_chords};
 use crate::util::{face_polygon, point_in_polygon_3d};
 
 /// Minimum positive ray parameter to count as a forward hit.
@@ -44,28 +47,57 @@ fn unwrap_angle(prev: f64, next: f64) -> f64 {
     prev + diff - TAU * ((diff + PI) / TAU).floor()
 }
 
-/// Build a UV boundary polygon from 3D face boundary vertices,
-/// with proper unwrapping of periodic coordinates.
-///
-/// `v_periodic`: whether the v-coordinate is periodic (e.g. torus). Cylinder
-/// and cone have linear v (height / distance), so only u is unwrapped for them.
-fn build_uv_boundary<F>(verts: &[Point3], project: &F, v_periodic: bool) -> Vec<(f64, f64)>
+/// The copy of the next `(u, v)` that follows on from the previous one: `u` a
+/// whole number of turns away, and `v` too where `v_periodic` (a torus).
+/// Cylinder and cone have linear `v` (height or distance).
+fn follow_turns(v_periodic: bool) -> impl Fn((f64, f64), (f64, f64)) -> (f64, f64) {
+    move |prev, next| {
+        let v = if v_periodic {
+            unwrap_angle(prev.1, next.1)
+        } else {
+            next.1
+        };
+        (unwrap_angle(prev.0, next.0), v)
+    }
+}
+
+/// `wire` drawn in the `(u, v)` that `project` reads.
+fn uv_loop<F>(
+    topo: &Topology,
+    wire: WireId,
+    project: &F,
+    v_periodic: bool,
+) -> Result<UvLoop, CheckError>
 where
     F: Fn(Point3) -> (f64, f64),
 {
-    let mut uv: Vec<(f64, f64)> = verts.iter().map(|&p| project(p)).collect();
+    let follow = follow_turns(v_periodic);
+    let reader = Reader {
+        project,
+        follow: &follow,
+    };
+    UvLoop::of(topo, wire_chords(topo, wire)?, &reader)
+}
 
-    for i in 1..uv.len() {
-        // u is always periodic (angular coordinate for all analytic surfaces).
-        uv[i].0 = unwrap_angle(uv[i - 1].0, uv[i].0);
-
-        // v is periodic only for doubly-periodic surfaces (torus).
-        if v_periodic {
-            uv[i].1 = unwrap_angle(uv[i - 1].1, uv[i].1);
-        }
-    }
-
-    uv
+/// Whether `p`, at `(u, v)`, lies inside a loop drawn by [`uv_loop`], read on
+/// the edges themselves close to it.
+fn loop_holds<F>(
+    topo: &Topology,
+    drawn: &UvLoop,
+    (p, (u, v)): (Point3, (f64, f64)),
+    project: &F,
+    (u_periodic, v_periodic): (bool, bool),
+) -> Result<bool, CheckError>
+where
+    F: Fn(Point3) -> (f64, f64),
+{
+    let follow = follow_turns(v_periodic);
+    let reader = Reader {
+        project,
+        follow: &follow,
+    };
+    let polygon = drawn.read_near(topo, p, (u, v), &reader)?;
+    Ok(point_in_uv_boundary(u, v, &polygon, u_periodic, v_periodic))
 }
 
 /// Test if a (u,v) point is inside the UV boundary polygon.
@@ -280,14 +312,18 @@ fn uv_holes<F>(
     face_id: FaceId,
     project: &F,
     v_periodic: bool,
-) -> Result<Vec<Vec<(f64, f64)>>, CheckError>
+) -> Result<Vec<UvLoop>, CheckError>
 where
     F: Fn(Point3) -> (f64, f64),
 {
-    Ok(face_holes(topo, face_id)?
-        .iter()
-        .map(|hole| build_uv_boundary(hole, project, v_periodic))
-        .collect())
+    let mut holes = Vec::new();
+    for &wire in topo.face(face_id)?.inner_wires() {
+        let hole = uv_loop(topo, wire, project, v_periodic)?;
+        if hole.uv.len() >= 3 {
+            holes.push(hole);
+        }
+    }
+    Ok(holes)
 }
 
 /// What a batch of points reads once of a face's holes: built when a point
@@ -329,6 +365,7 @@ fn count_analytic_crossings<F>(
     project: F,
     v_periodic: bool,
     apex: Option<Point3>,
+    cache: &FaceRayCache,
 ) -> Result<u32, CheckError>
 where
     F: Fn(Point3) -> (f64, f64),
@@ -336,14 +373,20 @@ where
     if roots.is_empty() {
         return Ok(0);
     }
-    let region = uv_region(topo, face_id, &project, v_periodic, apex)?;
+    let region = if let Some(region) = cache.uv.get() {
+        region
+    } else {
+        let built = uv_region(topo, face_id, &project, v_periodic, apex)?;
+        cache.uv.get_or_init(|| built)
+    };
+    let holes = &cache.uv_holes;
     let mut crossings = 0u32;
     for &t in roots {
         if t <= RAY_T_MIN {
             continue;
         }
-        let (hit_u, hit_v) = project(origin + direction * t);
-        if uv_region_contains(&region, topo, face_id, (hit_u, hit_v), &project, v_periodic)? {
+        let hit = origin + direction * t;
+        if uv_region_contains(region, holes, topo, face_id, hit, &project, v_periodic)? {
             crossings += 1;
         }
     }
@@ -354,15 +397,15 @@ where
 enum UvRegion {
     /// The whole surface: a wire of fewer than three distinct points.
     Whole,
-    /// The outer loop's samples.
-    Bounded(Vec<(f64, f64)>),
+    /// The outer loop.
+    Bounded(UvLoop),
     /// A band with no seam: its outer loop and its one hole each wind the
     /// axis once, and the face lies between them.
-    Band([Vec<(f64, f64)>; 2]),
+    Band([UvLoop; 2]),
     /// A cone face whose outer loop winds the axis once, with no vertex at
     /// the apex and no hole winding with it: the face holds the apex, and lies
     /// between the loop and the apex's row (the second rim), less its holes.
-    Cap([Vec<(f64, f64)>; 2]),
+    Cap([UvLoop; 2]),
 }
 
 /// Whether a loop of unwrapped `(u, v)` samples winds the axis once.
@@ -376,7 +419,7 @@ fn winds_once(loop_uv: &[(f64, f64)]) -> bool {
 
 /// Whether `(u, v)` lies between a band's two rims: a line along `v` from
 /// it crosses the rims an odd number of times on one side.
-fn band_contains(rims: &[Vec<(f64, f64)>; 2], (u, v): (f64, f64)) -> bool {
+fn band_contains(rims: &[Cow<'_, [(f64, f64)]>; 2], (u, v): (f64, f64)) -> bool {
     let mut above = 0;
     for rim in rims {
         for (i, &(ua, va)) in rim.iter().enumerate() {
@@ -423,8 +466,7 @@ where
     F: Fn(Point3) -> (f64, f64),
 {
     for &hole in topo.face(face_id)?.inner_wires() {
-        let hole = build_uv_boundary(&crate::util::wire_polygon(topo, hole)?, project, false);
-        if winds_once(&hole) {
+        if winds_once(&uv_loop(topo, hole, project, false)?.uv) {
             return Ok(true);
         }
     }
@@ -442,112 +484,103 @@ fn uv_region<F>(
 where
     F: Fn(Point3) -> (f64, f64),
 {
-    let verts = face_polygon(topo, face_id)?;
+    let chords = wire_chords(topo, topo.face(face_id)?.outer_wire())?;
 
     // Detect degenerate boundary: a "full-surface" face whose wire has fewer
     // than 3 distinct vertices.
-    let is_full_surface = verts.len() < 3 || {
-        let ref_pt = verts[0];
-        verts
-            .iter()
-            .all(|v| (*v - ref_pt).length_squared() < COINCIDENT_SQ)
-    };
-    if is_full_surface {
+    let at = |p: Point3, q: Point3| (p - q).length_squared() < COINCIDENT_SQ;
+    if chords.len() < 3 || chords.iter().all(|chord| at(chord.from, chords[0].from)) {
         return Ok(UvRegion::Whole);
     }
 
-    let mut uv_boundary = build_uv_boundary(&verts, project, v_periodic);
-    if !v_periodic && let &[hole] = topo.face(face_id)?.inner_wires() {
-        let hole = build_uv_boundary(&crate::util::wire_polygon(topo, hole)?, project, false);
-        if winds_once(&uv_boundary) && winds_once(&hole) {
-            return Ok(UvRegion::Band([uv_boundary, hole]));
-        }
-    }
+    let follow = follow_turns(v_periodic);
+    let reader = Reader {
+        project,
+        follow: &follow,
+    };
     // A pointed cone's wire runs up its seam to the apex and straight back,
     // which bounds nothing in (u, v): its region is the rim's run closed
     // along the apex row, as a pole closes a sphere cap.
-    // The wire may start anywhere on it, so the samples are turned to end at
+    // The wire may start anywhere on it, so the chords are turned to end at
     // the apex first.
-    if let Some(apex) = apex
-        && let Some(turn) = verts
-            .iter()
-            .position(|v| (*v - apex).length_squared() < COINCIDENT_SQ)
-        && verts.len() >= 4
-    {
-        let mut rim = verts.clone();
+    let turn = apex
+        .filter(|_| chords.len() >= 4)
+        .and_then(|apex| chords.iter().position(|chord| at(chord.from, apex)));
+    let outer = UvLoop::of(topo, chords.clone(), &reader)?;
+    if !v_periodic && let &[hole] = topo.face(face_id)?.inner_wires() {
+        let hole = UvLoop::of(topo, wire_chords(topo, hole)?, &reader)?;
+        if winds_once(&outer.uv) && winds_once(&hole.uv) {
+            return Ok(UvRegion::Band([outer, hole]));
+        }
+    }
+    if let (Some(apex), Some(turn)) = (apex, turn) {
+        let mut rim = chords;
         rim.rotate_left(turn + 1);
         rim.pop();
-        uv_boundary = build_uv_boundary(&rim, project, v_periodic);
+        let mut rim = UvLoop::of(topo, rim, &reader)?;
         let (_, v_apex) = project(apex);
-        let first_u = uv_boundary[0].0;
-        let last_u = uv_boundary[uv_boundary.len() - 1].0;
-        uv_boundary.push((last_u, v_apex));
-        uv_boundary.push((first_u, v_apex));
-    } else if let Some(apex) = apex
+        let (first_u, last_u) = (rim.uv[0].0, rim.uv[rim.uv.len() - 1].0);
+        rim.uv.push((last_u, v_apex));
+        rim.uv.push((first_u, v_apex));
+        return Ok(UvRegion::Bounded(rim));
+    }
+    if let Some(apex) = apex
         && !v_periodic
-        && winds_once(&uv_boundary)
+        && winds_once(&outer.uv)
         && !has_winding_hole(topo, face_id, project)?
     {
         // Closed straight back across the turn, the loop would bound the
         // strip between itself and its first point's `v`.
         let (_, v_apex) = project(apex);
-        let row = uv_boundary.iter().map(|&(u, _)| (u, v_apex)).collect();
-        return Ok(UvRegion::Cap([uv_boundary, row]));
+        let row = outer.uv.iter().map(|&(u, _)| (u, v_apex)).collect();
+        return Ok(UvRegion::Cap([outer, UvLoop::row(row)]));
     }
-    Ok(UvRegion::Bounded(uv_boundary))
+    Ok(UvRegion::Bounded(outer))
 }
 
-/// Whether a point at `(u, v)` lies in the region and outside the face's
-/// holes.
+/// Whether `p`, a point on the surface, lies in the region and outside the
+/// face's holes, kept in `holes` from one point to the next.
 fn uv_region_contains<F>(
     region: &UvRegion,
+    holes: &Holes<UvLoop>,
     topo: &Topology,
     face_id: FaceId,
-    (u, v): (f64, f64),
+    p: Point3,
     project: &F,
     v_periodic: bool,
 ) -> Result<bool, CheckError>
 where
     F: Fn(Point3) -> (f64, f64),
 {
-    uv_region_contains_with(
-        region,
-        &Holes::new(),
-        topo,
-        face_id,
-        (u, v),
-        project,
-        v_periodic,
-    )
-}
-
-/// [`uv_region_contains`] with the face's holes kept in `holes` from one
-/// point to the next.
-fn uv_region_contains_with<F>(
-    region: &UvRegion,
-    holes: &Holes<Vec<(f64, f64)>>,
-    topo: &Topology,
-    face_id: FaceId,
-    (u, v): (f64, f64),
-    project: &F,
-    v_periodic: bool,
-) -> Result<bool, CheckError>
-where
-    F: Fn(Point3) -> (f64, f64),
-{
+    let periodic = (true, v_periodic);
+    let at = (p, project(p));
+    let between = |[a, b]: &[UvLoop; 2]| -> Result<bool, CheckError> {
+        let follow = follow_turns(v_periodic);
+        let reader = Reader {
+            project,
+            follow: &follow,
+        };
+        let rims = [
+            a.read_near(topo, p, at.1, &reader)?,
+            b.read_near(topo, p, at.1, &reader)?,
+        ];
+        Ok(band_contains(&rims, at.1))
+    };
     let in_outer = match region {
         UvRegion::Whole => true,
-        UvRegion::Bounded(boundary) => point_in_uv_boundary(u, v, boundary, true, v_periodic),
-        UvRegion::Band(rims) => return Ok(band_contains(rims, (u, v))),
-        UvRegion::Cap(rims) => band_contains(rims, (u, v)),
+        UvRegion::Bounded(outer) => loop_holds(topo, outer, at, project, periodic)?,
+        UvRegion::Band(rims) => return between(rims),
+        UvRegion::Cap(rims) => between(rims)?,
     };
     if !in_outer {
         return Ok(false);
     }
-    let holes = holes_of(holes, || uv_holes(topo, face_id, project, v_periodic))?;
-    Ok(!holes
-        .iter()
-        .any(|hole| point_in_uv_boundary(u, v, hole, true, v_periodic)))
+    for hole in holes_of(holes, || uv_holes(topo, face_id, project, v_periodic))? {
+        if loop_holds(topo, hole, at, project, periodic)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// A `(u, v)` loop's enclosed area, by the shoelace sum.
@@ -607,35 +640,20 @@ pub fn face_contains_each(
 ) -> Result<Vec<bool>, CheckError> {
     let face = topo.face(face_id)?;
     match face.surface() {
-        FaceSurface::Plane { normal, .. } => points
-            .iter()
-            .map(|&p| {
-                if let Some(inside) = plane_hit_inside(topo, face_id, p, *normal)? {
-                    return Ok(inside);
-                }
-                let verts = face_polygon(topo, face_id)?;
-                Ok(verts.len() >= 3
-                    && point_in_polygon_3d(&p, &verts, normal)
-                    && !hit_in_inner_wire_3d(topo, face_id, p, normal)?)
-            })
-            .collect(),
+        FaceSurface::Plane { normal, .. } => {
+            let region = std::cell::OnceCell::new();
+            points
+                .iter()
+                .map(|&p| plane_face_holds(topo, face_id, p, *normal, &region))
+                .collect()
+        }
         FaceSurface::Cylinder(cyl) => {
             let project = |q: Point3| cyl.project_point(q);
             let region = uv_region(topo, face_id, &project, false, None)?;
             let holes = Holes::new();
             points
                 .iter()
-                .map(|&p| {
-                    uv_region_contains_with(
-                        &region,
-                        &holes,
-                        topo,
-                        face_id,
-                        project(p),
-                        &project,
-                        false,
-                    )
-                })
+                .map(|&p| uv_region_contains(&region, &holes, topo, face_id, p, &project, false))
                 .collect()
         }
         FaceSurface::Cone(cone) => {
@@ -644,17 +662,7 @@ pub fn face_contains_each(
             let holes = Holes::new();
             points
                 .iter()
-                .map(|&p| {
-                    uv_region_contains_with(
-                        &region,
-                        &holes,
-                        topo,
-                        face_id,
-                        project(p),
-                        &project,
-                        false,
-                    )
-                })
+                .map(|&p| uv_region_contains(&region, &holes, topo, face_id, p, &project, false))
                 .collect()
         }
         FaceSurface::Torus(tor) => {
@@ -664,17 +672,7 @@ pub fn face_contains_each(
             let holes = Holes::new();
             points
                 .iter()
-                .map(|&p| {
-                    uv_region_contains_with(
-                        &region,
-                        &holes,
-                        topo,
-                        face_id,
-                        project(p),
-                        &project,
-                        true,
-                    )
-                })
+                .map(|&p| uv_region_contains(&region, &holes, topo, face_id, p, &project, true))
                 .collect()
         }
         FaceSurface::Sphere(_) => match SphereRegion::of(topo, face_id)? {
@@ -719,12 +717,20 @@ fn bounds_whole_closed_surface(
     let same = |a: &[Point3], b: &[Point3]| {
         a.len() == b.len() && a.iter().zip(b).all(|(p, q)| (*p - *q).length() <= near)
     };
-    let closed_u = same(first, last);
-    let closed_v = cps.iter().all(|row| {
-        row.first()
-            .zip(row.last())
-            .is_some_and(|(a, b)| (*a - *b).length() <= near)
-    });
+    let closed_u = if clamped(surface.knots_u(), surface.degree_u()) {
+        same(first, last)
+    } else {
+        ends_meet(surface, true, near)
+    };
+    let closed_v = if clamped(surface.knots_v(), surface.degree_v()) {
+        cps.iter().all(|row| {
+            row.first()
+                .zip(row.last())
+                .is_some_and(|(a, b)| (*a - *b).length() <= near)
+        })
+    } else {
+        ends_meet(surface, false, near)
+    };
     if closed_u == closed_v {
         return Ok(false);
     }
@@ -758,6 +764,59 @@ fn bounds_whole_closed_surface(
     }
     // Each seam use is counted once: one seam is two uses.
     Ok(seams == 2)
+}
+
+/// Whether a knot vector starts and ends with `degree + 1` equal knots, so
+/// that the first and last control points lie on the curve's ends.
+fn clamped(knots: &[f64], degree: usize) -> bool {
+    let n = knots.len();
+    let one = |run: &[f64]| run.iter().all(|k| k.to_bits() == run[0].to_bits());
+    n > degree && one(&knots[..=degree]) && one(&knots[n - degree - 1..])
+}
+
+/// Whether a surface's two ends round `u` (when `round_u`) or round `v` are
+/// one curve, within `near`. Periodic knots run on past the domain, and leave
+/// the first and last control rows of a closed surface apart.
+fn ends_meet(
+    surface: &brepkit_math::nurbs::surface::NurbsSurface,
+    round_u: bool,
+    near: f64,
+) -> bool {
+    let (knots, degree, (lo, hi), (start, end)) = if round_u {
+        (
+            surface.knots_v(),
+            surface.degree_v(),
+            surface.domain_v(),
+            surface.domain_u(),
+        )
+    } else {
+        (
+            surface.knots_u(),
+            surface.degree_u(),
+            surface.domain_u(),
+            surface.domain_v(),
+        )
+    };
+    let at = |round: f64, along: f64| {
+        if round_u {
+            surface.evaluate(round, along)
+        } else {
+            surface.evaluate(along, round)
+        }
+    };
+    // Two rational pieces that agree at `2 degree + 1` places are the same.
+    let places = 2 * degree.max(1);
+    knots
+        .windows(2)
+        .filter(|span| span[1] > span[0] && span[0] >= lo && span[1] <= hi)
+        .all(|span| {
+            (0..=places).all(|k| {
+                #[allow(clippy::cast_precision_loss)]
+                let share = k as f64 / places as f64;
+                let along = (span[1] - span[0]).madd(share, span[0]);
+                (at(start, along) - at(end, along)).length() <= near
+            })
+        })
 }
 
 /// The two ends of a surface closed round `u` (when `closed_u`) or round
@@ -1350,12 +1409,12 @@ fn count_3d_polygon_crossings(
 
 /// Count ray crossings for a single face, dispatching by surface type.
 ///
-/// For plane faces, uses direct ray-plane + 3D polygon containment.
+/// For plane faces, uses the ray's hit on the plane, read on the face's edges.
 /// For analytic curved faces, uses ray-surface intersection + UV containment.
 /// For sphere faces, uses 3D polygon containment (avoids UV pole singularity).
 /// For NURBS faces, uses line-surface intersection, patch by patch. `cache`
-/// keeps what a sphere or NURBS face builds from one ray to the next, and
-/// `unsure` is set when the ray grazes a NURBS face, so that its count of
+/// keeps what a face builds from one ray to the next,
+/// and `unsure` is set when the ray grazes a NURBS face, so that its count of
 /// crossings there may be wrong.
 ///
 /// # Errors
@@ -1373,7 +1432,11 @@ pub fn count_face_ray_crossings(
     let face = topo.face(face_id)?;
     match face.surface() {
         FaceSurface::Plane { normal, d } => {
-            ray_plane_crossings(topo, face_id, origin, direction, *normal, *d)
+            let Some(t) = ray_surface::ray_plane(origin, direction, *normal, *d) else {
+                return Ok(0);
+            };
+            let hit = origin + direction * t;
+            plane_face_holds(topo, face_id, hit, *normal, &cache.plane).map(u32::from)
         }
         FaceSurface::Cylinder(cyl) => {
             let cyl = cyl.clone();
@@ -1387,6 +1450,7 @@ pub fn count_face_ray_crossings(
                 |p| cyl.project_point(p),
                 false,
                 None,
+                cache,
             )
         }
         FaceSurface::Cone(cone) => {
@@ -1401,6 +1465,7 @@ pub fn count_face_ray_crossings(
                 |p| cone.project_point(p),
                 false,
                 Some(cone.apex()),
+                cache,
             )
         }
         FaceSurface::Sphere(sph) => {
@@ -1421,6 +1486,7 @@ pub fn count_face_ray_crossings(
                 |p| tor.project_point_nearest(p),
                 true,
                 apex,
+                cache,
             )
         }
         FaceSurface::Nurbs(surface) => {
@@ -1429,35 +1495,89 @@ pub fn count_face_ray_crossings(
     }
 }
 
-/// Ray-plane intersection with point-in-polygon boundary test.
-fn ray_plane_crossings(
+/// Whether `hit`, on a plane face's plane, lies inside the face.
+///
+/// It is read on the face's own curves. On the boundary, or where a B-spline
+/// edge has no region (see [`face_region_2d`]), it is read on their chords.
+///
+/// [`face_region_2d`]: brepkit_topology::planar::face_region_2d
+fn plane_face_holds(
     topo: &Topology,
     face_id: FaceId,
-    origin: Point3,
-    direction: Vec3,
+    hit: Point3,
     normal: Vec3,
-    d: f64,
-) -> Result<u32, CheckError> {
-    let t = match ray_surface::ray_plane(origin, direction, normal, d) {
-        Some(t) => t,
-        None => return Ok(0),
-    };
-
-    let hit = origin + direction * t;
+    region: &std::cell::OnceCell<Option<PlaneRegion>>,
+) -> Result<bool, CheckError> {
     if let Some(inside) = plane_hit_inside(topo, face_id, hit, normal)? {
-        return Ok(u32::from(inside));
+        return Ok(inside);
+    }
+    let region = if let Some(region) = region.get() {
+        region
+    } else {
+        let built = PlaneRegion::of(topo, face_id, normal)?;
+        region.get_or_init(|| built)
+    };
+    if let Some(region) = region
+        && let Some(inside) = region.side(topo, face_id, hit)?
+    {
+        return Ok(inside);
     }
     let verts = face_polygon(topo, face_id)?;
-    if verts.len() < 3 {
-        return Ok(0);
+    Ok(verts.len() >= 3
+        && point_in_polygon_3d(&hit, &verts, &normal)
+        && !hit_in_inner_wire_3d(topo, face_id, hit, &normal)?)
+}
+
+/// A plane face's region, drawn in a frame of its plane at one of the face's
+/// vertices.
+struct PlaneRegion {
+    frame: brepkit_math::frame::Frame3,
+    chords: FlatOutline,
+    /// The region on the edges themselves, which costs a Bezier piece for
+    /// each knot span: built for the first point close to an edge. `None`
+    /// where a B-spline edge has no region.
+    exact: std::cell::OnceCell<Option<brepkit_topology::planar::PlanarRegion>>,
+}
+
+impl PlaneRegion {
+    /// `None` where the outline has no edge or the plane no normal.
+    fn of(topo: &Topology, face_id: FaceId, normal: Vec3) -> Result<Option<Self>, CheckError> {
+        let face = topo.face(face_id)?;
+        let Some(first) = topo.wire(face.outer_wire())?.edges().first() else {
+            return Ok(None);
+        };
+        let at = topo.vertex(topo.edge(first.edge())?.start())?.point();
+        let Ok(frame) = brepkit_math::frame::Frame3::from_normal(at, normal) else {
+            return Ok(None);
+        };
+        let wires: Vec<WireId> = std::iter::once(face.outer_wire())
+            .chain(face.inner_wires().iter().copied())
+            .collect();
+        Ok(Some(Self {
+            frame,
+            chords: FlatOutline::of(topo, &wires)?,
+            exact: std::cell::OnceCell::new(),
+        }))
     }
 
-    if point_in_polygon_3d(&hit, &verts, &normal)
-        && !hit_in_inner_wire_3d(topo, face_id, hit, &normal)?
-    {
-        Ok(1)
-    } else {
-        Ok(0)
+    /// The side of the boundary `p` lies on, `None` on it.
+    fn side(&self, topo: &Topology, face: FaceId, p: Point3) -> Result<Option<bool>, CheckError> {
+        let tol = brepkit_math::tolerance::Tolerance::new().linear;
+        let (at, x, y) = (self.frame.origin, self.frame.x, self.frame.y);
+        let flat = Point2::new((p - at).dot(x), (p - at).dot(y));
+        if let Some(inside) = self
+            .chords
+            .holds(at + x * flat.x() + y * flat.y(), (x, y), tol)
+        {
+            return Ok(Some(inside));
+        }
+        let exact = if let Some(exact) = self.exact.get() {
+            exact
+        } else {
+            let built = brepkit_topology::planar::face_region_2d(topo, face, at, x, y, tol)?;
+            self.exact.get_or_init(|| built)
+        };
+        Ok(exact.as_ref().and_then(|exact| exact.side(flat, tol)))
     }
 }
 
@@ -1477,27 +1597,45 @@ pub fn plane_hit_inside(
     let Ok(frame) = brepkit_math::frame::Frame3::from_normal(hit, normal) else {
         return Ok(None);
     };
-    let Some(pieces) =
+    let Some(mut pieces) =
         brepkit_topology::planar::face_boundary_2d(topo, face_id, hit, frame.x, frame.y)?
     else {
         return Ok(None);
     };
+    let tol = brepkit_math::tolerance::Tolerance::new().linear;
+    // One piece for each edge, wire by wire.
+    let face = topo.face(face_id)?;
+    let (mut closing, mut from) = (Vec::new(), 0);
+    for wire in std::iter::once(face.outer_wire()).chain(face.inner_wires().iter().copied()) {
+        let to = (from + topo.wire(wire)?.edges().len()).min(pieces.len());
+        closing.extend(brepkit_math::region2d::closing_segments(
+            &pieces[from..to],
+            tol,
+        ));
+        from = to;
+    }
+    pieces.extend(closing);
     Ok(brepkit_math::region2d::point_in_region(
         &pieces,
-        brepkit_math::vec::Point2::new(0.0, 0.0),
-        brepkit_math::tolerance::Tolerance::new().linear,
+        Point2::new(0.0, 0.0),
+        tol,
     ))
 }
 
 /// What a face's ray crossings build once and keep from one ray to the
-/// next: a sphere face's region, or a NURBS face's surface cut into the
-/// Bezier patches the ray is tested against and its boundary in the patch's
-/// parameters.
+/// next: a plane or sphere face's region, a cylinder, cone or torus face's
+/// loops in its `(u, v)`, or a NURBS face's surface cut into the Bezier
+/// patches the ray is tested against, its periods and its boundary in the
+/// patch's parameters.
 #[derive(Default)]
 pub struct FaceRayCache {
+    uv: std::cell::OnceCell<UvRegion>,
+    uv_holes: Holes<UvLoop>,
+    plane: std::cell::OnceCell<Option<PlaneRegion>>,
     sphere: std::cell::OnceCell<Option<SphereRegion>>,
     nurbs:
         std::cell::OnceCell<Option<std::sync::Arc<brepkit_math::nurbs::intersection::RaySurface>>>,
+    nurbs_periods: std::cell::OnceCell<(Option<f64>, Option<f64>)>,
     nurbs_uv: std::cell::OnceCell<Option<NurbsUvBoundary>>,
     /// A NURBS face's region for the on-boundary test, `None` where it did
     /// not build.
@@ -1510,8 +1648,8 @@ pub struct FaceRayCache {
 /// its surface (see [`bounds_whole_closed_surface`]): its holes still bound
 /// it.
 struct NurbsUvBoundary {
-    outer: Option<Vec<Point2>>,
-    holes: Vec<Vec<Point2>>,
+    outer: Option<UvLoop>,
+    holes: Vec<UvLoop>,
 }
 
 /// Count ray crossings for a NURBS face using ray-surface intersection.
@@ -1519,8 +1657,8 @@ struct NurbsUvBoundary {
 /// The ray is tested against each Bezier patch's control hull, so a
 /// crossing inside a knot span however narrow is found; a grid of the
 /// whole domain passes over a feature that spans a sliver of it. A surface
-/// the patches cannot hold (a weight not positive, knots not clamped) is
-/// sampled on that grid, and the ray is unsure of its count there.
+/// the patches cannot hold (a weight not positive) is sampled on that grid,
+/// and the ray is unsure of its count there.
 fn ray_crossings_nurbs(
     topo: &Topology,
     face_id: FaceId,
@@ -1551,15 +1689,27 @@ fn ray_crossings_nurbs(
         return Ok(0);
     }
 
-    let periods = nurbs_periods(surface);
+    let periods = *cache.nurbs_periods.get_or_init(|| nurbs_periods(surface));
+    // Each point is unwrapped against the one before it, so a wire running
+    // along a closed patch's seam reads at both of its parameter ends rather
+    // than folding across the patch.
+    let reader = Reader {
+        project: &|p| surface.project_point(p),
+        follow: &|prev, next| {
+            (
+                unwrap_by(prev.0, next.0, periods.0),
+                unwrap_by(prev.1, next.1, periods.1),
+            )
+        },
+    };
     // The boundary is projected once per face, on its first hit: it does not
     // depend on the ray.
     let uv = &cache.nurbs_uv;
     let boundary = if let Some(boundary) = uv.get() {
         boundary
     } else {
-        let verts = face_polygon(topo, face_id)?;
-        let boundary = if verts.len() < 3 {
+        let outline = wire_chords(topo, topo.face(face_id)?.outer_wire())?;
+        let boundary = if outline.len() < 3 {
             None
         } else {
             // A wall bounded by its rims and seam is the whole surface, its
@@ -1567,13 +1717,13 @@ fn ray_crossings_nurbs(
             let outer = if bounds_whole_closed_surface(topo, face_id, surface)? {
                 None
             } else {
-                Some(nurbs_uv_polygon(&verts, surface, periods))
+                Some(UvLoop::of(topo, outline, &reader)?)
             };
             let mut holes = Vec::new();
             for &iw in topo.face(face_id)?.inner_wires() {
-                let hole = crate::util::wire_polygon(topo, iw)?;
+                let hole = wire_chords(topo, iw)?;
                 if hole.len() >= 3 {
-                    holes.push(nurbs_uv_polygon(&hole, surface, periods));
+                    holes.push(UvLoop::of(topo, hole, &reader)?);
                 }
             }
             Some(NurbsUvBoundary { outer, holes })
@@ -1587,30 +1737,47 @@ fn ray_crossings_nurbs(
     };
 
     let mut crossings = 0u32;
-    for &(_, hit_u, hit_v) in &hits {
-        if outer
-            .as_ref()
-            .is_none_or(|outer| in_nurbs_uv_polygon(hit_u, hit_v, outer, periods))
-            && !holes
-                .iter()
-                .any(|hole| in_nurbs_uv_polygon(hit_u, hit_v, hole, periods))
+    for &(t, u, v) in &hits {
+        let hit = origin + direction * t;
+        let inside = |drawn: &UvLoop| -> Result<bool, CheckError> {
+            let polygon = drawn.read_near(topo, hit, (u, v), &reader)?;
+            Ok(in_nurbs_uv_polygon((u, v), &polygon, periods))
+        };
+        if let Some(outer) = outer
+            && !inside(outer)?
         {
-            crossings += 1;
+            continue;
         }
+        let mut held = true;
+        for hole in holes {
+            held &= !inside(hole)?;
+        }
+        crossings += u32::from(held);
     }
 
     Ok(crossings)
 }
 
 /// A closed NURBS patch's period in each direction: its parameter span
-/// where its first and last control rows coincide.
+/// where its two ends are one curve.
 fn nurbs_periods(
     surface: &brepkit_math::nurbs::surface::NurbsSurface,
 ) -> (Option<f64>, Option<f64>) {
+    let near = 1e-7;
     let span = |(lo, hi): (f64, f64)| hi - lo;
+    let closed_u = if clamped(surface.knots_u(), surface.degree_u()) {
+        surface.is_periodic_u()
+    } else {
+        ends_meet(surface, true, near)
+    };
+    let closed_v = if clamped(surface.knots_v(), surface.degree_v()) {
+        surface.is_periodic_v()
+    } else {
+        ends_meet(surface, false, near)
+    };
     (
-        surface.is_periodic_u().then(|| span(surface.domain_u())),
-        surface.is_periodic_v().then(|| span(surface.domain_v())),
+        closed_u.then(|| span(surface.domain_u())),
+        closed_v.then(|| span(surface.domain_v())),
     )
 }
 
@@ -1619,51 +1786,28 @@ fn unwrap_by(prev: f64, next: f64, period: Option<f64>) -> f64 {
     period.map_or(next, |p| p.madd(-((next - prev) / p).round(), next))
 }
 
-/// A wire's polygon in a NURBS patch's parameters, each point unwrapped
-/// against the one before it, so a wire running along a closed patch's seam
-/// reads at both of its parameter ends rather than folding across the patch.
-fn nurbs_uv_polygon(
-    verts: &[Point3],
-    surface: &brepkit_math::nurbs::surface::NurbsSurface,
-    periods: (Option<f64>, Option<f64>),
-) -> Vec<Point2> {
-    let mut uv: Vec<Point2> = Vec::with_capacity(verts.len());
-    for &p in verts {
-        let (u, v) = surface.project_point(p);
-        let next = match uv.last() {
-            Some(prev) => Point2::new(
-                unwrap_by(prev.x(), u, periods.0),
-                unwrap_by(prev.y(), v, periods.1),
-            ),
-            None => Point2::new(u, v),
-        };
-        uv.push(next);
-    }
-    uv
-}
-
 /// Whether a patch point lies in an unwrapped polygon, read at the period
 /// copy nearest the polygon's centre.
 fn in_nurbs_uv_polygon(
-    u: f64,
-    v: f64,
-    poly: &[Point2],
+    (u, v): (f64, f64),
+    poly: &[(f64, f64)],
     periods: (Option<f64>, Option<f64>),
 ) -> bool {
-    let middle = |of: fn(Point2) -> f64| {
+    let middle = |of: fn(&(f64, f64)) -> f64| {
         let (lo, hi) = poly
             .iter()
-            .map(|&q| of(q))
+            .map(of)
             .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| {
                 (lo.min(x), hi.max(x))
             });
         f64::midpoint(lo, hi)
     };
     let test = Point2::new(
-        unwrap_by(middle(Point2::x), u, periods.0),
-        unwrap_by(middle(Point2::y), v, periods.1),
+        unwrap_by(middle(|q| q.0), u, periods.0),
+        unwrap_by(middle(|q| q.1), v, periods.1),
     );
-    point_in_polygon(test, poly)
+    let poly: Vec<Point2> = poly.iter().map(|&(u, v)| Point2::new(u, v)).collect();
+    point_in_polygon(test, &poly)
 }
 
 #[cfg(test)]
@@ -1694,6 +1838,45 @@ mod tests {
         let p = tor.evaluate(0.3, 5.5);
         let (pu, pv) = tor.project_point_nearest(p);
         assert!((pu - 0.3).abs() < 1e-9 && (pv - 5.5).abs() < 1e-9);
+    }
+
+    /// A square plate whose corners a file leaves open by 1e-5: the first ray
+    /// from the point runs out through the gap at one of them.
+    #[test]
+    fn a_ray_out_through_an_open_corner_of_a_flat_face_is_counted() {
+        use brepkit_math::frame::Frame3;
+        use brepkit_topology::edge::{Edge, EdgeCurve};
+        use brepkit_topology::face::Face;
+        use brepkit_topology::vertex::Vertex;
+        use brepkit_topology::wire::{OrientedEdge, Wire};
+
+        let (normal, gap) = (Vec3::new(0.0, 0.0, 1.0), 1e-5);
+        let origin = Point3::new(0.0, 0.0, 0.0);
+        let frame = Frame3::from_normal(origin, normal).unwrap();
+        // The first ray runs at 0.613 in the plane's frame, so 0.4 from a side.
+        let (sin, cos) = (0.613_f64 - 0.4).sin_cos();
+        let (along, up) = (frame.x * cos + frame.y * sin, frame.y * cos - frame.x * sin);
+        let at = |a: f64, b: f64| origin + along * a + up * b;
+        let corners = [at(0.0, 0.0), at(1.0, 0.0), at(1.0, 1.0), at(0.0, 1.0)];
+        let mut topo = Topology::new();
+        let edges = (0..4)
+            .map(|i| {
+                let (a, b) = (corners[i], corners[(i + 1) % 4]);
+                let a_vertex = topo.add_vertex(Vertex::new(a, 1e-7));
+                let b_vertex = topo.add_vertex(Vertex::new(b + (a - b) * gap, 1e-7));
+                let edge = Edge::new(a_vertex, b_vertex, EdgeCurve::Line);
+                OrientedEdge::new(topo.add_edge(edge), true)
+            })
+            .collect();
+        let wire = topo.add_wire(Wire::new(edges, true).unwrap());
+        let plane = FaceSurface::Plane { normal, d: 0.0 };
+        let face = topo.add_face(Face::new(wire, vec![], plane));
+        let (sin, cos) = 0.4_f64.sin_cos();
+        for (far, inside) in [(-0.4, true), (0.4, false)] {
+            let p = at(1.0 + far * cos, 1.0 - 0.5 * gap + far * sin);
+            let read = plane_hit_inside(&topo, face, p, normal).unwrap();
+            assert_eq!(read, Some(inside), "{far} along the ray from the gap");
+        }
     }
 
     /// A patch round a unit sphere's pole whose rim dips below the equator is
@@ -1812,11 +1995,10 @@ mod tests {
         assert!(unsure, "a ray along the ridge at {top:?}");
     }
 
-    /// A flat patch at z = 1 whose `u` knots are not clamped, which the
-    /// Bezier patches cannot hold: its grid of samples could pass over a
-    /// crossing, so a ray up through it is unsure of its count.
-    #[test]
-    fn a_ray_through_a_patch_read_on_its_grid_is_unsure() {
+    /// How many times a ray up through the middle of a flat patch at z = 1,
+    /// its `u` knots not clamped and its weights all `weight`, crosses it,
+    /// and whether the count is unsure.
+    fn up_through_a_flat_patch(weight: f64) -> (u32, bool) {
         use brepkit_math::nurbs::surface::NurbsSurface;
         use brepkit_topology::edge::{Edge, EdgeCurve};
         use brepkit_topology::face::Face;
@@ -1833,10 +2015,9 @@ mod tests {
                 vec![p(0.5, 0.0, 1.0), p(0.5, 1.0, 1.0)],
                 vec![p(1.0, 0.0, 1.0), p(1.0, 1.0, 1.0)],
             ],
-            vec![vec![1.0; 2]; 3],
+            vec![vec![weight; 2]; 3],
         )
         .unwrap();
-        assert!(brepkit_math::nurbs::intersection::RaySurface::new(&surface).is_none());
         let (u0, u1) = surface.domain_u();
         let corners =
             [(u0, 0.0), (u1, 0.0), (u1, 1.0), (u0, 1.0)].map(|(u, v)| surface.evaluate(u, v));
@@ -1856,7 +2037,7 @@ mod tests {
         let wire = topo.add_wire(Wire::new(edges, true).unwrap());
         let face = topo.add_face(Face::new(wire, vec![], FaceSurface::Nurbs(surface)));
         let mut unsure = false;
-        count_face_ray_crossings(
+        let count = count_face_ray_crossings(
             &topo,
             face,
             p(0.5, 0.5, 0.0),
@@ -1865,7 +2046,114 @@ mod tests {
             &mut unsure,
         )
         .unwrap();
-        assert!(unsure);
+        (count, unsure)
+    }
+
+    /// A surface whose weights are not positive is not cut into Bezier
+    /// patches: its grid of samples could pass over a crossing, so a ray
+    /// through it is unsure of its count.
+    #[test]
+    fn a_ray_through_a_patch_read_on_its_grid_is_unsure() {
+        assert!(up_through_a_flat_patch(-1.0).1);
+    }
+
+    #[test]
+    fn a_ray_through_a_patch_whose_knots_are_not_clamped_is_sure() {
+        assert_eq!(up_through_a_flat_patch(1.0), (1, false));
+    }
+
+    /// A wall closed round `u` on periodic cubic knots, whose first and last
+    /// control rows lie apart: whole, and a window across its seam. A ray out
+    /// from its axis crosses each just where the face lies, and is sure.
+    #[test]
+    fn rays_out_of_a_wall_on_periodic_knots_see_its_face_across_the_seam() {
+        use brepkit_math::nurbs::curve::NurbsCurve;
+        use brepkit_math::nurbs::knot_ops::closed_curve_span;
+        use brepkit_math::nurbs::surface::NurbsSurface;
+        use brepkit_topology::edge::{Edge, EdgeCurve};
+        use brepkit_topology::face::Face;
+        use brepkit_topology::vertex::Vertex;
+        use brepkit_topology::wire::{OrientedEdge, Wire};
+
+        let (degree, n) = (3, 8_u32);
+        let knots: Vec<f64> = (0..n + 7).map(f64::from).collect();
+        let ring = |z: f64| -> Vec<Point3> {
+            (0..n + 3)
+                .map(|k| {
+                    let turn = std::f64::consts::TAU * f64::from(k % n) / f64::from(n);
+                    Point3::new(3.0 * turn.cos(), 2.0 * turn.sin(), z)
+                })
+                .collect()
+        };
+        let rim = |z: f64| {
+            NurbsCurve::new(degree, knots.clone(), ring(z), vec![1.0; ring(z).len()]).unwrap()
+        };
+        let rows = ring(0.0).into_iter().zip(ring(1.0));
+        let wall = NurbsSurface::new(
+            degree,
+            1,
+            knots.clone(),
+            vec![0.0, 0.0, 1.0, 1.0],
+            rows.map(|(a, b)| vec![a, b]).collect(),
+            vec![vec![1.0; 2]; ring(0.0).len()],
+        )
+        .unwrap();
+        assert!(!wall.is_periodic_u());
+        let (lo, hi) = wall.domain_u();
+        let (from, to) = (hi - 1.2, lo + 1.3);
+        for whole in [true, false] {
+            let mut topo = Topology::new();
+            let ends = if whole { [lo, hi] } else { [from, to] };
+            let heights = if whole { [0.0, 1.0] } else { [0.25, 0.75] };
+            let mut corner = |u: f64, z: f64| {
+                let p = wall.evaluate(u, z);
+                topo.add_vertex(Vertex::new(p, 1e-7))
+            };
+            let a = heights.map(|z| corner(ends[0], z));
+            let b = if whole {
+                a
+            } else {
+                heights.map(|z| corner(ends[1], z))
+            };
+            let arcs = [0, 1].map(|i| {
+                let curve = if whole {
+                    rim(heights[i])
+                } else {
+                    closed_curve_span(&rim(heights[i]), from, to).unwrap()
+                };
+                topo.add_edge(Edge::new(a[i], b[i], EdgeCurve::NurbsCurve(curve)))
+            });
+            let up = topo.add_edge(Edge::new(b[0], b[1], EdgeCurve::Line));
+            let down = if whole {
+                up
+            } else {
+                topo.add_edge(Edge::new(a[0], a[1], EdgeCurve::Line))
+            };
+            let wire = Wire::new(
+                vec![
+                    OrientedEdge::new(arcs[0], true),
+                    OrientedEdge::new(up, true),
+                    OrientedEdge::new(arcs[1], false),
+                    OrientedEdge::new(down, false),
+                ],
+                true,
+            );
+            let wire = topo.add_wire(wire.unwrap());
+            let surface = FaceSurface::Nurbs(wall.clone());
+            let face = topo.add_face(Face::new(wire, vec![], surface));
+            let cache = FaceRayCache::default();
+            let axis = Point3::new(0.0, 0.0, 0.5);
+            for k in 0..80 {
+                let u = lo + (hi - lo) * (f64::from(k) + 0.5) / 80.0;
+                let mut unsure = false;
+                let way = wall.evaluate(u, 0.53) - axis;
+                let count =
+                    count_face_ray_crossings(&topo, face, axis, way, &cache, &mut unsure).unwrap();
+                let on = whole || u > from || u < to;
+                assert_eq!(count, u32::from(on), "whole {whole}, at {u}");
+                assert!(!unsure, "whole {whole}, at {u}");
+            }
+        }
     }
 
     /// A NURBS face's region, built once, answers as `face_contains` does,
