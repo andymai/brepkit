@@ -441,6 +441,76 @@ fn a_cavity_the_round_runs_into_is_refused() {
     }
 }
 
+/// What makes a solid to fuse to a plate, or to cut from it.
+type Tool<'a> = &'a dyn Fn(&mut Topology) -> SolidId;
+
+/// The round takes off the corner between its two walls, and nothing that
+/// stands out of it or lies deeper than the round. Its edges alone do not
+/// tell: all of a dimple's rim can lie in the corner.
+#[test]
+fn a_pin_or_a_dimple_is_not_taken_off_whole() {
+    let pin = |high: f64, at: (f64, f64, f64)| {
+        move |topo: &mut Topology| {
+            let pin = make_cylinder(topo, 0.6, high).unwrap();
+            transform_solid(topo, pin, &Mat4::translation(at.0, at.1, at.2)).unwrap();
+            pin
+        }
+    };
+    let ball = |topo: &mut Topology| {
+        let ball = make_sphere(topo, 1.2, 32).unwrap();
+        transform_solid(topo, ball, &Mat4::translation(24.676_4, 0.4, 9.640_4)).unwrap();
+        ball
+    };
+    let cases: [(f64, f64, f64, BooleanOp, Tool); 3] = [
+        (
+            2.1,
+            15.0,
+            3.0,
+            BooleanOp::Fuse,
+            &pin(5.3, (12.842_3, 2.398_2, 6.5)),
+        ),
+        (
+            2.4,
+            15.0,
+            1.5,
+            BooleanOp::Fuse,
+            &pin(2.45, (9.699_9, 2.083, 8.0)),
+        ),
+        (3.2, 60.0, 4.0, BooleanOp::Cut, &ball),
+    ];
+    for (y0, degrees, radius, op, tool) in cases {
+        for turned in [false, true] {
+            let mut topo = Topology::new();
+            let plate = open_plate(&mut topo, y0, degrees);
+            let own = tool(&mut topo);
+            let solid = boolean(&mut topo, op, plate, own).unwrap();
+            let edges = front_edge(&topo, solid);
+            assert_eq!(edges.len(), 1);
+            if turned {
+                let turn = Mat4::translation(3.0, -7.0, 2.0) * Mat4::rotation_x(0.7);
+                transform_solid(&mut topo, solid, &turn).unwrap();
+            }
+            let Ok(result) = fillet_v2(&mut topo, solid, &edges, radius) else {
+                continue;
+            };
+            if !result.failed.is_empty() {
+                continue;
+            }
+            assert!(op == BooleanOp::Cut, "r {radius}: a round through a pin");
+            // The dimple cut into the rounded plate.
+            let mut exact = Topology::new();
+            let plate = open_plate(&mut exact, y0, degrees);
+            let edges = front_edge(&exact, plate);
+            let round = fillet_v2(&mut exact, plate, &edges, radius).unwrap().solid;
+            let own = tool(&mut exact);
+            let want = boolean(&mut exact, op, round, own).unwrap();
+            let want = solid_volume(&exact, want, 1e-3).unwrap();
+            let got = solid_volume(&topo, result.solid, 1e-3).unwrap();
+            assert!((got - want).abs() < 1e-3, "r {radius}: {got}, not {want}");
+        }
+    }
+}
+
 /// An edge with no angle picked with the others: it is left alone.
 #[test]
 fn with_a_smooth_edge_picked_too() {

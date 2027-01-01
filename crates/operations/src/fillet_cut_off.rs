@@ -36,6 +36,10 @@ const MESH: f64 = 5e-3;
 /// runs into the other by less than twice this can go unseen.
 const FINE: f64 = 1e-3;
 
+/// How far, for each unit of the radius, a place on a face that went whole
+/// may lie from what the round takes off: more than its mesh lies off it.
+const GONE: f64 = 4e-3;
+
 /// How far, for each unit of the radius, a place on the round may lie out of
 /// the part: a mesh's chords cut across the round's sharp ends. What it would
 /// break into lies deeper.
@@ -79,6 +83,14 @@ fn unsound(
     if !validate_solid(topo, rounded.solid)?.is_valid() {
         return Ok(Some("not valid"));
     }
+    // All of a face that went lay in the corner the round cuts off.
+    for &face in &rounded.gone {
+        for p in places(topo, face, radius, FINE)? {
+            if rounded.leaves(topo, p, GONE * radius)? {
+                return Ok(Some("more taken off than the round does"));
+            }
+        }
+    }
     // The round runs through the part's material all over.
     let within = |tolerance: f64| ClassifyOptions {
         tolerance,
@@ -86,7 +98,7 @@ fn unsound(
     };
     let part = SolidClassifier::new(topo, solid)?;
     for &band in &rounded.bands {
-        for p in places(topo, band, radius)? {
+        for p in places(topo, band, radius, MESH)? {
             // How far out it lies is the slow thing to ask, and seldom asked.
             let outside = PointClassification::Outside;
             if part.classify(p, &within(1e-7))? == outside
@@ -106,7 +118,7 @@ fn unsound(
         let outer = SolidClassifier::of_faces(topo, topo.shell(data.outer_shell())?.faces())?;
         for &shell in data.inner_shells() {
             for &face in topo.shell(shell)?.faces() {
-                let mut spots = places(topo, face, radius)?;
+                let mut spots = places(topo, face, radius, MESH)?;
                 spots.extend(along_edges(topo, face)?);
                 for p in spots {
                     if outer.classify(p, &within(1e-7))? != PointClassification::Inside {
@@ -177,9 +189,15 @@ fn triangles(
 }
 
 /// Places spread evenly over `face`'s mesh: some of its corners, and the
-/// middles of its triangles, each cut up by its share of the area.
-fn places(topo: &Topology, face: FaceId, radius: f64) -> Result<Vec<Point3>, OperationsError> {
-    let mesh = tessellate(topo, face, MESH * radius)?;
+/// middles of its triangles, each cut up by its share of the area. The mesh
+/// lies off the face by up to `off` for each unit of the radius.
+fn places(
+    topo: &Topology,
+    face: FaceId,
+    radius: f64,
+    off: f64,
+) -> Result<Vec<Point3>, OperationsError> {
+    let mesh = tessellate(topo, face, off * radius)?;
     let triangles: Vec<(Point3, Vec3, Vec3)> = mesh
         .indices
         .chunks_exact(3)

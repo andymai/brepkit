@@ -177,6 +177,8 @@ struct Run {
     across: bool,
     back: bool,
     sections: Vec<Section>,
+    /// How far the centres of two sections next to each other lie apart.
+    apart: f64,
     /// A box round all that is near the band.
     reach: Aabb3,
 }
@@ -303,16 +305,52 @@ impl Chain {
         })
     }
 
-    fn takes(&self, q: Point3) -> bool {
+    /// Whether `q` lies further than `by` outside every ball of the round:
+    /// told from the sections alone, so at little cost.
+    fn clear_of(&self, q: Point3, by: f64) -> bool {
+        self.runs.iter().all(|run| {
+            run.sections
+                .iter()
+                .all(|s| (q - s.centre).length() > s.radius() + run.apart + by)
+        })
+    }
+
+    /// Whether the round takes off `q`, a point of the part: nothing that
+    /// stands out past the two walls, though it is near the edge.
+    fn takes(&self, topo: &Topology, q: Point3) -> Result<bool, BlendError> {
         if !self.near(q) {
-            return false;
+            return Ok(false);
         }
         let ((run, s), section) = self.place(q);
         #[allow(clippy::cast_precision_loss)]
         let at = run as f64 + s;
-        section.takes(q)
-            && (self.closed
-                || (at >= self.span.0 && at <= self.span.1 && section.off_plane(q).abs() < 1e-6))
+        let along = self.closed
+            || (at >= self.span.0 && at <= self.span.1 && section.off_plane(q).abs() < 1e-6);
+        Ok(along
+            && section.takes(q)
+            && self.within_walls(topo, run, q, LOOSE * section.radius())?)
+    }
+
+    /// Whether `q` stands out past neither wall of `run` by more than `by`.
+    fn within_walls(
+        &self,
+        topo: &Topology,
+        run: usize,
+        q: Point3,
+        by: f64,
+    ) -> Result<bool, BlendError> {
+        let run = &self.runs[run];
+        Ok(out_of(topo, run.held, q)? <= by && out_of(topo, run.free, q)? <= by)
+    }
+
+    /// Whether `q` lies further than `by` from all that the round takes off.
+    fn leaves(&self, topo: &Topology, q: Point3, by: f64) -> Result<bool, BlendError> {
+        let ((run, _), section) = self.place(q);
+        let deep = section.radius() - (q - section.centre).length();
+        Ok(deep > by
+            || section.inside(q).iter().any(|&x| x < -by)
+            || section.off_plane(q).abs() > by
+            || !self.within_walls(topo, run, q, by)?)
     }
 }
 
@@ -367,6 +405,23 @@ pub struct Rounded {
     pub bands: Vec<FaceId>,
     /// The edges rounded: a picked one with no angle is left alone.
     pub edges: Vec<EdgeId>,
+    /// The faces of the part that went whole.
+    pub gone: Vec<FaceId>,
+    chain: Chain,
+}
+
+impl Rounded {
+    /// Whether the round leaves `q`, a place on a face that went whole: it
+    /// lies further than `by` from all that the round takes off. Such a face
+    /// is the floor of a dimple whose mouth lies under the round, or the top
+    /// of a pin.
+    ///
+    /// # Errors
+    ///
+    /// Topology lookups, and a place with no foot on a wall of the round.
+    pub fn leaves(&self, topo: &Topology, q: Point3, by: f64) -> Result<bool, BlendError> {
+        self.chain.leaves(topo, q, by)
+    }
 }
 
 /// Why one way of building the round came to nothing.
@@ -407,13 +462,14 @@ pub fn round<E: From<BlendError>>(
         .collect();
     for held in 0..2 {
         let made = topo.transaction(|topo| {
-            let (solid, bands) = chain(&stripes, held)
-                .and_then(|chain| make(topo, solid, &edges, &chain))
-                .map_err(Refused::Built)?;
+            let chain = chain(&stripes, held).map_err(Refused::Built)?;
+            let (solid, bands, gone) = make(topo, solid, &edges, &chain).map_err(Refused::Built)?;
             let rounded = Rounded {
                 solid,
                 bands,
                 edges: edges.clone(),
+                gone,
+                chain,
             };
             match sound(topo, &rounded) {
                 Ok(true) => Ok(rounded),
@@ -508,11 +564,17 @@ fn chain(stripes: &[StripeResult], held: usize) -> Result<Chain, BlendError> {
                 across,
                 back,
                 sections: Vec::new(),
+                apart: 0.0,
                 reach: Aabb3::from_points([]),
             };
             run.sections = (0..=ALONG)
                 .map(|k| run.section(f64::from(k) / f64::from(ALONG)))
                 .collect();
+            run.apart = run
+                .sections
+                .windows(2)
+                .map(|pair| (pair[1].centre - pair[0].centre).length())
+                .fold(0.0, f64::max);
             let widest = run.sections.iter().map(Section::radius).fold(0.0, f64::max);
             run.reach =
                 Aabb3::from_points(run.sections.iter().map(|s| s.centre)).expanded(NEAR * widest);
@@ -696,11 +758,21 @@ fn crossings(
         };
         (place, h)
     };
-    let mut read: Vec<(f64, Option<f64>)> = (0..=ON_EDGE)
-        .map(|k| {
-            let s = f64::from(k) / f64::from(ON_EDGE);
-            let q = at(s);
-            (s, chain.near(q).then(|| off(q).1))
+    let points: Vec<(f64, Point3)> = (0..=ON_EDGE)
+        .map(|k| f64::from(k) / f64::from(ON_EDGE))
+        .map(|s| (s, at(s)))
+        .collect();
+    // Each side lies on the balls: an edge crosses none within two places
+    // of one that is further off than these are apart.
+    let step = points
+        .windows(2)
+        .map(|pair| (pair[1].1 - pair[0].1).length())
+        .fold(0.0, f64::max);
+    let mut read: Vec<(f64, Option<f64>)> = points
+        .into_iter()
+        .map(|(s, q)| {
+            let near = !chain.clear_of(q, 3.0 * step) && chain.near(q);
+            (s, near.then(|| off(q).1))
         })
         .collect();
     // Two crossings between two places read show as a place nearer the side
@@ -1642,7 +1714,7 @@ fn make(
     solid: SolidId,
     picked: &[EdgeId],
     chain: &Chain,
-) -> Result<(SolidId, Vec<FaceId>), BlendError> {
+) -> Result<(SolidId, Vec<FaceId>, Vec<FaceId>), BlendError> {
     let n = chain.runs.len();
     let input = topo.solid(solid)?.clone();
     let faces = topo.shell(input.outer_shell())?.faces().to_vec();
@@ -1808,10 +1880,11 @@ fn make(
         let mut made = Vec::new();
         for pair in stops.windows(2) {
             let taken = |f: f64| {
-                chain.takes(curve.at(curve.param((pair[1].0 - pair[0].0).madd(f, pair[0].0))))
+                let q = curve.at(curve.param((pair[1].0 - pair[0].0).madd(f, pair[0].0)));
+                chain.takes(topo, q)
             };
-            let middle = taken(0.5);
-            if taken(0.25) != middle || taken(0.75) != middle {
+            let middle = taken(0.5)?;
+            if taken(0.25)? != middle || taken(0.75)? != middle {
                 return Err(failure("an edge that crosses the round unseen"));
             }
             // Taken off though it runs on past the band: a bore whose mouth
@@ -1835,6 +1908,7 @@ fn make(
         parts.insert(edge, made);
     }
 
+    let mut gone = Vec::new();
     for &face in &faces {
         let mut on: Vec<(VertexId, VertexId, OrientedEdge, Point3)> = Vec::new();
         for piece in pieces.iter().filter(|p| p.face == face) {
@@ -1910,6 +1984,8 @@ fn make(
                 new_faces.push(copy_face(topo, face)?);
             } else if !whole.is_empty() {
                 return Err(failure("a face with a hole taken off whole"));
+            } else {
+                gone.push(face);
             }
             continue;
         }
@@ -1971,5 +2047,5 @@ fn make(
     if !edges_paired(topo, result)? {
         return Err(failure("the shell does not close round the round"));
     }
-    Ok((result, bands))
+    Ok((result, bands, gone))
 }
