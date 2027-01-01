@@ -321,6 +321,19 @@ fn fillet_some_way(
         Ok(None) => {}
         Err(e) => log::debug!("fillet over a recess: {e}"),
     }
+    // A round wider than a face beside it, cut off at the faces beyond.
+    match crate::fillet_cut_off::fillet_cut_off(topo, solid, edges, radius) {
+        Ok(Some(rounded)) => {
+            return Ok(BlendResult {
+                solid: rounded,
+                succeeded: edges.to_vec(),
+                failed: Vec::new(),
+                is_partial: false,
+            });
+        }
+        Ok(None) => {}
+        Err(e) => log::debug!("fillet cut off at the faces beyond: {e}"),
+    }
     direct
 }
 

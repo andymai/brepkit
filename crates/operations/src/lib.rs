@@ -154,6 +154,7 @@ pub mod chamfer_chain;
 mod chamfer_prism;
 pub mod fillet;
 mod fillet_between_rounds;
+mod fillet_cut_off;
 mod fillet_mitred_rim;
 mod fillet_over_mouth;
 mod fillet_over_recess;

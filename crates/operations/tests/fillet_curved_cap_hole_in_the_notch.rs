@@ -380,13 +380,39 @@ fn a_hole_clear_of_a_curved_walls_notch_stays_under_a_torus_round() {
     }
 }
 
+/// A hole so short that the round takes it off whole, bottom and all: the
+/// rounded part is the one without the hole.
 #[test]
-fn a_hole_in_a_curved_walls_notch_refuses_a_walked_round() {
+fn a_hole_wholly_in_a_curved_walls_notch_goes_with_a_walked_round() {
+    let r = 2.0;
+    let (a, rho) = (0.3, 0.1);
+    let mut topo = Topology::new();
+    let plain = walked::solid(&mut topo);
+    let edges = walked::top_spline(&topo, plain);
+    let plain = fillet_v2(&mut topo, plain, &edges, r).unwrap().solid;
+    let want = solid_volume(&topo, plain, 1e-4).unwrap();
+    let faces = solid_faces(&topo, plain).unwrap().len();
+
+    let solid = walked::solid(&mut topo);
+    let solid = drilled(&mut topo, solid, walked::on_side(a), walked::H, a, rho, 0.5);
+    let edges = walked::top_spline(&topo, solid);
+    let result = fillet_v2(&mut topo, solid, &edges, r).unwrap();
+    assert!(result.failed.is_empty(), "{:?}", result.failed);
+    let report = validate_solid(&topo, result.solid).unwrap();
+    assert!(report.is_valid(), "{:?}", report.issues);
+    assert_eq!(solid_faces(&topo, result.solid).unwrap().len(), faces);
+    let got = solid_volume(&topo, result.solid, 1e-4).unwrap();
+    assert!((got - want).abs() < 1e-5 * want, "{got}, not {want}");
+}
+
+/// A deeper one runs out through the round, and is refused.
+#[test]
+fn a_hole_out_of_a_curved_walls_notch_refuses_a_walked_round() {
     let r = 2.0;
     let (a, rho) = (0.3, 0.1);
     let mut topo = Topology::new();
     let solid = walked::solid(&mut topo);
-    let solid = drilled(&mut topo, solid, walked::on_side(a), walked::H, a, rho, 0.5);
+    let solid = drilled(&mut topo, solid, walked::on_side(a), walked::H, a, rho, 4.0);
     let edges = walked::top_spline(&topo, solid);
     refused(&mut topo, solid, &edges, r, "walked round");
 }

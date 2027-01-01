@@ -35,6 +35,7 @@ use crate::walker::{Walker, WalkerConfig, approximate_blend_surface, interpolate
 use crate::{BlendError, BlendResult};
 
 mod concave_first;
+pub mod cut_off;
 mod end_past_corner;
 mod foot_across_outline;
 mod junction_carry;
@@ -10326,6 +10327,7 @@ fn compute_stripe_for_spine(
     // plane is swallowed.
     let mut outline_only = false;
     let off_faces = match check_contacts_on_faces(topo, face1, face2, &walk_result.sections) {
+        _ if cut_off::past_faces() => None,
         Err(error) => Some(error),
         Ok(())
             if closed
