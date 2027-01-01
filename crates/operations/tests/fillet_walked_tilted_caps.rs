@@ -24,12 +24,15 @@
 //! times the profile's height there, `r - sqrt(r^2 - (r - d)^2)`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use brepkit_math::mat::Mat4;
 use brepkit_math::nurbs::curve::NurbsCurve;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_operations::blend_ops::fillet_v2;
 use brepkit_operations::extrude::extrude;
 use brepkit_operations::measure::solid_volume;
+use brepkit_operations::mirror::mirror;
 use brepkit_operations::tessellate::{is_watertight, tessellate_solid};
+use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{Edge, EdgeCurve, EdgeId};
@@ -49,13 +52,19 @@ const B: (f64, f64) = (20.0, 0.0);
 const C: (f64, f64) = (22.0, 8.0);
 const D: (f64, f64) = (3.0, 8.0);
 
+/// `C` where the side `B` to `C` runs on 3.6 along the spline's end tangent
+/// for each 1 it stands in from it: the round's contact on the top crosses
+/// that side about 3.6 radii past the spline's end, near the four radii the
+/// ball is rolled on for.
+const FAR_C: (f64, f64) = (33.3, 6.7);
+
 fn point((x, y): (f64, f64)) -> Point3 {
     Point3::new(x, y, 0.0)
 }
 
-/// The prism.
-fn prism(topo: &mut Topology) -> SolidId {
-    let corners = [A, B, C, D].map(|p| topo.add_vertex(Vertex::new(point(p), 1e-7)));
+/// The prism whose third corner is `c`.
+fn prism(topo: &mut Topology, c: (f64, f64)) -> SolidId {
+    let corners = [A, B, c, D].map(|p| topo.add_vertex(Vertex::new(point(p), 1e-7)));
     let spline = NurbsCurve::new(
         2,
         vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
@@ -102,8 +111,8 @@ fn left_of(p: (f64, f64), q: (f64, f64), (x, y): (f64, f64)) -> f64 {
 }
 
 /// The length of the spline's inset curve at `d`, clipped by the sides
-/// `D A` and `B C`.
-fn inset_length(d: f64) -> f64 {
+/// `D A` and `B` to `c`.
+fn inset_length(d: f64, c: (f64, f64)) -> f64 {
     const STEPS: usize = 20_000;
     let at = |t: f64| {
         let s = 1.0 - t;
@@ -115,30 +124,15 @@ fn inset_length(d: f64) -> f64 {
         // The inside is to the left of the spline's run from A to B.
         (x - dy / len * d, y + dx / len * d)
     };
-    let inside = |p: (f64, f64)| left_of(D, A, p) >= 0.0 && left_of(B, C, p) >= 0.0;
-    // Past the ends the inset runs on along the end tangents, so sample a
-    // little beyond the spline's span as lines.
-    let extended = |t: f64| {
-        if (0.0..=1.0).contains(&t) {
-            at(t)
-        } else {
-            let (base, from) = if t < 0.0 {
-                (0.0, 1e-6)
-            } else {
-                (1.0, 1.0 - 1e-6)
-            };
-            let p = at(base);
-            let q = at(from);
-            let scale = (t - base) / (from - base);
-            (p.0 + (q.0 - p.0) * scale, p.1 + (q.1 - p.1) * scale)
-        }
-    };
+    let inside = |p: (f64, f64)| left_of(D, A, p) >= 0.0 && left_of(B, c, p) >= 0.0;
+    // Past the ends the wall, and the ball on it, run on along the spline's
+    // own curve.
     let mut length = 0.0;
     #[allow(clippy::cast_precision_loss)]
     let t_at = |k: usize| -0.25 + 1.5 * (k as f64) / (STEPS as f64);
-    let mut previous = extended(t_at(0));
+    let mut previous = at(t_at(0));
     for k in 1..=STEPS {
-        let next = extended(t_at(k));
+        let next = at(t_at(k));
         let middle = (0.5 * (previous.0 + next.0), 0.5 * (previous.1 + next.1));
         if inside(middle) {
             length += (next.0 - previous.0).hypot(next.1 - previous.1);
@@ -148,12 +142,12 @@ fn inset_length(d: f64) -> f64 {
     length
 }
 
-/// The volume the round takes off.
-fn removed(r: f64) -> f64 {
+/// The volume the round takes off the prism whose third corner is `c`.
+fn removed(r: f64, c: (f64, f64)) -> f64 {
     const STEPS: usize = 400;
     let f = |d: f64| {
         let h = r - (r * r - (r - d) * (r - d)).max(0.0).sqrt();
-        inset_length(d) * h
+        inset_length(d, c) * h
     };
     #[allow(clippy::cast_precision_loss)]
     let step = r / STEPS as f64;
@@ -166,10 +160,19 @@ fn removed(r: f64) -> f64 {
     sum * step / 3.0
 }
 
-fn round_and_check(r: f64) {
+fn round_and_check(r: f64, c: (f64, f64), pose: &str) {
     let mut topo = Topology::new();
-    let solid = prism(&mut topo);
+    let mut solid = prism(&mut topo, c);
+    if pose == "mirrored" {
+        let (origin, across) = (point(A), Vec3::new(1.0, 0.0, 0.0));
+        solid = mirror(&mut topo, solid, origin, across).unwrap();
+    }
     let edge = top_spline(&topo, solid);
+    if pose == "turned" {
+        let turn =
+            Mat4::translation(3.0, -7.0, 11.0) * Mat4::rotation_x(0.7) * Mat4::rotation_z(1.9);
+        transform_solid(&mut topo, solid, &turn).unwrap();
+    }
     let before = solid_volume(&topo, solid, 1e-3).unwrap();
     let faces_before = solid_faces(&topo, solid).unwrap().len();
 
@@ -187,7 +190,7 @@ fn round_and_check(r: f64) {
     );
 
     let lost = before - solid_volume(&topo, result.solid, 1e-3).unwrap();
-    let want = removed(r);
+    let want = removed(r, c);
     assert!(
         (lost - want).abs() <= 3e-4 * want,
         "r = {r}: lost {lost}, the round's sweep {want}"
@@ -197,6 +200,17 @@ fn round_and_check(r: f64) {
 #[test]
 fn a_walked_round_runs_on_and_back_to_tilted_end_faces() {
     for r in [1.0, 2.0] {
-        round_and_check(r);
+        round_and_check(r, C, "as built");
+    }
+}
+
+/// The quarter-radius steps past the spline's end add up to a hair short of
+/// four radii at 0.3 and 0.6, and exactly to it at 0.25 and 0.5.
+#[test]
+fn a_walked_round_runs_on_to_a_far_crossing() {
+    for r in [0.25, 0.3, 0.5, 0.6] {
+        for pose in ["as built", "turned", "mirrored"] {
+            round_and_check(r, FAR_C, pose);
+        }
     }
 }

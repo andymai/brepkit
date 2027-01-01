@@ -150,7 +150,9 @@ fn pcurve_off_its_edge(
 /// faces over one area) is refused: the solid comes back with each edge
 /// named in `failed`. Where the fillet fails on a solid that keeps flat
 /// seams at the picked edges (faces of one plane left in pieces by a
-/// boolean), it is made again on a copy with those faces merged.
+/// boolean), it is made again on a copy with those faces merged; and where an
+/// edge at a pick's end stands off its faces by a file's tolerance, on a copy
+/// with that edge redrawn where the faces cross.
 ///
 /// An edge inside one surface ([`crate::query::edges_in_one_surface`]), such
 /// as a wall's seam, is passed over: picked with an edge that has an angle, it
@@ -177,6 +179,13 @@ pub fn fillet_v2(
         });
     }
     let mut result = fillet_some_way(topo, solid, edges, radius);
+    if !result.as_ref().is_ok_and(|result| result.failed.is_empty()) {
+        match fillet_with_redrawn_edges(topo, solid, edges, radius) {
+            Ok(Some(rounded)) => result = Ok(rounded),
+            Ok(None) => {}
+            Err(e) => log::debug!("fillet with edges redrawn on their faces: {e}"),
+        }
+    }
     // Rounds that leave nothing of the face between them in places: one after
     // another, each cut off at the ones before.
     if !result.as_ref().is_ok_and(|result| result.failed.is_empty()) {
@@ -194,6 +203,53 @@ pub fn fillet_v2(
         }
     }
     name_smooth_edges(topo, solid, edges, result?)
+}
+
+/// `edges` rounded on a copy of `solid` whose edges at the picks' ends are
+/// redrawn where their faces cross (see [`crate::redrawn_edges`]). `None`
+/// where no such edge stands off its faces, or where a pick is still not
+/// rounded.
+fn fillet_with_redrawn_edges(
+    topo: &mut Topology,
+    solid: SolidId,
+    edges: &[EdgeId],
+    radius: f64,
+) -> Result<Option<BlendResult>, OperationsError> {
+    let Some((copy, on_copy)) = crate::redrawn_edges::with_redrawn_edges(topo, solid, edges)?
+    else {
+        return Ok(None);
+    };
+    let targets: Option<Vec<EdgeId>> = edges.iter().map(|e| on_copy.get(e).copied()).collect();
+    let Some(targets) = targets else {
+        return Ok(None);
+    };
+    let result = fillet_some_way(topo, copy, &targets, radius)?;
+    Ok(all_rounded(copy, edges, &targets, result))
+}
+
+/// `result`, a fillet of the edges `targets` of `copy`, as a fillet of the
+/// edges `edges` they copy. `None` where one was not rounded.
+fn all_rounded(
+    copy: SolidId,
+    edges: &[EdgeId],
+    targets: &[EdgeId],
+    result: BlendResult,
+) -> Option<BlendResult> {
+    if result.solid == copy || !result.failed.is_empty() {
+        return None;
+    }
+    let rounded: HashSet<EdgeId> = result.succeeded.into_iter().collect();
+    Some(BlendResult {
+        solid: result.solid,
+        succeeded: edges
+            .iter()
+            .zip(targets)
+            .filter(|(_, target)| rounded.contains(target))
+            .map(|(&edge, _)| edge)
+            .collect(),
+        failed: Vec::new(),
+        is_partial: false,
+    })
 }
 
 /// `result`, a fillet of `edges` of `solid`, with each edge it names nowhere

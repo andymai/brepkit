@@ -1,5 +1,31 @@
 # Changelog
 
+## [4.13.4](https://github.com/andymai/brepkit/compare/v4.13.3...v4.13.4) (2027-01-01)
+
+
+### Bug Fixes
+
+* **blend:** a round that runs off a thin face was built wrong ([#3186](https://github.com/andymai/brepkit/issues/3186)) ([a4f6719](https://github.com/andymai/brepkit/commit/a4f6719962b83ccc9ee4d607f0e85f55603e8fad))
+* **blend:** do not repeat the last section past a round's end ([#3180](https://github.com/andymai/brepkit/issues/3180)) ([d62bb2b](https://github.com/andymai/brepkit/commit/d62bb2b73d9bbf5d56bf0a22adc0cb5cacbf7f06))
+* **blend:** join two rounds at a corner far from a hole ([#3184](https://github.com/andymai/brepkit/issues/3184)) ([8124678](https://github.com/andymai/brepkit/commit/8124678b5b67c7f310fb8cf39e58051dd4c7b530))
+
+## [4.13.3](https://github.com/andymai/brepkit/compare/v4.13.2...v4.13.3) (2027-01-01)
+
+
+### Bug Fixes
+
+* **algo:** keep every short stretch of a section, ended on its corners ([#3172](https://github.com/andymai/brepkit/issues/3172)) ([a7d6860](https://github.com/andymai/brepkit/commit/a7d68601b3e703b75473839c4cb25def23470d72))
+* **blend:** round two edges meeting at a leaning wall ([#3179](https://github.com/andymai/brepkit/issues/3179)) ([edc2c4f](https://github.com/andymai/brepkit/commit/edc2c4f946cb01aaf21f18a75c08aff2fef19c63))
+
+## [4.13.2](https://github.com/andymai/brepkit/compare/v4.13.1...v4.13.2) (2027-01-01)
+
+
+### Bug Fixes
+
+* **algo:** keep a cut along the diameter of a two-arc rim ([#3177](https://github.com/andymai/brepkit/issues/3177)) ([fe62b5c](https://github.com/andymai/brepkit/commit/fe62b5c449e56a09b7c0b5dce56f41c877a9ab01))
+* **blend:** keep the round of a narrow ledge a cylinder ([#3175](https://github.com/andymai/brepkit/issues/3175)) ([fe3ae6a](https://github.com/andymai/brepkit/commit/fe3ae6a7a2be1fcbc0b4c04dd0ebc68bf2479f4b))
+* **blend:** let rounds meet on a seam another round ends at ([#3174](https://github.com/andymai/brepkit/issues/3174)) ([cb6a70c](https://github.com/andymai/brepkit/commit/cb6a70c07f6c868bf6e24af567534fda8888184c))
+
 ## [4.13.1](https://github.com/andymai/brepkit/compare/v4.13.0...v4.13.1) (2026-12-31)
 
 
