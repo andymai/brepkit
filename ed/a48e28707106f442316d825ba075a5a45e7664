@@ -1,0 +1,95 @@
+.claude/skills/module-map/operations.md
+  s_73e8663a51c07e::t_89eb776aa4a160 54
+.claude/skills/module-map/topology.md
+  s_73e8663a51c07e::t_091b13a05d71a3 16
+.claude/skills/pr-workflow/reference.md
+  s_73e8663a51c07e::t_09333a9c969139 7,17,21-22
+.claude/skills/wasm-bindings/SKILL.md
+  s_73e8663a51c07e::t_4cd9f9f5b58295 3,94
+.claude/skills/wasm-bindings/reference.md
+  s_73e8663a51c07e::t_115cd56c0b20ec 95,97,99,101,110
+.github/workflows/ci.yml
+  s_73e8663a51c07e::t_2906eb61f57a2a 140-142,166
+.release-please-manifest.json
+  s_73e8663a51c07e::t_d02f2a8d4e6514 2
+CHANGELOG.md
+  s_73e8663a51c07e::t_88a23c096b2c8a 3-38
+Cargo.toml
+  s_73e8663a51c07e::t_9f0cdc8920cd81 15,58-68
+STABILITY.md
+  s_73e8663a51c07e::t_c25b631ccb9798 60,63,72
+crates/algo/src/builder/builder_solid.rs
+  s_73e8663a51c07e::t_f7009e1a12c871 2252-2253,2260-2262,2264-2275,2317-2318
+crates/algo/src/pave_filler/force_interf_ee.rs
+  s_73e8663a51c07e::t_eb9ec17fe3d873 632-644,735-766
+crates/algo/src/pave_filler/link_existing.rs
+  s_73e8663a51c07e::t_3b9fa9da7a52da 351-353,359,361,364,377-380,960-1060
+crates/algo/src/pave_filler/phase_ff_coplanar.rs
+  s_73e8663a51c07e::t_ac7fe3918b8c78 1638-1642,1652,2242-2245
+crates/blend/src/fillet_builder.rs
+  s_73e8663a51c07e::t_42a9a196ebf9d6 5169-5170,11029
+crates/blend/src/fillet_builder/junction_carry.rs
+  s_73e8663a51c07e::t_f3f7efc3154c07 37,44,310-335,338,474
+crates/blend/src/fillet_builder/tangent_hand_over.rs
+  s_73e8663a51c07e::t_e6b8ffa42a2184 45,48-68,340,772-807,826-828,876-878,913-917
+crates/heal/src/fix/seam.rs
+  s_73e8663a51c07e::t_1b994931a1c7c3 30-33,201-233,270,297,299-300
+crates/heal/src/upgrade/unify_same_domain.rs
+  s_73e8663a51c07e::t_ea637c0de212e7 1009-1036,1041,1043-1049,1051,1277,2751-2814
+crates/io/tests/cone_slice_keeps_its_edges.rs
+  s_73e8663a51c07e::t_727bc7dd6135a0 1-73
+crates/math/src/nurbs/span_index.rs
+  s_73e8663a51c07e::t_8a23cc18a5a1f2 404-408,411,414-439,586-601,671-673,682-683,686,690-696,710,716-721,1005-1064
+crates/operations/src/blend_ops.rs
+  s_73e8663a51c07e::t_5a590d8f6ae664 197-212,418-419,421-432
+crates/operations/src/fillet_tight_corner.rs
+  s_73e8663a51c07e::t_25f004337240f4 1-773
+crates/operations/src/lib.rs
+  s_73e8663a51c07e::t_c958ec44a8fbd7 165
+crates/operations/src/tessellate/edge_sampling.rs
+  s_73e8663a51c07e::t_6b530a65b2b161 3,893
+crates/operations/src/tessellate/face.rs
+  s_73e8663a51c07e::t_70680200ffec97 10,359,361-362,366
+crates/operations/tests/dome_rim_in_arcs_fuse.rs
+  s_73e8663a51c07e::t_80317125050bf6 1-190
+crates/operations/tests/fillet_past_tight_corners.rs
+  s_73e8663a51c07e::t_175aaafb565bcf 1-305
+crates/operations/tests/fillet_swallow_with_spline_ends.rs
+  s_73e8663a51c07e::t_c8018dc6795dc1 1-173
+crates/operations/tests/fillet_top_arcs_turning_by_a_hair.rs
+  s_73e8663a51c07e::t_e430168d1e6cc0 1-110
+crates/operations/tests/fillet_top_of_a_tapered_d_block.rs
+  s_73e8663a51c07e::t_d8c36cbeec2203 1-208
+crates/operations/tests/fillet_walls_kinked_by_a_fraction_of_a_degree.rs
+  s_73e8663a51c07e::t_85e4ce0110f2a7 1-139
+crates/operations/tests/flush_hole_with_a_closed_spline_outline.rs
+  s_73e8663a51c07e::t_63bf24dd1ef179 1-157
+crates/operations/tests/stator_stack_fuse.rs
+  s_73e8663a51c07e::t_6d7c3fb1efef2c 129-131,151
+crates/topology/src/planar.rs
+  s_73e8663a51c07e::t_f6c01123914e8c 123-142
+crates/wasm/src/bindings/nurbs.rs
+  s_73e8663a51c07e::t_37d4320ae71106 345-346
+crates/wasm/src/bindings/query.rs
+  s_73e8663a51c07e::t_848c76cb07d49e 826-828,838-840,868-881,1123-1124,1142-1145,1147
+crates/wasm/src/bindings/query/tests.rs
+  s_73e8663a51c07e::t_d8d9326c3e9206 726-843
+crates/wasm/src/bindings/tessellate.rs
+  s_73e8663a51c07e::t_9a7538dffba3d3 164
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "eda48e28707106f442316d825ba075a5a45e7664",
+  "prompts": {},
+  "sessions": {
+    "s_73e8663a51c07e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "67310d90-d3e4-44fa-b484-a02c614e7cba",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
