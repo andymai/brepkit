@@ -31,6 +31,10 @@ const PIECE_STEPS: u32 = 6;
 /// Gaps no wider than this part of a parameter's whole length are rounding.
 const GAP: f64 = 1e-9;
 
+/// Readings taken between two samples of an edge at most. An edge on a round
+/// wall's axis has a turn there that is only rounding, and no halving ends it.
+const MOST_READINGS: usize = 1024;
+
 /// A parameter has no value of its own where the whole of it moves a point by
 /// less than this part of what the other one does.
 const POLE: f64 = 1e-6;
@@ -98,15 +102,18 @@ fn read(chart: &Chart<'_>, edge: &BoundaryEdge<'_>, t: f64, seed: Option<Uv>) ->
 
 /// The edge read from `a` to `b`, `a` already read: halved where a parameter
 /// turns by more than an eighth of its period, which a copy a period off
-/// could be taken for.
+/// could be taken for. `None` where `out` would hold more than `most`.
 fn follow(
     chart: &Chart<'_>,
     edge: &BoundaryEdge<'_>,
     a: Reading,
     b: f64,
-    depth: u32,
+    (depth, most): (u32, usize),
     out: &mut Vec<Reading>,
 ) -> Option<()> {
+    if out.len() >= most {
+        return None;
+    }
     let seed = a.1[0].zip(a.1[1]);
     let end = read(chart, edge, b, seed)?;
     let wide = (0..2).any(|k| match (a.1[k], end.1[k], chart.axes[k].period()) {
@@ -115,9 +122,9 @@ fn follow(
     });
     if wide && depth > 0 {
         let mid = 0.5 * (a.0 + b);
-        follow(chart, edge, a, mid, depth - 1, out)?;
+        follow(chart, edge, a, mid, (depth - 1, most), out)?;
         let from = *out.last()?;
-        return follow(chart, edge, from, b, depth - 1, out);
+        return follow(chart, edge, from, b, (depth - 1, most), out);
     }
     out.push(end);
     Some(())
@@ -142,7 +149,15 @@ fn approach(
     for i in 1..=HALVINGS {
         let t = (near.0 - pole.0).madd(0.5_f64.powi(i.cast_signed()), pole.0);
         let (known, last) = (way.len(), way[way.len() - 1]);
-        let read_on = follow(chart, edge, last, t, DEPTH, &mut way).is_some();
+        let read_on = follow(
+            chart,
+            edge,
+            last,
+            t,
+            (DEPTH, known + MOST_READINGS),
+            &mut way,
+        )
+        .is_some();
         if !read_on || way[known..].iter().any(lacks) {
             way.truncate(known);
             break;
@@ -230,7 +245,8 @@ fn runs_of(chart: &Chart<'_>, edge: &BoundaryEdge<'_>) -> Option<[Vec<Range>; 2]
         for i in 1..=PIECE_STEPS {
             let t = (to - from).madd(f64::from(i) / f64::from(PIECE_STEPS), from);
             let last = *readings.last()?;
-            follow(chart, edge, last, t, MOST_HALVINGS, &mut readings)?;
+            let limits = (MOST_HALVINGS, readings.len() + MOST_READINGS);
+            follow(chart, edge, last, t, limits, &mut readings)?;
         }
     }
     let readings = with_ways_to_poles(chart, edge, &readings);
@@ -525,8 +541,8 @@ pub fn in_domain(surface: &NurbsSurface, (u, v): Uv) -> Uv {
 /// round has the surface's own range.
 ///
 /// `None` for a plane, which has no parameters of its own ([`plane_range`]
-/// takes its axes), and for a face with no extent or whose edges do not lie
-/// on its surface.
+/// takes its axes), for a face with no extent, and where an edge has no
+/// readable way in `(u, v)`, as one off the surface can.
 ///
 /// # Errors
 ///
@@ -604,7 +620,7 @@ mod tests {
     use brepkit_math::curves::{Circle3D, Ellipse3D};
     use brepkit_math::nurbs::curve::NurbsCurve;
     use brepkit_math::nurbs::knot_ops::closed_curve_span;
-    use brepkit_math::surfaces::{ConicalSurface, SphericalSurface};
+    use brepkit_math::surfaces::{ConicalSurface, CylindricalSurface, SphericalSurface};
     use brepkit_topology::edge::{Edge, EdgeCurve};
     use brepkit_topology::face::Face;
     use brepkit_topology::vertex::Vertex;
@@ -778,5 +794,21 @@ mod tests {
                 assert_range(found, [0.0, TAU, low, high], 1e-6);
             }
         }
+    }
+
+    /// A face on a cylinder with an edge along the cylinder's axis, where `u`
+    /// is rounding alone: no range, and no endless search for one.
+    #[test]
+    fn an_edge_on_the_axis_of_its_wall_gives_no_range() {
+        let origin = Point3::new(0.1, -2.3, 0.7);
+        let axis = Vec3::new(0.3, 0.4, 1.0).normalize().unwrap();
+        let wall = CylindricalSurface::new(origin, axis, 2.0).unwrap();
+        let mut topo = Topology::new();
+        let ends = [1.0 / 3.0, 7.1].map(|t| topo.add_vertex(Vertex::new(origin + axis * t, 1e-7)));
+        let edge = topo.add_edge(Edge::new(ends[0], ends[1], EdgeCurve::Line));
+        let wire = [true, false].map(|forward| OrientedEdge::new(edge, forward));
+        let wire = topo.add_wire(Wire::new(wire.to_vec(), true).unwrap());
+        let face = topo.add_face(Face::new(wire, vec![], FaceSurface::Cylinder(wall)));
+        assert!(face_range(&topo, face).unwrap().is_none());
     }
 }
