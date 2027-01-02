@@ -1,5 +1,23 @@
 # Changelog
 
+## [4.13.8](https://github.com/andymai/brepkit/compare/v4.13.7...v4.13.8) (2027-01-02)
+
+
+### Bug Fixes
+
+* **algo:** keep the seam of a dome whose rim is several edges ([#3205](https://github.com/andymai/brepkit/issues/3205)) ([db6ab95](https://github.com/andymai/brepkit/commit/db6ab951000ea7cddfd20c701f276691263b4df2))
+* **heal:** add no seam to a cone slice with its corner at the apex ([#3208](https://github.com/andymai/brepkit/issues/3208)) ([7114fcf](https://github.com/andymai/brepkit/commit/7114fcfef4b1ae51fd038a33acbd7de880c28db4))
+* **heal:** join coplanar faces when one is stored facing away ([#3199](https://github.com/andymai/brepkit/issues/3199)) ([16c7ced](https://github.com/andymai/brepkit/commit/16c7cedce899075eef279306b986aafd9b656864))
+
+## [4.13.7](https://github.com/andymai/brepkit/compare/v4.13.6...v4.13.7) (2027-01-01)
+
+
+### Bug Fixes
+
+* **blend:** cut a closed edge exactly where a contact splits it ([#3190](https://github.com/andymai/brepkit/issues/3190)) ([8907997](https://github.com/andymai/brepkit/commit/89079977e5d5f0fc5dbe7c179ddd5e21ef535014))
+* **math:** cast rays at a surface whose knots are not clamped patch by patch ([#3192](https://github.com/andymai/brepkit/issues/3192)) ([e9ec1f7](https://github.com/andymai/brepkit/commit/e9ec1f7331e1002be6ac6414da55a2caf376be57))
+* **operations:** roll a hollow edge's round over a lower wall on to the next face ([#3193](https://github.com/andymai/brepkit/issues/3193)) ([c44939c](https://github.com/andymai/brepkit/commit/c44939c61bd6dd96cc89199b25d6011637bfaf07))
+
 ## [4.13.6](https://github.com/andymai/brepkit/compare/v4.13.5...v4.13.6) (2027-01-01)
 
 

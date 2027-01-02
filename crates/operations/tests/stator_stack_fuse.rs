@@ -126,8 +126,9 @@ mod tests {
         );
     }
 
-    /// Each arm fuses exactly with its shoe in every pose: 12 faces, valid
-    /// and watertight, with the closed-form volume, at all four quarters.
+    /// Each arm fuses exactly with its shoe in every pose: 10 faces (its top
+    /// and bottom are one face each with the shoe's), valid and watertight,
+    /// with the closed-form volume, at all four quarters.
     #[test]
     fn each_arm_fuses_with_its_pole_shoe() {
         let arm = 7.0 * 4.0 * 7.0;
@@ -147,7 +148,7 @@ mod tests {
                 let fused = boolean_with_options(&mut topo, BooleanOp::Fuse, a, b, exact)
                     .map_err(|e| format!("{what}: {e}"))
                     .unwrap();
-                check(&topo, fused, 12, arm + shoe - overlap, &what);
+                check(&topo, fused, 10, arm + shoe - overlap, &what);
             }
         }
     }
