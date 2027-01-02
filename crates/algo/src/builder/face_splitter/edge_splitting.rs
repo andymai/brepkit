@@ -116,14 +116,12 @@ fn split_edges_at_3d_points(
                     find_splits_on_nurbs_section(&edge, split_pts_3d, tol, false)
                 })
             }
-            EdgeCurve::NurbsCurve(curve) => {
-                // The paves come from the face's open edges of degree two,
-                // and only such an edge takes their wide band. An edge of any
-                // other kind keeps the narrow bands, so it splits where the
-                // faces beside it split.
-                let open_quadratic =
-                    curve.degree() == 2 && (edge.start_3d - edge.end_3d).length() > tol;
-                let paves = if open_quadratic { paves } else { &[] };
+            EdgeCurve::NurbsCurve(_) => {
+                // The paves are the caller's choice of vertices on the face's
+                // open B-spline edges, and only such an edge takes their wide
+                // band; a closed one keeps the narrow bands.
+                let open = (edge.start_3d - edge.end_3d).length() > tol;
+                let paves = if open { paves } else { &[] };
                 let candidates: Vec<(Point3, bool)> = split_pts_3d
                     .iter()
                     .map(|&p| (p, false))
@@ -1565,12 +1563,12 @@ mod tests {
         assert!(!rim(1e-3));
     }
 
-    /// A pave vertex between an edge's samples splits only an open edge of
-    /// degree two, the edges the face's paves come from: a cubic and a
-    /// closed quadratic rim through the same kind of point stay whole, as
-    /// the faces beside them do.
+    /// A pave vertex between an edge's samples splits an open B-spline edge
+    /// of any degree: the caller passes only the vertices the edge is to
+    /// split at. A closed rim through the same kind of point stays whole, as
+    /// the faces beside it do.
     #[test]
-    fn a_pave_vertex_between_samples_splits_only_an_open_quadratic() {
+    fn a_pave_vertex_between_samples_splits_only_an_open_edge() {
         let tol = 1e-7;
         let plane = FaceSurface::Plane {
             normal: Vec3::new(0.0, 0.0, 1.0),
@@ -1594,7 +1592,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(split(spline_edge(quadratic), 0.507), 2);
-        assert_eq!(split(parabola_section_edge(false), 0.507), 1);
+        assert_eq!(split(parabola_section_edge(false), 0.507), 2);
         let w = std::f64::consts::FRAC_1_SQRT_2;
         let ring = [
             (1.0, 0.0, 1.0),

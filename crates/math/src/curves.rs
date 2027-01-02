@@ -416,7 +416,15 @@ impl Circle3D {
             // foot itself — instead of the noise pair.
             let sqrt_disc = disc.sqrt();
             let roots: &[f64] = if disc <= 2.0 * self.radius * tol * a {
-                &[-b / a]
+                // An end of the segment on the circle within that stretch is
+                // the contact itself: the foot beside it is no second one.
+                let foot = -b / a;
+                let reach = sqrt_disc / a + s_slack;
+                let end = [0.0, 1.0].into_iter().find(|&s: &f64| {
+                    let (u, v) = (s.madd(du, p0_u), s.madd(dv, p0_v));
+                    (s - foot).abs() <= reach && (u.hypot(v) - self.radius).abs() <= tol
+                });
+                &[end.unwrap_or(foot)]
             } else {
                 &[(-b - sqrt_disc) / a, (-b + sqrt_disc) / a]
             };

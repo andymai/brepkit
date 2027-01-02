@@ -436,6 +436,20 @@ pub fn perform(
                 {
                     lines
                 }
+                (FaceSurface::Cylinder(cylinder), FaceSurface::Torus(torus))
+                | (FaceSurface::Torus(torus), FaceSurface::Cylinder(cylinder))
+                    if let Some(arcs) = level_tube_arcs(cylinder, torus)?
+                        && meet_on_an_edge(
+                            topo,
+                            (fa, bbox_a),
+                            (fb, bbox_b),
+                            torus,
+                            &arcs,
+                            tol,
+                        )? =>
+                {
+                    arcs
+                }
                 _ => compute_raw_curves(surf_a, surf_b, bbox_a, bbox_b, v_range_a, v_range_b)?,
             };
             if std::env::var("BK_RAWC").is_ok() {
@@ -2186,6 +2200,8 @@ fn pull_ends_onto_corners(
     tol: Tolerance,
 ) -> RawCurve {
     const BAND: f64 = 1e-2;
+    // As far as a section's end is taken for a boundary vertex.
+    const VERTEX_BAND: f64 = 1e-4;
     let EdgeCurve::NurbsCurve(curve) = &raw.curve else {
         return raw;
     };
@@ -2198,6 +2214,40 @@ fn pull_ends_onto_corners(
         surface_gap(surf_a, p).is_some_and(|d| d <= hug)
             && surface_gap(surf_b, p).is_some_and(|d| d <= hug)
     };
+    // An end taken for a boundary edge's vertex near it, where the vertex
+    // stands off one of the surfaces and a corner on both lies on the
+    // section itself, ends at the corner: two corners closer than the
+    // vertex was taken from (a round's cylinder tangent to a plane beside
+    // another tool's cut of that plane, 4e-5 apart).
+    let mut moved: [Option<(f64, Point3)>; 2] = [None, None];
+    for (end, p, t) in [
+        (0, raw.p_start, raw.t_range.0),
+        (1, raw.p_end, raw.t_range.1),
+    ] {
+        if on_both(p) {
+            continue;
+        }
+        moved[end] = corners
+            .iter()
+            .filter(|&&c| (c - p).length() <= VERTEX_BAND && on_both(c))
+            .filter_map(|&c| {
+                let mut t = t;
+                for _ in 0..8 {
+                    let d = curve.derivatives(t, 1)[1];
+                    t += (c - curve.evaluate(t)).dot(d) / d.dot(d);
+                }
+                let (lo, hi) = curve.domain();
+                (t >= lo && t <= hi && (curve.evaluate(t) - c).length() <= hug).then_some((t, c))
+            })
+            .min_by(|a, b| (a.1 - p).length().total_cmp(&(b.1 - p).length()));
+    }
+    let curve = curve.clone();
+    if let Some((t, c)) = moved[0] {
+        (raw.t_range.0, raw.p_start) = (t, c);
+    }
+    if let Some((t, c)) = moved[1] {
+        (raw.t_range.1, raw.p_end) = (t, c);
+    }
     let knots = curve.knots();
     let deg = curve.degree();
     let n = curve.control_points().len();
@@ -4217,12 +4267,26 @@ fn trim_torus_oval_to_box_face(
             ),
             curve @ EdgeCurve::NurbsCurve(_) => {
                 let (t0, t1) = curve.domain_with_endpoints(sp, ep);
-                super::phase_ef::find_edge_plane_crossings(
-                    curve, sp, ep, t0, t1, plane_n, plane_d, tol,
-                )
-                .into_iter()
-                .map(|(_, p)| p)
-                .collect()
+                // A rim lying in the plane (the end of a round that stops on
+                // the wall) crosses it nowhere: its fit's own error weaves
+                // through the plane, a pose's rounding setting how often. The
+                // oval runs along it from one end to the other.
+                let lies = (0..=64).all(|k| {
+                    let t = (t1 - t0).madd(f64::from(k) / 64.0, t0);
+                    let p = curve.evaluate_with_endpoints(t, sp, ep);
+                    (plane_n.dot(Vec3::new(p.x(), p.y(), p.z())) - plane_d).abs()
+                        <= 10.0 * tol.linear
+                });
+                if lies {
+                    vec![sp, ep]
+                } else {
+                    super::phase_ef::find_edge_plane_crossings(
+                        curve, sp, ep, t0, t1, plane_n, plane_d, tol,
+                    )
+                    .into_iter()
+                    .map(|(_, p)| p)
+                    .collect()
+                }
             }
         };
         for p in points {
@@ -5281,6 +5345,20 @@ fn trim_ellipse_to_boundary_crossings(
     // Stretches of the section, as (start, length) in its parameter, that
     // run along a rim of the analytic face the coplanar pair imprints.
     let mut imprinted: Vec<(f64, f64)> = Vec::new();
+    // Whether another face of a rim that lies in the plane shares the plane.
+    let shares_plane = |rim: brepkit_topology::edge::EdgeId| {
+        topo.faces_of_edge(rim).into_iter().any(|f| {
+            f != analytic_face
+                && topo.face(f).is_ok_and(|f| match f.surface() {
+                    FaceSurface::Plane { normal, d } => {
+                        let along = normal.dot(*plane_n);
+                        along.abs() > 1.0 - 1e-9
+                            && (d * along.signum() - *plane_d).abs() <= tol.linear
+                    }
+                    _ => false,
+                })
+        })
+    };
     let analytic_wires: Vec<_> = topo.face(analytic_face).map_or_else(
         |_| Vec::new(),
         |aface| {
@@ -5344,18 +5422,7 @@ fn trim_ellipse_to_boundary_crossings(
                     {
                         push_crossing(sp, None, &mut crossings);
                         push_crossing(ep, None, &mut crossings);
-                        let coplanar = topo.faces_of_edge(oe.edge()).into_iter().any(|f| {
-                            f != analytic_face
-                                && topo.face(f).is_ok_and(|f| match f.surface() {
-                                    FaceSurface::Plane { normal, d } => {
-                                        let along = normal.dot(*plane_n);
-                                        along.abs() > 1.0 - 1e-9
-                                            && (d * along.signum() - *plane_d).abs() <= tol.linear
-                                    }
-                                    _ => false,
-                                })
-                        });
-                        if coplanar {
+                        if shares_plane(oe.edge()) {
                             let mid = curve.evaluate_with_endpoints(0.5 * (t0 + t1), sp, ep);
                             imprinted.push(along_section(
                                 sec.project(sp),
@@ -5368,21 +5435,58 @@ fn trim_ellipse_to_boundary_crossings(
                     let found = super::phase_ef::find_edge_plane_crossings(
                         curve, sp, ep, t0, t1, *plane_n, *plane_d, tol,
                     );
-                    for (_, p) in found {
-                        push_crossing(p, None, &mut crossings);
+                    // A rim that leaves the plane along it from its own end (a
+                    // round's contact, where the round is tangent to the
+                    // plane) reads as crossing it anywhere it still keeps
+                    // within the tolerance: it meets the plane at that end.
+                    let on_plane = |q: Point3| {
+                        (plane_n.dot(Vec3::new(q.x(), q.y(), q.z())) - *plane_d).abs() <= tol.linear
+                    };
+                    for (t, p) in found {
+                        let at_end = [(t0, sp), (t1, ep)].into_iter().find(|&(end, q)| {
+                            on_plane(q)
+                                && (p - q).length() <= 1e-2
+                                && [0.25, 0.5, 0.75].into_iter().all(|f| {
+                                    let between = (t - end).madd(f, end);
+                                    on_plane(curve.evaluate_with_endpoints(between, sp, ep))
+                                })
+                        });
+                        push_crossing(at_end.map_or(p, |(_, q)| q), None, &mut crossings);
                     }
                 }
                 // A rim left by an earlier plane cut (that plane's section of
                 // this cylinder) ends the face as well: a later plane's arc
                 // across the corner it makes lies on the face only between
                 // the two rims.
+                // One lying in the plane is the section itself, to a file's
+                // digits: read as the B-spline rim above, not by its
+                // crossings, which are those digits' noise.
                 EdgeCurve::Ellipse(e) => {
+                    let (sp, ep) = (sv.point(), ev.point());
+                    let (u, v) = (e.u_axis() * e.semi_major(), e.v_axis() * e.semi_minor());
+                    let centre = e.center();
+                    let off = (plane_n.dot(Vec3::new(centre.x(), centre.y(), centre.z()))
+                        - *plane_d)
+                        .abs();
+                    if off + plane_n.dot(u).hypot(plane_n.dot(v)) <= tol.linear {
+                        push_crossing(sp, None, &mut crossings);
+                        push_crossing(ep, None, &mut crossings);
+                        if (sp - ep).length() > tol.linear && shares_plane(oe.edge()) {
+                            let (t0, t1) = edge.curve().domain_with_endpoints(sp, ep);
+                            imprinted.push(along_section(
+                                sec.project(sp),
+                                sec.project(e.evaluate(0.5 * (t0 + t1))),
+                                sec.project(ep),
+                            ));
+                        }
+                        continue;
+                    }
                     for p in conic_arc_plane_crossings(
                         |t| e.evaluate(t),
                         |q| e.project(q),
-                        (e.u_axis() * e.semi_major(), e.v_axis() * e.semi_minor()),
-                        sv.point(),
-                        ev.point(),
+                        (u, v),
+                        sp,
+                        ep,
                         *plane_n,
                         *plane_d,
                     ) {
@@ -6310,6 +6414,28 @@ fn line_segment_cylinder_crossings(
     let a = dp.dot(dp);
     let b = 2.0 * wp.dot(dp);
     let c = wp.dot(wp) - r * r;
+    // A segment reaching no deeper than the tolerance into the cylinder
+    // touches it once, as the circle's own solver reads it: at the foot of
+    // the perpendicular from the axis, or at an end of the segment on the
+    // cylinder within that stretch. The two roots lie far apart beside the
+    // tolerance, and a vertex at each would part this contact from the one
+    // vertex the other solvers give it.
+    let disc = b * b - 4.0 * a * c;
+    let tol = Tolerance::default().linear;
+    if a > tol * tol && (0.0..=8.0 * r * tol * a).contains(&disc) {
+        let foot = -b / (2.0 * a);
+        let reach = disc.sqrt() / (2.0 * a) + tol / a.sqrt();
+        let on_wall = |s: f64| ((wp + dp * s).length() - r).abs() <= tol;
+        let s = [0.0, 1.0]
+            .into_iter()
+            .find(|&s: &f64| (s - foot).abs() <= reach && on_wall(s))
+            .unwrap_or(foot);
+        return if (0.0..=1.0).contains(&s) {
+            vec![sp + d * s]
+        } else {
+            Vec::new()
+        };
+    }
     solve_segment_quadratic(a, b, c, sp, d)
 }
 
@@ -9235,7 +9361,10 @@ fn plane_cylinder_parallel_lines(
     let ratio = c / amp;
     // |ratio| > 1: the plane misses the cylinder; |ratio| ≈ 1: tangent (single
     // grazing line that never splits a face — skip).
-    if ratio.abs() > 1.0 - 1e-9 {
+    // So is a plane reaching no deeper than the tolerance into it: the two
+    // lines bound a strip where the surfaces coincide, one contact.
+    let depth = r * (1.0 - ratio.abs());
+    if ratio.abs() > 1.0 - 1e-9 || depth <= Tolerance::default().linear {
         return Ok(Vec::new());
     }
     let phi = b.atan2(a);
@@ -9404,6 +9533,234 @@ fn crossing_cylinder_arcs(
         }
     }
     Ok(arcs)
+}
+
+/// Whether each end of `arcs` that both faces reach lies on the boundary of
+/// one of them: two rounds of one plane face touch where they leave it, and
+/// their section starts there. A touch inside both faces (a rod through a
+/// ring) is a crossing of two sections that no face's outline holds, which
+/// the face splitter does not take apart. An edge a face runs along twice is
+/// its seam, not its boundary.
+///
+/// The touches lie a tube radius over and under the torus's middle plane. A
+/// face reaches one only where its outline does: the line, or the circle, of
+/// a tube's highest points runs off a face over the outline (a whole ring's
+/// over its seam). Boxes alone would let in the touch on the tubes' far
+/// side, for a part turned out of square.
+fn meet_on_an_edge(
+    topo: &Topology,
+    (fa, box_a): (FaceId, &Aabb3),
+    (fb, box_b): (FaceId, &Aabb3),
+    torus: &brepkit_math::surfaces::ToroidalSurface,
+    arcs: &[RawCurve],
+    tol: Tolerance,
+) -> Result<bool, AlgoError> {
+    const SAMPLES: u32 = 32;
+    let near = tol.linear * 10.0;
+    let height = |p: Point3| (p - torus.center()).dot(torus.z_axis());
+    let mut heights = Vec::with_capacity(2);
+    for face in [fa, fb] {
+        let mut range = (f64::INFINITY, f64::NEG_INFINITY);
+        for edge in face_boundary_edges(topo, face) {
+            let (a, b) = (
+                topo.vertex(edge.start())?.point(),
+                topo.vertex(edge.end())?.point(),
+            );
+            // A whole ring's seams can be placeholders of no length, its
+            // outline then nowhere: it reaches every height.
+            if edge.start() == edge.end() && matches!(edge.curve(), EdgeCurve::Line) {
+                range = (f64::NEG_INFINITY, f64::INFINITY);
+                break;
+            }
+            let (t0, t1) = edge.curve().domain_with_endpoints(a, b);
+            for k in 0..=SAMPLES {
+                let t = (t1 - t0).madd(f64::from(k) / f64::from(SAMPLES), t0);
+                let h = height(edge.curve().evaluate_with_endpoints(t, a, b));
+                range = (range.0.min(h), range.1.max(h));
+            }
+        }
+        heights.push(range);
+    }
+    // More than the samples can fall short of a tube's highest point.
+    let slack = 0.1 * torus.minor_radius();
+    let mut edges = Vec::new();
+    for face in [fa, fb] {
+        let uses = brepkit_topology::explorer::face_edges(topo, face)?;
+        for edge in uses {
+            let data = topo.face(face)?;
+            let mut turns = 0;
+            for wire in std::iter::once(data.outer_wire()).chain(data.inner_wires().iter().copied())
+            {
+                turns += topo
+                    .wire(wire)?
+                    .edges()
+                    .iter()
+                    .filter(|oe| oe.edge() == edge)
+                    .count();
+            }
+            if turns == 1 {
+                edges.push(edge);
+            }
+        }
+    }
+    for p in arcs.iter().flat_map(|arc| [arc.p_start, arc.p_end]) {
+        let reached = |b: &Aabb3| {
+            let (lo, hi) = (b.min, b.max);
+            (lo.x() - near..=hi.x() + near).contains(&p.x())
+                && (lo.y() - near..=hi.y() + near).contains(&p.y())
+                && (lo.z() - near..=hi.z() + near).contains(&p.z())
+        };
+        let h = height(p);
+        let level = heights
+            .iter()
+            .all(|&(lo, hi)| h >= lo - slack && h <= hi + slack);
+        if !level || !reached(box_a) || !reached(box_b) {
+            continue;
+        }
+        let mut held = false;
+        for &id in &edges {
+            let t = super::phase_ve::project_point_on_edge(topo, id, p)?;
+            let edge = topo.edge(id)?;
+            let (a, b) = (
+                topo.vertex(edge.start())?.point(),
+                topo.vertex(edge.end())?.point(),
+            );
+            if (edge.curve().evaluate_with_endpoints(t, a, b) - p).length() <= near {
+                held = true;
+                break;
+            }
+        }
+        if !held {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The section of a cylinder and a torus of one tube radius `r`, the
+/// cylinder's axis lying in the torus's middle plane and crossing its centre
+/// circle (two rounds of one radius on one plane face, one along a line and
+/// one along an arc). At each height the cylinder is `w` from its axis and
+/// the torus `w` from its centre circle, the same `w`, so the section lies
+/// where those two distances are equal: over the middle plane, on curves
+/// that cross where the axis crosses the centre circle, and in space at the
+/// two points above and below, where the surfaces touch. Marched, a curve
+/// turns from one branch to the other there. Each branch comes back in the
+/// arcs between its touch points, fitted within 1e-9 of both surfaces.
+///
+/// At `w` a branch lies `q` along the axis from the centre's foot, where
+/// `q^2 = (R - t off)(R + t off + 2 w)` for the ring's radius `R`, the axis
+/// `off` from the centre and `t` the side the branch takes. Where that runs
+/// out before the tube's inside (`w = -r`), the branch turns back there: its
+/// inner arcs join the touches at one height, on either side of the foot,
+/// rather than the two over each other.
+///
+/// `None` for any other pair, where the axis passes too near the centre
+/// circle's edge, a branch turns back too near the tube's inside, or a fit
+/// falls short.
+fn level_tube_arcs(
+    cylinder: &brepkit_math::surfaces::CylindricalSurface,
+    torus: &brepkit_math::surfaces::ToroidalSurface,
+) -> Result<Option<Vec<RawCurve>>, AlgoError> {
+    use std::f64::consts::{FRAC_PI_2, PI};
+    const MOST_SPANS: u32 = 1024;
+    let tol = Tolerance::new().linear;
+    let (ring, r) = (torus.major_radius(), torus.minor_radius());
+    let (up, along) = (torus.z_axis(), cylinder.axis());
+    let from_centre = cylinder.origin() - torus.center();
+    if (cylinder.radius() - r).abs() > tol
+        || ring <= r
+        || along.dot(up).abs() * (ring + r) > tol
+        || (from_centre - along * from_centre.dot(along)).dot(up).abs() > tol
+    {
+        return Ok(None);
+    }
+    let across = up.cross(along).normalize()?;
+    let along = across.cross(up);
+    let off = from_centre.dot(across);
+    let margin = 1e-3 * r;
+    let mut branches: Vec<Box<dyn Fn(f64) -> Point3 + '_>> = Vec::with_capacity(8);
+    let at = move |turn: f64, w: f64, q: f64, height: f64| {
+        torus.center() + across * turn.madd(w, off) + along * q + up * height
+    };
+    for turn in [1.0, -1.0] {
+        let (steady, foot) = (ring - turn * off, ring + turn * off);
+        if steady < margin || foot < margin || (foot - 2.0 * r).abs() < margin {
+            return Ok(None);
+        }
+        let round = move |side: f64, from: f64, f: f64| {
+            let (sin, cos) = PI.madd(f, from).sin_cos();
+            let w = r * cos;
+            let q = (steady * 2.0f64.madd(w, foot)).max(0.0).sqrt();
+            at(turn, w, side * q, r * sin)
+        };
+        for side in [1.0, -1.0] {
+            branches.push(Box::new(move |f| round(side, -FRAC_PI_2, f)));
+        }
+        if foot > 2.0 * r {
+            for side in [1.0, -1.0] {
+                branches.push(Box::new(move |f| round(side, FRAC_PI_2, f)));
+            }
+        } else {
+            let widest = (steady * foot).sqrt();
+            for side in [1.0, -1.0] {
+                branches.push(Box::new(move |f| {
+                    let q = widest * (-2.0f64).madd(f, 1.0);
+                    let w = 0.5 * (q * q / steady - foot);
+                    at(turn, w, q, side * ((r - w) * (r + w)).max(0.0).sqrt())
+                }));
+            }
+        }
+    }
+    let mut arcs = Vec::with_capacity(8);
+    for at in branches {
+        let off_both = |p: Point3| -> f64 {
+            let q = p - cylinder.origin();
+            let axial = cylinder.axis() * q.dot(cylinder.axis());
+            let c = p - torus.center();
+            let height = c.dot(up);
+            let tube = ((c - up * height).length() - ring).hypot(height);
+            ((q - axial).length() - cylinder.radius())
+                .abs()
+                .max((tube - r).abs())
+        };
+        let mut spans = 32;
+        let curve = loop {
+            let points: Vec<Point3> = (0..=spans)
+                .map(|k| at(f64::from(k) / f64::from(spans)))
+                .collect();
+            let curve = brepkit_math::nurbs::fitting::interpolate(&points, 3)?;
+            let (t0, t1) = curve.domain();
+            // The surfaces' own mismatch is no fault of the fit.
+            let own = points.iter().map(|&p| off_both(p)).fold(0.0, f64::max);
+            let checks = 4 * spans;
+            let gap = (0..=checks)
+                .map(|k| {
+                    let f = f64::from(k) / f64::from(checks);
+                    off_both(curve.evaluate((t1 - t0).madd(f, t0)))
+                })
+                .fold(0.0, f64::max);
+            if gap <= 1e-9_f64.max(1e-12 * (ring + r)) + own {
+                break Some(curve);
+            }
+            spans *= 2;
+            if spans > MOST_SPANS {
+                break None;
+            }
+        };
+        let Some(curve) = curve else {
+            return Ok(None);
+        };
+        let t_range = curve.domain();
+        arcs.push(RawCurve {
+            bbox: Aabb3::from_points(curve.control_points().iter().copied()),
+            p_start: curve.evaluate(t_range.0),
+            p_end: curve.evaluate(t_range.1),
+            curve: EdgeCurve::NurbsCurve(curve),
+            t_range,
+        });
+    }
+    Ok(Some(arcs))
 }
 
 /// Exact section circles and ellipses as raw curves over their full turn.
