@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798883263446,
+  "lastUpdate": 1798884779739,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -88667,6 +88667,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 26576953,
             "range": "± 42330",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "265643962+brepkit[bot]@users.noreply.github.com",
+            "name": "brepkit[bot]",
+            "username": "brepkit[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "948ed5ba65518a20b5fe2fd4513eaa8e76d2d240",
+          "message": "chore(main): release 4.14.0 (#3223)\n\n:robot: I have created a release *beep* *boop*\n---\n\n\n##\n[4.14.0](https://github.com/andymai/brepkit/compare/v4.13.10...v4.14.0)\n(2027-01-02)\n\n\n### Features\n\n* **fillet:** round edges past corners tighter than the radius\n([#3200](https://github.com/andymai/brepkit/issues/3200))\n([8a45de1](https://github.com/andymai/brepkit/commit/8a45de1b6ff400c5395f049290cdc93fb450a006))\n\n\n### Bug Fixes\n\n* **algo:** link a section that starts inside a split rim\n([#3216](https://github.com/andymai/brepkit/issues/3216))\n([24fe18c](https://github.com/andymai/brepkit/commit/24fe18c1d6d6f2305a56fef5ed953b0759d71ae9))\n\n---\nThis PR was generated with [Release\nPlease](https://github.com/googleapis/release-please). See\n[documentation](https://github.com/googleapis/release-please#release-please).\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nPublishes brepkit 4.14.0, bumping all workspace crate versions and\nupdating the changelog.\n\n- Fillet rounds edges past corners tighter than the radius.\n- Fixes linking a section that starts inside a split rim.\n\n<sup>Written for commit 4e001a037453e97d2c1b9fcd4d22f7b44e92b7fb.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3223?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n<a\nhref=\"https://www.cubic.dev/action/auto-fix/pr/andymai/brepkit/3223?returnTo=https%3A%2F%2Fgithub.com%2Fandymai%2Fbrepkit%2Fpull%2F3223&source=description\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/turn-on-auto-fix-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/turn-on-auto-fix-light.svg\"><img\nalt=\"Turn on auto-fix\"\nsrc=\"https://www.cubic.dev/buttons/turn-on-auto-fix-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\nCo-authored-by: brepkit[bot] <265643962+brepkit[bot]@users.noreply.github.com>",
+          "timestamp": "2027-01-02T10:07:30Z",
+          "tree_id": "5ba0b39c9f161bc2b257c05d0ee968455b28c996",
+          "url": "https://github.com/andymai/brepkit/commit/948ed5ba65518a20b5fe2fd4513eaa8e76d2d240"
+        },
+        "date": 1798884766320,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1275270,
+            "range": "± 22711",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1335868,
+            "range": "± 30059",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 18318,
+            "range": "± 101",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 815692,
+            "range": "± 9558",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 27049930,
+            "range": "± 91809",
             "unit": "ns/iter"
           }
         ]
