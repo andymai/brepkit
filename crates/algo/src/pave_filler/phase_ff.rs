@@ -940,7 +940,18 @@ pub fn perform(
                 if let EdgeCurve::Circle(circle) = &raw.curve {
                     let is_closed = (raw.p_start - raw.p_end).length() < tol.linear;
                     if is_closed {
-                        let crossings = closed_circle_boundary_crossings(topo, fa, fb, circle, tol);
+                        // A pin's rim round the hollow end of a bar it fills
+                        // runs along the bar's cap and then off it. The bar's
+                        // sides only touch it where it leaves, and may read as
+                        // crossing it at either corner, both or neither.
+                        let mut crossings =
+                            closed_circle_boundary_crossings(topo, fa, fb, circle, tol);
+                        let leaving = [fa, fb]
+                            .into_iter()
+                            .find_map(|f| circle_leaving_plane_face_boundary(topo, f, circle, tol));
+                        if let Some(leaving) = leaving {
+                            add_missed_ends(&mut crossings, leaving, circle.radius(), tol);
+                        }
                         if crossings.len() >= 2 {
                             emit_split_circle_arcs(
                                 topo, arena, fa, fb, &raw, circle, &crossings, tol,
@@ -11020,6 +11031,205 @@ fn inscribed_boundary_traced_by(
                 });
         traced.then_some(fid)
     })
+}
+
+/// Adds to a circle's `crossings` of its faces' boundaries the stretches of
+/// [`circle_leaving_plane_face_boundary`], each its end and its middle, where
+/// an end is missing from them. A crossing a touching side leaves beside an
+/// end gives way to the end.
+fn add_missed_ends(
+    crossings: &mut Vec<(f64, Point3)>,
+    leaving: Vec<[(f64, Point3); 2]>,
+    radius: f64,
+    tol: Tolerance,
+) {
+    let found = |[end, _]: &[(f64, Point3); 2]| {
+        crossings
+            .iter()
+            .any(|(_, p)| (*p - end.1).length() <= 10.0 * tol.linear)
+    };
+    if leaving.iter().all(found) {
+        return;
+    }
+    // A line within the tolerance of touching a circle crosses it this far
+    // from the touch, twice over.
+    let beside = (8.0 * radius * tol.linear).sqrt();
+    crossings.retain(|(_, p)| {
+        leaving
+            .iter()
+            .flatten()
+            .all(|(_, end)| (*p - *end).length() > beside)
+    });
+    crossings.extend(leaving.into_iter().flatten());
+    crossings.sort_by(|a, b| a.0.total_cmp(&b.0));
+}
+
+/// Where `circle`, in the plane of the plane face `face`, leaves the face's own
+/// boundary, for a circle that runs along the boundary for part of its turn and
+/// lies off the face for all the rest: the start of each stretch and its
+/// middle, in order round the circle.
+///
+/// The circle is broken wherever it can meet the boundary: at the ends of its
+/// pieces and where their whole lines and circles cross it. Each stretch then
+/// lies on the boundary, inside or outside as a whole. `false` for a face that
+/// is not a plane, a boundary of other curves than lines and circle arcs, a
+/// circle wholly on the boundary or wholly off the face, and a stretch whose
+/// side cannot be read.
+fn circle_leaving_plane_face_boundary(
+    topo: &Topology,
+    face: FaceId,
+    circle: &brepkit_math::curves::Circle3D,
+    tol: Tolerance,
+) -> Option<Vec<[(f64, Point3); 2]>> {
+    use brepkit_math::region2d::{Boundary2, on_boundary, point_in_region};
+    use brepkit_math::vec::Point2;
+    use std::f64::consts::{FRAC_PI_2, PI, TAU};
+
+    let data = topo.face(face).ok()?;
+    let FaceSurface::Plane { normal, .. } = data.surface() else {
+        return None;
+    };
+    let (center, radius) = (circle.center(), circle.radius());
+    let frame = crate::builder::plane_frame::PlaneFrame::from_normal_and_point(*normal, center);
+    let Ok(Some(pieces)) = brepkit_topology::planar::face_boundary_2d(
+        topo,
+        face,
+        frame.origin(),
+        frame.u_axis(),
+        frame.v_axis(),
+    ) else {
+        return None;
+    };
+    let middle = frame.project(center);
+    let at = |angle: f64| {
+        Point2::new(
+            radius.madd(angle.cos(), middle.x()),
+            radius.madd(angle.sin(), middle.y()),
+        )
+    };
+    // The two points of the circle either side of the direction `toward`
+    // whose distance from the centre along it is `along`.
+    let pair = |toward: f64, along: f64| {
+        let half = (along / radius).clamp(-1.0, 1.0).acos();
+        [toward - half, toward + half]
+    };
+    let mut breaks = vec![0.0, FRAC_PI_2, 2.0 * FRAC_PI_2, 3.0 * FRAC_PI_2];
+    // The ends of the boundary's own arcs of the circle: where a side only
+    // touches the circle there, its crossings stand a little off them.
+    let mut corners = Vec::new();
+    for piece in &pieces {
+        match piece {
+            Boundary2::Segment(p, q) => {
+                let d = *q - *p;
+                let len = d.length();
+                if len <= tol.linear {
+                    continue;
+                }
+                let (nx, ny) = (-d.y() / len, d.x() / len);
+                let off = (p.x() - middle.x()).madd(nx, (p.y() - middle.y()) * ny);
+                if off.abs() < radius {
+                    breaks.extend(pair(ny.atan2(nx), off));
+                }
+                breaks.extend([p, q].map(|e| (e.y() - middle.y()).atan2(e.x() - middle.x())));
+            }
+            Boundary2::Arc {
+                center: c,
+                u,
+                v,
+                a,
+                b,
+                t0,
+                t1,
+            } => {
+                if (a - b).abs() > tol.linear {
+                    return None;
+                }
+                let (dx, dy) = (c.x() - middle.x(), c.y() - middle.y());
+                let gap = dx.hypot(dy);
+                if gap > tol.linear {
+                    // Where two circles cross, along the line of centres.
+                    let along = gap.madd(gap, radius.madd(radius, -(a * a))) / (2.0 * gap);
+                    if along.abs() < radius {
+                        breaks.extend(pair(dy.atan2(dx), along));
+                    }
+                }
+                let along = gap <= tol.linear && (a - radius).abs() <= tol.linear;
+                for t in [*t0, *t1] {
+                    let (x, y) = (a * t.cos(), b * t.sin());
+                    let (x, y) = (dx + x.madd(u.x(), y * v.x()), dy + x.madd(u.y(), y * v.y()));
+                    breaks.push(y.atan2(x));
+                    if along {
+                        corners.push(y.atan2(x));
+                    }
+                }
+            }
+        }
+    }
+    if corners.is_empty() {
+        return None;
+    }
+    for t in &mut breaks {
+        *t = t.rem_euclid(TAU);
+    }
+    breaks.sort_by(f64::total_cmp);
+    let depth = 10.0 * tol.linear;
+    // Each stretch's ends and whether it runs along the boundary.
+    let mut stretches: Vec<(f64, f64, bool)> = Vec::new();
+    for (i, &from) in breaks.iter().enumerate() {
+        let to = breaks.get(i + 1).copied().unwrap_or(breaks[0] + TAU);
+        if (to - from) * radius <= 2.0 * depth {
+            continue;
+        }
+        let point = |f: f64| at((to - from).madd(f, from));
+        let traced = [0.25, 0.5, 0.75]
+            .into_iter()
+            .all(|f| on_boundary(&pieces, point(f), tol.linear));
+        // Off the face beyond the boundary, and inside the circle along it: a
+        // face within the circle is a disc's own piece, not a hollow's side.
+        let inward = if traced { 1.0 - 1e-3 } else { 1.0 };
+        let p = point(0.5);
+        let p = Point2::new(
+            (p.x() - middle.x()).madd(inward, middle.x()),
+            (p.y() - middle.y()).madd(inward, middle.y()),
+        );
+        if point_in_region(&pieces, p, tol.linear) != Some(false) {
+            return None;
+        }
+        match stretches.last_mut() {
+            Some(last) if last.2 == traced => last.1 = to,
+            _ => stretches.push((from, to, traced)),
+        }
+    }
+    // The first stretch and the last are one where neither ends at the break.
+    if stretches.len() > 2
+        && stretches.first().map(|s| s.2) == stretches.last().map(|s| s.2)
+        && let Some(last) = stretches.pop()
+        && let Some(first) = stretches.first_mut()
+    {
+        first.0 = last.0 - TAU;
+    }
+    if stretches.len() < 2 {
+        return None;
+    }
+    let turn_to = |from: f64, to: f64| (to - from + PI).rem_euclid(TAU) - PI;
+    let corner = |angle: f64| {
+        corners
+            .iter()
+            .map(|&c| turn_to(angle, c))
+            .min_by(|a, b| a.abs().total_cmp(&b.abs()))
+            .filter(|off| off.abs() * radius <= 100.0 * tol.linear)
+            .map(|off| angle + off)
+    };
+    let mut ends = Vec::with_capacity(stretches.len());
+    for &(from, to, _) in &stretches {
+        let (from, to) = (corner(from)?, corner(to)?);
+        ends.push([from, f64::midpoint(from, to)].map(|angle| {
+            let p = at(angle);
+            let t = circle.project(frame.evaluate(p.x(), p.y())).rem_euclid(TAU);
+            (t, circle.evaluate(t))
+        }));
+    }
+    Some(ends)
 }
 
 /// Whether a closed circle coincident with `circle` already sections `face`.
