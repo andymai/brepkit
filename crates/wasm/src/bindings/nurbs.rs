@@ -342,7 +342,8 @@ impl BrepKernel {
     /// string with `degreeU`/`degreeV`, the row-major `controlPoints` grid,
     /// the matching `weights` grid, flat `knotsU`/`knotsV`, compressed
     /// distinct-knots/multiplicities per direction, `rational`,
-    /// `periodicU`/`periodicV`, and `domainU`/`domainV`.
+    /// `periodicU`/`periodicV`, and `domainU`/`domainV`. On a face stored as a
+    /// plane these parameters run along other axes than those of `evaluateSurface`.
     #[wasm_bindgen(js_name = "getNurbsSurfaceData")]
     pub fn get_nurbs_surface_data(&self, face: u32) -> Result<String, JsError> {
         let surface = self.extract_nurbs_surface(face)?;

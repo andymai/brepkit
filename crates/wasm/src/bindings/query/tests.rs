@@ -723,6 +723,124 @@ fn a_point_projects_onto_a_cylinders_wall_exactly() {
     }
 }
 
+/// A box with a pocket in its top, whose floor and walls are reversed faces.
+fn pocketed_box(k: &mut crate::kernel::BrepKernel) -> brepkit_topology::solid::SolidId {
+    use brepkit_operations::boolean::{BooleanOp, boolean};
+    use brepkit_operations::primitives::make_box;
+    let topo = k.topo_mut();
+    let block = make_box(topo, 10.0, 20.0, 30.0).unwrap();
+    let tool = make_box(topo, 4.0, 5.0, 25.0).unwrap();
+    let to = brepkit_math::mat::Mat4::translation(2.0, 3.0, 25.0);
+    brepkit_operations::transform::transform_solid(topo, tool, &to).unwrap();
+    boolean(topo, BooleanOp::Cut, block, tool).unwrap()
+}
+
+/// Each corner of a plane face has a (u, v) of its own that evaluates to the
+/// corner again, and corners lie as far apart in (u, v) as in space.
+#[test]
+fn a_plane_faces_parameters_are_lengths_in_its_own_plane() {
+    use brepkit_math::mat::Mat4;
+    let turned = Mat4::translation(3.0, -7.0, 11.0) * Mat4::rotation_x(0.7);
+    for (pose, to) in [
+        ("as built", Mat4::identity()),
+        (
+            "half a right angle about y",
+            Mat4::rotation_y(0.25 * std::f64::consts::PI),
+        ),
+        ("turned", turned * Mat4::rotation_z(1.9)),
+        ("mirrored", turned * Mat4::scale(-1.0, 1.0, 1.0)),
+    ] {
+        let mut k = crate::kernel::BrepKernel::new();
+        let solid = pocketed_box(&mut k);
+        brepkit_operations::transform::transform_solid(k.topo_mut(), solid, &to).unwrap();
+        let faces = brepkit_topology::explorer::solid_faces(k.topo(), solid).unwrap();
+        assert!(
+            faces
+                .iter()
+                .any(|&f| k.topo().face(f).unwrap().is_reversed())
+        );
+        for face in faces {
+            let corners: Vec<Point3> = brepkit_topology::explorer::face_vertices(k.topo(), face)
+                .unwrap()
+                .into_iter()
+                .map(|v| k.topo().vertex(v).unwrap().point())
+                .collect();
+            let face = face_id_to_u32(face);
+            let uv: Vec<[f64; 2]> = corners
+                .iter()
+                .map(|p| {
+                    let r = k
+                        .project_point_on_surface(face, p.x(), p.y(), p.z())
+                        .unwrap();
+                    [r[0], r[1]]
+                })
+                .collect();
+            let normal = k.evaluate_surface_normal(face, uv[0][0], uv[0][1]).unwrap();
+            for (i, (p, a)) in corners.iter().zip(&uv).enumerate() {
+                let back = k.evaluate_surface(face, a[0], a[1]).unwrap();
+                let back = Point3::new(back[0], back[1], back[2]);
+                assert!(
+                    (back - *p).length() < 1e-9,
+                    "{pose}: {p:?} comes back at {back:?}"
+                );
+                for (q, b) in corners.iter().zip(&uv).skip(i + 1) {
+                    let apart = (a[0] - b[0]).hypot(a[1] - b[1]);
+                    assert!(
+                        (apart - (*p - *q).length()).abs() < 1e-9,
+                        "{pose}: {p:?} and {q:?} lie {apart} apart in (u, v)"
+                    );
+                }
+                let level = corners.iter().all(|q| (q.z() - p.z()).abs() < 1e-9);
+                if level && normal[2] > 0.0 {
+                    assert!((a[0] - p.x()).abs() < 1e-9 && (a[1] - p.y()).abs() < 1e-9);
+                }
+            }
+            let id = k.resolve_face(face).unwrap();
+            let mesh = brepkit_operations::tessellate::tessellate_with_uvs(k.topo(), id, 0.1);
+            let mesh = mesh.unwrap();
+            for (&[u, v], p) in mesh.uvs.iter().zip(&mesh.mesh.positions) {
+                let at = k.evaluate_surface(face, u, v).unwrap();
+                let apart = Point3::new(at[0], at[1], at[2]) - *p;
+                assert!(
+                    apart.length() < 1e-9,
+                    "{pose}: the mesh's {p:?} is at {at:?}"
+                );
+            }
+            let curvature = k
+                .measure_curvature_at_surface(face, uv[0][0], uv[0][1])
+                .unwrap();
+            let at = |u: f64, v: f64| k.evaluate_surface(face, u, v).unwrap();
+            let steps = [at(1.0, 0.0), at(0.0, 1.0)];
+            let foot = at(0.0, 0.0);
+            let [u, v] = [&curvature[2..5], &curvature[5..8]];
+            for k in 0..3 {
+                let (i, j) = ((k + 1) % 3, (k + 2) % 3);
+                let across = u[i] * v[j] - u[j] * v[i];
+                assert!(
+                    (across - normal[k]).abs() < 1e-12,
+                    "{pose}: not right-handed"
+                );
+            }
+            for (d, step) in [&curvature[2..5], &curvature[5..8]].into_iter().zip(steps) {
+                for ((d, to), from) in d.iter().zip(&step).zip(&foot) {
+                    assert!((to - from - d).abs() < 1e-12, "{pose}: {d:?} is no step");
+                }
+            }
+        }
+    }
+}
+
+/// The axes do not take the length of the plane's normal.
+#[test]
+fn a_plane_with_a_long_normal_has_unit_axes() {
+    use brepkit_math::vec::Vec3;
+    let (foot, u, v) =
+        brepkit_topology::planar::parameter_frame(Vec3::new(0.0, 0.0, 2.0), 6.0, false);
+    assert!((foot - Point3::new(0.0, 0.0, 3.0)).length() < 1e-12);
+    assert!((u - Vec3::new(1.0, 0.0, 0.0)).length() < 1e-12);
+    assert!((v - Vec3::new(0.0, 1.0, 0.0)).length() < 1e-12);
+}
+
 /// A point off a 45° cone's wall lands at its nearest point, down the
 /// generator across from it, not at the wall's point at its own height.
 #[test]

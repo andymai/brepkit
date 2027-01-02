@@ -348,18 +348,20 @@ fn link_along_split_spline(
     // Walked from and to the section's own end vertices, or to vertices
     // near them, the proof then widened by that nearness.
     let ((from_v, to_v), extra) = near.map_or(((sv, ev), 0.0), |ends| (ends, NEAR_ENDS));
-    let mut edges: Vec<EdgeId> = Vec::new();
+    // The edge runs off from that vertex both ways where the vertex splits it,
+    // and the section lies along one of them: each is walked.
+    let mut ways: Vec<(EdgeId, PaveBlockId)> = Vec::new();
     for &pb_id in boundary_by_vertex.get(&from_v).into_iter().flatten() {
         if let Some(pb) = arena.pave_blocks.get(pb_id)
             && topo
                 .edge(pb.original_edge)
                 .is_ok_and(|e| matches!(e.curve(), EdgeCurve::NurbsCurve(_)))
-            && !edges.contains(&pb.original_edge)
+            && !ways.contains(&(pb.original_edge, pb_id))
         {
-            edges.push(pb.original_edge);
+            ways.push((pb.original_edge, pb_id));
         }
     }
-    for edge_id in edges {
+    for (edge_id, first) in ways {
         let Ok(edge) = topo.edge(edge_id) else {
             continue;
         };
@@ -372,7 +374,10 @@ fn link_along_split_spline(
             let next = boundary_by_vertex.get(&at).and_then(|pbs| {
                 pbs.iter().find_map(|&pb_id| {
                     let pb = arena.pave_blocks.get(pb_id)?;
-                    if pb.original_edge != edge_id || chain.iter().any(|&(c, _)| c == pb_id) {
+                    if pb.original_edge != edge_id
+                        || (chain.is_empty() && pb_id != first)
+                        || chain.iter().any(|&(c, _)| c == pb_id)
+                    {
                         return None;
                     }
                     let (a, b) = (
@@ -946,6 +951,107 @@ mod tests {
                     assert!(
                         leaves == vec![section_pb] && !arena.pb_to_cb.contains_key(&section_pb),
                         "{name}: a section {bow:e} off the edge is linked"
+                    );
+                }
+            }
+        }
+    }
+
+    /// A cubic edge split at four vertices on it, and a section along it from
+    /// the first of them to the last, or back: the edge runs off from the
+    /// section's start both ways, and the section joins the three pieces
+    /// beside it, whichever of the two the edge's first piece there is.
+    /// Upright, turned and mirrored.
+    #[test]
+    fn a_section_along_the_middle_of_a_split_edge_links_whichever_way_it_runs() {
+        type Pose = fn(f64, f64, f64, f64, f64) -> Point3;
+
+        use crate::ds::{Pave, PaveBlock};
+        use brepkit_math::nurbs::curve::NurbsCurve;
+        let (sin, cos) = 0.7f64.sin_cos();
+        let poses: [(&str, Pose); 3] = [
+            ("upright", |x, y, z, _, _| Point3::new(x, y, z)),
+            ("turned", |x, y, z, sin, cos| {
+                Point3::new(3.0 + cos * x - sin * z, y - 2.0, sin * x + cos * z)
+            }),
+            ("mirrored", |x, y, z, sin, cos| {
+                Point3::new(sin * z - cos * x - 3.0, y - 2.0, sin * x + cos * z)
+            }),
+        ];
+        for (name, at) in poses {
+            let at = |x: f64, y: f64| at(x, y, 0.0, sin, cos);
+            let along = NurbsCurve::new(
+                3,
+                vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+                vec![at(0.0, 0.0), at(3.0, 1.0), at(7.0, -1.0), at(10.0, 0.0)],
+                vec![1.0; 4],
+            )
+            .unwrap();
+            for back in [false, true] {
+                let ts = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0];
+                let mut topo = Topology::default();
+                let vs = ts.map(|t| topo.add_vertex(Vertex::new(along.evaluate(t), 1e-7)));
+                let curve = EdgeCurve::NurbsCurve(along.clone());
+                let edge = topo.add_edge(Edge::new(vs[0], vs[5], curve.clone()));
+                let (from, to) = if back { (4, 1) } else { (1, 4) };
+                let section = topo.add_edge(Edge::new(vs[from], vs[to], curve.clone()));
+                let wire = topo
+                    .add_wire(Wire::new(vec![OrientedEdge::new(section, true)], false).unwrap());
+                let face = topo.add_face(Face::new(
+                    wire,
+                    vec![],
+                    FaceSurface::Plane {
+                        normal: Vec3::new(0.0, 0.0, 1.0),
+                        d: 0.0,
+                    },
+                ));
+                let mut arena = GfaArena::new();
+                let root = arena.init_edge_pave_block(edge, vs[0], 0.0, vs[5], 1.0);
+                let parts: Vec<_> = (0..5)
+                    .map(|i| {
+                        arena.pave_blocks.alloc(PaveBlock::new(
+                            edge,
+                            Pave::new(vs[i], ts[i]),
+                            Pave::new(vs[i + 1], ts[i + 1]),
+                        ))
+                    })
+                    .collect();
+                arena
+                    .pave_blocks
+                    .get_mut(root)
+                    .unwrap()
+                    .children
+                    .clone_from(&parts);
+                let section_pb = arena.pave_blocks.alloc(PaveBlock::new(
+                    section,
+                    Pave::new(vs[from], ts[from]),
+                    Pave::new(vs[to], ts[to]),
+                ));
+                arena.curves.push(IntersectionCurveDS {
+                    curve,
+                    face_a: face,
+                    face_b: face,
+                    bbox: Aabb3::from_points(along.control_points().iter().copied()),
+                    pave_blocks: vec![section_pb],
+                    t_range: (ts[1], ts[4]),
+                });
+
+                super::perform(&topo, Tolerance::default(), &mut arena).unwrap();
+
+                let mut beside = parts[1..4].to_vec();
+                if back {
+                    beside.reverse();
+                }
+                let leaves = arena.collect_leaf_pave_blocks(&[section_pb]);
+                assert_eq!(leaves.len(), 3, "{name}, back {back}: the section's pieces");
+                for (leaf, part) in leaves.iter().zip(&beside) {
+                    let cb = arena
+                        .pb_to_cb
+                        .get(leaf)
+                        .and_then(|&c| arena.common_blocks.get(c));
+                    assert!(
+                        cb.is_some_and(|cb| cb.pave_blocks.contains(part)),
+                        "{name}, back {back}: a piece apart from the edge's"
                     );
                 }
             }

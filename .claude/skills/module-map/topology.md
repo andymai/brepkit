@@ -13,6 +13,6 @@ Paths are under `crates/topology/src/`.
 | Builder helpers | `builder.rs` |
 | Shape explorer (iterate children) | `explorer.rs` |
 | PCurve registry | `pcurve.rs` |
-| Planar face boundary in its plane (segments, arcs), its area, and the proved way round of a flat loop | `planar.rs` |
+| Planar face boundary in its plane (segments, arcs), its area, the proved way round of a flat loop, and the axes of a plane's (u, v) | `planar.rs` |
 | Topology validation | `validation.rs` |
 | Test utilities (`test-utils` feature) | `test_utils.rs` |

@@ -4419,6 +4419,34 @@ fn find_crossings_by_sampling(
         }
     }
 
+    // A touch whose sample reads past the surface by rounding crosses it
+    // on both sides of that sample: it is one contact, at the turn of the
+    // distance between the two.
+    let at = |t: f64| curve.evaluate_with_endpoints(t, start_pos, end_pos);
+    let step = 1e-4 * (t1 - t0);
+    let mut k = 1;
+    while k < crossings.len() {
+        let ((ta, pa), (tb, pb)) = (crossings[k - 1], crossings[k]);
+        let mid = f64::midpoint(ta, tb);
+        let p = at(mid);
+        let rounding = 64.0 * f64::EPSILON * (p - Point3::new(0.0, 0.0, 0.0)).length().max(1.0);
+        let here = signed_dist(p);
+        if (pb - pa).length() < 100.0 * tol_linear && here.abs() <= rounding {
+            let (before, after) = (signed_dist(at(mid - step)), signed_dist(at(mid + step)));
+            let bend = before - 2.0 * here + after;
+            let off = 0.5 * step * (before - after) / bend;
+            let t = if off.abs() <= step.abs() {
+                mid + off
+            } else {
+                mid
+            };
+            crossings[k - 1] = (t, at(t));
+            crossings.remove(k);
+        } else {
+            k += 1;
+        }
+    }
+
     crossings
 }
 
