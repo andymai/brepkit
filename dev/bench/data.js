@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798875818540,
+  "lastUpdate": 1798876095260,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -88343,6 +88343,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 29314216,
             "range": "± 122388",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a8548cba30fec0d0d74baa9b7e7da15919243fd1",
+          "message": "fix(algo): cut a flush hole whose outline is one closed B-spline (#3209)\n\n## What goes wrong\n\nCutting a hole whose outline is one closed B-spline does nothing when\nthe cutter is as thick as the part, so that its caps lie in the part's\nfaces. The result is the uncut part, returned as a valid solid with no\nerror.\n\nA 140 x 80 x 20 block less a plate of 82,965.86 cut from a closed cubic\noutline measures 224,000, where 141,034.14 is right.\n\n## Why\n\nThe coplanar phase lays each boundary edge of one face on the other as a\nsection, in runs between the places where it crosses the other's\nboundary. An outline that crosses nothing has one run, from its start to\nits end. On a closed edge those two are the same point, so the run was\ntaken for one of no length and dropped. The block's faces got no\nsection, were never split, and the cutter's wall was left over on its\nown and discarded.\n\nCircles and ellipses take other paths (arcs by angle, half turns), so\nonly a closed B-spline is affected.\n\n## The change\n\nIn `phase_ff_coplanar.rs`, a run from a closed edge's start to its end\nis kept as the whole loop, and `create_curve_section_edge` builds it. A\nrun of no length is still dropped: a whole loop is told from it by the\ncurve's middle standing off its ends.\n\n## Tests\n\n`flush_hole_with_a_closed_spline_outline.rs` cuts the plate out of the\nblock and fuses it back in, as built, turned and mirrored. Both results\nare checked for volume, face count, validity and a closed mesh, with the\nmesh fallback off. Without the change the cut measures 224,000.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes boolean cut so a hole whose outline is one closed B-spline\nactually cuts when the cutter is as thick as the part. Previously the\ncut did nothing and returned the uncut part as a valid solid.\n\nThe coplanar phase laid a closed edge's run from start to end as a\nsection of zero length and dropped it, leaving the part's faces unsplit.\nNow that run is kept as the whole loop. A test cuts a plate out of a\nblock and fuses it back in, as built, turned, and mirrored, checking\nvolume, face count, validity, and a watertight mesh.\n\n<sup>Written for commit 2cff9a17f35d2bf28c93b22bd34c1ab6ee7751f1.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3209?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T23:43:08-08:00",
+          "tree_id": "c297663fe6998652c0aae7c68f0e1ff8ebd12ece",
+          "url": "https://github.com/andymai/brepkit/commit/a8548cba30fec0d0d74baa9b7e7da15919243fd1"
+        },
+        "date": 1798876081440,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 815536,
+            "range": "± 12137",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 853194,
+            "range": "± 9683",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 12914,
+            "range": "± 66",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 515833,
+            "range": "± 4583",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 18831183,
+            "range": "± 685740",
             "unit": "ns/iter"
           }
         ]
