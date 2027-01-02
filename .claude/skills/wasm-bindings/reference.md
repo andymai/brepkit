@@ -92,13 +92,13 @@ Output shape: `ok - ...` per check, final line `All smoke tests passed`. Run it 
 
 ## 6. Binary size: budget and diagnosis
 
-Small wasm size is a headline competitive property of this kernel. The shipped `.wasm` is several times smaller than the reference kernel's. Nothing in CI enforces it, so erosion is silent unless someone reads the size comment.
+Small wasm size is a headline competitive property of this kernel. The shipped `.wasm` is several times smaller than the reference kernel's. Nothing in CI enforces it, so erosion is silent unless the author measures the size.
 
-### What CI measures
+### What CI checks
 
-The `wasm-size` job ("WASM Size Report") in `.github/workflows/ci.yml` runs on PRs only. It builds `cargo build -p brepkit-wasm --target wasm32-unknown-unknown --release` for both the PR head and the base branch, stats `target/wasm32-unknown-unknown/release/brepkit_wasm.wasm`, and posts or updates one PR comment titled "WASM Binary Size" with a main/PR/delta table. It is informational only: it has no failure path, and growth above 50 KB just adds a "Please verify this is expected" line to the comment. The only hard gate anywhere is the coarse `validate_output` window in `xtask/src/wasm.rs` (`MIN_WASM_SIZE` 500 KB, `MAX_WASM_SIZE` 20 MB). Treat the size comment as a review item on every PR that touches `crates/wasm` or anything in its dependency tree.
+CI does not compare the size of a PR with `main`. The only gate is the coarse `validate_output` window in `xtask/src/wasm.rs` (`MIN_WASM_SIZE` 500 KB, `MAX_WASM_SIZE` 20 MB). On every PR that touches `crates/wasm` or anything in its dependency tree, measure the size on both branches with step 1 of the recipe below.
 
-The CI number is the un-optimized cargo build. The shipped artifact goes through `cargo xtask wasm-build`, which runs `wasm-opt -O3` on `pkg/brepkit_wasm_bg.wasm` and prints before and after KB. The two deltas usually track each other; confirm a suspicious delta on the wasm-opt output before acting on it.
+Step 1 measures the un-optimized cargo build. The shipped artifact goes through `cargo xtask wasm-build`, which runs `wasm-opt -O3` on `pkg/brepkit_wasm_bg.wasm` and prints before and after KB. The two deltas usually track each other; confirm a suspicious delta on the wasm-opt output before acting on it.
 
 ### Budget rule
 
@@ -107,7 +107,7 @@ The CI number is the un-optimized cargo build. The shipped artifact goes through
 
 ### Diagnosis recipe
 
-1. Reproduce the CI measurement on both branches (main via a worktree or stash):
+1. Measure the size on both branches (main via a worktree or stash):
 
 ```bash
 cargo build -p brepkit-wasm --target wasm32-unknown-unknown --release

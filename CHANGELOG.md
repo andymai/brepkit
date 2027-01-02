@@ -1,5 +1,30 @@
 # Changelog
 
+## [4.13.7](https://github.com/andymai/brepkit/compare/v4.13.6...v4.13.7) (2027-01-01)
+
+
+### Bug Fixes
+
+* **blend:** cut a closed edge exactly where a contact splits it ([#3190](https://github.com/andymai/brepkit/issues/3190)) ([8907997](https://github.com/andymai/brepkit/commit/89079977e5d5f0fc5dbe7c179ddd5e21ef535014))
+* **math:** cast rays at a surface whose knots are not clamped patch by patch ([#3192](https://github.com/andymai/brepkit/issues/3192)) ([e9ec1f7](https://github.com/andymai/brepkit/commit/e9ec1f7331e1002be6ac6414da55a2caf376be57))
+* **operations:** roll a hollow edge's round over a lower wall on to the next face ([#3193](https://github.com/andymai/brepkit/issues/3193)) ([c44939c](https://github.com/andymai/brepkit/commit/c44939c61bd6dd96cc89199b25d6011637bfaf07))
+
+## [4.13.6](https://github.com/andymai/brepkit/compare/v4.13.5...v4.13.6) (2027-01-01)
+
+
+### Bug Fixes
+
+* **blend:** round a straight edge whose corner is stored off its faces ([#3181](https://github.com/andymai/brepkit/issues/3181)) ([070b00f](https://github.com/andymai/brepkit/commit/070b00f0e89c922e0f2fee84edd17320faebef44))
+* **blend:** round two splines that turn by a hair at their join ([#3183](https://github.com/andymai/brepkit/issues/3183)) ([7711d83](https://github.com/andymai/brepkit/commit/7711d8371f9067474012a9a32c06ee70eec5b494))
+* **math:** run a section on along a patch side to where it leaves ([#3176](https://github.com/andymai/brepkit/issues/3176)) ([f204f9f](https://github.com/andymai/brepkit/commit/f204f9f075b400b29b7854f6eb25a954eaf5311d))
+
+## [4.13.5](https://github.com/andymai/brepkit/compare/v4.13.4...v4.13.5) (2027-01-01)
+
+
+### Bug Fixes
+
+* **blend:** round a freeform hole's rim across its wall's seam ([#3182](https://github.com/andymai/brepkit/issues/3182)) ([8e5c765](https://github.com/andymai/brepkit/commit/8e5c765c071488945a0134f56b16088252b34752))
+
 ## [4.13.4](https://github.com/andymai/brepkit/compare/v4.13.3...v4.13.4) (2027-01-01)
 
 

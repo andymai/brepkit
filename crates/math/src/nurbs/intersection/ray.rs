@@ -147,30 +147,15 @@ impl Patch {
 }
 
 impl RaySurface {
-    /// `surface` made ready, or `None` when a weight is not positive, a knot
-    /// vector is not clamped, or the surface cannot be cut into Bezier
-    /// patches.
+    /// `surface` made ready, or `None` when a weight is not positive or the
+    /// surface cannot be cut into Bezier patches.
     #[must_use]
     pub fn new(surface: &NurbsSurface) -> Option<Self> {
-        // An unclamped knot vector's end spans are not Bezier patches of the
-        // surface as decomposed, so the search would cross a different one.
-        let clamped = |knots: &[f64], degree: usize| {
-            let n = knots.len();
-            n > 2 * degree + 1
-                && knots[..=degree]
-                    .iter()
-                    .all(|&k| (k - knots[0]).abs() <= 0.0)
-                && knots[n - degree - 1..]
-                    .iter()
-                    .all(|&k| (k - knots[n - 1]).abs() <= 0.0)
-        };
         if surface
             .weights()
             .iter()
             .flatten()
             .any(|&w| !w.is_finite() || w <= 0.0)
-            || !clamped(surface.knots_u(), surface.degree_u())
-            || !clamped(surface.knots_v(), surface.degree_v())
         {
             return None;
         }
@@ -619,27 +604,64 @@ mod tests {
         assert!((found.hits[0].point - p(0.7, 0.7, 0.04)).length() < 1e-9);
     }
 
-    /// A surface whose `u` knots run `[-2, -1, 0, 1, 2, 3]`, unclamped, is
-    /// not taken: its end patches as decomposed are not the surface.
+    /// A turned band of radius 1 from height 0 to 1, its turn held on a
+    /// periodic knot vector: four quarter arcs, rational quadratics, their
+    /// knots running on past each end of the domain. A ray out from inside
+    /// crosses it once whichever way it goes, where the cylinder is.
     #[test]
-    fn an_unclamped_surface_is_not_ready() {
-        let rows = (0..3)
-            .map(|i| {
-                (0..2)
-                    .map(|j| Point3::new(0.5 * f64::from(i), f64::from(j), 0.0))
-                    .collect()
-            })
+    fn rays_out_of_a_band_with_periodic_knots_cross_it_once() {
+        use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, TAU};
+        let q = FRAC_PI_2;
+        let knots_v = vec![
+            -q,
+            0.0,
+            0.0,
+            q,
+            q,
+            2.0 * q,
+            2.0 * q,
+            3.0 * q,
+            3.0 * q,
+            TAU,
+            TAU,
+            TAU + q,
+        ];
+        let ring = [
+            (1.0, 0.0),
+            (1.0, 1.0),
+            (0.0, 1.0),
+            (-1.0, 1.0),
+            (-1.0, 0.0),
+            (-1.0, -1.0),
+            (0.0, -1.0),
+            (1.0, -1.0),
+            (1.0, 0.0),
+        ];
+        let row = |z: f64| ring.iter().map(|&(x, y)| Point3::new(x, y, z)).collect();
+        let weights: Vec<f64> = (0..ring.len())
+            .map(|k| if k % 2 == 0 { 1.0 } else { FRAC_1_SQRT_2 })
             .collect();
-        let s = NurbsSurface::new(
-            2,
+        let band = NurbsSurface::new(
             1,
-            vec![-2.0, -1.0, 0.0, 1.0, 2.0, 3.0],
+            2,
             vec![0.0, 0.0, 1.0, 1.0],
-            rows,
-            vec![vec![1.0; 2]; 3],
+            knots_v,
+            vec![row(0.0), row(1.0)],
+            vec![weights.clone(), weights],
         )
         .unwrap();
-        assert!(RaySurface::new(&s).is_none());
+        let ready = RaySurface::new(&band).unwrap();
+        let origin = Point3::new(0.3, -0.2, 0.5);
+        for k in 0..360 {
+            let a = f64::from(k).to_radians() + 0.004;
+            let found = ready.hits(origin, Vec3::new(a.cos(), a.sin(), 0.1), 1e-6);
+            assert!(!found.grazed, "{k}");
+            let ahead: Vec<_> = found.hits.iter().filter(|h| h.t > 0.0).collect();
+            assert_eq!(ahead.len(), 1, "{k}: {:?}", found.hits);
+            let hit = ahead[0];
+            assert!((hit.point.x().hypot(hit.point.y()) - 1.0).abs() < 1e-9);
+            assert!((band.evaluate(hit.u, hit.v) - hit.point).length() < 1e-9);
+        }
     }
 
     #[test]

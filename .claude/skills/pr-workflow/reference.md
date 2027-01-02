@@ -4,7 +4,7 @@ Deep catalog behind SKILL.md. Everything here was verified against the repo; whe
 
 ## CI jobs (`.github/workflows/ci.yml`)
 
-All jobs except `wasm-size` fan into `ci-pass` (display name `CI Pass`), the only check required by branch protection.
+All jobs except `doc-paths` and `semver` fan into `ci-pass` (display name `CI Pass`), the only check required by branch protection.
 
 | Job | Display name | What it runs |
 |-----|--------------|--------------|
@@ -13,11 +13,13 @@ All jobs except `wasm-size` fan into `ci-pass` (display name `CI Pass`), the onl
 | `test` | Test | `cargo nextest run --workspace`, doc tests, complexity guards |
 | `msrv` | MSRV (1.88) | build on the minimum supported Rust |
 | `wasm` | WASM Build & Validate | `cargo xtask wasm-build --skip-opt` (wasm-pack build + validation for `wasm32-unknown-unknown`) |
-| `wasm-size` | WASM Size Report | PR-only size delta comment (informational, not gated by `ci-pass`) |
 | `boundaries` | Layer Boundaries | `./scripts/check-boundaries.sh` |
+| `doc-paths` | Doc Paths | `./scripts/check-doc-paths.sh`, not gated by `ci-pass` |
 | `deny` | Cargo Deny | license/advisory/ban checks |
 | `audit` | Security Audit | `cargo audit` |
 | `docs` | Rustdoc | doc build with warnings denied |
+| `publish-dry-run` | Publish Dry Run | `cargo publish --workspace --dry-run`, on `main` and the release PR only (skipped counts as a pass) |
+| `semver` | SemVer Check (advisory) | `cargo semver-checks`, on `main` only, not gated by `ci-pass` |
 | `machete` | Unused Dependencies | `cargo machete` |
 | `taplo` | TOML Format | `taplo fmt --check` |
 

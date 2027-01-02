@@ -4381,7 +4381,10 @@ fn add_dips(
         speed * (b - a)
     };
     let mut looked = 0;
-    let mut dips = Vec::new();
+    // Every place looked at clear of the surface, those between two dips too:
+    // without one there, two dips read as one.
+    let mut seen = Vec::new();
+    let mut dips = false;
     for pair in samples.windows(2) {
         let ((t_a, Some(s_a)), (t_b, Some(s_b))) = (pair[0], pair[1]) else {
             continue;
@@ -4405,16 +4408,19 @@ fn add_dips(
             let Some(at) = side(mid) else {
                 continue;
             };
-            if at * s_a < 0.0 && at.abs() > tol.linear {
-                dips.push((mid, Some(at)));
-                break;
+            if at.abs() > tol.linear {
+                seen.push((mid, Some(at)));
+                if at * s_a < 0.0 {
+                    dips = true;
+                    continue;
+                }
             }
             open.push((a, near_a, mid, at));
             open.push((mid, at, b, near_b));
         }
     }
-    if !dips.is_empty() {
-        samples.append(&mut dips);
+    if dips {
+        samples.append(&mut seen);
         samples.sort_by(|a, b| a.0.total_cmp(&b.0));
     }
 }
@@ -5607,6 +5613,27 @@ mod tests {
             read <= RUN_INTERVALS + 2 * (ts.len() + MOST_HALVINGS as usize),
             "read {read}"
         );
+    }
+
+    /// An edge that passes through two small balls between two samples, the
+    /// first look half way landing between them: each is entered and left.
+    #[test]
+    fn two_dips_between_two_samples_stay_apart() {
+        use brepkit_math::nurbs::curve::NurbsCurve;
+        let (from, to) = (Point3::new(0.0, 0.0, 0.0), Point3::new(100.0, 0.0, 0.0));
+        let line = NurbsCurve::new(1, vec![0.0, 0.0, 1.0, 1.0], vec![from, to], vec![1.0; 2]);
+        let line = line.unwrap();
+        let side = |t: f64| {
+            let x = line.evaluate(t).x();
+            Some((x - 49.0).abs().min((x - 51.2).abs()) - 0.3)
+        };
+        let mut samples = vec![(0.0, side(0.0)), (1.0, side(1.0))];
+        add_dips(&mut samples, &line, &side, Tolerance::new());
+        let flips = samples
+            .windows(2)
+            .filter(|w| w[0].1.unwrap() * w[1].1.unwrap() < 0.0)
+            .count();
+        assert_eq!(flips, 4, "{samples:?}");
     }
 
     /// An edge that dips 6.4e-10 into the wall of a rod of radius 1000

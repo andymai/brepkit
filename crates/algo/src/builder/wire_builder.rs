@@ -18,6 +18,9 @@ use super::split_types::OrientedPCurveEdge;
 // Types
 // ---------------------------------------------------------------------------
 
+/// Headings this near are one, in radians.
+const ONE_HEADING: f64 = 1e-3;
+
 /// Quantized UV endpoint pair, keying edges by their (start, end) node cells.
 type QuantizedPair = ((i64, i64), (i64, i64));
 
@@ -196,6 +199,18 @@ fn trace_loops(
             let incoming_angle =
                 edge_angle_at_vertex_periodic(current_edge, false, u_period, v_period);
             let incoming_exact = exact_nurbs_angle(current_edge, false);
+            // Whether another edge leaves along the same heading: a section drawn
+            // along the rim. The boundary's piece goes first then, and ranked
+            // after every turn it would let the section pass it.
+            let shares_heading = |entry: &VertexEntry| {
+                adj.get(&end_vertex).into_iter().flatten().any(|other| {
+                    let apart = (other.angle - entry.angle).rem_euclid(TAU);
+                    other.outgoing
+                        && other.edge_idx != entry.edge_idx
+                        && !used[other.edge_idx]
+                        && apart.min(TAU - apart) <= ONE_HEADING
+                })
+            };
             // A straight continuation ranks after every turn; between two
             // of them (a section leaving tangentially), the sampled tangents
             // still order by curvature.
@@ -206,7 +221,9 @@ fn trace_loops(
                     current_edge.source_edge_idx.is_some() && leaving.source_edge_idx.is_some();
                 if !sections && continues_straight(incoming_exact, entry.exact)
                     || continues_one_conic(current_edge, leaving, incoming_angle, entry.angle)
-                    || continues_one_spline(current_edge, leaving, tol)
+                    || (TAU - turn) > ONE_HEADING
+                        && !shares_heading(entry)
+                        && continues_one_spline(current_edge, leaving, tol)
                 {
                     TAU + turn
                 } else {
