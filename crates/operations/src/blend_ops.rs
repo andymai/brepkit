@@ -331,6 +331,22 @@ fn fillet_some_way(
         Ok(None) => {}
         Err(e) => log::debug!("fillet between rounds: {e}"),
     }
+    // An edge that ends at a step narrower than the round: the walk ends the
+    // round there, a wall across it left standing, so it is not asked.
+    if let &[edge] = edges {
+        match crate::fillet_past_step::fillet_past_step(topo, solid, edge, radius) {
+            Ok(Some(rounded)) => {
+                return Ok(BlendResult {
+                    solid: rounded,
+                    succeeded: edges.to_vec(),
+                    failed: Vec::new(),
+                    is_partial: false,
+                });
+            }
+            Ok(None) => {}
+            Err(e) => log::debug!("fillet past a step: {e}"),
+        }
+    }
     let direct = fillet_directly(topo, solid, edges, radius);
     if direct.as_ref().is_ok_and(|result| result.failed.is_empty()) {
         return direct;
