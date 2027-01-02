@@ -1706,6 +1706,20 @@ fn split_sections_at_boundary_crossings(
             {
                 continue;
             }
+            // Two walls on each other have no section of their own: what the
+            // march gives there wanders over both, and is no edge of either.
+            if bounds == Bounds::SplineWall
+                && !on_plane
+                && walls_coincide(
+                    topo,
+                    original.face_a,
+                    original.face_b,
+                    foot,
+                    FITTED * tol.linear,
+                )
+            {
+                continue;
+            }
             // The section's pieces end at the vertex, so it reaches them.
             if off > topo.vertex(vertex)?.tolerance() {
                 topo.vertex_mut(vertex)?.set_tolerance(off);
@@ -1772,6 +1786,39 @@ fn split_sections_at_boundary_crossings(
         }
     }
     Ok(())
+}
+
+/// Whether two B-spline walls lie on each other round `at`: a short step off
+/// it along each of one wall's parameters stays within `near` of the other.
+/// Two walls that only touch there part to both sides of the contact.
+fn walls_coincide(
+    topo: &Topology,
+    face_a: brepkit_topology::face::FaceId,
+    face_b: brepkit_topology::face::FaceId,
+    at: brepkit_math::vec::Point3,
+    near: f64,
+) -> bool {
+    use brepkit_math::nurbs::projection::project_point_to_surface;
+    use brepkit_topology::face::FaceSurface;
+    const STEP: f64 = 0.02;
+    let (Ok(a), Ok(b)) = (topo.face(face_a), topo.face(face_b)) else {
+        return false;
+    };
+    let (FaceSurface::Nurbs(a), FaceSurface::Nurbs(b)) = (a.surface(), b.surface()) else {
+        return false;
+    };
+    let Ok(on_a) = project_point_to_surface(a, at, 1e-10) else {
+        return false;
+    };
+    let ((u0, u1), (v0, v1)) = (a.domain_u(), a.domain_v());
+    let on_b = |u: f64, v: f64| {
+        let p = a.evaluate(u.clamp(u0, u1), v.clamp(v0, v1));
+        (p - at).length() > 1e2 * near
+            && project_point_to_surface(b, p, 1e-10).is_ok_and(|hit| hit.distance <= near)
+    };
+    let (du, dv) = (STEP * (u1 - u0), STEP * (v1 - v0));
+    [-1.0, 1.0].iter().any(|k| on_b(on_a.u + k * du, on_a.v))
+        && [-1.0, 1.0].iter().any(|k| on_b(on_a.u, on_a.v + k * dv))
 }
 
 /// Each piece's curve between consecutive paves of a section: a B-spline's

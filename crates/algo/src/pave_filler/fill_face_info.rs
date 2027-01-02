@@ -251,6 +251,16 @@ fn lies_off_closed_wall(
     {
         return Ok(false);
     }
+    // The outline of a whole ball is its seam up and down again: it encloses
+    // no area, and tells no side.
+    let domain = {
+        let ((u0, u1), (v0, v1)) = (sheet.domain_u(), sheet.domain_v());
+        (u1 - u0) * (v1 - v0)
+    };
+    let area = crate::builder::classify_2d::signed_area_2d(&loops.outer);
+    if area.abs() < 1e-6 * domain.abs() {
+        return Ok(false);
+    }
     // A seam that bends leaves the window a point is unwrapped into: the
     // wall then holds another copy of the point.
     let shifts =
