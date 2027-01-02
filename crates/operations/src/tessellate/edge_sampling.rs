@@ -1,6 +1,6 @@
 //! Edge curve sampling and parametrization.
 
-use brepkit_math::vec::{Point3, Vec3};
+use brepkit_math::vec::Point3;
 use brepkit_topology::Topology;
 
 /// Combined linear+angular segment count for a circular arc.
@@ -71,27 +71,6 @@ pub(super) fn ellipse_segments(
     let n = segments_for_chord_deviation_a(a * a / b, arc_range, deflection, angular_tol, true);
     super::check_count("an ellipse edge", n.saturating_add(1), deflection)?;
     Ok(n)
-}
-
-/// Compute orthogonal axes for a plane given its normal.
-///
-/// Falls back to identity axes if the normal is degenerate (should not
-/// happen for valid face data).
-pub(super) fn plane_axes(normal: Vec3) -> (Vec3, Vec3) {
-    let up = if normal.x().abs() < 0.9 {
-        Vec3::new(1.0, 0.0, 0.0)
-    } else {
-        Vec3::new(0.0, 1.0, 0.0)
-    };
-    let u_axis = normal
-        .cross(up)
-        .normalize()
-        .unwrap_or(Vec3::new(1.0, 0.0, 0.0));
-    let v_axis = normal
-        .cross(u_axis)
-        .normalize()
-        .unwrap_or(Vec3::new(0.0, 1.0, 0.0));
-    (u_axis, v_axis)
 }
 
 /// Compute the number of sample points for an edge based on deflection.
@@ -911,6 +890,7 @@ mod tests {
 
     use super::*;
     use brepkit_math::nurbs::curve::NurbsCurve;
+    use brepkit_math::vec::Vec3;
     use brepkit_topology::edge::{Edge, EdgeCurve};
     use brepkit_topology::vertex::Vertex;
 

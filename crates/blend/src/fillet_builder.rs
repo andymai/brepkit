@@ -156,6 +156,7 @@ impl<'a> FilletBuilder<'a> {
     /// lookups fail. Individual edge failures are recorded in
     /// [`BlendResult::failed`] rather than aborting the whole operation.
     pub fn build(mut self) -> Result<BlendResult, BlendError> {
+        let before = crate::standing_band::standing_bands(self.topo, self.solid)?;
         let request = FilletBuilder {
             topo: &mut *self.topo,
             solid: self.solid,
@@ -168,6 +169,18 @@ impl<'a> FilletBuilder<'a> {
         // A band with a side that stands still over a stretch is a face for
         // each of its stretches.
         crate::standing_band::split_standing_bands(self.topo, result.solid)?;
+        // One the part came with is kept as it is. Its face is a copy by now,
+        // so it is known by its surface.
+        let whole = crate::standing_band::standing_bands(self.topo, result.solid)?;
+        if whole.iter().any(|band| {
+            !before
+                .iter()
+                .any(|kept| crate::standing_band::same(band, kept))
+        }) {
+            return Err(BlendError::PlanningFailure {
+                reason: "a round's contact stands still where its band cannot be cut".into(),
+            });
+        }
         Ok(result)
     }
 
@@ -7583,7 +7596,14 @@ fn carry_walked_rounds(
         if let Some(carried) = ends[1] {
             sections.extend(carried.iter().cloned());
         }
-        let Ok(surface) = interpolate_blend_surface(&sections) else {
+        // One curve through a cut crossing would round off its joins.
+        let band = match standing_sections(&sections) {
+            Some(bounds) => {
+                band_in_pieces(&sections, bounds).or_else(|_| interpolate_blend_surface(&sections))
+            }
+            None => interpolate_blend_surface(&sections),
+        };
+        let Ok(surface) = band else {
             continue;
         };
         let mut carried = stripe.clone();
@@ -10625,26 +10645,7 @@ fn compute_stripe_for_spine(
         // A round with its contact's crossing cut out is three bands end to end:
         // up to the cut, across it, and on from it, joined at the cut's bounds.
         let blend_surface = match crossing_cut.filter(|_| swallowed.is_none()) {
-            Some([first, last]) => {
-                let all = &walk_result.sections;
-                let pieces = [&all[..=first], &all[first..=last], &all[last..]];
-                let mut bands = Vec::with_capacity(3);
-                let mut lengths = Vec::with_capacity(3);
-                for piece in pieces {
-                    bands.push(interpolate_blend_surface(piece)?);
-                    lengths.push(
-                        piece
-                            .windows(2)
-                            .map(|w| {
-                                (w[1].p1 - w[0].p1)
-                                    .length()
-                                    .max((w[1].p2 - w[0].p2).length())
-                            })
-                            .sum::<f64>(),
-                    );
-                }
-                join_bands(&bands, &lengths)?
-            }
+            Some(bounds) => band_in_pieces(&walk_result.sections, bounds)?,
             None => interpolate_blend_surface(&walk_result.sections)
                 .or_else(|_| approximate_blend_surface(&walk_result.sections))?,
         };
@@ -11046,7 +11047,7 @@ fn open_band_far_run(
         // end section closes the end face where it was; leaning across it
         // (an end face tilted to the round), the end face cuts the band
         // back (`walked_run_back`).
-        if !matches!(edge.curve(), EdgeCurve::Line) || end_edges[end] {
+        if !crate::trimmer::is_straight(edge.curve(), a, b) || end_edges[end] {
             return Ok(None);
         }
         end_edges[end] = true;
@@ -11370,6 +11371,63 @@ fn check_contacts_run_on(sections: &[crate::section::CircSection]) -> Result<(),
 /// Contact steps shorter than this are read as standing still, not as a
 /// direction (a ball pinned where a face's contact barely moves).
 const CONTACT_STEP_FLOOR: f64 = 1e-9;
+
+/// The band through `sections` in three pieces, joined at the two that bound
+/// a cut crossing.
+fn band_in_pieces(
+    sections: &[crate::section::CircSection],
+    [first, last]: [usize; 2],
+) -> Result<brepkit_math::nurbs::surface::NurbsSurface, BlendError> {
+    let pieces = [
+        &sections[..=first],
+        &sections[first..=last],
+        &sections[last..],
+    ];
+    let mut bands = Vec::with_capacity(3);
+    let mut lengths = Vec::with_capacity(3);
+    for piece in pieces {
+        bands.push(interpolate_blend_surface(piece)?);
+        lengths.push(
+            piece
+                .windows(2)
+                .map(|w| {
+                    (w[1].p1 - w[0].p1)
+                        .length()
+                        .max((w[1].p2 - w[0].p2).length())
+                })
+                .sum::<f64>(),
+        );
+    }
+    join_bands(&bands, &lengths)
+}
+
+/// The first and last of the sections between which one contact stands still
+/// and the other runs on, as across a cut crossing (see [`CrossingCut`]).
+fn standing_sections(sections: &[crate::section::CircSection]) -> Option<[usize; 2]> {
+    const STILL: f64 = 1e-9;
+    const FEWEST: usize = 4;
+    for side in [0, 1] {
+        let on = |k: usize, side: usize| {
+            if side == 0 {
+                sections[k].p1
+            } else {
+                sections[k].p2
+            }
+        };
+        let mut first = 0;
+        while first < sections.len() {
+            let still = (first + 1..sections.len())
+                .take_while(|&k| (on(k, side) - on(first, side)).length() <= STILL)
+                .count();
+            let last = first + still;
+            if still >= FEWEST && (on(last, 1 - side) - on(first, 1 - side)).length() > STILL {
+                return Some([first, last]);
+            }
+            first = last + 1;
+        }
+    }
+    None
+}
 
 /// A walked round's sections with the crossing of its contact on a plane
 /// face cut out, and the places of the two sections that bound the cut.

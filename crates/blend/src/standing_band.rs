@@ -82,6 +82,37 @@ pub fn split_standing_bands(topo: &mut Topology, solid: SolidId) -> Result<usize
     Ok(cut)
 }
 
+/// The bands of `solid` with a side that stands still over part of them.
+///
+/// The loop of such a face jumps along that side with no edge to
+/// follow: it reads as valid, and its mesh and volume can come out wrong.
+///
+/// # Errors
+///
+/// Returns a [`BlendError`] when the topology cannot be read.
+pub fn standing_bands(topo: &Topology, solid: SolidId) -> Result<Vec<NurbsSurface>, BlendError> {
+    let mut found = Vec::new();
+    for face in solid_faces(topo, solid)? {
+        if let FaceSurface::Nurbs(surface) = topo.face(face)?.surface()
+            && standing_stretch(surface).is_some()
+        {
+            found.push(surface.clone());
+        }
+    }
+    Ok(found)
+}
+
+/// Whether two bands are one surface: the same knots, weights and poles.
+#[must_use]
+pub fn same(a: &NurbsSurface, b: &NurbsSurface) -> bool {
+    a.degree_u() == b.degree_u()
+        && a.degree_v() == b.degree_v()
+        && a.knots_u() == b.knots_u()
+        && a.knots_v() == b.knots_v()
+        && a.weights() == b.weights()
+        && a.control_points() == b.control_points()
+}
+
 /// The places along a clamped knot vector where every curve on it is only
 /// continuous, each with the control point it runs through there.
 fn joins(knots: &[f64], degree: usize) -> Vec<(f64, usize)> {

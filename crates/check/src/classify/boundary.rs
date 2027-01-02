@@ -717,12 +717,20 @@ fn bounds_whole_closed_surface(
     let same = |a: &[Point3], b: &[Point3]| {
         a.len() == b.len() && a.iter().zip(b).all(|(p, q)| (*p - *q).length() <= near)
     };
-    let closed_u = same(first, last);
-    let closed_v = cps.iter().all(|row| {
-        row.first()
-            .zip(row.last())
-            .is_some_and(|(a, b)| (*a - *b).length() <= near)
-    });
+    let closed_u = if clamped(surface.knots_u(), surface.degree_u()) {
+        same(first, last)
+    } else {
+        ends_meet(surface, true, near)
+    };
+    let closed_v = if clamped(surface.knots_v(), surface.degree_v()) {
+        cps.iter().all(|row| {
+            row.first()
+                .zip(row.last())
+                .is_some_and(|(a, b)| (*a - *b).length() <= near)
+        })
+    } else {
+        ends_meet(surface, false, near)
+    };
     if closed_u == closed_v {
         return Ok(false);
     }
@@ -756,6 +764,59 @@ fn bounds_whole_closed_surface(
     }
     // Each seam use is counted once: one seam is two uses.
     Ok(seams == 2)
+}
+
+/// Whether a knot vector starts and ends with `degree + 1` equal knots, so
+/// that the first and last control points lie on the curve's ends.
+fn clamped(knots: &[f64], degree: usize) -> bool {
+    let n = knots.len();
+    let one = |run: &[f64]| run.iter().all(|k| k.to_bits() == run[0].to_bits());
+    n > degree && one(&knots[..=degree]) && one(&knots[n - degree - 1..])
+}
+
+/// Whether a surface's two ends round `u` (when `round_u`) or round `v` are
+/// one curve, within `near`. Periodic knots run on past the domain, and leave
+/// the first and last control rows of a closed surface apart.
+fn ends_meet(
+    surface: &brepkit_math::nurbs::surface::NurbsSurface,
+    round_u: bool,
+    near: f64,
+) -> bool {
+    let (knots, degree, (lo, hi), (start, end)) = if round_u {
+        (
+            surface.knots_v(),
+            surface.degree_v(),
+            surface.domain_v(),
+            surface.domain_u(),
+        )
+    } else {
+        (
+            surface.knots_u(),
+            surface.degree_u(),
+            surface.domain_u(),
+            surface.domain_v(),
+        )
+    };
+    let at = |round: f64, along: f64| {
+        if round_u {
+            surface.evaluate(round, along)
+        } else {
+            surface.evaluate(along, round)
+        }
+    };
+    // Two rational pieces that agree at `2 degree + 1` places are the same.
+    let places = 2 * degree.max(1);
+    knots
+        .windows(2)
+        .filter(|span| span[1] > span[0] && span[0] >= lo && span[1] <= hi)
+        .all(|span| {
+            (0..=places).all(|k| {
+                #[allow(clippy::cast_precision_loss)]
+                let share = k as f64 / places as f64;
+                let along = (span[1] - span[0]).madd(share, span[0]);
+                (at(start, along) - at(end, along)).length() <= near
+            })
+        })
 }
 
 /// The two ends of a surface closed round `u` (when `closed_u`) or round
@@ -1564,8 +1625,8 @@ pub fn plane_hit_inside(
 /// What a face's ray crossings build once and keep from one ray to the
 /// next: a plane or sphere face's region, a cylinder, cone or torus face's
 /// loops in its `(u, v)`, or a NURBS face's surface cut into the Bezier
-/// patches the ray is tested against and its boundary in the patch's
-/// parameters.
+/// patches the ray is tested against, its periods and its boundary in the
+/// patch's parameters.
 #[derive(Default)]
 pub struct FaceRayCache {
     uv: std::cell::OnceCell<UvRegion>,
@@ -1574,6 +1635,7 @@ pub struct FaceRayCache {
     sphere: std::cell::OnceCell<Option<SphereRegion>>,
     nurbs:
         std::cell::OnceCell<Option<std::sync::Arc<brepkit_math::nurbs::intersection::RaySurface>>>,
+    nurbs_periods: std::cell::OnceCell<(Option<f64>, Option<f64>)>,
     nurbs_uv: std::cell::OnceCell<Option<NurbsUvBoundary>>,
     /// A NURBS face's region for the on-boundary test, `None` where it did
     /// not build.
@@ -1595,8 +1657,8 @@ struct NurbsUvBoundary {
 /// The ray is tested against each Bezier patch's control hull, so a
 /// crossing inside a knot span however narrow is found; a grid of the
 /// whole domain passes over a feature that spans a sliver of it. A surface
-/// the patches cannot hold (a weight not positive, knots not clamped) is
-/// sampled on that grid, and the ray is unsure of its count there.
+/// the patches cannot hold (a weight not positive) is sampled on that grid,
+/// and the ray is unsure of its count there.
 fn ray_crossings_nurbs(
     topo: &Topology,
     face_id: FaceId,
@@ -1627,7 +1689,7 @@ fn ray_crossings_nurbs(
         return Ok(0);
     }
 
-    let periods = nurbs_periods(surface);
+    let periods = *cache.nurbs_periods.get_or_init(|| nurbs_periods(surface));
     // Each point is unwrapped against the one before it, so a wire running
     // along a closed patch's seam reads at both of its parameter ends rather
     // than folding across the patch.
@@ -1697,14 +1759,25 @@ fn ray_crossings_nurbs(
 }
 
 /// A closed NURBS patch's period in each direction: its parameter span
-/// where its first and last control rows coincide.
+/// where its two ends are one curve.
 fn nurbs_periods(
     surface: &brepkit_math::nurbs::surface::NurbsSurface,
 ) -> (Option<f64>, Option<f64>) {
+    let near = 1e-7;
     let span = |(lo, hi): (f64, f64)| hi - lo;
+    let closed_u = if clamped(surface.knots_u(), surface.degree_u()) {
+        surface.is_periodic_u()
+    } else {
+        ends_meet(surface, true, near)
+    };
+    let closed_v = if clamped(surface.knots_v(), surface.degree_v()) {
+        surface.is_periodic_v()
+    } else {
+        ends_meet(surface, false, near)
+    };
     (
-        surface.is_periodic_u().then(|| span(surface.domain_u())),
-        surface.is_periodic_v().then(|| span(surface.domain_v())),
+        closed_u.then(|| span(surface.domain_u())),
+        closed_v.then(|| span(surface.domain_v())),
     )
 }
 
@@ -1922,11 +1995,10 @@ mod tests {
         assert!(unsure, "a ray along the ridge at {top:?}");
     }
 
-    /// A flat patch at z = 1 whose `u` knots are not clamped, which the
-    /// Bezier patches cannot hold: its grid of samples could pass over a
-    /// crossing, so a ray up through it is unsure of its count.
-    #[test]
-    fn a_ray_through_a_patch_read_on_its_grid_is_unsure() {
+    /// How many times a ray up through the middle of a flat patch at z = 1,
+    /// its `u` knots not clamped and its weights all `weight`, crosses it,
+    /// and whether the count is unsure.
+    fn up_through_a_flat_patch(weight: f64) -> (u32, bool) {
         use brepkit_math::nurbs::surface::NurbsSurface;
         use brepkit_topology::edge::{Edge, EdgeCurve};
         use brepkit_topology::face::Face;
@@ -1943,10 +2015,9 @@ mod tests {
                 vec![p(0.5, 0.0, 1.0), p(0.5, 1.0, 1.0)],
                 vec![p(1.0, 0.0, 1.0), p(1.0, 1.0, 1.0)],
             ],
-            vec![vec![1.0; 2]; 3],
+            vec![vec![weight; 2]; 3],
         )
         .unwrap();
-        assert!(brepkit_math::nurbs::intersection::RaySurface::new(&surface).is_none());
         let (u0, u1) = surface.domain_u();
         let corners =
             [(u0, 0.0), (u1, 0.0), (u1, 1.0), (u0, 1.0)].map(|(u, v)| surface.evaluate(u, v));
@@ -1966,7 +2037,7 @@ mod tests {
         let wire = topo.add_wire(Wire::new(edges, true).unwrap());
         let face = topo.add_face(Face::new(wire, vec![], FaceSurface::Nurbs(surface)));
         let mut unsure = false;
-        count_face_ray_crossings(
+        let count = count_face_ray_crossings(
             &topo,
             face,
             p(0.5, 0.5, 0.0),
@@ -1975,7 +2046,114 @@ mod tests {
             &mut unsure,
         )
         .unwrap();
-        assert!(unsure);
+        (count, unsure)
+    }
+
+    /// A surface whose weights are not positive is not cut into Bezier
+    /// patches: its grid of samples could pass over a crossing, so a ray
+    /// through it is unsure of its count.
+    #[test]
+    fn a_ray_through_a_patch_read_on_its_grid_is_unsure() {
+        assert!(up_through_a_flat_patch(-1.0).1);
+    }
+
+    #[test]
+    fn a_ray_through_a_patch_whose_knots_are_not_clamped_is_sure() {
+        assert_eq!(up_through_a_flat_patch(1.0), (1, false));
+    }
+
+    /// A wall closed round `u` on periodic cubic knots, whose first and last
+    /// control rows lie apart: whole, and a window across its seam. A ray out
+    /// from its axis crosses each just where the face lies, and is sure.
+    #[test]
+    fn rays_out_of_a_wall_on_periodic_knots_see_its_face_across_the_seam() {
+        use brepkit_math::nurbs::curve::NurbsCurve;
+        use brepkit_math::nurbs::knot_ops::closed_curve_span;
+        use brepkit_math::nurbs::surface::NurbsSurface;
+        use brepkit_topology::edge::{Edge, EdgeCurve};
+        use brepkit_topology::face::Face;
+        use brepkit_topology::vertex::Vertex;
+        use brepkit_topology::wire::{OrientedEdge, Wire};
+
+        let (degree, n) = (3, 8_u32);
+        let knots: Vec<f64> = (0..n + 7).map(f64::from).collect();
+        let ring = |z: f64| -> Vec<Point3> {
+            (0..n + 3)
+                .map(|k| {
+                    let turn = std::f64::consts::TAU * f64::from(k % n) / f64::from(n);
+                    Point3::new(3.0 * turn.cos(), 2.0 * turn.sin(), z)
+                })
+                .collect()
+        };
+        let rim = |z: f64| {
+            NurbsCurve::new(degree, knots.clone(), ring(z), vec![1.0; ring(z).len()]).unwrap()
+        };
+        let rows = ring(0.0).into_iter().zip(ring(1.0));
+        let wall = NurbsSurface::new(
+            degree,
+            1,
+            knots.clone(),
+            vec![0.0, 0.0, 1.0, 1.0],
+            rows.map(|(a, b)| vec![a, b]).collect(),
+            vec![vec![1.0; 2]; ring(0.0).len()],
+        )
+        .unwrap();
+        assert!(!wall.is_periodic_u());
+        let (lo, hi) = wall.domain_u();
+        let (from, to) = (hi - 1.2, lo + 1.3);
+        for whole in [true, false] {
+            let mut topo = Topology::new();
+            let ends = if whole { [lo, hi] } else { [from, to] };
+            let heights = if whole { [0.0, 1.0] } else { [0.25, 0.75] };
+            let mut corner = |u: f64, z: f64| {
+                let p = wall.evaluate(u, z);
+                topo.add_vertex(Vertex::new(p, 1e-7))
+            };
+            let a = heights.map(|z| corner(ends[0], z));
+            let b = if whole {
+                a
+            } else {
+                heights.map(|z| corner(ends[1], z))
+            };
+            let arcs = [0, 1].map(|i| {
+                let curve = if whole {
+                    rim(heights[i])
+                } else {
+                    closed_curve_span(&rim(heights[i]), from, to).unwrap()
+                };
+                topo.add_edge(Edge::new(a[i], b[i], EdgeCurve::NurbsCurve(curve)))
+            });
+            let up = topo.add_edge(Edge::new(b[0], b[1], EdgeCurve::Line));
+            let down = if whole {
+                up
+            } else {
+                topo.add_edge(Edge::new(a[0], a[1], EdgeCurve::Line))
+            };
+            let wire = Wire::new(
+                vec![
+                    OrientedEdge::new(arcs[0], true),
+                    OrientedEdge::new(up, true),
+                    OrientedEdge::new(arcs[1], false),
+                    OrientedEdge::new(down, false),
+                ],
+                true,
+            );
+            let wire = topo.add_wire(wire.unwrap());
+            let surface = FaceSurface::Nurbs(wall.clone());
+            let face = topo.add_face(Face::new(wire, vec![], surface));
+            let cache = FaceRayCache::default();
+            let axis = Point3::new(0.0, 0.0, 0.5);
+            for k in 0..80 {
+                let u = lo + (hi - lo) * (f64::from(k) + 0.5) / 80.0;
+                let mut unsure = false;
+                let way = wall.evaluate(u, 0.53) - axis;
+                let count =
+                    count_face_ray_crossings(&topo, face, axis, way, &cache, &mut unsure).unwrap();
+                let on = whole || u > from || u < to;
+                assert_eq!(count, u32::from(on), "whole {whole}, at {u}");
+                assert!(!unsure, "whole {whole}, at {u}");
+            }
+        }
     }
 
     /// A NURBS face's region, built once, answers as `face_contains` does,

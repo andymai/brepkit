@@ -2249,38 +2249,30 @@ fn excise_out_and_back_spurs(
     }
 }
 
-/// The seam of a face whose outer wire is its one closed rim and a single
-/// edge from the rim's vertex run out and back to one of `poles`: a dome
-/// opened along a seam to its pole.
+/// The seam of a dome: the edge its outer wire runs from the rim out to one
+/// of `poles` and straight back. The rim may be one closed edge or several.
 fn dome_seam(
     topo: &Topology,
     face: &brepkit_topology::face::Face,
     poles: &[Point3],
 ) -> Option<brepkit_topology::edge::EdgeId> {
     let wire = topo.wire(face.outer_wire()).ok()?;
-    let [a, b, c] = wire.edges() else {
+    let edges = wire.edges();
+    // The rim is at least one edge past the seam's two runs.
+    if edges.len() < 3 {
         return None;
-    };
-    let closed = |oe: &OrientedEdge| topo.edge(oe.edge()).is_ok_and(|e| e.start() == e.end());
-    // The rim sits between the seam's two runs, wherever the wire starts.
-    let (rim, out, back) = [(b, c, a), (c, a, b), (a, b, c)]
-        .into_iter()
-        .find(|(rim, _, _)| closed(rim))?;
-    let seam = topo.edge(out.edge()).ok()?;
-    let rim_vertex = topo.edge(rim.edge()).ok()?.start();
-    let tip = if seam.start() == rim_vertex {
-        seam.end()
-    } else if seam.end() == rim_vertex {
-        seam.start()
-    } else {
-        return None;
-    };
-    let tip = topo.vertex(tip).ok()?.point();
-    (out.edge() == back.edge()
-        && out.is_forward() != back.is_forward()
-        && tip != topo.vertex(rim_vertex).ok()?.point()
-        && poles.iter().any(|&p| (tip - p).length() < MERGE_TOL))
-    .then_some(out.edge())
+    }
+    let next = edges.iter().cycle().skip(1);
+    edges.iter().zip(next).find_map(|(out, back)| {
+        if out.edge() != back.edge() || out.is_forward() == back.is_forward() {
+            return None;
+        }
+        let seam = topo.edge(out.edge()).ok()?;
+        let (foot, tip) = (out.oriented_start(seam), out.oriented_end(seam));
+        let tip_at = topo.vertex(tip).ok()?.point();
+        (foot != tip && poles.iter().any(|&p| (tip_at - p).length() < MERGE_TOL))
+            .then_some(out.edge())
+    })
 }
 
 /// The points a B-spline surface collapses to: each boundary row or column
@@ -2322,8 +2314,8 @@ fn pointed_cone_seam(topo: &Topology, fid: FaceId) -> Option<brepkit_topology::e
             let pole = sphere.z_axis() * sphere.radius();
             vec![sphere.center() + pole, sphere.center() - pole]
         }
-        // A B-spline dome read from a file: one closed rim, its seam run up
-        // to the pole and back down.
+        // A B-spline dome read from a file: its rim, and its seam run up to
+        // the pole and back down.
         FaceSurface::Nurbs(surface) => return dome_seam(topo, face, &nurbs_poles(surface)),
         _ => return None,
     };
