@@ -194,6 +194,22 @@ pub fn fillet_v2(
             Err(e) => log::debug!("fillet with edges redrawn on their faces: {e}"),
         }
     }
+    // Rounds past a corner that bends tighter than their radius, cut off at a
+    // crease there.
+    if !result.as_ref().is_ok_and(|result| result.failed.is_empty()) {
+        match crate::fillet_tight_corner::fillet_past_tight_corners(topo, solid, edges, radius) {
+            Ok(Some(rounded)) => {
+                result = Ok(BlendResult {
+                    solid: rounded,
+                    succeeded: edges.to_vec(),
+                    failed: Vec::new(),
+                    is_partial: false,
+                });
+            }
+            Ok(None) => {}
+            Err(e) => log::debug!("fillet past tight corners: {e}"),
+        }
+    }
     name_smooth_edges(topo, solid, edges, result?)
 }
 
@@ -399,11 +415,21 @@ fn fillet_at_kinks(
     radius: f64,
 ) -> Result<Option<BlendResult>, OperationsError> {
     if brepkit_blend::fillet_builder::run_on_at_a_kink(topo, edges)? {
+        // At each width, rounds kept to their ball up to the hand-over, then,
+        // where no such build holds, rounds bridged to it in even steps.
         for &degrees in &brepkit_blend::fillet_builder::KINK_STEPS {
-            if let Ok(result) = fillet_built(topo, solid, edges, radius, degrees)
-                && result.failed.is_empty()
-            {
-                return Ok(Some(result));
+            for evenly in [false, true] {
+                let mut build = || fillet_built(topo, solid, edges, radius, degrees);
+                let built = if evenly {
+                    brepkit_blend::fillet_builder::with_even_bridges(build)
+                } else {
+                    build()
+                };
+                if let Ok(result) = built
+                    && result.failed.is_empty()
+                {
+                    return Ok(Some(result));
+                }
             }
         }
     }

@@ -1,5 +1,41 @@
 # Changelog
 
+## [4.14.0](https://github.com/andymai/brepkit/compare/v4.13.10...v4.14.0) (2027-01-02)
+
+
+### Features
+
+* **fillet:** round edges past corners tighter than the radius ([#3200](https://github.com/andymai/brepkit/issues/3200)) ([8a45de1](https://github.com/andymai/brepkit/commit/8a45de1b6ff400c5395f049290cdc93fb450a006))
+
+
+### Bug Fixes
+
+* **algo:** link a section that starts inside a split rim ([#3216](https://github.com/andymai/brepkit/issues/3216)) ([24fe18c](https://github.com/andymai/brepkit/commit/24fe18c1d6d6f2305a56fef5ed953b0759d71ae9))
+
+## [4.13.10](https://github.com/andymai/brepkit/compare/v4.13.9...v4.13.10) (2027-01-02)
+
+
+### Bug Fixes
+
+* **blend:** join rounds at a corner where one's contact is straight ([#3197](https://github.com/andymai/brepkit/issues/3197)) ([33596ab](https://github.com/andymai/brepkit/commit/33596abb4cc04224febbb9cd0e5661d768ba2944))
+* **blend:** read a narrow face's straight spline ends as straight ([#3204](https://github.com/andymai/brepkit/issues/3204)) ([2f2dce4](https://github.com/andymai/brepkit/commit/2f2dce48beb9505ebc9113509bc2cc380df2667b))
+
+## [4.13.9](https://github.com/andymai/brepkit/compare/v4.13.8...v4.13.9) (2027-01-02)
+
+
+### Bug Fixes
+
+* **algo:** cut a flush hole whose outline is one closed B-spline ([#3209](https://github.com/andymai/brepkit/issues/3209)) ([a8548cb](https://github.com/andymai/brepkit/commit/a8548cba30fec0d0d74baa9b7e7da15919243fd1))
+
+## [4.13.8](https://github.com/andymai/brepkit/compare/v4.13.7...v4.13.8) (2027-01-02)
+
+
+### Bug Fixes
+
+* **algo:** keep the seam of a dome whose rim is several edges ([#3205](https://github.com/andymai/brepkit/issues/3205)) ([db6ab95](https://github.com/andymai/brepkit/commit/db6ab951000ea7cddfd20c701f276691263b4df2))
+* **heal:** add no seam to a cone slice with its corner at the apex ([#3208](https://github.com/andymai/brepkit/issues/3208)) ([7114fcf](https://github.com/andymai/brepkit/commit/7114fcfef4b1ae51fd038a33acbd7de880c28db4))
+* **heal:** join coplanar faces when one is stored facing away ([#3199](https://github.com/andymai/brepkit/issues/3199)) ([16c7ced](https://github.com/andymai/brepkit/commit/16c7cedce899075eef279306b986aafd9b656864))
+
 ## [4.13.7](https://github.com/andymai/brepkit/compare/v4.13.6...v4.13.7) (2027-01-01)
 
 

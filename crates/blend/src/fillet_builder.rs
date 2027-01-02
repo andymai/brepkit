@@ -5166,6 +5166,8 @@ fn build_in_place(
     Ok(crate::kinked_rim::report_by_pick(result, &pieces))
 }
 
+pub use tangent_hand_over::with_even_bridges;
+
 /// The kinks, in degrees, the rounds along a kinked wall are tried handing
 /// over at, smallest first: a wider one takes corners a narrower one builds
 /// as they are, and can spoil them.
@@ -11024,7 +11026,7 @@ fn open_band_far_run(
         // end section closes the end face where it was; leaning across it
         // (an end face tilted to the round), the end face cuts the band
         // back (`walked_run_back`).
-        if !matches!(edge.curve(), EdgeCurve::Line) || end_edges[end] {
+        if !crate::trimmer::is_straight(edge.curve(), a, b) || end_edges[end] {
             return Ok(None);
         }
         end_edges[end] = true;

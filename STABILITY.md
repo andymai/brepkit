@@ -57,10 +57,10 @@ enumerate the current match sites.
 
 ## Semver enforcement
 
-CI runs `cargo semver-checks` on every PR as an **advisory** check, scoped to
+CI runs `cargo semver-checks` on `main` as an **advisory** check, scoped to
 the consumer-surface crates above (the internal crates promise no stability, so
 checking them only reports breaks this policy already permits). It reports API
-breakage against the published baseline but does not block the merge, and it is
+breakage against the published baseline after the merge, and it is
 not part of the required `CI Pass` gate.
 
 That is deliberate. The kernel is under active development and the enum change
@@ -69,7 +69,7 @@ before there is a deprecation process to justify them. The check exists to make
 breakage visible and deliberate rather than accidental.
 
 When it reports a break, the options are: rework the change to be additive,
-accept it and note it in the PR, or take a major bump. Promoting this check to
+accept it and note it in a follow-up PR, or take a major bump. Promoting this check to
 blocking is the right move once `brepkit-topology` stops moving.
 
 ## What is not covered

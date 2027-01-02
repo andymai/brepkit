@@ -42,8 +42,29 @@ use crate::section::CircSection;
 use crate::stripe::{Stripe, StripeResult};
 use crate::walker::interpolate_blend_surface;
 
-use super::junction_carry::plane_uv;
+use super::junction_carry::walk_plane_uv;
 use super::{band_side, outward_plane, spine_ends_at};
+
+thread_local! {
+    /// Whether rounds are bridged in even steps, see [`with_even_bridges`].
+    static EVENLY: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Runs `build` with each round bridged to its hand-over at a kink in even
+/// steps.
+///
+/// Its centre goes straight on to the common section's. Such a round leaves its ball by more, but its outline holds at some kinks of a fraction
+/// of a degree where one kept to its ball crosses itself.
+pub fn with_even_bridges<T>(build: impl FnOnce() -> T) -> T {
+    struct Back(bool);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            EVENLY.set(self.0);
+        }
+    }
+    let _back = Back(EVENLY.replace(true));
+    build()
+}
 
 /// Walls whose normals differ by less than this along their common edge
 /// meet tangentially there.
@@ -316,7 +337,7 @@ fn plane_side_uv(s: &Stripe, first: bool, point: Point3, uv: (f64, f64)) -> Opti
         .filter_map(|&i| s.sections.get(i))
         .map(|c| if first { (c.p1, c.uv1) } else { (c.p2, c.uv2) })
         .collect();
-    plane_uv(&known, point)
+    walk_plane_uv(&known, s.sections.first()?.center, point)
 }
 
 /// A round between two planes (an exact cylinder, two sections and straight
@@ -748,6 +769,42 @@ fn hand_over(
             t: from.t + (to.t - from.t) * share,
         }))
     };
+    // Even steps between the two sections, each contact the foot of a centre
+    // straight on the way between theirs.
+    let even_bridge = |s: &Stripe,
+                       wall: FaceId,
+                       from: &CircSection,
+                       to: &CircSection|
+     -> Result<Option<Vec<CircSection>>, BlendError> {
+        const STEPS: u32 = 8;
+        let mut between = Vec::with_capacity(STEPS as usize);
+        for k in 1..STEPS {
+            let share = f64::from(k) / f64::from(STEPS);
+            let center = from.center + (to.center - from.center) * share;
+            let (one, two) = if s.face1 == f { (f, wall) } else { (wall, f) };
+            let (Some((p1, uv1, _)), Some((p2, uv2, _))) =
+                (foot(topo, one, center)?, foot(topo, two, center)?)
+            else {
+                return Ok(None);
+            };
+            let (Some(uv1), Some(uv2)) = (
+                plane_side_uv(s, true, p1, uv1),
+                plane_side_uv(s, false, p2, uv2),
+            ) else {
+                return Ok(None);
+            };
+            between.push(CircSection {
+                p1,
+                p2,
+                center,
+                radius,
+                uv1,
+                uv2,
+                t: from.t + (to.t - from.t) * share,
+            });
+        }
+        Ok(Some(between))
+    };
     // At a kink the common section's ball stands off the walls by a hair, and
     // its contact on the wall, on the edge, lies as far past a rolling ball's
     // as the radius times half the kink. The ball rolls on from the round's
@@ -765,6 +822,9 @@ fn hand_over(
         const MOST: usize = 64;
         if !kinked {
             return Ok(Some(Vec::new()));
+        }
+        if EVENLY.get() {
+            return even_bridge(s, wall, from, to);
         }
         let length = (to.center - from.center).length().max(1e-300);
         let Some(last) = rolled(s, wall, from, to, 1.0)? else {
@@ -813,6 +873,9 @@ fn hand_over(
         let [.., before, from] = sections.as_slice() else {
             return Ok(());
         };
+        if EVENLY.get() {
+            return Ok(());
+        }
         let (before, from) = (before.clone(), from.clone());
         let step = (before.center - from.center).length();
         let mut share = (next.center - from.center).length() / step.max(1e-300);
@@ -846,6 +909,11 @@ fn hand_over(
             };
             out.push(stripe);
             continue;
+        }
+        // Any other exact round holds only its two end sections, too few to
+        // build its band again through: it stays as it is.
+        if s.sections.len() < 3 {
+            return Ok(None);
         }
         let ahead = |c: &CircSection| (c.center - centre).dot(e.out);
         let mut sections = s.sections.clone();
