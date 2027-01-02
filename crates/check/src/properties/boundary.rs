@@ -659,10 +659,24 @@ pub(super) fn integrate_by_boundary<S: ParametricSurface>(
     // round `v`; so does a wire's `u` a whole turn on, which moves it by
     // `∮ 2π ḡ(v) dv`, nothing, or on a torus a whole turn of its tube, which
     // the count of whole surfaces below takes off.
-    let u_from = wires.first().and_then(|w| w.first()).map_or(0.0, |e| {
+    //
+    // A wire through a cone's apex is walked from one of its other corners:
+    // `u` at the apex is rounding, and read anew when the walk comes back.
+    let enters_at = |e: &BoundaryEdge<'_>| {
         let walk = Walk::new(e.curve, e.start, e.end);
-        (chart.project)(walk.point(walk.tau(e.from))).0
-    });
+        (chart.project)(walk.point(walk.tau(e.from)))
+    };
+    let first_of = |wire: &[BoundaryEdge<'_>]| {
+        let clear = wire.iter().position(|e| {
+            let (u, v) = enters_at(e);
+            !singular(u, v)
+        });
+        clear.unwrap_or(0)
+    };
+    let u_from = wires
+        .first()
+        .and_then(|w| w.get(first_of(w)))
+        .map_or(0.0, |e| enters_at(e).0);
     let from_start = chart.revolution.turned(u_from);
     // The straight step in `(u, v)` from where one edge's curve ends to where
     // the next one's starts. Each curve is read from its own parameters, and
@@ -688,7 +702,8 @@ pub(super) fn integrate_by_boundary<S: ParametricSurface>(
     let (mut turns_sum, mut winds, mut patch, mut holes) = (0_i64, false, false, true);
     let mut tube_turns_sum = 0.0;
     for wire in wires {
-        let first = wire.first()?;
+        let first_at = first_of(wire);
+        let first = wire.get(first_at)?;
         let first_walk = Walk::new(first.curve, first.start, first.end);
         let entry = first_walk.point(first_walk.tau(first.from));
         let (u_entry, v_start) = (chart.project)(entry);
@@ -700,7 +715,8 @@ pub(super) fn integrate_by_boundary<S: ParametricSurface>(
         let mut acc = [0.0; 8];
         let mut twice_area = 0.0;
         let (mut exit, mut chord) = (entry, 0.0);
-        for edge in wire {
+        let mut pole = None;
+        for edge in wire[first_at..].iter().chain(&wire[..first_at]) {
             let walk = Walk::new(edge.curve, edge.start, edge.end);
             let (from, to) = (walk.tau(edge.from), walk.tau(edge.to));
             let point = |t: f64| walk.point(t);
@@ -712,6 +728,9 @@ pub(super) fn integrate_by_boundary<S: ParametricSurface>(
             }
             exit = leave;
             let (ue, ve) = at(from);
+            if singular(ue, ve) {
+                pole = Some(ve);
+            }
             let entered = (u + wrap_pi(ue - u), v + v_wrap(ve - v));
             bridge(&mut acc, &mut twice_area, (u, v), entered);
             (u, v) = entered;
@@ -728,10 +747,16 @@ pub(super) fn integrate_by_boundary<S: ParametricSurface>(
             });
             pending.reverse();
             while let Some((ta, tb)) = pending.pop() {
-                let (ua, va) = at(ta);
+                let ((mut ua, va), (mut ub, vb)) = (at(ta), at(tb));
+                // `u` at an apex is rounding, and may lie half a turn from the
+                // ruling's: the piece has its other end's.
+                if singular(ua, va) {
+                    ua = ub;
+                } else if singular(ub, vb) {
+                    ub = ua;
+                }
                 let u_a = u + wrap_pi(ua - u);
                 let v_a = v + v_wrap(va - v);
-                let (ub, vb) = at(tb);
                 let u_b = u_a + wrap_pi(ub - u_a);
                 let v_b = v_a + v_wrap(vb - v_a);
                 let mid = f64::midpoint(ta, tb);
@@ -881,6 +906,22 @@ pub(super) fn integrate_by_boundary<S: ParametricSurface>(
             winds = true;
             continue;
         }
+        // A wire through a pole may leave it on any turn of `u`, and is the
+        // same wire: a turn it took there is taken off what follows the pole.
+        let turns = if let Some(pole) = pole
+            && turns != 0
+        {
+            #[allow(clippy::cast_precision_loss)]
+            let angle = TAU * turns as f64;
+            add(&mut acc, &mean_integral(chart, v_start, about), -angle);
+            add(&mut acc, &mean_integral(chart, pole, about), angle);
+            // `∮ u dv − v du`: `angle` more in `u` from the pole to the
+            // start, and the step across it at the pole.
+            twice_area -= angle * 2.0.madd(-pole, v_start);
+            0
+        } else {
+            turns
+        };
         if turns != 0 {
             let h = mean_integral(chart, v_start, about);
             #[allow(clippy::cast_precision_loss)]
