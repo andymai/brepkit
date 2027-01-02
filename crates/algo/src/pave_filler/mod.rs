@@ -1767,6 +1767,10 @@ pub fn run_pave_filler(
         section_tolerance::perform(topo, tol, arena)
     )?;
     gfa_time!("link_existing", link_existing::perform(topo, tol, arena))?;
+    gfa_time!(
+        "hold_to_loose_vertices",
+        section_tolerance::hold_to_loose_vertices(topo, tol, arena)
+    )?;
     gfa_time!("make_split_edges", make_split_edges::perform(topo, arena))?;
     gfa_time!("make_pcurves", make_pcurves::perform(topo, arena))?;
     gfa_time!("fill_face_info", fill_face_info::perform(topo, tol, arena))?;
@@ -1917,6 +1921,7 @@ fn run_pave_filler_over(
     force_interf_ee::perform(topo, tol, arena)?;
     section_tolerance::perform(topo, tol, arena)?;
     link_existing::perform(topo, tol, arena)?;
+    section_tolerance::hold_to_loose_vertices(topo, tol, arena)?;
     make_split_edges::perform(topo, arena)?;
     make_pcurves::perform(topo, arena)?;
     fill_face_info::perform(topo, tol, arena)?;

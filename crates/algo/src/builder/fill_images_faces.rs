@@ -3192,7 +3192,29 @@ fn build_section_edges(
                                 None => finals.push((cs, ce)),
                             }
                         }
+                        // An end clipped back within the reach of a loose
+                        // boundary edge that has a pave at the section's own
+                        // vertex stays at the vertex, where that edge's
+                        // pieces end.
+                        let faces = [Some(face_id), *opposing_face];
+                        let held = |p: Point3| {
+                            [(edge.start(), raw_start), (edge.end(), raw_end)]
+                                .into_iter()
+                                .find(|&(v, at)| {
+                                    let off = (p - at).length();
+                                    off > tol && faces.into_iter().flatten().any(|f| {
+                                        crate::pave_filler::section_tolerance::boundary_pave_reach(
+                                            topo, arena, f, v,
+                                        )
+                                        .is_some_and(|reach| off <= reach)
+                                    })
+                                })
+                                .map_or(p, |(_, at)| at)
+                        };
                         finals
+                            .into_iter()
+                            .map(|(s, e)| (held(s), held(e)))
+                            .collect()
                     } else {
                         vec![(raw_start, raw_end)]
                     };
@@ -7111,7 +7133,9 @@ fn runs_against(
     let (d0, d1) = curve.domain();
     let (c0, c1) = (curve.evaluate(d0), curve.evaluate(d1));
     let span = (s - e).length();
-    let near = 1e-3 * span;
+    // A section ending at a loose vertex stands off it by up to the junction
+    // band, which on a short piece is more than a thousandth of its span.
+    let near = (1e-3 * span).max(crate::ds::shape_store::MAX_WIDEN.min(0.2 * span));
     (c0 - e).length() <= near
         && (c1 - s).length() <= near
         && (c0 - s).length() > near

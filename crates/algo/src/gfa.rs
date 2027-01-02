@@ -87,6 +87,7 @@ pub fn boolean_with_tolerance(
         tol,
         &mut arena,
     )?;
+    let loose_ends = std::mem::take(&mut arena.loose_ends);
 
     // Stage 2: Builder — face splitting + classification
     let mut builder = Builder::with_tolerance(
@@ -106,7 +107,7 @@ pub fn boolean_with_tolerance(
     }
 
     // Export result solid back to the caller's topology
-    prove_edge_tolerances(&mut store.topo, store_result, tol)?;
+    prove_edge_tolerances(&mut store.topo, store_result, &loose_ends, tol)?;
     let result = store.export_solid(topo, store_result)?;
 
     Ok(result)
@@ -146,6 +147,7 @@ pub fn fuse_n(topo: &mut Topology, sources: &[SolidId]) -> Result<SolidId, AlgoE
 
             let mut arena = GfaArena::new();
             pave_filler::run_pave_filler_n(&mut store.topo, &store.sources, tol, &mut arena)?;
+            let loose_ends = std::mem::take(&mut arena.loose_ends);
 
             let (store_topo, store_result) = crate::builder::build_fuse_n(
                 std::mem::take(&mut store.topo),
@@ -156,7 +158,7 @@ pub fn fuse_n(topo: &mut Topology, sources: &[SolidId]) -> Result<SolidId, AlgoE
             )?;
             store.topo = store_topo;
 
-            prove_edge_tolerances(&mut store.topo, store_result, tol)?;
+            prove_edge_tolerances(&mut store.topo, store_result, &loose_ends, tol)?;
             let fused = store.export_solid(topo, store_result)?;
             refuse_unpaired_edges(topo, fused)?;
             Ok(fused)
@@ -221,6 +223,7 @@ pub fn imprint(
         tol,
         &mut arena,
     )?;
+    let loose_ends = std::mem::take(&mut arena.loose_ends);
     let (store_topo, result) = crate::builder::build_imprint(
         std::mem::take(&mut store.topo),
         &arena,
@@ -228,7 +231,7 @@ pub fn imprint(
         tol,
     )?;
     store.topo = store_topo;
-    prove_edge_tolerances(&mut store.topo, result, tol)?;
+    prove_edge_tolerances(&mut store.topo, result, &loose_ends, tol)?;
     store.export_solid(topo, result)
 }
 
@@ -319,6 +322,7 @@ fn split_piece(
     prove_source_pcurves(&mut store.topo, &store.sources, &[], tol)?;
     let mut arena = GfaArena::new();
     pave_filler::run_pave_filler_with_edges(&mut store.topo, &store.sources, &[], tol, &mut arena)?;
+    let loose_ends = std::mem::take(&mut arena.loose_ends);
     let (store_topo, parts) = crate::builder::build_split_by_faces(
         std::mem::take(&mut store.topo),
         &arena,
@@ -330,7 +334,7 @@ fn split_piece(
         return Ok(None);
     }
     for &part in &parts {
-        prove_edge_tolerances(&mut store.topo, part, tol)?;
+        prove_edge_tolerances(&mut store.topo, part, &loose_ends, tol)?;
     }
     let exported = parts
         .into_iter()
@@ -368,6 +372,7 @@ pub fn boolean_with_face_origins(
         tol,
         &mut arena,
     )?;
+    let loose_ends = std::mem::take(&mut arena.loose_ends);
 
     let mut builder = Builder::with_tolerance(
         std::mem::take(&mut store.topo),
@@ -384,7 +389,7 @@ pub fn boolean_with_face_origins(
         return Ok((topo.add_empty_solid(), Vec::new()));
     }
 
-    prove_edge_tolerances(&mut store.topo, store_result, tol)?;
+    prove_edge_tolerances(&mut store.topo, store_result, &loose_ends, tol)?;
     let (result, export_map) = store.export_solid_with_face_map(topo, store_result)?;
 
     // Translate store-space provenance to caller-space face indices. The export
