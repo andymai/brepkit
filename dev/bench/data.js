@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798890053900,
+  "lastUpdate": 1798892429598,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -88991,6 +88991,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 18179637,
             "range": "± 2578341",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "265643962+brepkit[bot]@users.noreply.github.com",
+            "name": "brepkit[bot]",
+            "username": "brepkit[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ff19ed236f4e9739d834318c63d20d397079e2ec",
+          "message": "chore(main): release 4.14.1 (#3225)\n\n:robot: I have created a release *beep* *boop*\n---\n\n\n##\n[4.14.1](https://github.com/andymai/brepkit/compare/v4.14.0...v4.14.1)\n(2027-01-02)\n\n\n### Bug Fixes\n\n* **algo,operations:** read a spline wall closed to a tip at both ends\n([#3210](https://github.com/andymai/brepkit/issues/3210))\n([633fdca](https://github.com/andymai/brepkit/commit/633fdca861d376efee4fc692473be198c629ed4a))\n* **algo,operations:** round a rim over a lug on its wall\n([#3207](https://github.com/andymai/brepkit/issues/3207))\n([3cf5807](https://github.com/andymai/brepkit/commit/3cf5807402a9db7210a6e48a93c7594ca725a9f4))\n* **algo:** read spline sides on their curves, not their chords\n([#3213](https://github.com/andymai/brepkit/issues/3213))\n([4a13621](https://github.com/andymai/brepkit/commit/4a13621bd70badf5690e14597682d8e8772ee3e8))\n* **blend:** rest the second round of a tapering strip on the first\n([#3206](https://github.com/andymai/brepkit/issues/3206))\n([ee06ba5](https://github.com/andymai/brepkit/commit/ee06ba5ec44e195f3d7fd59dcc9441adfb56043a))\n* **check:** integrate a cone face exactly through its apex\n([#3214](https://github.com/andymai/brepkit/issues/3214))\n([b9dd45b](https://github.com/andymai/brepkit/commit/b9dd45bab7e4b8d7d31f90597a4a2ad9ed18cb2a))\n* **math:** keep the nearest-point search off a loop's far side\n([#3222](https://github.com/andymai/brepkit/issues/3222))\n([44447e8](https://github.com/andymai/brepkit/commit/44447e895dc520b91745f461fedf39fb5b03fd48))\n* **operations:** run a round on past a step narrower than it\n([#3203](https://github.com/andymai/brepkit/issues/3203))\n([0497d3f](https://github.com/andymai/brepkit/commit/0497d3f45ecfa439f1f4b84bed32b15c4331509d))\n* **wasm:** give a point on a plane its own u and v in any direction\n([#3215](https://github.com/andymai/brepkit/issues/3215))\n([4061dc9](https://github.com/andymai/brepkit/commit/4061dc94a23657a66ee9251c176d5e3582cdcaf7))\n\n---\nThis PR was generated with [Release\nPlease](https://github.com/googleapis/release-please). See\n[documentation](https://github.com/googleapis/release-please#release-please).\n\nCo-authored-by: brepkit[bot] <265643962+brepkit[bot]@users.noreply.github.com>",
+          "timestamp": "2027-01-02T12:16:05Z",
+          "tree_id": "dd6471eb25c2263663a29ade29abba687358f957",
+          "url": "https://github.com/andymai/brepkit/commit/ff19ed236f4e9739d834318c63d20d397079e2ec"
+        },
+        "date": 1798892411666,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 931513,
+            "range": "± 14782",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 999946,
+            "range": "± 10460",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 13700,
+            "range": "± 126",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 600483,
+            "range": "± 18313",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 20038840,
+            "range": "± 947419",
             "unit": "ns/iter"
           }
         ]
