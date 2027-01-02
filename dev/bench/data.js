@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798886759061,
+  "lastUpdate": 1798887051304,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -88775,6 +88775,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 29109422,
             "range": "± 77524",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "44447e895dc520b91745f461fedf39fb5b03fd48",
+          "message": "fix(math): keep the nearest-point search off a loop's far side (#3222)\n\n## What\n\nThe nearest point of a B-spline surface could come back on the far side\nof a wall that leaves a line and comes back to it within one knot span.\nBooleans read a face's corners with it: a blind pocket cut into an end\nstretch of a closed wall fell back to a mesh.\n\n## Why\n\n`SpanIndex::closest_point` ran Gauss-Newton once in each knot span, from\nthe span's middle. Seen from the line such a wall closes at, the middle\nof its one span is the farthest point of the wall, where the distance\nstands still, so the search stopped where it began and returned the far\nside. The classifier placed the face's corner there, half the wall away,\nand the face's outline in the surface's parameters ran across the face.\nEvery sample of the pocket floor's section then read as off the face,\nand the section was dropped.\n\n## Fix\n\n- A span whose point stands off the one asked for is searched again from\nthe middle of each of its sub-patches, nearest box first, until the\nboxes left lie farther than the best point found. A point on the surface\nthat the first search reaches costs what it did.\n- A step that ends farther from the point than it began is halved.\nToward a point off the outside of a tight bend, whole steps swung from\nside to side and never settled.\n\n## Tests\n\n- Unit tests read points on and off such a wall, turned four ways, and\ncheck that each is found as near as a dense sampling finds it; and that\neach sub-patch's middle lies in its own box.\n  The far-side test fails without the change.\n\nA blind pocket cut in such a part needs #3219 as well, which reads the\nface's corners at the closing point; a test that cuts one, held to\nclosed-form volumes, follows once that is in.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes `SpanIndex::closest_point` returning a point on the far side of a\nloop when the query point stands near the line the loop closes at.\n\n- A span whose found point stands off the query is now re-searched from\nthe middle of each sub-patch, nearest box first, until remaining boxes\nlie farther than the best point found.\n- A Gauss-Newton step that ends farther from the query than it began is\nnow halved, stopping swings on the outside of tight bends.\n- Tests cover walls turned four ways, checking on-surface and\noff-surface queries against dense sampling.\n\n<sup>Written for commit 899dc1fa676c6e32b01665464380b11c494f0c59.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3222?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-02T02:41:10-08:00",
+          "tree_id": "d1e4fe080eeebac1d02247c7a76f85e6d6749ff0",
+          "url": "https://github.com/andymai/brepkit/commit/44447e895dc520b91745f461fedf39fb5b03fd48"
+        },
+        "date": 1798887040238,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1284567,
+            "range": "± 5584",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1351595,
+            "range": "± 4091",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 19781,
+            "range": "± 47",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 786458,
+            "range": "± 2614",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 29443016,
+            "range": "± 185247",
             "unit": "ns/iter"
           }
         ]
