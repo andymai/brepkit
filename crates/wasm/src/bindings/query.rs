@@ -20,6 +20,24 @@ use brepkit_geometry::convert::{DetectedCurveKind, detect_curve_kind, detect_sur
 use crate::helpers::sample_full_period_curve;
 use crate::kernel::BrepKernel;
 
+/// The unit axes `(u, v)` of a plane face's parameters, measured from the foot
+/// of the world's origin on the plane.
+///
+/// A level face has the world's x and y, facing up or down. The limit on
+/// `normal.z()` keeps an upright face's `v` the same way round whatever
+/// rounding leaves there.
+fn plane_axes(normal: Vec3) -> (Vec3, Vec3) {
+    let (x, y) = (Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
+    let seed = if normal.x().abs() < 0.9 { x } else { y };
+    let u_axis = (seed - normal * normal.dot(seed)).normalize().unwrap_or(x);
+    let v_axis = normal.cross(u_axis);
+    if normal.z() < -1e-9 {
+        (u_axis, -v_axis)
+    } else {
+        (u_axis, v_axis)
+    }
+}
+
 #[wasm_bindgen]
 impl BrepKernel {
     // ── Topology queries ──────────────────────────────────────────
@@ -823,6 +841,9 @@ impl BrepKernel {
 
     /// Evaluate a point on a face surface at (u, v).
     ///
+    /// On a plane, `u` and `v` are lengths along two axes square to each other,
+    /// as `projectPointOnSurface` gives them; on a level one they are x and y.
+    ///
     /// Returns `[x, y, z]`.
     #[wasm_bindgen(js_name = "evaluateSurface")]
     pub fn evaluate_surface(&self, face: u32, u: f64, v: f64) -> Result<Vec<f64>, JsError> {
@@ -832,20 +853,9 @@ impl BrepKernel {
         let face_data = self.topo.face(face_id)?;
         let point = match face_data.surface() {
             FaceSurface::Plane { normal, d } => {
-                // Build a point on the plane: p = d * normal + u * x_axis + v * y_axis
-                // Choose arbitrary axes perpendicular to normal
-                let up = if normal.x().abs() < 0.9 {
-                    Vec3::new(1.0, 0.0, 0.0)
-                } else {
-                    Vec3::new(0.0, 1.0, 0.0)
-                };
-                let x_axis = normal.cross(up);
-                let y_axis = normal.cross(x_axis);
-                Point3::new(
-                    normal.x() * d + x_axis.x() * u + y_axis.x() * v,
-                    normal.y() * d + x_axis.y() * u + y_axis.y() * v,
-                    normal.z() * d + x_axis.z() * u + y_axis.z() * v,
-                )
+                let (u_axis, v_axis) = plane_axes(*normal);
+                let p = *normal * *d + u_axis * u + v_axis * v;
+                Point3::new(p.x(), p.y(), p.z())
             }
             FaceSurface::Nurbs(surface) => surface.evaluate(u, v),
             FaceSurface::Cylinder(cyl) => cyl.evaluate(u, v),
@@ -873,7 +883,19 @@ impl BrepKernel {
         let face_id = self.resolve_face(face)?;
         let face_data = self.topo.face(face_id)?;
         match face_data.surface() {
-            FaceSurface::Plane { .. } => Ok(vec![0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]),
+            FaceSurface::Plane { normal, .. } => {
+                let (d1, d2) = plane_axes(*normal);
+                Ok(vec![
+                    0.0,
+                    0.0,
+                    d1.x(),
+                    d1.y(),
+                    d1.z(),
+                    d2.x(),
+                    d2.y(),
+                    d2.z(),
+                ])
+            }
             FaceSurface::Nurbs(surface) => {
                 let derivs = surface.derivatives(u, v, 2);
                 // derivs[i][j] = d^(i+j) S / du^i dv^j
@@ -1115,7 +1137,8 @@ impl BrepKernel {
         }
     }
 
-    /// Project a 3D point onto a face surface using Newton iteration.
+    /// Project a 3D point onto a face surface. `evaluateSurface` gives the
+    /// projected point back at the returned `u` and `v`.
     ///
     /// Returns `[u, v, px, py, pz, distance]`.
     #[wasm_bindgen(js_name = "projectPointOnSurface")]
@@ -1141,8 +1164,16 @@ impl BrepKernel {
                     pz - dist_to_plane * normal.z(),
                 );
                 let dist = (proj - target).length();
-                // UV coordinates: project onto plane's local frame
-                Ok(vec![proj.x(), proj.y(), proj.x(), proj.y(), proj.z(), dist])
+                let (u_axis, v_axis) = plane_axes(*normal);
+                let from_origin = Vec3::new(proj.x(), proj.y(), proj.z());
+                Ok(vec![
+                    from_origin.dot(u_axis),
+                    from_origin.dot(v_axis),
+                    proj.x(),
+                    proj.y(),
+                    proj.z(),
+                    dist,
+                ])
             }
             FaceSurface::Nurbs(surface) => {
                 // Newton iteration for closest point on NURBS surface
