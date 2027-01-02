@@ -1697,12 +1697,18 @@ fn split_sections_at_boundary_crossings(
             if off > reach.max(FITTED * tol.linear) || !(lo < at && at < hi) {
                 continue;
             }
-            // Between two curved faces a section may also run up to the wall's
-            // edge, touch it, and run back: it stays on the wall, and is whole.
-            if let (EdgeCurve::NurbsCurve(nurbs), false, Some(way)) =
-                (&original.curve, on_plane, way)
-                && let Ok(along) = nurbs.tangent(at)
-                && along.cross(way).length() <= TOUCH
+            // A section may also run up to the wall's edge, touch it, and run
+            // back: it stays on the wall, and is whole. So is one of a plane
+            // the wall's edge all but lies in: where the two cross says
+            // nothing, and a cut there ends the pieces off their own curve.
+            let heading = match &original.curve {
+                EdgeCurve::NurbsCurve(nurbs) => nurbs.tangent(at).ok(),
+                EdgeCurve::Line => (b - a).normalize().ok(),
+                EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_) => None,
+            };
+            if bounds != Bounds::PlaneHole
+                && let (Some(heading), Some(way)) = (heading, way)
+                && heading.cross(way).length() <= TOUCH
             {
                 continue;
             }
