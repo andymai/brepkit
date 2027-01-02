@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798873885239,
+  "lastUpdate": 1798874119453,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -88235,6 +88235,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 23036437,
             "range": "± 43717",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7114fcfef4b1ae51fd038a33acbd7de880c28db4",
+          "message": "fix(heal): add no seam to a cone slice with its corner at the apex (#3208)\n\n## What\n\nReading a STEP file could add a stray edge to a face that is a slice of\na pointed cone, with a corner at the apex. Written out again, the face\nwas invalid to other readers.\n\n`close_seams` adds the missing seam to a cone bounded by its rim alone.\nIt finds a rim by counting how many times an outline goes round the\naxis. A slice's outline runs through the apex, where the angle has no\nvalue, so the count came out as 0 or 1 depending on rounding. At 1 the\nslice was taken for a rim, and got a line to a second vertex at the\napex, run out and back.\n\n## Fix\n\nAn outline that has the apex as a corner, or on one of its straight\nedges, is not a rim. It closes at the apex and needs no seam.\n\n## Test\n\n`cone_slice_keeps_its_edges.rs` sends slices of 40 to 300 degrees\nthrough STEP, on a nearly flat cone and an ordinary one, as built,\nturned and mirrored. Faces, edges and vertices must be as many as\nbefore, and the volume must match the closed form. It fails without the\nchange.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes STEP round-trip of a face that is a slice of a pointed cone with a\ncorner at the apex. Such a face used to gain a seam to a second apex\nvertex, run out and back, making it invalid to other readers once\nwritten again; an outline through the apex now counts as no rim.\n\n**Test**\n- `cone_slice_keeps_its_edges.rs` sends slices of 40 to 300 degrees\nthrough STEP, as built, turned, and mirrored, and checks faces, edges,\nvertices, and volume are preserved. It fails without the change.\n\n<sup>Written for commit 48b5978e1b6f70785a294f6d9b9d681adcdb8893.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3208?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T23:07:29-08:00",
+          "tree_id": "c004ba16b011c6fefdd89014590423c0269af548",
+          "url": "https://github.com/andymai/brepkit/commit/7114fcfef4b1ae51fd038a33acbd7de880c28db4"
+        },
+        "date": 1798874105129,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 729494,
+            "range": "± 11424",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 767140,
+            "range": "± 7000",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 11680,
+            "range": "± 25",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 460021,
+            "range": "± 3145",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 16329159,
+            "range": "± 67400",
             "unit": "ns/iter"
           }
         ]
