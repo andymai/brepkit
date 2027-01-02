@@ -1007,11 +1007,13 @@ fn merge_group_with_holes(
     let lin = options.linear_tolerance;
 
     // The merged face takes the first member's surface and flag, so its wires
-    // wind as that member's do. A plane stored facing the other way with its
-    // flag set is the same face seen from outside, its wires wound the other
-    // way round in this frame: they are turned round before the walk.
+    // wind as the members' with that flag do, read off the widest of them: the
+    // sliver of a doubled strip winds against the rest, and the walk needs it
+    // so. A plane stored facing the other way with its flag set is the same
+    // face seen from outside, its wires wound the other way round in this
+    // frame: they are turned round before the walk.
     let reversed = topo.face(group_face_ids[0])?.is_reversed();
-    let mut winds: Vec<f64> = Vec::with_capacity(group_face_ids.len());
+    let mut winds: Vec<(bool, f64)> = Vec::with_capacity(group_face_ids.len());
     for &fid in group_face_ids {
         let face = topo.face(fid)?;
         let Some(area) =
@@ -1020,31 +1022,27 @@ fn merge_group_with_holes(
             return Ok(None);
         };
         // A face of no area has no winding to read.
-        winds.push(if area.abs() > lin * lin { area } else { 0.0 });
+        let area = if area.abs() > lin * lin { area } else { 0.0 };
+        winds.push((face.is_reversed() != reversed, area));
     }
-    let mut outer_positive = !reversed;
-    let mut widest = 0.0_f64;
-    for (&fid, &area) in group_face_ids.iter().zip(&winds) {
-        if area.abs() > widest && winds[0] == 0.0 {
-            widest = area.abs();
-            outer_positive = (area > 0.0) == (topo.face(fid)?.is_reversed() == reversed);
-        }
-    }
-    if winds[0] != 0.0 {
-        outer_positive = winds[0] > 0.0;
-    }
+    let widest = |facing_away: bool| {
+        let of_flag = winds.iter().filter(|&&(away, _)| away == facing_away);
+        let areas = of_flag.map(|&(_, area)| area).filter(|&area| area != 0.0);
+        areas.max_by(|a, b| a.abs().total_cmp(&b.abs()))
+    };
+    let outer_positive = match (widest(false), widest(true)) {
+        (Some(area), _) => area > 0.0,
+        (None, Some(area)) => area < 0.0,
+        (None, None) => !reversed,
+    };
 
     // XOR edge selection across outer + inner wires of every member face,
     // preserving each surviving edge's orientation as it appeared.
     let mut edge_count: HashMap<usize, usize> = HashMap::new();
     let mut all_oes: Vec<OrientedEdge> = Vec::new();
-    for (&fid, &area) in group_face_ids.iter().zip(&winds) {
+    for (&fid, &(away, area)) in group_face_ids.iter().zip(&winds) {
         let face = topo.face(fid)?;
-        let turned = if area == 0.0 {
-            face.is_reversed() != reversed
-        } else {
-            (area > 0.0) != outer_positive
-        };
+        let turned = away && (area == 0.0 || (area > 0.0) != outer_positive);
         for wire in std::iter::once(face.outer_wire()).chain(face.inner_wires().iter().copied()) {
             for oe in topo.wire(wire)?.edges() {
                 *edge_count.entry(oe.edge().index()).or_insert(0) += 1;
