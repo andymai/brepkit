@@ -23,6 +23,7 @@ Paths are under `crates/algo/src/`.
 | Builder (face splitting + assembly) | `builder/mod.rs`, `builder/assemble.rs` |
 | Face splitting (UV-space) | `builder/face_splitter/` (mod, containment, conversion, edge_splitting, pole_round, sampling, special_cases, tube_band), `builder/classify_2d.rs` |
 | A ball face with a pole of every chart on it, split about the pole it holds | `builder/face_splitter/pole_round.rs` |
+| A face beside the point where its B-spline wall closes on itself, its corners there read at the end of the parameter it lies at | `builder/face_splitter/closing_point.rs` |
 | PCurve computation | `builder/pcurve_compute.rs` |
 | Pcurves of edges on a B-spline face, each proved within a tolerance of its edge (proved in each GFA store, so phase EF boxes a face by its own part of its surface) | `builder/nurbs_pcurve.rs`, `ds/shape_store.rs` |
 | Plane frame (3D↔UV projection) | `builder/plane_frame.rs` |

@@ -4,6 +4,7 @@
 //! them to [`OrientedPCurveEdge`]s in the face's parameter space, calls
 //! the wire builder, and produces [`SplitSubFace`]s.
 
+mod closing_point;
 mod containment;
 mod conversion;
 mod edge_splitting;
@@ -9126,6 +9127,19 @@ fn split_face_2d_chart(
             boundary_edges_to_pcurve(topo, face.outer_wire(), &surface, &wire_pts, None)
         };
 
+    // Where a B-spline wall closes on itself, a corner of the face can read
+    // at the end of the parameter the face is not at.
+    let laid_sections: Vec<SectionEdge>;
+    let stretch = closing_point::Stretch::beside_closing(&surface, &boundary_edges);
+    let sections = match &stretch {
+        Some(stretch) => {
+            stretch.lay_outline(&surface, &mut boundary_edges);
+            laid_sections = stretch.lay_sections(&surface, sections);
+            &laid_sections
+        }
+        None => sections,
+    };
+
     // Convert original inner wires (holes) to OrientedPCurveEdge.
     let original_inner_wires: Vec<Vec<OrientedPCurveEdge>> = face
         .inner_wires()
@@ -10307,6 +10321,10 @@ fn split_face_2d_chart(
     // Convert section edges to OrientedPCurveEdge (both orientations).
     let mut all_edges = boundary_edges;
     let n_boundary_edges = all_edges.len();
+    // The pieces an edge was split in read on their own from there.
+    if let Some(stretch) = &stretch {
+        stretch.lay_outline(&surface, &mut all_edges);
+    }
 
     // Holed planar face cut by sections: weave the hole boundaries into the
     // arrangement (trim sections at hole crossings, split hole edges) so the
@@ -22264,6 +22282,132 @@ mod tests {
                             holes.len()
                         );
                         assert_areas(&piece_areas(&pieces, pose.normal()), expected, &label);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The last stretch of a closed B-spline wall, up to where the spline
+    /// closes. The corners there project to the wall's first parameter, and
+    /// read so the outline ran back across the chart. A section on the face
+    /// parts it in two; one on another stretch of the wall leaves it whole,
+    /// wound as it was.
+    #[test]
+    fn a_stretch_up_to_a_closed_spline_wall_s_closing_point_splits_on_its_own_side() {
+        use brepkit_math::nurbs::curve::NurbsCurve;
+        use brepkit_math::nurbs::surface::NurbsSurface;
+        use brepkit_topology::edge::Edge;
+        use brepkit_topology::face::Face;
+        use brepkit_topology::vertex::Vertex;
+        use brepkit_topology::wire::{OrientedEdge, Wire};
+
+        // A drop: one cubic out from the origin and back to it.
+        let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+        let row = |x: f64, y: f64| vec![Point3::new(x, y, 0.0), Point3::new(x, y, 5.0)];
+        let net = vec![
+            row(0.0, 0.0),
+            row(30.0, -20.0),
+            row(30.0, 20.0),
+            row(0.0, 0.0),
+        ];
+        let wall = NurbsSurface::new(
+            3,
+            1,
+            knots.clone(),
+            vec![0.0, 0.0, 1.0, 1.0],
+            net.clone(),
+            vec![vec![1.0; 2]; 4],
+        )
+        .unwrap();
+        let rim = |k: usize| {
+            let points = net.iter().map(|r| r[k]).collect();
+            let curve = NurbsCurve::new(3, knots.clone(), points, vec![1.0; 4]).unwrap();
+            EdgeCurve::NurbsCurve(curve)
+        };
+        let at = |u: f64, v: f64| wall.evaluate(u, v);
+        // The corners in the way the parameters' own turn takes them, and the
+        // side leaving each: its curve, and whether that runs the same way.
+        let corners = [at(0.85, 0.0), at(1.0, 0.0), at(1.0, 1.0), at(0.85, 1.0)];
+        let sides = [
+            (rim(0), true),
+            (EdgeCurve::Line, true),
+            (rim(1), false),
+            (EdgeCurve::Line, true),
+        ];
+        for against in [false, true] {
+            for reversed in [false, true] {
+                for (from, to) in [(0.0, 1.0), (1.0, 0.0)] {
+                    let case = format!("against {against}, reversed {reversed}, {from} to {to}");
+                    let mut topo = Topology::new();
+                    let v = corners.map(|p| topo.add_vertex(Vertex::new(p, 1e-7)));
+                    let mut edges: Vec<OrientedEdge> = sides
+                        .iter()
+                        .enumerate()
+                        .map(|(i, (curve, along))| {
+                            let j = (i + 1) % 4;
+                            let (s, e) = if *along { (i, j) } else { (j, i) };
+                            let edge = topo.add_edge(Edge::new(v[s], v[e], curve.clone()));
+                            OrientedEdge::new(edge, *along != against)
+                        })
+                        .collect();
+                    if against {
+                        edges.reverse();
+                    }
+                    let wire = topo.add_wire(Wire::new(edges, true).unwrap());
+                    let surface = FaceSurface::Nurbs(wall.clone());
+                    let face = topo.add_face(if reversed {
+                        Face::new_reversed(wire, vec![], surface)
+                    } else {
+                        Face::new(wire, vec![], surface)
+                    });
+                    let split = |u: f64| {
+                        split_face_2d(
+                            &topo,
+                            face,
+                            &[line_section(at(u, from), at(u, to))],
+                            Rank::A,
+                            &brepkit_math::tolerance::Tolerance::new(),
+                            None,
+                            None,
+                            &std::collections::HashMap::new(),
+                            &std::collections::BTreeSet::new(),
+                            None,
+                        )
+                    };
+                    let has = |piece: &SplitSubFace, u: f64| {
+                        let near = |p: Point3, q: Point3| (p - q).length() < 1e-6;
+                        [0.0, 1.0].iter().all(|&v| {
+                            let p = at(u, v);
+                            piece.outer_wire.iter().any(|e| near(e.start_3d, p))
+                        })
+                    };
+                    // Points the rims are sampled at: with no pave images to
+                    // read, the rims are split only there.
+                    for u in [0.868_75, 0.8875, 0.925, 0.9625, 0.981_25] {
+                        let parts = split(u);
+                        assert_eq!(parts.len(), 2, "{case}, cut at {u}");
+                        for part in &parts {
+                            assert_eq!(part.reversed, reversed, "{case}, cut at {u}");
+                            assert_eq!(part.outer_wire.len(), 4, "{case}, cut at {u}");
+                            assert!(has(part, u), "{case}, cut at {u}");
+                        }
+                        let ends = [0.85, 1.0].map(|u| parts.iter().filter(|p| has(p, u)).count());
+                        assert_eq!(ends, [1, 1], "{case}, cut at {u}");
+                    }
+                    let pieces = split(0.25);
+                    assert_eq!(pieces.len(), 1, "{case}");
+                    assert_eq!(pieces[0].reversed, reversed, "{case}");
+                    assert!(pieces[0].inner_wires.is_empty(), "{case}");
+                    let outline = &pieces[0].outer_wire;
+                    assert_eq!(outline.len(), 4, "{case}");
+                    let corner = |p: Point3| {
+                        let near = |c: &Point3| (*c - p).length() < 1e-9;
+                        corners.iter().position(near).unwrap()
+                    };
+                    for e in outline {
+                        let step = (corner(e.end_3d) + 4 - corner(e.start_3d)) % 4;
+                        assert_eq!(step, if against { 3 } else { 1 }, "{case}");
                     }
                 }
             }

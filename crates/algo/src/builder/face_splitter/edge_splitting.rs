@@ -1146,7 +1146,25 @@ fn nurbs_splits(
     // evaluations per candidate point, which turned each pad-fuse face split
     // into ~700ms (the lite magnet scenarios' timeout class). One domain
     // computation per edge, then direct parametric evaluation.
-    let (dom0, dom1) = traversal_domain(&edge.curve_3d, edge.start_3d, edge.end_3d);
+    // An edge run against its curve from the point where that closes reads,
+    // from there on, as the curve's other part: its own part is the one from
+    // its far end. A whole closed rim keeps its curve's own run.
+    let from_closing = match &edge.curve_3d {
+        EdgeCurve::NurbsCurve(n) => {
+            let p = n.control_points();
+            p.first().zip(p.last()).is_some_and(|(a, b)| {
+                let at = |q: Point3| (q - *a).length() <= tol;
+                at(*b) && at(edge.start_3d) != at(edge.end_3d)
+            })
+        }
+        EdgeCurve::Line | EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_) => false,
+    };
+    let (dom0, dom1) = if from_closing && !edge.forward {
+        let (from, to) = traversal_domain(&edge.curve_3d, edge.end_3d, edge.start_3d);
+        (to, from)
+    } else {
+        traversal_domain(&edge.curve_3d, edge.start_3d, edge.end_3d)
+    };
     let dom_span = dom1 - dom0;
     let eval_at = |t: f64| -> Point3 {
         edge.curve_3d
