@@ -1,0 +1,63 @@
+.claude/skills/module-map/operations.md
+  s_73e8663a51c07e::t_503e8d8945adfa 53
+.claude/skills/pr-workflow/reference.md
+  s_73e8663a51c07e::t_f6496ad7b19a14 7,17,21-22
+.claude/skills/wasm-bindings/SKILL.md
+  s_73e8663a51c07e::t_d0f79b0818bfb7 3,94
+.claude/skills/wasm-bindings/reference.md
+  s_73e8663a51c07e::t_2bf8a574e403fb 95,97,99,101,110
+.github/workflows/ci.yml
+  s_73e8663a51c07e::t_be3d62c647e675 140-142,166
+.release-please-manifest.json
+  s_73e8663a51c07e::t_e6e14072a2e59f 2
+CHANGELOG.md
+  s_73e8663a51c07e::t_3b33ce1a0bed17 3-20
+Cargo.toml
+  s_73e8663a51c07e::t_b58abe6aa84136 15,58-68
+STABILITY.md
+  s_73e8663a51c07e::t_949e1357e1fc04 60,63,72
+crates/algo/src/builder/builder_solid.rs
+  s_73e8663a51c07e::t_cfc069851b6598 2252-2253,2260-2262,2264-2275,2317-2318
+crates/algo/src/pave_filler/phase_ff_coplanar.rs
+  s_73e8663a51c07e::t_9fc68e3a52b578 1638-1642,1652,2242-2245
+crates/check/src/classify/boundary.rs
+  s_73e8663a51c07e::t_4db518dc436d7c 720-733,769-821,1628-1629,1638,1660-1661,1692,1762,1766,1768-1777,1779-1780,1998-2001,2018,2040,2049-2156
+crates/heal/src/fix/seam.rs
+  s_73e8663a51c07e::t_cebd6c4220e67b 30-33,201-233,270,297,299-300
+crates/heal/src/upgrade/unify_same_domain.rs
+  s_73e8663a51c07e::t_e727abc529cfdc 1009-1036,1041,1043-1049,1051,1277,2751-2814
+crates/io/tests/cone_slice_keeps_its_edges.rs
+  s_73e8663a51c07e::t_b5a65fd276d18f 1-73
+crates/math/src/nurbs/intersection/ray.rs
+  s_73e8663a51c07e::t_73ff57c012a22e 150-151,607-610,612-642,644,646,648-650,653-664
+crates/operations/src/blend_ops.rs
+  s_73e8663a51c07e::t_b2e923dc8ec63c 181-188,457
+crates/operations/src/fillet_swallowed_wall.rs
+  s_73e8663a51c07e::t_078e7377dda797 1-857
+crates/operations/src/lib.rs
+  s_73e8663a51c07e::t_c0b26e864081f2 164
+crates/operations/tests/dome_rim_in_arcs_fuse.rs
+  s_73e8663a51c07e::t_592fadee62905b 1-190
+crates/operations/tests/fillet_over_a_swallowed_wall.rs
+  s_73e8663a51c07e::t_f8b0266a26c15f 1-404
+crates/operations/tests/flush_hole_with_a_closed_spline_outline.rs
+  s_73e8663a51c07e::t_6c2bd5714ea7b2 1-157
+crates/operations/tests/stator_stack_fuse.rs
+  s_73e8663a51c07e::t_0f07d033a275cb 129-131,151
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3c3e110ef2f61f7730693f73b5330a5e4c752299",
+  "prompts": {},
+  "sessions": {
+    "s_73e8663a51c07e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "67310d90-d3e4-44fa-b484-a02c614e7cba",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
