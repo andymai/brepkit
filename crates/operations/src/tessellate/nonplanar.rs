@@ -3707,18 +3707,23 @@ fn cdt_in_surface_frame(
     // Laid out by length, a straight trim stays the straight line the
     // triangulation draws, and laid out cell by cell the grid keeps its shape.
     // A trim along the grid is straight in either.
-    let along_grid = (span_u.is_some() || span_v.is_some())
-        && std::iter::once(&boundary_uv).chain(&hole_polys).all(|run| {
+    let along_grid = || {
+        std::iter::once(&boundary_uv).chain(&hole_polys).all(|run| {
             let paced = |&(u, v): &(f64, f64)| {
                 let u = span_u.as_ref().map_or(u, |pace| pace.to_paced(u));
                 (u, span_v.as_ref().map_or(v, |pace| pace.to_paced(v)))
             };
             runs_along_grid(run.iter().map(paced), (du, dv))
-        });
-    let (span_u, span_v) = match &lines {
-        Some((us, vs)) if along_grid => (
-            span_u.and_then(|pace| pace.by_cells(us)),
-            span_v.and_then(|pace| pace.by_cells(vs)),
+        })
+    };
+    let (span_u, span_v) = match (&lines, sampled) {
+        (Some((us, vs)), Some((speed_u, speed_v))) if along_grid() => (
+            span_u
+                .or_else(|| SpanPace::over_uneven(us, speed_u))
+                .and_then(|pace| pace.by_cells(us)),
+            span_v
+                .or_else(|| SpanPace::over_uneven(vs, speed_v))
+                .and_then(|pace| pace.by_cells(vs)),
         ),
         _ => (span_u, span_v),
     };
@@ -3746,14 +3751,7 @@ fn cdt_in_surface_frame(
         }
         _ => match paces {
             Some((nurbs, pace_u, pace_v)) => paced_speeds(nurbs, (&pace_u, &pace_v), (du, dv)),
-            None if span_u.is_some() || span_v.is_some() => {
-                let metric = if along_grid {
-                    cell_metric
-                } else {
-                    ruled_metric
-                };
-                metric(speeds, divisions, du, dv).or(speeds)
-            }
+            None if span_u.is_some() || span_v.is_some() => cell_metric(speeds, divisions, du, dv),
             None => speeds
                 .and_then(|speeds| {
                     extrusion_metric(
@@ -3765,8 +3763,9 @@ fn cdt_in_surface_frame(
                         angular_tol,
                     )
                 })
-                .or_else(|| ruled_metric(speeds, divisions, du, dv).or(speeds)),
+                .or_else(|| cell_metric(speeds, divisions, du, dv)),
         }
+        .or(speeds)
         .unwrap_or((1.0, 1.0)),
     };
     let to_cdt = |point: Point2| {
@@ -3923,6 +3922,14 @@ fn cdt_in_surface_frame(
         let hole_polys = &hole_polys;
         let inner = |lines: &[f64]| lines[1..lines.len().max(2) - 1].to_vec();
         let (us, vs) = (inner(&us), inner(&vs));
+        let xs: Vec<f64> = us
+            .iter()
+            .map(|&u| to_cdt(Point2::new(u, 0.0)).x())
+            .collect();
+        let ys: Vec<f64> = vs
+            .iter()
+            .map(|&v| to_cdt(Point2::new(0.0, v)).y())
+            .collect();
         // A grid point on a constrained edge (the outline or a hole, each
         // sampled once for the whole solid) would split that edge at a
         // vertex the face across it does not have, and the mesh would open
@@ -3934,18 +3941,10 @@ fn cdt_in_surface_frame(
                 .iter()
                 .map(|&(a, b)| (vertices[a], vertices[b]))
                 .collect();
-            let xs: Vec<f64> = us
-                .iter()
-                .map(|&u| to_cdt(Point2::new(u, 0.0)).x())
-                .collect();
-            let ys: Vec<f64> = vs
-                .iter()
-                .map(|&v| to_cdt(Point2::new(0.0, v)).y())
-                .collect();
             grid_points_on_segments(&xs, &ys, &segments)
         };
         let on_constraint = &on_constraint;
-        let vs = &vs;
+        let (vs, xs, ys) = (&vs, &xs, &ys);
         // Each row's crossings of the boundary and the holes, found once.
         let rows: Vec<(RowCrossings, Vec<RowCrossings>)> = vs
             .iter()
@@ -3979,7 +3978,7 @@ fn cdt_in_surface_frame(
                             % 2
                             == 1;
                         (point_in_polygon_row(boundary_uv_ref, outer, parameter) && !in_hole)
-                            .then_some(to_cdt(parameter))
+                            .then(|| Point2::new(xs[i], ys[j]))
                     })
             })
             .collect();
@@ -4129,11 +4128,9 @@ fn cdt_in_surface_frame(
             });
         }
     }
+    let edges_of = edges_of_samples(topo, face_data, &anchored, edge_global_indices)?;
     split_edge_ears(
-        topo,
-        face_data,
-        &anchored,
-        edge_global_indices,
+        &edges_of,
         &mut cdt,
         &cdt_to_global,
         &boundary_uv,
@@ -4193,7 +4190,7 @@ fn cdt_in_surface_frame(
     }
 
     let cdt_verts = cdt.vertices();
-    let triangles = cdt.triangles();
+    let mut triangles = cdt.triangles();
 
     // Constraint recovery can mint Steiner vertices (crossing splits,
     // bisection backstop) whose ids the insert calls above never returned;
@@ -4203,12 +4200,13 @@ fn cdt_in_surface_frame(
     }
 
     let mut final_global_ids: Vec<u32> = vec![0; cdt_to_global.len()];
+    let vert_uv: Vec<Point2> = cdt_verts.iter().map(|&point| from_cdt(point)).collect();
 
     for i in 0..cdt_to_global.len() {
         if let Some(gid) = cdt_to_global[i] {
             final_global_ids[i] = gid;
         } else if i >= 3 {
-            let pt2 = from_cdt(cdt_verts[i]);
+            let pt2 = vert_uv[i];
             let surface = face_data.surface();
             let pt3 = eval_surface_point(surface, pt2.x(), pt2.y());
             let (u, v) = wrap_to_domain(surface, pt2.x(), pt2.y());
@@ -4223,6 +4221,18 @@ fn cdt_in_surface_frame(
             });
             final_global_ids[i] = gid;
         }
+    }
+    if matches!(face_data.surface(), FaceSurface::Nurbs(_)) {
+        // Of the deflection: a cell flatter than this has either diagonal.
+        const LEAST_GAIN: f64 = 0.01;
+        let at = |i: usize| merged.positions[final_global_ids[i] as usize];
+        let on_one_edge = |i: usize, j: usize| {
+            let [i, j] = [i, j].map(|k| edges_of.get(&final_global_ids[k]));
+            i.zip(j)
+                .is_some_and(|(i, j)| i.iter().any(|e| j.contains(e)))
+        };
+        let (surface, least) = (face_data.surface(), LEAST_GAIN * deflection);
+        turn_cell_diagonals(surface, &vert_uv, at, on_one_edge, least, &mut triangles);
     }
     // The CDT's UV winding is internally consistent but can be inverted as
     // a whole against the surface: a pinched parameterization (a horn torus
@@ -4244,11 +4254,7 @@ fn cdt_in_surface_frame(
             merged.positions[final_global_ids[i2] as usize],
         );
         let geo = (p1 - p0).cross(p2 - p0);
-        let (uv0, uv1, uv2) = (
-            from_cdt(cdt_verts[i0]),
-            from_cdt(cdt_verts[i1]),
-            from_cdt(cdt_verts[i2]),
-        );
+        let (uv0, uv1, uv2) = (vert_uv[i0], vert_uv[i1], vert_uv[i2]);
         let uc = (uv0.x() + uv1.x() + uv2.x()) / 3.0;
         let vc = (uv0.y() + uv1.y() + uv2.y()) / 3.0;
         let (uc, vc) = wrap_to_domain(face_data.surface(), uc, vc);
@@ -4282,31 +4288,76 @@ fn cdt_in_surface_frame(
     Ok(())
 }
 
-/// Gives each triangle whose three corners are samples of one edge a point
-/// at its middle, on the surface.
-///
-/// Such a triangle spans the edge's chord, not the surface: its corners lie
-/// on one curve, so it lies where the curve does. The face across the edge
-/// can span the same chord (a plane face does, along a curve it holds), and
-/// the chord then bounds four triangles. The point joins each corner to the
-/// surface between them. Each pass splits the triangles left, until none is.
-/// The triangulation's points are read back to the face's parameters by
-/// `from_cdt` before they are tested against its trim.
-#[allow(clippy::too_many_arguments)]
-fn split_edge_ears(
+/// Turns the diagonal of each cell of the grid that has its other diagonal
+/// nearer the surface at the cell's middle. A cell's corners lie on one circle,
+/// so the triangulation takes either, and on a twisted face one of the two
+/// leaves the surface. `uv` and `at` give a vertex's parameters and place.
+/// Diagonals whose middles are within `least` stay as they are, and so does one
+/// where it or the other joins two samples of one edge.
+fn turn_cell_diagonals(
+    surface: &FaceSurface,
+    uv: &[brepkit_math::vec::Point2],
+    at: impl Fn(usize) -> Point3,
+    on_one_edge: impl Fn(usize, usize) -> bool,
+    least: f64,
+    triangles: &mut [(usize, usize, usize)],
+) {
+    // A side is level where it rises under this part of the cell.
+    const LEVEL: f64 = 1e-3;
+    // Diagonals this near alike stay as they are: a surface of revolution's
+    // two differ by rounding alone.
+    const NEARER: f64 = 0.99;
+    let mut halves: DetHashMap<(usize, usize), (usize, usize)> = DetHashMap::default();
+    for t in 0..triangles.len() {
+        let (i, j, k) = triangles[t];
+        if i < 3 || j < 3 || k < 3 {
+            continue;
+        }
+        // The corner across from the diagonal has its two sides level.
+        let Some((a, b, c)) = [(i, j, k), (j, k, i), (k, i, j)]
+            .into_iter()
+            .find(|&(a, b, c)| {
+                let (wide, high) = ((uv[b].x() - uv[a].x()).abs(), (uv[b].y() - uv[a].y()).abs());
+                let level = |p: usize, q: usize| {
+                    (uv[c].x() - uv[p].x()).abs() <= LEVEL * wide
+                        && (uv[c].y() - uv[q].y()).abs() <= LEVEL * high
+                };
+                level(a, b) || level(b, a)
+            })
+        else {
+            continue;
+        };
+        let Some((other, e)) = halves.remove(&(b, a)) else {
+            halves.insert((a, b), (t, c));
+            continue;
+        };
+        let middle = |p: usize, q: usize| at(p) + (at(q) - at(p)) * 0.5;
+        let (now, turned) = (middle(a, b), middle(c, e));
+        if (turned - now).length() <= least {
+            continue;
+        }
+        let (u, v) = (
+            f64::midpoint(uv[a].x(), uv[b].x()),
+            f64::midpoint(uv[a].y(), uv[b].y()),
+        );
+        let centre = eval_surface_point(surface, u, v);
+        if (centre - turned).length() < NEARER * (centre - now).length()
+            && !on_one_edge(a, b)
+            && !on_one_edge(c, e)
+        {
+            triangles[t] = (a, e, c);
+            triangles[other] = (e, b, c);
+        }
+    }
+}
+
+/// The edges of a face, by index, whose samples hold each shared point.
+fn edges_of_samples(
     topo: &Topology,
     face_data: &brepkit_topology::face::Face,
     anchored: &DetHashMap<usize, Vec<u32>>,
     edge_global_indices: &DetHashMap<usize, Vec<u32>>,
-    cdt: &mut brepkit_math::cdt::Cdt,
-    cdt_to_global: &[Option<u32>],
-    boundary_uv: &[(f64, f64)],
-    hole_polys: &[Vec<(f64, f64)>],
-    from_cdt: &dyn Fn(brepkit_math::vec::Point2) -> brepkit_math::vec::Point2,
-) -> Result<(), crate::OperationsError> {
-    use brepkit_math::vec::Point2;
-    const MAX_PASSES: usize = 8;
-    // The edges, by index, whose samples hold each shared point.
+) -> Result<DetHashMap<u32, Vec<usize>>, crate::OperationsError> {
     let mut edges_of: DetHashMap<u32, Vec<usize>> = DetHashMap::default();
     for &wire_id in std::iter::once(&face_data.outer_wire()).chain(face_data.inner_wires()) {
         for oe in topo.wire(wire_id)?.edges() {
@@ -4322,6 +4373,29 @@ fn split_edge_ears(
             }
         }
     }
+    Ok(edges_of)
+}
+
+/// Gives each triangle whose three corners are samples of one edge a point
+/// at its middle, on the surface.
+///
+/// Such a triangle spans the edge's chord, not the surface: its corners lie
+/// on one curve, so it lies where the curve does. The face across the edge
+/// can span the same chord (a plane face does, along a curve it holds), and
+/// the chord then bounds four triangles. The point joins each corner to the
+/// surface between them. Each pass splits the triangles left, until none is.
+/// The triangulation's points are read back to the face's parameters by
+/// `from_cdt` before they are tested against its trim.
+fn split_edge_ears(
+    edges_of: &DetHashMap<u32, Vec<usize>>,
+    cdt: &mut brepkit_math::cdt::Cdt,
+    cdt_to_global: &[Option<u32>],
+    boundary_uv: &[(f64, f64)],
+    hole_polys: &[Vec<(f64, f64)>],
+    from_cdt: &dyn Fn(brepkit_math::vec::Point2) -> brepkit_math::vec::Point2,
+) -> Result<(), crate::OperationsError> {
+    use brepkit_math::vec::Point2;
+    const MAX_PASSES: usize = 8;
     if edges_of.is_empty() {
         return Ok(());
     }
@@ -5979,29 +6053,11 @@ fn extrusion_metric(
     }
 }
 
-/// The triangulation metric of a NURBS face whose iso-lines run straight one
-/// way without being one vector (a fillet band whose radius changes along
-/// its edge): as for an extrusion, the straight direction shrunk to one chord
-/// cell of the curved one. At their own speeds Delaunay joins the face's two
-/// long sides across the curve whenever those run along the straight way.
-fn ruled_metric(
-    speeds: Option<(f64, f64)>,
-    divisions: Option<(usize, usize)>,
-    du: f64,
-    dv: f64,
-) -> Option<(f64, f64)> {
-    let (speed_u, speed_v) = speeds?;
-    match divisions? {
-        (n_u, n_v) if n_u > 1 && n_v <= 1 => Some((speed_u, speed_u * du / n_u as f64 / dv)),
-        (n_u, n_v) if n_u <= 1 && n_v > 1 => Some((speed_v * dv / n_v as f64 / du, speed_v)),
-        _ => None,
-    }
-}
-
 /// The triangulation metric of a NURBS face read cell by cell of its grid:
-/// as wide a cell one way as the other. At their own speeds the cells of a
-/// stretch that runs straight one way and turns the other are long and thin,
-/// and Delaunay joins the face's two sides across them.
+/// each cell about as wide one way as the other, the more finely divided direction
+/// at its own speed. At both speeds the cells of a face that runs nearly
+/// straight one way and turns the other are long and thin, and Delaunay joins
+/// the face's two sides across its curve.
 #[allow(clippy::cast_precision_loss)]
 fn cell_metric(
     speeds: Option<(f64, f64)>,
@@ -6009,10 +6065,16 @@ fn cell_metric(
     du: f64,
     dv: f64,
 ) -> Option<(f64, f64)> {
+    // A square's corners lie on one circle, which only exact arithmetic can
+    // tell: a little off square, the filtered test decides nearly every cell.
+    const ASPECT: f64 = 0.97;
     let ((speed_u, speed_v), (n_u, n_v)) = speeds.zip(divisions)?;
     let (n_u, n_v) = (n_u.max(1) as f64, n_v.max(1) as f64);
-    let cell = (speed_u * du / n_u).max(speed_v * dv / n_v);
-    Some((cell * n_u / du, cell * n_v / dv))
+    Some(if n_u >= n_v {
+        (speed_u, ASPECT * speed_u * du / n_u * n_v / dv)
+    } else {
+        (ASPECT * speed_v * dv / n_v * n_u / du, speed_v)
+    })
 }
 
 /// A face's grid lines, `u` then `v`.
@@ -6139,14 +6201,57 @@ fn nurbs_speeds(
     Some((speed_u, speed_v))
 }
 
-/// Whether each stretch of a closed `run` of `(u, v)` samples keeps its `u` or
-/// its `v`, to a ten-thousandth of a box of the size `(du, dv)`: samples
-/// projected onto a side come back within a few millionths of it.
-fn runs_along_grid(run: impl Iterator<Item = (f64, f64)> + Clone, (du, dv): (f64, f64)) -> bool {
+/// Whether each side of a closed `run` of `(u, v)` samples keeps its `u` or its
+/// `v`, to a ten-thousandth of a box of the size `(du, dv)`: samples projected
+/// onto a side come back within a few millionths of it.
+///
+/// The run is first drawn with as few of its samples as keep it to that, so
+/// the answer does not turn on how many samples a side has: read from one to
+/// the next, any side is level once its steps are short enough.
+pub(super) fn runs_along_grid(
+    run: impl IntoIterator<Item = (f64, f64)>,
+    (du, dv): (f64, f64),
+) -> bool {
+    use brepkit_math::vec::Point2;
+
     const SLANT: f64 = 1e-4;
-    run.clone()
-        .zip(run.cycle().skip(1))
-        .all(|(a, b)| (b.0 - a.0).abs() <= SLANT * du || (b.1 - a.1).abs() <= SLANT * dv)
+    let mut at: Vec<Point2> = run
+        .into_iter()
+        .map(|(u, v)| Point2::new(u / du, v / dv))
+        .collect();
+    let Some(&first) = at.first() else {
+        return true;
+    };
+    at.push(first);
+    let gap = |p: Point2, a: Point2, b: Point2| {
+        let ((x, y), (bx, by)) = (
+            (p.x() - a.x(), p.y() - a.y()),
+            (b.x() - a.x(), b.y() - a.y()),
+        );
+        let len2 = bx.madd(bx, by * by);
+        let f = if len2 > 0.0 {
+            (x.madd(bx, y * by) / len2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        (x - bx * f).hypot(y - by * f)
+    };
+    let mut sides = vec![(0, at.len() - 1)];
+    while let Some((i, j)) = sides.pop() {
+        let (a, b) = (at[i], at[j]);
+        let farthest = (i + 1..j)
+            .map(|k| (gap(at[k], a, b), k))
+            .fold(
+                (0.0, i),
+                |most, next| if next.0 > most.0 { next } else { most },
+            );
+        if farthest.0 > SLANT {
+            sides.extend([(i, farthest.1), (farthest.1, j)]);
+        } else if (b.x() - a.x()).abs().min((b.y() - a.y()).abs()) > 2.0 * SLANT {
+            return false;
+        }
+    }
+    true
 }
 
 /// One direction of a NURBS face's parameter box with each of its knot spans
@@ -6168,6 +6273,20 @@ impl SpanPace {
         let k = from.partition_point(|&f| f <= x).clamp(1, from.len() - 1);
         let (a, b) = (from[k - 1], from[k]);
         (to[k] - to[k - 1]).madd((x - a) / (b - a), to[k - 1])
+    }
+
+    /// A direction that keeps its own parameter between the ends of `lines`,
+    /// for [`Self::by_cells`] to lay out; `None` where the lines are even.
+    fn over_uneven(lines: &[f64], speed: f64) -> Option<Self> {
+        let (&lo, &hi) = (lines.first()?, lines.last()?);
+        let widths = lines.windows(2).map(|w| w[1] - w[0]);
+        let ends = (f64::INFINITY, 0.0);
+        let (least, most) = widths.fold(ends, |(a, b): (f64, f64), w| (a.min(w), b.max(w)));
+        (most - least > 1e-6 * (hi - lo)).then(|| Self {
+            knots: vec![lo, hi],
+            paced: vec![lo, hi],
+            speed,
+        })
     }
 
     /// The same direction with each cell between `lines`, which start and end
