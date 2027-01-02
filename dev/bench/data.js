@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798880502736,
+  "lastUpdate": 1798882955245,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -88559,6 +88559,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 21040668,
             "range": "± 104283",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "265643962+brepkit[bot]@users.noreply.github.com",
+            "name": "brepkit[bot]",
+            "username": "brepkit[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "63f02b225381a37b54e71b88f31ea5274e008f35",
+          "message": "chore(main): release 4.13.10 (#3220)\n\n:robot: I have created a release *beep* *boop*\n---\n\n\n##\n[4.13.10](https://github.com/andymai/brepkit/compare/v4.13.9...v4.13.10)\n(2027-01-02)\n\n\n### Bug Fixes\n\n* **blend:** join rounds at a corner where one's contact is straight\n([#3197](https://github.com/andymai/brepkit/issues/3197))\n([33596ab](https://github.com/andymai/brepkit/commit/33596abb4cc04224febbb9cd0e5661d768ba2944))\n* **blend:** read a narrow face's straight spline ends as straight\n([#3204](https://github.com/andymai/brepkit/issues/3204))\n([2f2dce4](https://github.com/andymai/brepkit/commit/2f2dce48beb9505ebc9113509bc2cc380df2667b))\n\n---\nThis PR was generated with [Release\nPlease](https://github.com/googleapis/release-please). See\n[documentation](https://github.com/googleapis/release-please#release-please).\n\nCo-authored-by: brepkit[bot] <265643962+brepkit[bot]@users.noreply.github.com>",
+          "timestamp": "2027-01-02T09:37:18Z",
+          "tree_id": "4a3d56b48db9f6c65a64d273768cc89f7012d40a",
+          "url": "https://github.com/andymai/brepkit/commit/63f02b225381a37b54e71b88f31ea5274e008f35"
+        },
+        "date": 1798882936173,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1263063,
+            "range": "± 9609",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1342733,
+            "range": "± 8625",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 18056,
+            "range": "± 130",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 814279,
+            "range": "± 4292",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 26725947,
+            "range": "± 74757",
             "unit": "ns/iter"
           }
         ]
