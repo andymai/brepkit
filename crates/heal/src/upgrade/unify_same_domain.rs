@@ -1006,14 +1006,14 @@ fn merge_group_with_holes(
 
     let lin = options.linear_tolerance;
 
-    // The merged face takes the first member's surface and flag, so its wires
-    // wind as the members' with that flag do, read off the widest of them: the
-    // sliver of a doubled strip winds against the rest, and the walk needs it
-    // so. A plane stored facing the other way with its flag set is the same
-    // face seen from outside, its wires wound the other way round in this
-    // frame: they are turned round before the walk.
+    // The merged face takes the first member's surface and flag. A member with
+    // the other flag is the same side of the plane stored facing away, its
+    // wires wound the other way round in this frame: they are turned round
+    // before the walk. A sliver that winds against the face it lies on is not:
+    // the walk takes the two apart by that.
     let reversed = topo.face(group_face_ids[0])?.is_reversed();
-    let mut winds: Vec<(bool, f64)> = Vec::with_capacity(group_face_ids.len());
+    // The outline winds as the widest member does.
+    let mut widest = 0.0_f64;
     for &fid in group_face_ids {
         let face = topo.face(fid)?;
         let Some(area) =
@@ -1021,28 +1021,27 @@ fn merge_group_with_holes(
         else {
             return Ok(None);
         };
-        // A face of no area has no winding to read.
-        let area = if area.abs() > lin * lin { area } else { 0.0 };
-        winds.push((face.is_reversed() != reversed, area));
+        if area.abs() > widest.abs() {
+            widest = if face.is_reversed() == reversed {
+                area
+            } else {
+                -area
+            };
+        }
     }
-    let widest = |facing_away: bool| {
-        let of_flag = winds.iter().filter(|&&(away, _)| away == facing_away);
-        let areas = of_flag.map(|&(_, area)| area).filter(|&area| area != 0.0);
-        areas.max_by(|a, b| a.abs().total_cmp(&b.abs()))
-    };
-    let outer_positive = match (widest(false), widest(true)) {
-        (Some(area), _) => area > 0.0,
-        (None, Some(area)) => area < 0.0,
-        (None, None) => !reversed,
+    let outer_positive = if widest.abs() > lin * lin {
+        widest > 0.0
+    } else {
+        !reversed
     };
 
     // XOR edge selection across outer + inner wires of every member face,
     // preserving each surviving edge's orientation as it appeared.
     let mut edge_count: HashMap<usize, usize> = HashMap::new();
     let mut all_oes: Vec<OrientedEdge> = Vec::new();
-    for (&fid, &(away, area)) in group_face_ids.iter().zip(&winds) {
+    for &fid in group_face_ids {
         let face = topo.face(fid)?;
-        let turned = away && (area == 0.0 || (area > 0.0) != outer_positive);
+        let turned = face.is_reversed() != reversed;
         for wire in std::iter::once(face.outer_wire()).chain(face.inner_wires().iter().copied()) {
             for oe in topo.wire(wire)?.edges() {
                 *edge_count.entry(oe.edge().index()).or_insert(0) += 1;
@@ -2808,6 +2807,91 @@ mod split_edge_tests {
             .unwrap();
             let expected = if away_first { -3.0 } else { 3.0 };
             assert!((area - expected).abs() < 1e-12, "{area}");
+        }
+    }
+
+    /// A square, and beside it a face stored facing away whose lower strip is
+    /// covered twice, the second time by a sliver wound against it: in any
+    /// order they join into one face without the strip.
+    #[test]
+    fn a_sliver_on_a_face_stored_facing_away_comes_apart_from_it() {
+        use brepkit_topology::face::FaceSurface;
+        const THIN: f64 = 9e-5;
+        for order in [[0, 1, 2], [1, 0, 2], [2, 1, 0], [0, 2, 1]] {
+            let mut topo = Topology::new();
+            let v = [
+                (0.0, 0.0),
+                (1.0, 0.0),
+                (1.0, THIN),
+                (1.0, 1.0),
+                (0.0, 1.0),
+                (3.0, 0.0),
+                (3.0, THIN),
+                (3.0, 1.0),
+                (1.5, 0.0),
+                (1.5, THIN),
+            ]
+            .map(|(x, y)| topo.add_vertex(Vertex::new(Point3::new(x, y, 2.0), 1e-7)));
+            let edges = [
+                (0, 1),
+                (1, 2),
+                (2, 3),
+                (3, 4),
+                (4, 0),
+                (8, 5),
+                (5, 6),
+                (6, 7),
+                (7, 3),
+                (9, 6),
+                (1, 8),
+                (8, 9),
+            ]
+            .map(|(a, b)| topo.add_edge(Edge::new(v[a], v[b], EdgeCurve::Line)));
+            let up = [(0, true), (1, true), (2, true), (3, true), (4, true)];
+            // Clockwise from above, and the sliver the other way.
+            let away = [
+                (1, true),
+                (2, true),
+                (8, false),
+                (7, false),
+                (6, false),
+                (5, false),
+                (10, false),
+            ];
+            let sliver = [(5, true), (6, true), (9, false), (11, false)];
+            let plane = |z: f64| FaceSurface::Plane {
+                normal: Vec3::new(0.0, 0.0, z),
+                d: 2.0 * z,
+            };
+            let mut wire = |steps: &[(usize, bool)]| {
+                let run = steps.iter().map(|&(e, f)| OrientedEdge::new(edges[e], f));
+                topo.add_wire(Wire::new(run.collect(), true).unwrap())
+            };
+            let [up, away, sliver] = [wire(&up), wire(&away), wire(&sliver)];
+            let faces = [
+                topo.add_face(Face::new(up, Vec::new(), plane(1.0))),
+                topo.add_face(Face::new_reversed(away, Vec::new(), plane(-1.0))),
+                topo.add_face(Face::new_reversed(sliver, Vec::new(), plane(-1.0))),
+            ];
+            let group = order.map(|i| faces[i]);
+            let surface = topo.face(group[0]).unwrap().surface().clone();
+            let merged =
+                merge_group_with_holes(&mut topo, &group, &surface, &UnifyOptions::default())
+                    .unwrap()
+                    .unwrap();
+            assert_eq!(merged.len(), 1, "{order:?}");
+            let face = topo.face(merged[0]).unwrap();
+            let area = brepkit_topology::planar::wire_area_2d(
+                &topo,
+                face.outer_wire(),
+                Vec3::new(1.0, 0.0, 0.0),
+                Vec3::new(0.0, 1.0, 0.0),
+            )
+            .unwrap()
+            .unwrap();
+            let expected = 3.0 - 1.5 * THIN;
+            let expected = if order[0] == 0 { expected } else { -expected };
+            assert!((area - expected).abs() < 1e-12, "{order:?}: {area}");
         }
     }
 }
