@@ -15,10 +15,10 @@ use crate::nurbs::projection::{
 use crate::nurbs::surface::NurbsSurface;
 use crate::vec::{Point3, Vec3};
 
-use super::chaining::{Section, build_curves_from_chains, chain_traced_segments};
+use super::chaining::{Ends, Section, build_curves_from_chains, chain_traced_segments};
 use super::curve_surface::intersect_curve_surface;
 use super::surface_marching::{
-    constrain_param, constrain_state, march_with_branches, near_existing_segment,
+    constrain_param, constrain_state, march_with_branches, marches_far, near_existing_segment,
     on_existing_trace, surface_newton_step,
 };
 use super::{IntersectionCurve, IntersectionPoint, MAX_NEWTON_ITER, MAX_QUEUE_SIZE, MAX_SEGMENTS};
@@ -474,12 +474,27 @@ fn sections_of(
         .flat_map(|seg| seg.windows(2))
         .map(|w| (w[1].point - w[0].point).length())
         .fold(0.0_f64, f64::max);
-    let mut chains = chain_traced_segments(
-        traced_segments,
-        dedup_dist,
-        dedup_dist + longest_step,
-        &between,
-    );
+    let far = marches_far(surface1, surface2, march_step);
+    let join = (!far).then_some(dedup_dist + longest_step);
+    // A closed direction has a seam in place of a rim.
+    let on_rim = |p: &IntersectionPoint| {
+        let at = |t: f64, (min, max): (f64, f64), closed: bool| {
+            !closed && (t - min).min(max - t) <= 1e-9 * (max - min)
+        };
+        [(surface1, p.param1), (surface2, p.param2)]
+            .iter()
+            .any(|(s, (u, v))| {
+                at(*u, s.domain_u(), s.is_periodic_u()) || at(*v, s.domain_v(), s.is_periodic_v())
+            })
+    };
+    let straight = |a: &IntersectionPoint, b: &IntersectionPoint| {
+        off(a.point + (b.point - a.point) * 0.5, a).is_some_and(|off| off <= tolerance)
+    };
+    let ends = Ends {
+        on_rim: &on_rim,
+        straight: &straight,
+    };
+    let mut chains = chain_traced_segments(traced_segments, dedup_dist, join, &between, &ends);
     chains.extend(bridges);
     if chains.is_empty() {
         return Ok(Vec::new());
@@ -491,6 +506,7 @@ fn sections_of(
             off: &off,
             settle: &settle,
         },
+        far,
     )
 }
 

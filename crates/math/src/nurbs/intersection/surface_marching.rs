@@ -505,6 +505,29 @@ fn perturbation_tangent(
 /// — the two must move together.
 const NONPERIODIC_CLAMP_MARGIN: f64 = 0.001;
 
+/// The share of a parameter's span a long march's steps may grow to along it.
+const LONG_STEP: f64 = 1.0 / 400.0;
+
+/// How many times the budget of steps a march over a wide span has.
+const LONG_BUDGET: usize = 4;
+
+/// How many steps a long march takes between doublings of its longest step.
+const STEPS_PER_DOUBLING: usize = 10;
+
+/// The spans of the two surfaces' parameters.
+fn spans(s1: &NurbsSurface, s2: &NurbsSurface) -> [f64; 4] {
+    [s1.domain_u(), s1.domain_v(), s2.domain_u(), s2.domain_v()].map(|(min, max)| max - min)
+}
+
+/// Whether a march in steps from `step_size` on would spend its budget part
+/// of the way along the widest of the two surfaces' parameters, so that its
+/// steps grow.
+pub(super) fn marches_far(s1: &NurbsSurface, s2: &NurbsSurface, step_size: f64) -> bool {
+    #[allow(clippy::cast_precision_loss)]
+    let half_way = 4.0 * step_size * (MAX_MARCH_STEPS / 2) as f64;
+    spans(s1, s2).into_iter().fold(0.0, f64::max) > half_way
+}
+
 /// Constrain a parameter value to the domain, wrapping if periodic or
 /// clamping if not.
 ///
@@ -615,7 +638,27 @@ fn march_direction(
     // near-tangential cases -- thousands of tiny steps each requiring
     // full RKF45 + Newton cycles.
     let h_min = (step_size * 1e-3).max(tolerance);
-    let max_h = step_size * 4.0;
+    let short_h = step_size * 4.0;
+    let mut max_h = short_h;
+    // The step is a length in the surfaces' parameters. On a surface whose
+    // parameters run to hundreds the budget of steps would end the march part
+    // of the way along, and a section read every 0.4 mm of metres is slow to
+    // use. So there the longest step grows, along each parameter up to a share
+    // of its own span (a wall's height may run to hundreds and its length
+    // over 1), and the budget is larger. A step that grew must still turn
+    // little, and its chord sag from the curve by less than half a step, the
+    // distance a seed or a retrace is known at: one that does not may have cut
+    // off a bend, and is taken again from where it started.
+    let far = marches_far(s1, s2, step_size);
+    let longest = spans(s1, s2).map(|span| short_h.max(span * LONG_STEP));
+    let (max_steps, long_h) = if far {
+        (
+            max_steps * LONG_BUDGET,
+            longest.into_iter().fold(0.0, f64::max),
+        )
+    } else {
+        (max_steps, short_h)
+    };
     // Angular thresholds in radians for curvature adaptation.
     let max_angle = 10.0_f64.to_radians(); // halve step if tangent turns > 10 deg
     let min_angle = 2.0_f64.to_radians(); // double step if tangent turns < 2 deg
@@ -635,12 +678,17 @@ fn march_direction(
         }
     };
 
+    let from_seed = prev_tangent;
+
     let mut total_evals = 0_usize;
     let max_evals = max_steps * 3;
     let mut turning_points_count = 0_usize;
     let mut closed_loop = false;
 
-    for _ in 0..max_steps {
+    for step in 0..max_steps {
+        if step % STEPS_PER_DOUBLING == STEPS_PER_DOUBLING - 1 {
+            max_h = (max_h * 2.0).min(long_h);
+        }
         let y = [
             current.param1.0,
             current.param1.1,
@@ -660,6 +708,16 @@ fn march_direction(
             };
 
             let (y4, y5) = result;
+
+            if h > short_h {
+                let over = (0..4)
+                    .map(|i| (y4[i] - y[i]).abs() / longest[i])
+                    .fold(0.0, f64::max);
+                if over > 1.01 {
+                    h = (h / over).max(short_h);
+                    continue;
+                }
+            }
 
             // Compute error estimate.
             let err = ((y5[0] - y4[0]).powi(2)
@@ -732,6 +790,7 @@ fn march_direction(
             if let (Some(prev_t), Some(cur_t)) = (prev_tangent, cur_tangent) {
                 let cos_angle = prev_t.dot(cur_t).clamp(-1.0, 1.0);
                 let angle = cos_angle.acos();
+                let sag = (refined.point - current.point).length() * angle / 8.0;
 
                 if cos_angle < 0.0 {
                     // Turning point detected: tangent reversed direction.
@@ -763,6 +822,9 @@ fn march_direction(
                         break;
                     }
                     continue;
+                } else if accepted_h > short_h && (angle > max_angle || sag > step_size / 2.0) {
+                    h = (accepted_h * 0.5).max(short_h);
+                    continue;
                 } else if angle > max_angle && h > h_min {
                     // High curvature -- reduce step size for next iteration.
                     h = (h * 0.5).max(h_min);
@@ -771,6 +833,13 @@ fn march_direction(
                     h = (h * 2.0).min(max_h);
                 }
                 // Otherwise keep current step size.
+                if max_h > short_h {
+                    if sag > step_size / 4.0 {
+                        h = h.min((accepted_h * 0.5).max(short_h));
+                    } else if sag > step_size / 16.0 {
+                        h = h.min(accepted_h.max(short_h));
+                    }
+                }
             }
 
             prev_tangent = cur_tangent;
@@ -808,10 +877,13 @@ fn march_direction(
                 // winds the loop again until its step budget runs out. The
                 // step's chord sags from the curve by under 2% of its length
                 // (the tangent turns at most 10 degrees a step), so a chord
-                // passing within 5% of its length of the seed crossed it.
-                let step_len = (refined.point - current.point).length();
+                // passing within 5% of its length of the seed crossed it. On
+                // the other side of a narrow loop, which can lie nearer to a
+                // step that grew, the march runs the other way.
+                let chord = refined.point - current.point;
                 let passes_seed = point_to_segment_dist(seed.point, current.point, refined.point)
-                    < (0.05 * step_len).max(tolerance * 100.0);
+                    < (0.05 * chord.length()).max(tolerance * 100.0)
+                    && (accepted_h <= short_h || from_seed.is_none_or(|t| t.dot(chord) > 0.0));
 
                 if near_seed || near_first_seg || passes_seed {
                     // Close the loop by adding the seed point.

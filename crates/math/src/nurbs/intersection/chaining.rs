@@ -6,8 +6,64 @@ use crate::nurbs::curve::NurbsCurve;
 use crate::nurbs::fitting::{chord_length_params, interpolate};
 use crate::vec::{Point3, Vec3};
 
-use super::surface_marching::{Between, on_existing_trace};
+use super::surface_marching::{Between, on_existing_trace, point_to_segment_dist};
 use super::{IntersectionCurve, IntersectionPoint};
+
+/// How many steps back from a march's end its own steps are read.
+const END_STEPS: usize = 4;
+
+/// The least cosine between a chain's way out of its end and the gap to the
+/// chain that runs on from it.
+const RUNS_ON: f64 = 0.5;
+
+/// A chain's end.
+#[derive(Clone, Copy)]
+struct End {
+    point: Point3,
+    /// The unit way out of the chain.
+    out: Vec3,
+    /// How long the chain's steps are beside it.
+    step: f64,
+    /// Whether it lies on a patch's rim, where the section itself ends.
+    on_rim: bool,
+    at: IntersectionPoint,
+}
+
+/// What a chain's ends are read against.
+pub(super) struct Ends<'a> {
+    /// Whether a point lies on a patch's rim.
+    pub on_rim: &'a dyn Fn(&IntersectionPoint) -> bool,
+    /// Whether the middle of the straight way between two points lies on both
+    /// surfaces.
+    pub straight: &'a dyn Fn(&IntersectionPoint, &IntersectionPoint) -> bool,
+}
+
+/// The first and the last end of a chain, its steps `at_ends` long there.
+fn ends_of(
+    chain: &[IntersectionPoint],
+    at_ends: [f64; 2],
+    on_rim: &dyn Fn(&IntersectionPoint) -> bool,
+) -> [End; 2] {
+    let out = |end: Point3, mut inner: std::slice::Iter<'_, IntersectionPoint>, back: bool| {
+        let far = |p: &&IntersectionPoint| (end - p.point).length() > 1e-9;
+        let before = if back {
+            inner.rfind(far)
+        } else {
+            inner.find(far)
+        };
+        before
+            .and_then(|p| (end - p.point).normalize().ok())
+            .unwrap_or(Vec3::new(0.0, 0.0, 0.0))
+    };
+    let (first, last) = (&chain[0], &chain[chain.len() - 1]);
+    [(first, false, at_ends[0]), (last, true, at_ends[1])].map(|(end, back, step)| End {
+        point: end.point,
+        out: out(end.point, chain.iter(), back),
+        step,
+        on_rim: on_rim(end),
+        at: *end,
+    })
+}
 
 /// Assemble the marcher's traced segments into ordered chains.
 ///
@@ -18,34 +74,75 @@ use super::{IntersectionCurve, IntersectionPoint};
 /// points of a later segment within `near` of an earlier one (a seed just
 /// past that segment's end re-tracing it) are dropped, splitting it where
 /// they fall, `between` telling where the section runs between two points of
-/// a segment; chains whose ends meet within `join` are then concatenated.
+/// a segment; chains whose ends meet within `join` are then concatenated, if
+/// the gap between them runs on along both: the ends of two sections that
+/// leave a patch side by side have it across them. At a sharp fold it runs on
+/// along one of them, and is `straight`. Two ends `on_rim` of a patch, further
+/// apart than `near`, are where the section leaves the patch and where it
+/// comes back: a section that grazes out over an edge runs on along the gap
+/// between them. They are joined only where the gap is `straight`, the section
+/// touching the edge.
+///
+/// `join` is `None` for marches whose steps differ widely in length: two ends
+/// then meet within `near` past the longer of their own steps. A longest step
+/// far off along the section would join two sections across the gap between
+/// them.
 pub(super) fn chain_traced_segments(
     segments: Vec<Vec<IntersectionPoint>>,
     near: f64,
-    join: f64,
+    join: Option<f64>,
     between: Between,
+    ends: &Ends<'_>,
 ) -> Vec<Vec<IntersectionPoint>> {
     let mut chains: Vec<Vec<IntersectionPoint>> = Vec::new();
+    // How long the step at each chain's two ends is: the one its trim cut, or
+    // the longest of its last few where nothing was cut (a march shortens its
+    // steps up to where it ends).
+    let mut steps: Vec<[f64; 2]> = Vec::new();
     for segment in segments {
-        let mut runs = Vec::new();
-        let mut run: Vec<IntersectionPoint> = Vec::new();
-        for p in segment {
-            if on_existing_trace(&chains, &p, near, between) {
-                if run.len() >= 2 {
-                    runs.push(std::mem::take(&mut run));
-                } else {
-                    run.clear();
+        let mut runs: Vec<(usize, usize)> = Vec::new();
+        let mut from = 0;
+        for (k, p) in segment.iter().enumerate() {
+            if on_existing_trace(&chains, p, near, between) {
+                if k - from >= 2 {
+                    runs.push((from, k));
                 }
-            } else {
-                run.push(p);
+                from = k + 1;
             }
         }
-        if run.len() >= 2 {
-            runs.push(run);
+        if segment.len() - from.min(segment.len()) >= 2 {
+            runs.push((from, segment.len()));
         }
-        chains.extend(runs);
+        let step = |k: usize| (segment[k + 1].point - segment[k].point).length();
+        for (from, to) in runs {
+            let few = |ks: std::ops::Range<usize>| ks.map(step).fold(0.0, f64::max);
+            steps.push([
+                if from > 0 {
+                    step(from - 1)
+                } else {
+                    few(from..(from + END_STEPS).min(to - 1))
+                },
+                if to < segment.len() {
+                    step(to - 1)
+                } else {
+                    few((to - 1).saturating_sub(END_STEPS).max(from)..to - 1)
+                },
+            ]);
+            chains.push(segment[from..to].to_vec());
+        }
     }
-    let meets = |a: Point3, b: Point3| (a - b).length() < join;
+    let reach = |a: f64, b: f64| join.unwrap_or_else(|| near + a.max(b));
+    let meets = |a: End, b: End| {
+        let gap = b.point - a.point;
+        let length = gap.length();
+        if length < near {
+            return true;
+        }
+        let on = [gap.dot(a.out), -gap.dot(b.out)].map(|along| along >= RUNS_ON * length);
+        length < reach(a.step, b.step)
+            && (on[0] || on[1])
+            && (on[0] && on[1] && !(a.on_rim && b.on_rim) || (ends.straight)(&a.at, &b.at))
+    };
     'join: loop {
         for i in 0..chains.len() {
             for j in 0..chains.len() {
@@ -58,25 +155,31 @@ pub(super) fn chain_traced_segments(
                 if (first_i - last_i).length() < 1e-12 || (first_j - last_j).length() < 1e-12 {
                     continue;
                 }
-                let joined = if meets(last_i, first_j) {
+                let [head_i, tail_i] = ends_of(&chains[i], steps[i], ends.on_rim);
+                let [head_j, tail_j] = ends_of(&chains[j], steps[j], ends.on_rim);
+                let joined = if meets(tail_i, head_j) {
                     Some((false, false))
-                } else if meets(last_i, last_j) {
+                } else if meets(tail_i, tail_j) {
                     Some((false, true))
-                } else if meets(first_i, first_j) {
+                } else if meets(head_i, head_j) {
                     Some((true, false))
                 } else {
                     None
                 };
                 if let Some((flip_i, flip_j)) = joined {
                     let mut tail = chains.remove(j);
+                    let mut tail_steps = steps.remove(j);
                     let i = if j < i { i - 1 } else { i };
                     if flip_j {
                         tail.reverse();
+                        tail_steps.reverse();
                     }
                     if flip_i {
                         chains[i].reverse();
+                        steps[i].reverse();
                     }
                     chains[i].extend(tail);
+                    steps[i][1] = tail_steps[1];
                     continue 'join;
                 }
             }
@@ -89,7 +192,7 @@ pub(super) fn chain_traced_segments(
     // step wide, where the second piece's end beside the first's start was
     // trimmed as a re-trace). It is closed there; a hairpin's ends lie side
     // by side, the gap across them.
-    for chain in &mut chains {
+    for (chain, at_ends) in chains.iter_mut().zip(&steps) {
         let n = chain.len();
         if n < 4 {
             continue;
@@ -98,7 +201,7 @@ pub(super) fn chain_traced_segments(
         let (before, last) = (chain[n - 2].point, chain[n - 1].point);
         let gap = first - last;
         let length = gap.length();
-        if length < 1e-12 || length >= join {
+        if length < 1e-12 || length >= reach(at_ends[0], at_ends[1]) {
             continue;
         }
         let along = |a: Vec3, b: Vec3| {
@@ -127,11 +230,13 @@ pub(super) struct Section<'a> {
 /// exactly (the plane x NURBS grid scan links crossings through shared
 /// cells): its distance threshold cannot separate a sampling gap along one
 /// branch from two genuinely-close branches, and no statistic fixes that.
-/// Each fit holds `tolerance` against `section` (see [`fit_within`]).
+/// Each fit holds `tolerance` against `section` (see [`fit_within`]). `far`
+/// is for chains marched in steps that grow ([`fit_marched`]).
 pub(super) fn build_curves_from_chains(
     chains: &[Vec<IntersectionPoint>],
     tolerance: f64,
     section: &Section<'_>,
+    far: bool,
 ) -> Result<Vec<IntersectionCurve>, MathError> {
     let mut curves = Vec::with_capacity(chains.len());
 
@@ -151,14 +256,108 @@ pub(super) fn build_curves_from_chains(
             continue;
         }
 
-        let curve = fit_within(&mut deduped, tolerance, section)?;
-        curves.push(IntersectionCurve {
-            curve,
-            points: deduped,
-        });
+        let (curve, points) = if far {
+            fit_marched(deduped, tolerance, section)?
+        } else {
+            (fit_within(&mut deduped, tolerance, section)?, deduped)
+        };
+        curves.push(IntersectionCurve { curve, points });
     }
 
     Ok(curves)
+}
+
+/// A marched chain of more points than this is thinned before it is fitted.
+const LONG_CHAIN: usize = 256;
+
+/// About how many points a long chain is thinned to where it runs straight.
+const THINNED: usize = 64;
+
+/// How far a point dropped from a chain may stand off the chord over it, over
+/// the chord's length.
+const THIN_SAG: f64 = 0.01;
+
+/// A long marched chain without most of its points where it runs nearly
+/// straight, `None` for a short one.
+///
+/// A march's points lie as close as it needs to follow the section and to
+/// tell a retrace, not as a curve through them needs: a section metres long
+/// came out with a span every few millimetres, and every integral along it
+/// pays for each. [`fit_within`] puts points back wherever the curve through
+/// those left strays from the section.
+fn thinned(chain: &[IntersectionPoint]) -> Option<Vec<IntersectionPoint>> {
+    if chain.len() <= LONG_CHAIN {
+        return None;
+    }
+    let most = chain.len() / THINNED;
+    let mut kept = vec![chain[0]];
+    let mut at = 0;
+    while at + 1 < chain.len() {
+        let mut next = (at + most).min(chain.len() - 1);
+        while next > at + 1 {
+            let (a, b) = (chain[at].point, chain[next].point);
+            let sag = THIN_SAG * (b - a).length();
+            if chain[at + 1..next]
+                .iter()
+                .all(|p| point_to_segment_dist(p.point, a, b) <= sag)
+            {
+                break;
+            }
+            next = at + (next - at) / 2;
+        }
+        kept.push(chain[next]);
+        at = next;
+    }
+    Some(kept)
+}
+
+/// The curve through a marched chain, which may be long and its points
+/// spaced most unevenly, and the points it runs through.
+///
+/// A long chain is thinned first. Where the curve through the points left
+/// does not come within `tolerance` of the section, all of them are fitted;
+/// and where a cubic strays farther than its points' chords do (it swings out
+/// between points a millionth of their neighbours' spacing apart), the chords
+/// are taken.
+pub(super) fn fit_marched(
+    mut chain: Vec<IntersectionPoint>,
+    tolerance: f64,
+    section: &Section<'_>,
+) -> Result<(NurbsCurve, Vec<IntersectionPoint>), MathError> {
+    if let Some(mut few) = thinned(&chain) {
+        let curve = fit_within(&mut few, tolerance, section)?;
+        if stray(&curve, &few, section) <= tolerance {
+            return Ok((curve, few));
+        }
+    }
+    let chords = chain.clone();
+    let curve = fit_within(&mut chain, tolerance, section)?;
+    let off = stray(&curve, &chain, section);
+    if off > tolerance {
+        let positions: Vec<Point3> = chords.iter().map(|p| p.point).collect();
+        let straight = interpolate(&positions, 1)?;
+        if off > stray(&straight, &chords, section) {
+            return Ok((straight, chords));
+        }
+    }
+    Ok((curve, chain))
+}
+
+/// The farthest a curve through `chain` lies off `section` at the quarter
+/// marks between two neighbours.
+fn stray(curve: &NurbsCurve, chain: &[IntersectionPoint], section: &Section<'_>) -> f64 {
+    let positions: Vec<Point3> = chain.iter().map(|p| p.point).collect();
+    let params = chord_length_params(&positions);
+    chain
+        .windows(2)
+        .zip(params.windows(2))
+        .flat_map(|(pair, t)| {
+            [(0.25, 0), (0.5, 0), (0.75, 1)].map(|(f, near)| {
+                (section.off)(curve.evaluate(t[0] + f * (t[1] - t[0])), &pair[near])
+            })
+        })
+        .flatten()
+        .fold(0.0, f64::max)
 }
 
 /// Most points a chain grows to while its fit is refined.

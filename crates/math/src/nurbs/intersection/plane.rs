@@ -476,7 +476,12 @@ pub fn intersect_plane_nurbs_in_region(
             None => to_fit.push(chain),
         }
     }
-    curves.extend(build_curves_from_chains(&to_fit, FIT_TOLERANCE, &section)?);
+    curves.extend(build_curves_from_chains(
+        &to_fit,
+        FIT_TOLERANCE,
+        &section,
+        false,
+    )?);
     // A tiny loop runs where the plane all but touches the surface, so a
     // point can lie close to both well off the loop: its stray is how far
     // settling moves it onto the section.
