@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798884779739,
+  "lastUpdate": 1798886759061,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -88721,6 +88721,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 27049930,
             "range": "± 91809",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "hi@andymai.com",
+            "name": "Andy Aragon",
+            "username": "andymai"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4061dc94a23657a66ee9251c176d5e3582cdcaf7",
+          "message": "fix(wasm): give a point on a plane its own u and v in any direction (#3215)\n\n## What\n\n`projectPointOnSurface` gives x and y as (u, v) on every plane. On an\nupright face, two points above each other get the same (u, v). On a\ntilted face, a distance in (u, v) is too short. `evaluateSurface` used\nother axes, and did not give the point back.\n\nWith this change, each point on a plane has its own (u, v).\n`evaluateSurface` gives the same point again, and a distance in (u, v)\nis the distance in space.\n\nCloses #3125\n\n## The fix\n\nA new function, `parameter_frame` in `crates/topology/src/planar.rs`,\ngives two unit axes in the plane, square to each other. Their cross\nproduct is the normal that points out of the solid. Three functions in\n`crates/wasm/src/bindings/query.rs` use them for a plane:\n\n- `projectPointOnSurface` and `evaluateSurface` measure u and v along\nthem, from the foot of the world origin on the plane.\n- `measureCurvatureAtSurface` gives them as the two directions. Before,\nit gave the world X and Y on each plane.\n\nOn a level face that looks up, (u, v) is (x, y), as\n`projectPointOnSurface` gives it on `main`. On one that looks down, (u,\nv) is (x, -y), so that the axes stay right-handed.\n\n## What changes for a caller\n\n`evaluateSurface` gives another point for the same (u, v) on a plane. On\nthe top of a box, u ran along world Y, and now runs along world X. In\nbrepjs, `planeThrough` in `src/2d/blueprints/blueprint.ts` reads its\naxes from this function. So a profile that is not symmetric turns by 90\ndegrees there. `FaceSketcher` and `sketchOnFace` also turn by 90 degrees\non a plane.\n\n`tessellateSolidUV` measured a plane's (u, v) from the first corner of\nthe face, along axes of its own. Now each mesh (u, v) of a plane is the\none that `evaluateSurface` takes. So a texture on a plane face can move\nand turn.\n\n`getNurbsSurfaceData` keeps its own axes on a face that is stored as a\nplane, and its comment now says so.\n\n## How verified\n\n- A new test reads each face of a box with a pocket. The box stands as\nbuilt, turned by 45 degrees about Y, turned about two axes, and\nmirrored. Each corner comes back to 1e-9, and each distance between\ncorners is right to 1e-9. On `main`, this test fails at the first face.\n- The same test makes sure that the two axes and the normal are\nright-handed on each face.\n- It also puts each mesh (u, v) of these faces into `evaluateSurface`,\nand gets the mesh's point back.\n- A second test gives the axes a normal two units long. They stay one\nunit long.\n- The unit tests of `brepkit-wasm` and `brepkit-operations` pass (1734).",
+          "timestamp": "2027-01-02T02:41:01-08:00",
+          "tree_id": "f23d196221e61309ad289c21bb894200a45904da",
+          "url": "https://github.com/andymai/brepkit/commit/4061dc94a23657a66ee9251c176d5e3582cdcaf7"
+        },
+        "date": 1798886747751,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1274600,
+            "range": "± 2797",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1347835,
+            "range": "± 5075",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 19837,
+            "range": "± 117",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 788224,
+            "range": "± 21245",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 29109422,
+            "range": "± 77524",
             "unit": "ns/iter"
           }
         ]
