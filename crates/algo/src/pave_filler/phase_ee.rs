@@ -579,7 +579,9 @@ fn find_edge_edge_crossings(
                 || runs_along((edge_b.curve(), eb), (edge_a.curve(), ea), tol.linear)
         })
     };
-    let mut read = |crossings: &mut Vec<(f64, f64, Point3)>, hit: &ChordApproach| {
+    // Whether the place is one the curves meet at, or may within a file's
+    // tolerance.
+    let mut read = |crossings: &mut Vec<(f64, f64, Point3)>, hit: &ChordApproach| -> bool {
         // A touch stops the refinement on parallel tangents anywhere along
         // the run where the curves keep within the tolerance; it is read at
         // its one point instead, so that each pair that holds it reads it
@@ -602,6 +604,16 @@ fn find_edge_edge_crossings(
                 })
                 .flatten()
         });
+        if refined.is_none()
+            && curves_part(
+                (edge_a.curve(), ea),
+                (edge_b.curve(), eb),
+                (hit.t_a, hit.t_b),
+                tol.linear,
+            )
+        {
+            return false;
+        }
         let (t_a, t_b, pt) = refined.unwrap_or((hit.t_a, hit.t_b, hit.point));
         // One crossing read from two pairs of chords, or a touch where a
         // closed curve's domain wraps read at either end of it, lies at one
@@ -643,6 +655,7 @@ fn find_edge_edge_crossings(
             crossings.push((t_a, t_b, pt));
             matched.push(refined.is_some());
         }
+        true
     };
 
     let mut alongside: Vec<(usize, usize)> = Vec::new();
@@ -678,8 +691,9 @@ fn find_edge_edge_crossings(
                     alongside.push((i, j));
                     alongside_hits.push(hit);
                 } else {
-                    crossed[i * n + j] = Some(hit.t_a);
-                    read(&mut crossings, &hit);
+                    if read(&mut crossings, &hit) {
+                        crossed[i * n + j] = Some(hit.t_a);
+                    }
                     // The two spans can hold another crossing beside it.
                     if reach.is_some_and(|r| r > 0.0) {
                         near.push((i, j));
@@ -1655,6 +1669,33 @@ fn refine(
     } else {
         Refined::Apart
     }
+}
+
+/// Whether two curves keep apart about a place where their sample chords
+/// cross, by more than any edge's tolerance: two edges that leave one vertex
+/// together, a tenth apart over chords a unit long, have chords that cross
+/// where the curves do not.
+///
+/// Each curve's point is moved to the one nearest the other's in turn, which
+/// only brings the two nearer, so curves that meet beside the place never
+/// read as apart.
+fn curves_part(
+    (ca, ea): (&EdgeCurve, &EdgeData),
+    (cb, eb): (&EdgeCurve, &EdgeData),
+    (mut ta, mut tb): (f64, f64),
+    tol: f64,
+) -> bool {
+    let at_a = |t: f64| ca.evaluate_with_endpoints(t, ea.start_pos, ea.end_pos);
+    let at_b = |t: f64| cb.evaluate_with_endpoints(t, eb.start_pos, eb.end_pos);
+    let (turn_a, turn_b) = (whole_turn(ca, ea, tol), whole_turn(cb, eb, tol));
+    for _ in 0..32 {
+        tb = nearest_on((cb, eb), at_a(ta), tb, turn_b);
+        ta = nearest_on((ca, ea), at_b(tb), ta, turn_a);
+        if (at_a(ta) - at_b(tb)).length() <= crate::ds::shape_store::MAX_WIDEN {
+            return false;
+        }
+    }
+    true
 }
 
 /// Whether `curve` over its edge's domain is a whole circle or ellipse,
@@ -4432,6 +4473,30 @@ mod tests {
             xs.sort_by(f64::total_cmp);
             xs
         })
+    }
+
+    /// Two parabolas 0.05 apart up the page, 3e-3 apart where they run
+    /// steepest, sampled at different places: their chords stand up to 0.06
+    /// off them and cross many times, the curves never.
+    #[test]
+    fn chords_that_cross_where_the_curves_do_not_are_no_crossing() {
+        let mut topo = Topology::new();
+        let low = poly_edge(&mut topo, &[0.0, 0.0, 0.25], &[0.0; 3], (0.0, 32.0));
+        let high = poly_edge(&mut topo, &[0.05, 0.0, 0.25], &[0.0; 3], (0.0, 30.0));
+        assert!(crossings(&topo, low, high).is_empty());
+        assert!(crossings(&topo, high, low).is_empty());
+
+        // Dropped by twice as much at the far end, the upper one crosses the
+        // lower once, halfway.
+        let over = poly_edge(
+            &mut topo,
+            &[0.05, -0.1 / 30.0, 0.25],
+            &[0.0; 3],
+            (0.0, 30.0),
+        );
+        let hits = crossings(&topo, low, over);
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert!((hits[0].2.x() - 15.0).abs() < 1e-5, "{hits:?}");
     }
 
     /// The parabola `y = k (x^2 - 1)` crosses `y = 0` at x = -/+ 1 at an
