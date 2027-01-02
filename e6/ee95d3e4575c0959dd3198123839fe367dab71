@@ -1,0 +1,19 @@
+crates/operations/tests/fillet_past_a_step_in_the_wall.rs
+  s_73e8663a51c07e::t_6467fe1d1e210d 145-147
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e6ee95d3e4575c0959dd3198123839fe367dab71",
+  "prompts": {},
+  "sessions": {
+    "s_73e8663a51c07e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "67310d90-d3e4-44fa-b484-a02c614e7cba",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
