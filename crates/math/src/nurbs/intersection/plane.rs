@@ -386,14 +386,20 @@ pub fn intersect_plane_nurbs_in_region(
         }
         let mut current: Vec<IntersectionPoint> = Vec::new();
         for idx in chain {
-            let (u_guess, v_guess) = crossings[idx];
-            if let Some(refined) = refine_plane_surface_point(
-                surface,
-                plane_normal,
-                plane_d,
-                (u_guess, v_guess),
-                pinned[idx],
-            ) {
+            let (u, v) = crossings[idx];
+            // Where the section crosses itself the point is settled, and the
+            // distance's gradient there is all rounding: a step along it
+            // would send the point anywhere on the section.
+            let refined = if junction[idx] {
+                Some(IntersectionPoint {
+                    point: surface.evaluate(u, v),
+                    param1: (u, v),
+                    param2: (0.0, 0.0),
+                })
+            } else {
+                refine_plane_surface_point(surface, plane_normal, plane_d, (u, v), pinned[idx])
+            };
+            if let Some(refined) = refined {
                 current.push(refined);
             } else if current.len() >= 2 {
                 ordered_chains.push(std::mem::take(&mut current));
@@ -1198,11 +1204,11 @@ fn edge_root(at: impl Fn(f64) -> f64, on_plane: f64, da: f64, db: f64) -> f64 {
 /// Evaluations [`edge_root`] takes at most.
 const MAX_EDGE_STEPS: usize = 48;
 
-/// Where the section crosses itself: points within rounding of the plane
-/// where its distance stops changing and curves away from it upward one
-/// way and downward the other. A node whose block of nine has nodes on both
-/// sides of the plane, and whose differences put such a point within a
-/// step and a half of it, seeds Newton for the point.
+/// Where the section crosses itself: points within `on_plane` of the plane,
+/// as the grid's nodes are read, where its distance stops changing and curves
+/// away from it upward one way and downward the other. A node whose block of
+/// nine has nodes on both sides of the plane, and whose differences put such a
+/// point within a step and a half of it, seeds Newton for the point.
 #[allow(clippy::cast_precision_loss)]
 fn self_crossings(
     surface: &NurbsSurface,
@@ -1214,7 +1220,6 @@ fn self_crossings(
     (v_min, v_step): (f64, f64),
 ) -> Vec<(f64, f64)> {
     let n = distances.len();
-    let noise = rounding(surface, normal, d);
     // Curving both ways, not only along a valley, by the ratio of the
     // eigenvalues' product to their squares' sum.
     let saddle = |(fuu, fuv, fvv): (f64, f64, f64)| {
@@ -1258,7 +1263,7 @@ fn self_crossings(
             };
             let p = surface.evaluate(u, v);
             if settled
-                && (normal.dot(Vec3::new(p.x(), p.y(), p.z())) - d).abs() <= noise
+                && (normal.dot(Vec3::new(p.x(), p.y(), p.z())) - d).abs() <= on_plane
                 && saddle((
                     huu * u_step * u_step,
                     huv * u_step * v_step,

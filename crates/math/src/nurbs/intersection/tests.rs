@@ -3838,3 +3838,69 @@ fn a_curve_beside_a_side_runs_out_through_the_next() {
         }
     }
 }
+
+/// A patch with one side in the plane: over `v` its height is
+/// `v (u - turn) (1 + v)`, so the section is that side and the ruling that
+/// leaves it at `u = turn`. Every curve follows one of the two and none
+/// leaves both, in the plane's own axes, turned out of them and mirrored.
+#[test]
+fn section_turning_off_a_side_in_the_plane_follows_both_branches() {
+    let turned = crate::mat::Mat4::translation(31.0, -17.0, 5.0)
+        * crate::mat::Mat4::rotation_x(0.4)
+        * crate::mat::Mat4::rotation_z(0.7);
+    let poses = [
+        crate::mat::Mat4::identity(),
+        turned,
+        turned * crate::mat::Mat4::scale(-1.0, 1.0, 1.0),
+    ];
+    for (pose, m) in poses.iter().enumerate() {
+        for turn in [0.0853, 0.21, 0.3, 0.47, 0.66, 0.9147] {
+            // Quadratic in both: `v (1 + v)` has Bezier heights 0, 1/2, 2.
+            let points: Vec<Vec<Point3>> = [0.0, 0.5, 1.0]
+                .iter()
+                .map(|u| {
+                    [(0.0, 0.0), (0.5, 0.5), (1.0, 2.0)]
+                        .iter()
+                        .map(|(v, h)| {
+                            m.mul_point(Point3::new(40.0 * u, 10.0 * v, 5.0 * h * (u - turn)))
+                        })
+                        .collect()
+                })
+                .collect();
+            let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+            let surface =
+                NurbsSurface::new(2, 2, knots.clone(), knots, points, vec![vec![1.0; 3]; 3])
+                    .unwrap();
+            let at = |x, y, z| m.mul_point(Point3::new(x, y, z));
+            let origin = at(0.0, 0.0, 0.0);
+            let normal = (at(0.0, 0.0, 1.0) - origin).normalize().unwrap();
+            let d = normal.dot(Vec3::new(origin.x(), origin.y(), origin.z()));
+            let (along, across) = (at(1.0, 0.0, 0.0) - origin, at(0.0, 1.0, 0.0) - origin);
+            let what = format!("pose {pose}, turn {turn}");
+
+            let curves = intersect_plane_nurbs(&surface, normal, d, 32).unwrap();
+            let mut reached = [f64::INFINITY; 2];
+            for found in &curves {
+                let (t0, t1) = found.curve.domain();
+                let (mut off_side, mut off_ruling) = (0.0_f64, 0.0_f64);
+                for k in 0..=400 {
+                    let t = t0 + (t1 - t0) * f64::from(k) / 400.0;
+                    let p = found.curve.evaluate(t) - origin;
+                    let (x, y) = (p.dot(along), p.dot(across));
+                    off_side = off_side.max(y.abs());
+                    off_ruling = off_ruling.max((x - 40.0 * turn).abs());
+                    reached[0] = reached[0].min((x - 40.0 * turn).hypot(y));
+                    reached[1] = reached[1].min((x - 40.0 * turn).hypot(y - 10.0));
+                }
+                assert!(
+                    off_side.min(off_ruling) < 1e-6,
+                    "{what}: a curve {off_side} off the side and {off_ruling} off the ruling"
+                );
+            }
+            assert!(
+                reached.iter().all(|&r| r < 1e-6),
+                "{what}: the ruling's ends are missed by {reached:?}"
+            );
+        }
+    }
+}
