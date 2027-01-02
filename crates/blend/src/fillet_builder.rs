@@ -5167,6 +5167,8 @@ fn build_in_place(
     Ok(crate::kinked_rim::report_by_pick(result, &pieces))
 }
 
+pub use tangent_hand_over::with_even_bridges;
+
 /// The kinks, in degrees, the rounds along a kinked wall are tried handing
 /// over at, smallest first: a wider one takes corners a narrower one builds
 /// as they are, and can spoil them.

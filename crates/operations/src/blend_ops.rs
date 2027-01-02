@@ -445,11 +445,21 @@ fn fillet_at_kinks(
     radius: f64,
 ) -> Result<Option<BlendResult>, OperationsError> {
     if brepkit_blend::fillet_builder::run_on_at_a_kink(topo, edges)? {
+        // At each width, rounds kept to their ball up to the hand-over, then,
+        // where no such build holds, rounds bridged to it in even steps.
         for &degrees in &brepkit_blend::fillet_builder::KINK_STEPS {
-            if let Ok(result) = fillet_built(topo, solid, edges, radius, degrees)
-                && result.failed.is_empty()
-            {
-                return Ok(Some(result));
+            for evenly in [false, true] {
+                let mut build = || fillet_built(topo, solid, edges, radius, degrees);
+                let built = if evenly {
+                    brepkit_blend::fillet_builder::with_even_bridges(build)
+                } else {
+                    build()
+                };
+                if let Ok(result) = built
+                    && result.failed.is_empty()
+                {
+                    return Ok(Some(result));
+                }
             }
         }
     }

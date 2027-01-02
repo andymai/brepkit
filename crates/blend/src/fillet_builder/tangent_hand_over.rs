@@ -45,6 +45,27 @@ use crate::walker::interpolate_blend_surface;
 use super::junction_carry::walk_plane_uv;
 use super::{band_side, outward_plane, spine_ends_at};
 
+thread_local! {
+    /// Whether rounds are bridged in even steps, see [`with_even_bridges`].
+    static EVENLY: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Runs `build` with each round bridged to its hand-over at a kink in even
+/// steps.
+///
+/// Its centre goes straight on to the common section's. Such a round leaves its ball by more, but its outline holds at some kinks of a fraction
+/// of a degree where one kept to its ball crosses itself.
+pub fn with_even_bridges<T>(build: impl FnOnce() -> T) -> T {
+    struct Back(bool);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            EVENLY.set(self.0);
+        }
+    }
+    let _back = Back(EVENLY.replace(true));
+    build()
+}
+
 /// Walls whose normals differ by less than this along their common edge
 /// meet tangentially there.
 const TANGENT_COS: f64 = 1.0 - 1e-6;
@@ -88,6 +109,14 @@ type Foot = (Point3, (f64, f64), Vec3);
 /// parameters there.
 type EdgeBall = (Point3, Point3, Point3, Uv);
 
+/// The ball resting on two faces: its centre, and each contact with the
+/// face's parameters there.
+type FaceBall = (Point3, [(Point3, Uv); 2]);
+
+/// The shortest of the steps graded from a bridge's to the walk's, as a
+/// share of the walk's: a bridge of no length has none.
+const MIN_GRADE: f64 = 1e-6;
+
 /// A surface's parameters.
 type Uv = (f64, f64);
 
@@ -119,6 +148,43 @@ pub(super) fn foot(
         uv,
         if face.is_reversed() { -normal } else { normal },
     )))
+}
+
+/// The ball of `radius` resting on both `faces`, nearest the centre `guess`,
+/// with its contacts and their parameters; on the side of each face `guess`
+/// is on.
+fn ball_on_faces(
+    topo: &Topology,
+    faces: [FaceId; 2],
+    radius: f64,
+    guess: Point3,
+) -> Result<Option<FaceBall>, BlendError> {
+    const ROUNDS: usize = 30;
+    let mut centre = guess;
+    for _ in 0..ROUNDS {
+        let (Some(a), Some(b)) = (foot(topo, faces[0], centre)?, foot(topo, faces[1], centre)?)
+        else {
+            return Ok(None);
+        };
+        let (off_a, off_b) = (centre - a.0, centre - b.0);
+        let (Ok(na), Ok(nb)) = (off_a.normalize(), off_b.normalize()) else {
+            return Ok(None);
+        };
+        let (miss_a, miss_b) = (radius - off_a.length(), radius - off_b.length());
+        if miss_a.abs().max(miss_b.abs()) <= 1e-10 * radius.max(1.0) {
+            return Ok(Some((centre, [(a.0, a.1), (b.0, b.1)])));
+        }
+        // The least move, in the plane of the two normals, that puts both
+        // distances right.
+        let cos = na.dot(nb);
+        let det = 1.0 - cos * cos;
+        if det <= 1e-12 {
+            return Ok(None);
+        }
+        centre =
+            centre + na * ((miss_a - cos * miss_b) / det) + nb * ((miss_b - cos * miss_a) / det);
+    }
+    Ok(None)
 }
 
 /// The edge at `vertex` between `wa` and `wb` along which they are tangent
@@ -351,6 +417,15 @@ fn straight_rebuilt(
     out.pcurve2 = pcurve(n2, first.p2, last.p2)?;
     out.sections = vec![first, last];
     Ok(Some(out))
+}
+
+/// The length of a round's last step, between the centres of its last two
+/// sections.
+fn last_step(sections: &[CircSection]) -> Option<f64> {
+    let [.., a, b] = sections else {
+        return None;
+    };
+    Some((b.center - a.center).length())
 }
 
 /// The stripe's band, contacts and sections rebuilt through `sections`.
@@ -616,49 +691,207 @@ fn hand_over(
                 t,
             }))
         };
-    // At a kink the common section leans off each round's own: sections
-    // between a round's last kept one and it, their centres along the way
-    // and their contacts on the faces, keep the rebuilt band on the faces.
-    let bridge = |s: &Stripe,
+    // A section `share` of the way from one to another: its contacts on the
+    // faces by the points that far between theirs, its centre a radius from
+    // both, on the sections' side of them.
+    let swung = |s: &Stripe,
+                 wall: FaceId,
+                 from: &CircSection,
+                 to: &CircSection,
+                 share: f64|
+     -> Result<Option<CircSection>, BlendError> {
+        let along = |a: Point3, b: Point3| a + (b - a) * share;
+        let (one, two) = if s.face1 == f { (f, wall) } else { (wall, f) };
+        let (Some((p1, uv1, _)), Some((p2, uv2, _))) = (
+            foot(topo, one, along(from.p1, to.p1))?,
+            foot(topo, two, along(from.p2, to.p2))?,
+        ) else {
+            return Ok(None);
+        };
+        let (Some(uv1), Some(uv2)) = (
+            plane_side_uv(s, true, p1, uv1),
+            plane_side_uv(s, false, p2, uv2),
+        ) else {
+            return Ok(None);
+        };
+        let half = (p2 - p1) * 0.5;
+        let middle = p1 + half;
+        let toward = along(from.center, to.center) - middle;
+        let (Ok(across), rise) = (half.normalize(), radius * radius - half.dot(half)) else {
+            return Ok(None);
+        };
+        let Ok(up) = (toward - across * toward.dot(across)).normalize() else {
+            return Ok(None);
+        };
+        if rise <= 0.0 {
+            return Ok(None);
+        }
+        Ok(Some(CircSection {
+            p1,
+            p2,
+            center: middle + up * rise.sqrt(),
+            radius,
+            uv1,
+            uv2,
+            t: from.t + (to.t - from.t) * share,
+        }))
+    };
+    // The ball resting on both faces by the point `share` of the way from
+    // one section's centre to another's.
+    let rolled = |s: &Stripe,
                   wall: FaceId,
                   from: &CircSection,
-                  to: &CircSection|
+                  to: &CircSection,
+                  share: f64|
+     -> Result<Option<CircSection>, BlendError> {
+        let guess = from.center + (to.center - from.center) * share;
+        let Some((center, [on_f, on_w])) = ball_on_faces(topo, [f, wall], radius, guess)? else {
+            return Ok(None);
+        };
+        let (Some(uv_f), Some(uv_w)) = (
+            plane_side_uv(s, s.face1 == f, on_f.0, on_f.1),
+            plane_side_uv(s, s.face1 != f, on_w.0, on_w.1),
+        ) else {
+            return Ok(None);
+        };
+        let (p1, p2, uv1, uv2) = if s.face1 == f {
+            (on_f.0, on_w.0, uv_f, uv_w)
+        } else {
+            (on_w.0, on_f.0, uv_w, uv_f)
+        };
+        Ok(Some(CircSection {
+            p1,
+            p2,
+            center,
+            radius,
+            uv1,
+            uv2,
+            t: from.t + (to.t - from.t) * share,
+        }))
+    };
+    // Even steps between the two sections, each contact the foot of a centre
+    // straight on the way between theirs.
+    let even_bridge = |s: &Stripe,
+                       wall: FaceId,
+                       from: &CircSection,
+                       to: &CircSection|
      -> Result<Option<Vec<CircSection>>, BlendError> {
         const STEPS: u32 = 8;
-        if !kinked {
-            return Ok(Some(Vec::new()));
-        }
         let mut between = Vec::with_capacity(STEPS as usize);
         for k in 1..STEPS {
-            let x = f64::from(k) / f64::from(STEPS);
-            let centre = from.center + (to.center - from.center) * x;
-            let (Some((on_f, uv_f, _)), Some((on_w, uv_w, _))) =
-                (foot(topo, f, centre)?, foot(topo, wall, centre)?)
+            let share = f64::from(k) / f64::from(STEPS);
+            let center = from.center + (to.center - from.center) * share;
+            let (one, two) = if s.face1 == f { (f, wall) } else { (wall, f) };
+            let (Some((p1, uv1, _)), Some((p2, uv2, _))) =
+                (foot(topo, one, center)?, foot(topo, two, center)?)
             else {
                 return Ok(None);
             };
-            let (Some(uv_f), Some(uv_w)) = (
-                plane_side_uv(s, s.face1 == f, on_f, uv_f),
-                plane_side_uv(s, s.face1 != f, on_w, uv_w),
+            let (Some(uv1), Some(uv2)) = (
+                plane_side_uv(s, true, p1, uv1),
+                plane_side_uv(s, false, p2, uv2),
             ) else {
                 return Ok(None);
-            };
-            let (p1, p2, uv1, uv2) = if s.face1 == f {
-                (on_f, on_w, uv_f, uv_w)
-            } else {
-                (on_w, on_f, uv_w, uv_f)
             };
             between.push(CircSection {
                 p1,
                 p2,
-                center: centre,
+                center,
                 radius,
                 uv1,
                 uv2,
-                t: from.t + (to.t - from.t) * x,
+                t: from.t + (to.t - from.t) * share,
             });
         }
         Ok(Some(between))
+    };
+    // At a kink the common section's ball stands off the walls by a hair, and
+    // its contact on the wall, on the edge, lies as far past a rolling ball's
+    // as the radius times half the kink. The ball rolls on from the round's
+    // last kept section (its step `step`) to the common one, each step at
+    // most twice the one before; over the last stretch, twice the contact's
+    // swing long, the arc swings out to the common one by the square of the
+    // way, so neither contact stops or turns back.
+    let bridge = |s: &Stripe,
+                  wall: FaceId,
+                  from: &CircSection,
+                  to: &CircSection,
+                  step: Option<f64>|
+     -> Result<Option<Vec<CircSection>>, BlendError> {
+        const SWINGING: f64 = 8.0;
+        const MOST: usize = 64;
+        if !kinked {
+            return Ok(Some(Vec::new()));
+        }
+        if EVENLY.get() {
+            return even_bridge(s, wall, from, to);
+        }
+        let length = (to.center - from.center).length().max(1e-300);
+        let Some(last) = rolled(s, wall, from, to, 1.0)? else {
+            return Ok(None);
+        };
+        let swing = (to.p1 - last.p1).length().max((to.p2 - last.p2).length());
+        let stretch = (2.0 * swing / length).clamp(MIN_GRADE, 1.0);
+        let even = stretch / SWINGING;
+        let mut step = step.map_or(even, |step| (2.0 * step / length).max(even / 64.0));
+        let mut between = Vec::new();
+        let mut share = 0.0;
+        for _ in 0..MOST {
+            // No longer a step than leaves the next ones room to shorten.
+            let room = ((1.0 - stretch - share) / 2.0).max(even);
+            step = step.min(room);
+            share += step;
+            if share > 1.0 - even / 2.0 {
+                break;
+            }
+            let Some(mut section) = rolled(s, wall, from, to, share)? else {
+                return Ok(None);
+            };
+            let out = (share - (1.0 - stretch)) / stretch;
+            if out > 0.0 {
+                let t = section.t;
+                let Some(swung) = swung(s, wall, &section, to, out * out)? else {
+                    return Ok(None);
+                };
+                section = CircSection { t, ..swung };
+            }
+            between.push(section);
+            step *= 2.0;
+        }
+        Ok(Some(between))
+    };
+    // The bridge's sections lie far closer than the walk's: between the last
+    // two sections kept, more where the ball rolls on both faces, each twice
+    // as far from the bridge as the one before. Straight from the bridge's
+    // steps to the walk's, the one cubic through them all swings off the
+    // round over the walk's next steps.
+    let graded = |s: &Stripe,
+                  wall: FaceId,
+                  sections: &mut Vec<CircSection>,
+                  next: &CircSection|
+     -> Result<(), BlendError> {
+        let [.., before, from] = sections.as_slice() else {
+            return Ok(());
+        };
+        if EVENLY.get() {
+            return Ok(());
+        }
+        let (before, from) = (before.clone(), from.clone());
+        let step = (before.center - from.center).length();
+        let mut share = (next.center - from.center).length() / step.max(1e-300);
+        let mut added = Vec::new();
+        #[allow(clippy::while_float)]
+        while share > MIN_GRADE && share < 0.5 {
+            let Some(section) = rolled(s, wall, &from, &before, share)? else {
+                return Ok(());
+            };
+            added.push(section);
+            share *= 2.0;
+        }
+        sections.pop();
+        sections.extend(added.into_iter().rev());
+        sections.push(from);
+        Ok(())
     };
     let mut out = Vec::with_capacity(2);
     for (s, e, wall, past) in [(a, &ea, wa, past_a), (b, &eb, wb, past_b)] {
@@ -713,9 +946,13 @@ fn hand_over(
             let Some(last) = section_for(s, wall, t)? else {
                 return Ok(None);
             };
-            let Some(between) = bridge(s, wall, &sections[keep], &last)? else {
+            let Some(between) = bridge(s, wall, &sections[keep], &last, last_step(&sections))?
+            else {
                 return Ok(None);
             };
+            if let Some(next) = between.first() {
+                graded(s, wall, &mut sections, next)?;
+            }
             sections.extend(between);
             sections.push(last);
             let mut run_on: Vec<CircSection> =
@@ -733,9 +970,12 @@ fn hand_over(
             let Some(from) = sections.last().cloned() else {
                 return Ok(None);
             };
-            let Some(between) = bridge(s, wall, &from, &last)? else {
+            let Some(between) = bridge(s, wall, &from, &last, last_step(&sections))? else {
                 return Ok(None);
             };
+            if let Some(next) = between.first() {
+                graded(s, wall, &mut sections, next)?;
+            }
             sections.extend(between);
             sections.push(last);
             beyond[e.which] = rest;
