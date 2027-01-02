@@ -1,0 +1,45 @@
+.claude/skills/module-map/topology.md
+  s_73e8663a51c07e::t_1a84b3840f1e62 16
+.release-please-manifest.json
+  s_73e8663a51c07e::t_3c084c0dd0ae32 2
+CHANGELOG.md
+  s_73e8663a51c07e::t_b75a2008e818a9 3-14
+Cargo.toml
+  s_73e8663a51c07e::t_3c52f2ec51757d 15,58-68
+crates/heal/src/upgrade/unify_same_domain.rs
+  s_73e8663a51c07e::t_9ce1e6eaa4800a 1019-1020,1031-1037,1040-1045,1259-1260,2833-2935
+crates/math/src/nurbs/span_index.rs
+  s_73e8663a51c07e::t_22386ec038965c 404-408,411,414-439,586-601,671-673,682-683,686,690-696,710,716-721,1005-1064
+crates/operations/src/tessellate/edge_sampling.rs
+  s_73e8663a51c07e::t_324790a027ddab 3,893
+crates/operations/src/tessellate/face.rs
+  s_73e8663a51c07e::t_22e41ae4f5fb67 10,359,361-362,366
+crates/operations/tests/boss_with_a_hair_step.rs
+  s_73e8663a51c07e::t_f6e0d288130092 1-70
+crates/topology/src/planar.rs
+  s_73e8663a51c07e::t_644a16e273ffd0 123-142
+crates/wasm/src/bindings/nurbs.rs
+  s_73e8663a51c07e::t_ddeb970ed0ff64 345-346
+crates/wasm/src/bindings/query.rs
+  s_73e8663a51c07e::t_6cc27f6e2ef2cf 826-828,838-840,868-881,1123-1124,1142-1145,1147
+crates/wasm/src/bindings/query/tests.rs
+  s_73e8663a51c07e::t_5417d379c4f577 726-843
+crates/wasm/src/bindings/tessellate.rs
+  s_73e8663a51c07e::t_8c7f1c9c315d9a 164
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "fa49fd84f5bcbc8f43ee4f0debcf6e9f7d0cdc87",
+  "prompts": {},
+  "sessions": {
+    "s_73e8663a51c07e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "67310d90-d3e4-44fa-b484-a02c614e7cba",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
