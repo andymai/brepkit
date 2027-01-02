@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798887051304,
+  "lastUpdate": 1798889104452,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -88829,6 +88829,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 29443016,
             "range": "± 185247",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b9dd45bab7e4b8d7d31f90597a4a2ad9ed18cb2a",
+          "message": "fix(check): integrate a cone face exactly through its apex (#3214)\n\n## What\n\nThe exact area and volume integral of a cone face gave up in about half\nof the poses when the face's wire runs through the apex. Such a face, a\nslice of a cone, was then measured from a mesh, up to 2e-4 off.\n\n## Why\n\nA cone's angle at its apex is whatever rounding makes of it, so a wire\nthrough the apex can leave it on another turn than it came on. The face\nthen read as winding round the axis, and the integral refused it. A walk\nthat started at the apex also took its first angle from there.\n\n## Fix\n\nThe walk starts at a corner clear of the apex. Where the wire passes\nthrough the apex, a whole turn taken there is taken off what follows it,\nsince it is the same wire.\n\n## Tests\n\n`crates/check/tests/cone_slice_face.rs` reads slices from 0.3 to 6\nradians wide in 24 poses, with the wire started at each of its corners,\nagainst the closed form for area and flux. It fails without the change.\nA slice is its own mirror image up to a turn, so the turned poses stand\nfor the mirrored ones.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes exact area and volume integration of cone faces whose wire runs\nthrough the apex, which previously fell back to mesh measurement in\nabout half of poses with errors up to 2e-4.\n\nThe walk now starts at a corner clear of the apex, and a whole turn\ntaken at the apex is subtracted from what follows it. Because `u` at the\napex is rounding and can differ from its ruling's by half a turn, each\nruling takes its angle from its end off the apex. A new test checks cone\nslices from 0.3 to 6 radians wide in 24 poses, with the wire started at\neach of its corners, against the closed forms for area and flux.\n\n<sup>Written for commit 37164636d83de21362c0da5e9800ce6adbeca034.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3214?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2027-01-02T03:20:34-08:00",
+          "tree_id": "b7ad0ac56ea16ae8cafac42cdec708015079898d",
+          "url": "https://github.com/andymai/brepkit/commit/b9dd45bab7e4b8d7d31f90597a4a2ad9ed18cb2a"
+        },
+        "date": 1798889086831,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 954686,
+            "range": "± 61610",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 995418,
+            "range": "± 40229",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 13567,
+            "range": "± 320",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 607013,
+            "range": "± 28022",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 20377603,
+            "range": "± 141879",
             "unit": "ns/iter"
           }
         ]
