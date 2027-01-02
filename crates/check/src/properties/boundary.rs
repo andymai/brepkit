@@ -94,6 +94,12 @@ pub struct BoundaryEdge<'a> {
     pub to: f64,
 }
 
+impl BoundaryEdge<'_> {
+    pub(super) fn point_at(&self, t: f64) -> Point3 {
+        self.curve.evaluate_with_endpoints(t, self.start, self.end)
+    }
+}
+
 /// The surface, how points map to its `(u, v)`, and where `H` starts.
 pub(super) struct Chart<'a, S: ParametricSurface> {
     pub surface: &'a S,
@@ -1008,16 +1014,16 @@ pub(super) fn reads_along_boundary(topo: &Topology, face: &Face) -> Result<bool,
     let reach = off_surface_reach(s);
     Ok(wires.iter().flatten().all(|edge| {
         edge_pieces(edge).into_iter().all(|(from, to)| {
-            let first = point_on_surface(s, edge, from, None, reach);
+            let first = point_on_surface(s, edge.point_at(from), None, reach);
             first.is_some_and(|uv| {
-                point_on_surface(s, edge, 0.5 * (from + to), Some(uv), reach).is_some()
+                point_on_surface(s, edge.point_at(0.5 * (from + to)), Some(uv), reach).is_some()
             })
         })
     }))
 }
 
 /// How far off a B-spline surface the points of a face's edges may lie.
-fn off_surface_reach(s: &NurbsSurface) -> f64 {
+pub(super) fn off_surface_reach(s: &NurbsSurface) -> f64 {
     let ((u0, u1), (v0, v1)) = (s.domain_u(), s.domain_v());
     let size = (s.evaluate(u1, v1) - s.evaluate(u0, v0))
         .length()
@@ -1025,20 +1031,18 @@ fn off_surface_reach(s: &NurbsSurface) -> f64 {
     1e-6 * size.max(1.0)
 }
 
-/// The `(u, v)` of an edge's point at `t`, by Newton from a neighbour's where
+/// The `(u, v)` of a point `p` of an edge, by Newton from a neighbour's where
 /// that lands within `reach` of the surface, else by a search of the whole
 /// surface. `None` for a point off the surface.
-fn point_on_surface(
+pub(super) fn point_on_surface(
     s: &NurbsSurface,
-    edge: &BoundaryEdge<'_>,
-    t: f64,
+    p: Point3,
     seed: Option<(f64, f64)>,
     reach: f64,
 ) -> Option<(f64, f64)> {
     use brepkit_math::nurbs::projection::{
         project_point_to_surface, project_point_to_surface_from,
     };
-    let p = edge.curve.evaluate_with_endpoints(t, edge.start, edge.end);
     // Far from the origin a point's own rounding passes a fixed tolerance:
     // Newton could not settle, and every point of every edge would take the
     // search.
@@ -1912,7 +1916,7 @@ pub(super) fn nurbs_face_by_boundary(
     };
     let gauss = gauss_legendre_points(8);
     let on = |edge: &BoundaryEdge<'_>, t: f64, seed: Option<(f64, f64)>| {
-        point_on_surface(s, edge, t, seed, reach)
+        point_on_surface(s, edge.point_at(t), seed, reach)
     };
     // Every edge cut into pieces, with the wire it is in: each piece is
     // integrated on its own, from its own seed, so the pieces can be taken at

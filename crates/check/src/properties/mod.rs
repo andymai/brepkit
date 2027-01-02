@@ -5,6 +5,7 @@ pub mod analytic;
 pub mod bbox;
 pub(crate) mod boundary;
 pub mod face_integrator;
+pub mod uv_range;
 
 pub use accumulator::GProps;
 

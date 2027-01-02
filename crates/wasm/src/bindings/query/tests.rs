@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use brepkit_math::vec::Point3;
 
@@ -720,6 +720,407 @@ fn a_point_projects_onto_a_cylinders_wall_exactly() {
             (n[0] - out.x()).abs() < 1e-9 && (n[1] - out.y()).abs() < 1e-9 && n[2].abs() < 1e-9,
             "{target:?}: normal {n:?}"
         );
+    }
+}
+
+/// A box with a pocket in its top, whose floor and walls are reversed faces.
+fn pocketed_box(k: &mut crate::kernel::BrepKernel) -> brepkit_topology::solid::SolidId {
+    use brepkit_operations::boolean::{BooleanOp, boolean};
+    use brepkit_operations::primitives::make_box;
+    let topo = k.topo_mut();
+    let block = make_box(topo, 10.0, 20.0, 30.0).unwrap();
+    let tool = make_box(topo, 4.0, 5.0, 25.0).unwrap();
+    let to = brepkit_math::mat::Mat4::translation(2.0, 3.0, 25.0);
+    brepkit_operations::transform::transform_solid(topo, tool, &to).unwrap();
+    boolean(topo, BooleanOp::Cut, block, tool).unwrap()
+}
+
+/// Each corner of a plane face has a (u, v) of its own that evaluates to the
+/// corner again, and corners lie as far apart in (u, v) as in space.
+#[test]
+fn a_plane_faces_parameters_are_lengths_in_its_own_plane() {
+    use brepkit_math::mat::Mat4;
+    let turned = Mat4::translation(3.0, -7.0, 11.0) * Mat4::rotation_x(0.7);
+    for (pose, to) in [
+        ("as built", Mat4::identity()),
+        (
+            "half a right angle about y",
+            Mat4::rotation_y(0.25 * std::f64::consts::PI),
+        ),
+        ("turned", turned * Mat4::rotation_z(1.9)),
+        ("mirrored", turned * Mat4::scale(-1.0, 1.0, 1.0)),
+    ] {
+        let mut k = crate::kernel::BrepKernel::new();
+        let solid = pocketed_box(&mut k);
+        brepkit_operations::transform::transform_solid(k.topo_mut(), solid, &to).unwrap();
+        let faces = brepkit_topology::explorer::solid_faces(k.topo(), solid).unwrap();
+        assert!(
+            faces
+                .iter()
+                .any(|&f| k.topo().face(f).unwrap().is_reversed())
+        );
+        for face in faces {
+            let corners: Vec<Point3> = brepkit_topology::explorer::face_vertices(k.topo(), face)
+                .unwrap()
+                .into_iter()
+                .map(|v| k.topo().vertex(v).unwrap().point())
+                .collect();
+            let face = face_id_to_u32(face);
+            let uv: Vec<[f64; 2]> = corners
+                .iter()
+                .map(|p| {
+                    let r = k
+                        .project_point_on_surface(face, p.x(), p.y(), p.z())
+                        .unwrap();
+                    [r[0], r[1]]
+                })
+                .collect();
+            let normal = k.evaluate_surface_normal(face, uv[0][0], uv[0][1]).unwrap();
+            for (i, (p, a)) in corners.iter().zip(&uv).enumerate() {
+                let back = k.evaluate_surface(face, a[0], a[1]).unwrap();
+                let back = Point3::new(back[0], back[1], back[2]);
+                assert!(
+                    (back - *p).length() < 1e-9,
+                    "{pose}: {p:?} comes back at {back:?}"
+                );
+                for (q, b) in corners.iter().zip(&uv).skip(i + 1) {
+                    let apart = (a[0] - b[0]).hypot(a[1] - b[1]);
+                    assert!(
+                        (apart - (*p - *q).length()).abs() < 1e-9,
+                        "{pose}: {p:?} and {q:?} lie {apart} apart in (u, v)"
+                    );
+                }
+                let level = corners.iter().all(|q| (q.z() - p.z()).abs() < 1e-9);
+                if level && normal[2] > 0.0 {
+                    assert!((a[0] - p.x()).abs() < 1e-9 && (a[1] - p.y()).abs() < 1e-9);
+                }
+            }
+            let curvature = k
+                .measure_curvature_at_surface(face, uv[0][0], uv[0][1])
+                .unwrap();
+            let at = |u: f64, v: f64| k.evaluate_surface(face, u, v).unwrap();
+            let steps = [at(1.0, 0.0), at(0.0, 1.0)];
+            let foot = at(0.0, 0.0);
+            let [u, v] = [&curvature[2..5], &curvature[5..8]];
+            for k in 0..3 {
+                let (i, j) = ((k + 1) % 3, (k + 2) % 3);
+                let across = u[i] * v[j] - u[j] * v[i];
+                assert!(
+                    (across - normal[k]).abs() < 1e-12,
+                    "{pose}: not right-handed"
+                );
+            }
+            for (d, step) in [&curvature[2..5], &curvature[5..8]].into_iter().zip(steps) {
+                for ((d, to), from) in d.iter().zip(&step).zip(&foot) {
+                    assert!((to - from - d).abs() < 1e-12, "{pose}: {d:?} is no step");
+                }
+            }
+        }
+    }
+}
+
+/// The axes do not take the length of the plane's normal.
+#[test]
+fn a_plane_with_a_long_normal_has_unit_axes() {
+    use brepkit_math::vec::Vec3;
+    let (foot, u, v) = super::plane_frame(Vec3::new(0.0, 0.0, 2.0), 6.0, false);
+    assert!((foot - Point3::new(0.0, 0.0, 3.0)).length() < 1e-12);
+    assert!((u - Vec3::new(1.0, 0.0, 0.0)).length() < 1e-12);
+    assert!((v - Vec3::new(0.0, 1.0, 0.0)).length() < 1e-12);
+}
+
+/// A part of a primitive kept by a box whose low corner and sizes are given,
+/// and its one face of the surface `tag` names.
+fn kept(
+    topo: &mut brepkit_topology::Topology,
+    whole: brepkit_topology::solid::SolidId,
+    low: [f64; 3],
+    size: [f64; 3],
+    tag: &str,
+) -> (
+    brepkit_topology::solid::SolidId,
+    brepkit_topology::face::FaceId,
+) {
+    use brepkit_operations::{
+        boolean::{BooleanOp, boolean},
+        primitives::make_box,
+        transform::transform_solid,
+    };
+    let block = make_box(topo, size[0], size[1], size[2]).unwrap();
+    let to = brepkit_math::mat::Mat4::translation(low[0], low[1], low[2]);
+    transform_solid(topo, block, &to).unwrap();
+    let part = boolean(topo, BooleanOp::Intersect, whole, block).unwrap();
+    (part, only_face(topo, part, tag))
+}
+
+fn only_face(
+    topo: &brepkit_topology::Topology,
+    solid: brepkit_topology::solid::SolidId,
+    tag: &str,
+) -> brepkit_topology::face::FaceId {
+    let mut faces = brepkit_topology::explorer::solid_faces(topo, solid).unwrap();
+    faces.retain(|&f| topo.face(f).unwrap().surface().type_tag() == tag);
+    assert_eq!(faces.len(), 1, "faces on a {tag}");
+    faces[0]
+}
+
+/// The poses a range is read in. The last one makes each curved wall a
+/// B-spline surface.
+fn range_poses() -> [(&'static str, brepkit_math::mat::Mat4); 4] {
+    use brepkit_math::mat::Mat4;
+    let turned = Mat4::translation(3.0, -7.0, 11.0) * Mat4::rotation_x(0.7) * Mat4::rotation_z(1.9);
+    [
+        ("upright", Mat4::identity()),
+        ("turned", turned),
+        ("mirrored", turned * Mat4::scale(-1.0, 1.0, 1.0)),
+        ("stretched", turned * Mat4::scale(1.0, 2.0, 1.0)),
+    ]
+}
+
+/// Each of these faces fills its range in `(u, v)`, so the range's corners
+/// are its corners, and the range's middle is a point of it.
+#[test]
+fn a_faces_range_is_the_part_of_its_surface_it_covers() {
+    use brepkit_operations::primitives::{make_cone, make_cylinder, make_sphere, make_torus};
+    use std::f64::consts::{FRAC_PI_2, PI};
+
+    type Read = (&'static str, [f64; 3], [f64; 3], [f64; 2], [f64; 2]);
+    let slant = 26.0_f64.sqrt() / 5.0;
+    let corner = [0.0; 3];
+    let cases: [Read; 4] = [
+        (
+            "cylinder",
+            corner,
+            [9.0, 9.0, 10.0],
+            [FRAC_PI_2, 10.0],
+            [0.0, 10.0],
+        ),
+        (
+            "cone",
+            corner,
+            [9.0, 9.0, 10.0],
+            [FRAC_PI_2, 10.0 * slant],
+            [5.0 * slant, 15.0 * slant],
+        ),
+        ("sphere", corner, [9.0; 3], [FRAC_PI_2; 2], [0.0, FRAC_PI_2]),
+        ("torus", corner, [9.0; 3], [FRAC_PI_2, PI], [0.0, PI]),
+    ];
+    for (tag, low, size, width, along) in cases {
+        for (pose, to) in range_poses() {
+            let mut k = crate::kernel::BrepKernel::new();
+            let topo = k.topo_mut();
+            let whole = match tag {
+                "cylinder" => make_cylinder(topo, 3.0, 10.0),
+                "cone" => make_cone(topo, 3.0, 1.0, 10.0),
+                "sphere" => make_sphere(topo, 4.0, 32),
+                _ => make_torus(topo, 5.0, 2.0, 32),
+            }
+            .unwrap();
+            let (part, face) = kept(topo, whole, low, size, tag);
+            brepkit_operations::transform::transform_solid(topo, part, &to).unwrap();
+            let name = format!("{tag} kept from {low:?}, {pose}");
+
+            let r = k.get_surface_domain(face_id_to_u32(face)).unwrap();
+            let back = to.inverse().unwrap();
+            let at = |u: f64, v: f64| {
+                let p = k.evaluate_surface(face_id_to_u32(face), u, v).unwrap();
+                back.mul_point(Point3::new(p[0], p[1], p[2]))
+            };
+            let corners: Vec<Point3> = brepkit_topology::explorer::face_vertices(k.topo(), face)
+                .unwrap()
+                .into_iter()
+                .map(|v| back.mul_point(k.topo().vertex(v).unwrap().point()))
+                .collect();
+            for (u, v) in [(r[0], r[2]), (r[1], r[2]), (r[0], r[3]), (r[1], r[3])] {
+                let p = at(u, v);
+                let off = corners
+                    .iter()
+                    .map(|c| (p - *c).length())
+                    .fold(f64::MAX, f64::min);
+                assert!(
+                    off < 1e-6,
+                    "{name}: {r:?} has a corner at {p:?}, {off} off the face's"
+                );
+            }
+            let middle = at(0.5 * (r[0] + r[1]), 0.5 * (r[2] + r[3]));
+            let inside = [middle.x(), middle.y(), middle.z()];
+            assert!(
+                inside
+                    .iter()
+                    .zip(low)
+                    .all(|(x, least)| *x > least + 0.1 || least < 0.0),
+                "{name}: {r:?} has its middle at {middle:?}"
+            );
+            if pose == "stretched" {
+                continue;
+            }
+            assert!(
+                (r[1] - r[0] - width[0]).abs() < 1e-9 && (r[3] - r[2] - width[1]).abs() < 1e-9,
+                "{name}: {r:?}"
+            );
+            if pose != "mirrored" {
+                assert!(
+                    (r[2] - along[0]).abs() < 1e-9 && (r[3] - along[1]).abs() < 1e-9,
+                    "{name}: {r:?}"
+                );
+            }
+        }
+    }
+}
+
+/// The slant's ellipse rises to 6.5 between its ends, where no vertex is.
+#[test]
+fn a_range_reaches_the_top_of_a_slanted_cut() {
+    use brepkit_math::mat::Mat4;
+    use brepkit_operations::{
+        boolean::{BooleanOp, boolean},
+        primitives::{make_box, make_cylinder},
+        transform::transform_solid,
+    };
+    for (pose, to) in range_poses() {
+        let mut k = crate::kernel::BrepKernel::new();
+        let topo = k.topo_mut();
+        let whole = make_cylinder(topo, 3.0, 10.0).unwrap();
+        let over = make_box(topo, 40.0, 40.0, 20.0).unwrap();
+        // The plane z = 5 + y / 2, its high side off the seam.
+        let lean = Mat4::translation(0.0, 0.0, 5.0)
+            * Mat4::rotation_x(0.5_f64.atan())
+            * Mat4::translation(-20.0, -20.0, 0.0);
+        transform_solid(topo, over, &lean).unwrap();
+        let part = boolean(topo, BooleanOp::Cut, whole, over).unwrap();
+        let face = only_face(topo, part, "cylinder");
+        transform_solid(topo, part, &to).unwrap();
+        let r = k.get_surface_domain(face_id_to_u32(face)).unwrap();
+        let back = to.inverse().unwrap();
+        let height = |v: f64| {
+            let p = k.evaluate_surface(face_id_to_u32(face), r[0], v).unwrap();
+            back.mul_point(Point3::new(p[0], p[1], p[2])).z()
+        };
+        let mut ends = [height(r[2]), height(r[3])];
+        ends.sort_by(f64::total_cmp);
+        assert!(
+            ends[0].abs() < 1e-6 && (ends[1] - 6.5).abs() < 1e-6,
+            "{pose}: {r:?} runs over {ends:?}"
+        );
+        if pose != "stretched" {
+            assert!(
+                (r[1] - r[0] - std::f64::consts::TAU).abs() < 1e-9,
+                "{pose}: {r:?}"
+            );
+        }
+    }
+}
+
+/// A hole in the side of a ball's upper half or of a ring covers a part of the
+/// turn; the face has all of it, and the ball's its pole.
+#[test]
+fn a_ball_with_a_hole_in_its_side_keeps_its_whole_range() {
+    use brepkit_math::mat::Mat4;
+    use brepkit_operations::{
+        boolean::{BooleanOp, boolean},
+        primitives::{make_cylinder, make_sphere, make_torus},
+        transform::transform_solid,
+    };
+    use std::f64::consts::{FRAC_PI_2, TAU};
+    for (tag, wanted) in [
+        ("sphere", [0.0, TAU, 0.0, FRAC_PI_2]),
+        ("torus", [0.0, TAU, 0.0, TAU]),
+    ] {
+        let mut k = crate::kernel::BrepKernel::new();
+        let topo = k.topo_mut();
+        let whole = if tag == "sphere" {
+            make_sphere(topo, 7.0, 32).unwrap()
+        } else {
+            make_torus(topo, 5.0, 2.0, 32).unwrap()
+        };
+        let tool = make_cylinder(topo, 0.5, 4.0).unwrap();
+        let to = Mat4::rotation_z(1.0)
+            * Mat4::translation(6.0, 0.0, if tag == "sphere" { 3.0 } else { 0.3 })
+            * Mat4::rotation_y(FRAC_PI_2);
+        transform_solid(topo, tool, &to).unwrap();
+        let part = boolean(topo, BooleanOp::Cut, whole, tool).unwrap();
+        let mut faces = brepkit_topology::explorer::solid_faces(topo, part).unwrap();
+        faces.retain(|&f| {
+            let face = topo.face(f).unwrap();
+            face.surface().type_tag() == tag && !face.inner_wires().is_empty()
+        });
+        let [face] = faces[..] else {
+            panic!("{} faces on the {tag} have a hole", faces.len());
+        };
+        let r = k.get_surface_domain(face_id_to_u32(face)).unwrap();
+        assert!(
+            r.iter().zip(wanted).all(|(a, b)| (a - b).abs() < 1e-9),
+            "{tag}: {r:?}"
+        );
+    }
+}
+
+/// The wall on an arc 2 radians long, wherever its surface's `u` starts: one
+/// run, also across `u = 0`.
+#[test]
+fn a_range_across_the_start_of_a_turn_is_one_run() {
+    use brepkit_math::curves::Circle3D;
+    use brepkit_math::vec::Vec3;
+    use brepkit_topology::edge::{Edge, EdgeCurve};
+    use brepkit_topology::vertex::Vertex;
+    use brepkit_topology::wire::{OrientedEdge, Wire};
+    use std::f64::consts::TAU;
+
+    let up = Vec3::new(0.0, 0.0, 1.0);
+    let mut across = 0;
+    for k in 0..8 {
+        let start = f64::from(k) * TAU / 8.0;
+        let mut kernel = crate::kernel::BrepKernel::new();
+        let topo = kernel.topo_mut();
+        let circle = Circle3D::new(Point3::new(0.0, 0.0, 0.0), up, 3.0).unwrap();
+        let ends =
+            [start, start + 2.0].map(|t| topo.add_vertex(Vertex::new(circle.evaluate(t), 1e-7)));
+        let edges = [
+            Edge::new(ends[0], ends[1], EdgeCurve::Circle(circle)),
+            Edge::new(ends[1], ends[0], EdgeCurve::Line),
+        ]
+        .map(|e| OrientedEdge::new(topo.add_edge(e), true));
+        let wire = topo.add_wire(Wire::new(edges.to_vec(), true).unwrap());
+        let base = brepkit_topology::builder::make_planar_face_from_wire(topo, wire).unwrap();
+        let solid = brepkit_operations::extrude::extrude(topo, base, up, 10.0).unwrap();
+        let face = only_face(topo, solid, "cylinder");
+        let r = kernel.get_surface_domain(face_id_to_u32(face)).unwrap();
+        assert!((r[1] - r[0] - 2.0).abs() < 1e-9, "from {start}: {r:?}");
+        assert!((0.0..TAU).contains(&r[0]), "from {start}: {r:?}");
+        across += usize::from(r[1] > TAU + 1e-6);
+    }
+    assert!(across > 0);
+}
+
+/// A plane's range is its outline's, along the axes of `evaluateSurface`.
+#[test]
+fn a_plane_faces_range_is_its_outlines() {
+    for (pose, to) in range_poses() {
+        let (mut k, _) = kernel_with_box();
+        let topo = k.topo_mut();
+        let solid = brepkit_operations::primitives::make_cylinder(topo, 3.0, 10.0).unwrap();
+        brepkit_operations::transform::transform_solid(topo, solid, &to).unwrap();
+        let back = to.inverse().unwrap();
+        for face in brepkit_topology::explorer::solid_faces(k.topo(), solid).unwrap() {
+            if k.topo().face(face).unwrap().surface().type_tag() != "plane" {
+                continue;
+            }
+            let face = face_id_to_u32(face);
+            let r = k.get_surface_domain(face).unwrap();
+            let middle = (0.5 * (r[0] + r[1]), 0.5 * (r[2] + r[3]));
+            let p = k.evaluate_surface(face, middle.0, middle.1).unwrap();
+            let p = back.mul_point(Point3::new(p[0], p[1], p[2]));
+            assert!(
+                p.x().hypot(p.y()) < 1e-6,
+                "{pose}: {r:?} is not about {p:?}"
+            );
+            if pose != "stretched" {
+                assert!(
+                    (r[1] - r[0] - 6.0).abs() < 1e-9 && (r[3] - r[2] - 6.0).abs() < 1e-9,
+                    "{pose}: {r:?}"
+                );
+            }
+        }
     }
 }
 
