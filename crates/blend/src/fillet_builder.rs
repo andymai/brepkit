@@ -156,7 +156,37 @@ impl<'a> FilletBuilder<'a> {
     /// Returns [`BlendError`] if no edges were specified, or if topology
     /// lookups fail. Individual edge failures are recorded in
     /// [`BlendResult::failed`] rather than aborting the whole operation.
-    pub fn build(self) -> Result<BlendResult, BlendError> {
+    pub fn build(mut self) -> Result<BlendResult, BlendError> {
+        let before = crate::standing_band::standing_bands(self.topo, self.solid)?;
+        let request = FilletBuilder {
+            topo: &mut *self.topo,
+            solid: self.solid,
+            edge_sets: std::mem::take(&mut self.edge_sets),
+            wall_carry: self.wall_carry.take(),
+            hair_hand_over: self.hair_hand_over,
+            kink_hand_over: self.kink_hand_over,
+        };
+        let result = request.build_bands_whole()?;
+        // A band with a side that stands still over a stretch is a face for
+        // each of its stretches.
+        crate::standing_band::split_standing_bands(self.topo, result.solid)?;
+        // One the part came with is kept as it is. Its face is a copy by now,
+        // so it is known by its surface.
+        let whole = crate::standing_band::standing_bands(self.topo, result.solid)?;
+        if whole.iter().any(|band| {
+            !before
+                .iter()
+                .any(|kept| crate::standing_band::same(band, kept))
+        }) {
+            return Err(BlendError::PlanningFailure {
+                reason: "a round's contact stands still where its band cannot be cut".into(),
+            });
+        }
+        Ok(result)
+    }
+
+    /// The round of [`Self::build`], each band one face.
+    fn build_bands_whole(self) -> Result<BlendResult, BlendError> {
         if self.edge_sets.iter().all(|(edges, _)| edges.is_empty()) {
             return Err(BlendError::Topology(
                 brepkit_topology::TopologyError::Empty {
@@ -7578,7 +7608,14 @@ fn carry_walked_rounds(
         if let Some(carried) = ends[1] {
             sections.extend(carried.iter().cloned());
         }
-        let Ok(surface) = interpolate_blend_surface(&sections) else {
+        // One curve through a cut crossing would round off its joins.
+        let band = match standing_sections(&sections) {
+            Some(bounds) => {
+                band_in_pieces(&sections, bounds).or_else(|_| interpolate_blend_surface(&sections))
+            }
+            None => interpolate_blend_surface(&sections),
+        };
+        let Ok(surface) = band else {
             continue;
         };
         let mut carried = stripe.clone();
@@ -10418,8 +10455,13 @@ fn compute_stripe_for_spine(
         };
         if !closed
             && check_contacts_run_on(&result.sections).is_err()
-            && let Some(cut) =
-                cut_contact_crossing(&walker, spine.length(), &result.sections, planes)
+            && let Some(cut) = cut_contact_crossing(
+                &walker,
+                spine.length(),
+                &result.sections,
+                planes,
+                [ps1, ps2],
+            )
         {
             result.sections = cut.sections;
             crossing_cut = Some(cut.bounds);
@@ -10615,26 +10657,7 @@ fn compute_stripe_for_spine(
         // A round with its contact's crossing cut out is three bands end to end:
         // up to the cut, across it, and on from it, joined at the cut's bounds.
         let blend_surface = match crossing_cut.filter(|_| swallowed.is_none()) {
-            Some([first, last]) => {
-                let all = &walk_result.sections;
-                let pieces = [&all[..=first], &all[first..=last], &all[last..]];
-                let mut bands = Vec::with_capacity(3);
-                let mut lengths = Vec::with_capacity(3);
-                for piece in pieces {
-                    bands.push(interpolate_blend_surface(piece)?);
-                    lengths.push(
-                        piece
-                            .windows(2)
-                            .map(|w| {
-                                (w[1].p1 - w[0].p1)
-                                    .length()
-                                    .max((w[1].p2 - w[0].p2).length())
-                            })
-                            .sum::<f64>(),
-                    );
-                }
-                join_bands(&bands, &lengths)?
-            }
+            Some(bounds) => band_in_pieces(&walk_result.sections, bounds)?,
             None => interpolate_blend_surface(&walk_result.sections)
                 .or_else(|_| approximate_blend_surface(&walk_result.sections))?,
         };
@@ -11361,6 +11384,63 @@ fn check_contacts_run_on(sections: &[crate::section::CircSection]) -> Result<(),
 /// direction (a ball pinned where a face's contact barely moves).
 const CONTACT_STEP_FLOOR: f64 = 1e-9;
 
+/// The band through `sections` in three pieces, joined at the two that bound
+/// a cut crossing.
+fn band_in_pieces(
+    sections: &[crate::section::CircSection],
+    [first, last]: [usize; 2],
+) -> Result<brepkit_math::nurbs::surface::NurbsSurface, BlendError> {
+    let pieces = [
+        &sections[..=first],
+        &sections[first..=last],
+        &sections[last..],
+    ];
+    let mut bands = Vec::with_capacity(3);
+    let mut lengths = Vec::with_capacity(3);
+    for piece in pieces {
+        bands.push(interpolate_blend_surface(piece)?);
+        lengths.push(
+            piece
+                .windows(2)
+                .map(|w| {
+                    (w[1].p1 - w[0].p1)
+                        .length()
+                        .max((w[1].p2 - w[0].p2).length())
+                })
+                .sum::<f64>(),
+        );
+    }
+    join_bands(&bands, &lengths)
+}
+
+/// The first and last of the sections between which one contact stands still
+/// and the other runs on, as across a cut crossing (see [`CrossingCut`]).
+fn standing_sections(sections: &[crate::section::CircSection]) -> Option<[usize; 2]> {
+    const STILL: f64 = 1e-9;
+    const FEWEST: usize = 4;
+    for side in [0, 1] {
+        let on = |k: usize, side: usize| {
+            if side == 0 {
+                sections[k].p1
+            } else {
+                sections[k].p2
+            }
+        };
+        let mut first = 0;
+        while first < sections.len() {
+            let still = (first + 1..sections.len())
+                .take_while(|&k| (on(k, side) - on(first, side)).length() <= STILL)
+                .count();
+            let last = first + still;
+            if still >= FEWEST && (on(last, 1 - side) - on(first, 1 - side)).length() > STILL {
+                return Some([first, last]);
+            }
+            first = last + 1;
+        }
+    }
+    None
+}
+
 /// A walked round's sections with the crossing of its contact on a plane
 /// face cut out, and the places of the two sections that bound the cut.
 struct CrossingCut {
@@ -11381,7 +11461,10 @@ struct CrossingCut {
 /// the contact on the plane stands still at the crossing point and the
 /// contact on the wall runs on as walked; each section there is the arc
 /// from the crossing point to the wall contact, tangent to the wall there.
-/// At the two bounds those arcs are the ball's own.
+/// At the two bounds those arcs are the ball's own. Sections are added until
+/// the band's side through their wall contacts keeps to the wall between
+/// them: round a tight tip the contact runs far along the wall in the cut,
+/// and a few sections let it bow off the wall.
 ///
 /// `None` unless one side's contact crosses itself once, that side is a
 /// plane, and every cut section solves.
@@ -11390,11 +11473,13 @@ fn cut_contact_crossing<F: crate::blend_func::BlendFunction>(
     spine_length: f64,
     sections: &[crate::section::CircSection],
     planes: [Option<Vec3>; 2],
+    surfaces: [&dyn brepkit_math::traits::ParametricSurface; 2],
 ) -> Option<CrossingCut> {
     use crate::blend_func::BlendParams;
     use crate::section::CircSection;
 
-    const CUT_STEPS: usize = 8;
+    const FEWEST_STEPS: u32 = 8;
+    const MOST_STEPS: u32 = 256;
     let contact = |sec: &CircSection, side: usize| if side == 0 { sec.p1 } else { sec.p2 };
     let params = |sec: &CircSection| BlendParams {
         u1: sec.uv1.0,
@@ -11504,42 +11589,82 @@ fn cut_contact_crossing<F: crate::blend_func::BlendFunction>(
         }
         // Between the bounds: from the crossing point to the walked wall
         // contact, tangent to the wall there.
-        let mut cut = Vec::with_capacity(CUT_STEPS + 1);
-        let mut guess = ga;
-        for k in 1..CUT_STEPS {
-            #[allow(clippy::cast_precision_loss)]
-            let s = sa + (sb - sa) * (k as f64 / CUT_STEPS as f64);
-            let (p, sec) = walker.solve_section(s, Some(guess))?;
-            guess = p;
-            let wall = contact(&sec, 1 - side);
-            let inward = (sec.center - wall).normalize().ok()?;
-            let chord = crossing - wall;
-            let along = chord.dot(inward);
-            if along <= 1e-9 * sec.radius {
-                return None;
+        let across = |steps: u32| {
+            let mut cut = vec![a.clone()];
+            let mut guess = ga;
+            for k in 1..steps {
+                let s = (sb - sa).madd(f64::from(k) / f64::from(steps), sa);
+                let (p, sec) = walker.solve_section(s, Some(guess))?;
+                guess = p;
+                let wall = contact(&sec, 1 - side);
+                let inward = (sec.center - wall).normalize().ok()?;
+                let chord = crossing - wall;
+                let along = chord.dot(inward);
+                if along <= 1e-9 * sec.radius {
+                    return None;
+                }
+                let radius = chord.dot(chord) / (2.0 * along);
+                if !(radius.is_finite() && radius < 4.0 * sec.radius) {
+                    return None;
+                }
+                let mut mid = sec.clone();
+                mid.center = wall + inward * radius;
+                mid.radius = radius;
+                if side == 0 {
+                    mid.p1 = crossing;
+                    mid.uv1 = a.uv1;
+                } else {
+                    mid.p2 = crossing;
+                    mid.uv2 = a.uv2;
+                }
+                cut.push(mid);
             }
-            let radius = chord.dot(chord) / (2.0 * along);
-            if !(radius.is_finite() && radius < 4.0 * sec.radius) {
-                return None;
-            }
-            let mut mid = sec.clone();
-            mid.center = wall + inward * radius;
-            mid.radius = radius;
-            if side == 0 {
-                mid.p1 = crossing;
-                mid.uv1 = a.uv1;
+            cut.push(b.clone());
+            Some(cut)
+        };
+        // How far the band's side through the wall contacts bows off the wall.
+        let bows = |cut: &[CircSection]| -> Option<f64> {
+            let band = interpolate_blend_surface(cut).ok()?;
+            let row = if side == 0 {
+                band.control_points().len() - 1
             } else {
-                mid.p2 = crossing;
-                mid.uv2 = a.uv2;
-            }
-            cut.push(mid);
+                0
+            };
+            let along = band_side(&band, row).ok()?;
+            let (t0, t1) = along.domain();
+            let count = 4 * u32::try_from(cut.len()).ok()?;
+            let wall = surfaces[1 - side];
+            Some(
+                (0..=count)
+                    .map(|k| {
+                        let p = along.evaluate((t1 - t0).madd(f64::from(k) / f64::from(count), t0));
+                        let (u, v) = wall.project_point(p);
+                        (wall.evaluate(u, v) - p).length()
+                    })
+                    .fold(0.0, f64::max),
+            )
+        };
+        let mut cut = across(FEWEST_STEPS)?;
+        let mut off = bows(&cut)?;
+        let mut steps = FEWEST_STEPS;
+        while off > 1e-7 * a.radius && steps < MOST_STEPS {
+            steps *= 2;
+            let Some(finer) = across(steps) else {
+                break;
+            };
+            let Some(finer_off) = bows(&finer).filter(|&finer_off| finer_off < off) else {
+                break;
+            };
+            (cut, off) = (finer, finer_off);
         }
+        log::debug!(
+            "crossing cut: {} sections, {off:.2e} off the wall",
+            cut.len()
+        );
         let mut out: Vec<CircSection> = sections[..=i].to_vec();
         let first = out.len();
-        out.push(a);
         out.extend(cut);
-        let last = out.len();
-        out.push(b);
+        let last = out.len() - 1;
         out.extend_from_slice(&sections[j + 1..]);
         // Each piece must hold enough sections for a cubic of its own.
         if first < 3 || out.len() - last < 4 {
