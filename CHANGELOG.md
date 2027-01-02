@@ -1,5 +1,17 @@
 # Changelog
 
+## [4.14.0](https://github.com/andymai/brepkit/compare/v4.13.10...v4.14.0) (2027-01-02)
+
+
+### Features
+
+* **fillet:** round edges past corners tighter than the radius ([#3200](https://github.com/andymai/brepkit/issues/3200)) ([8a45de1](https://github.com/andymai/brepkit/commit/8a45de1b6ff400c5395f049290cdc93fb450a006))
+
+
+### Bug Fixes
+
+* **algo:** link a section that starts inside a split rim ([#3216](https://github.com/andymai/brepkit/issues/3216)) ([24fe18c](https://github.com/andymai/brepkit/commit/24fe18c1d6d6f2305a56fef5ed953b0759d71ae9))
+
 ## [4.13.10](https://github.com/andymai/brepkit/compare/v4.13.9...v4.13.10) (2027-01-02)
 
 
