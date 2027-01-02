@@ -266,11 +266,6 @@ fn plane_side_uv(s: &Stripe, first: bool, point: Point3, uv: (f64, f64)) -> Opti
         return Some(uv);
     }
     let n = s.sections.len();
-    // An exact round holds only its two end sections, too few to build its
-    // band again through: it stays as it is.
-    if n < 3 {
-        return None;
-    }
     let known: Vec<(Point3, (f64, f64))> = [0, n / 2, n.saturating_sub(1)]
         .iter()
         .filter_map(|&i| s.sections.get(i))
@@ -681,6 +676,11 @@ fn hand_over(
             };
             out.push(stripe);
             continue;
+        }
+        // Any other exact round holds only its two end sections, too few to
+        // build its band again through: it stays as it is.
+        if s.sections.len() < 3 {
+            return Ok(None);
         }
         let ahead = |c: &CircSection| (c.center - centre).dot(e.out);
         let mut sections = s.sections.clone();

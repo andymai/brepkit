@@ -3,7 +3,7 @@
 //! sections only. Moved by that hair on to one section and built again through
 //! two, a round would be its chord, off the wall it rests on.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
 
