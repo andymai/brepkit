@@ -1893,13 +1893,14 @@ pub(super) enum BandEnd<'a> {
     /// once (a bore's rim through a ball off its centre); on a B-spline
     /// wall, also a chain of open arcs winding it once, from the seam.
     Rim(Vec<&'a OrientedPCurveEdge>),
-    /// A pointed cone's apex: the band against it closes on its seam alone.
+    /// A pointed cone's apex, or the pole a B-spline dome closes to: the
+    /// band against it closes on its seam alone.
     Apex,
 }
 
 /// The band stack of a cylinder or cone lateral, or of a torus band, cut
 /// open along its seam: two rim circles, or one rim and the apex of a
-/// pointed cone.
+/// pointed cone or the pole of a B-spline dome.
 pub(super) struct BandStack<'a> {
     pub(super) seam_u: f64,
     pub(super) v_bot: f64,
@@ -1958,6 +1959,148 @@ pub(super) fn band_period(surface: &FaceSurface) -> Option<(f64, f64)> {
     }
 }
 
+/// The points a lateral closes to at an end of its `v`, each with that `v`:
+/// a cone's apex, and a B-spline wall's poles, the rows of its net whose
+/// points are all one.
+fn lateral_apexes(surface: &FaceSurface, close_tol: f64) -> Vec<(Point3, f64)> {
+    match surface {
+        FaceSurface::Cone(c) => vec![(c.apex(), 0.0)],
+        FaceSurface::Nurbs(n) => {
+            let (v0, v1) = n.domain_v();
+            [(false, v0), (true, v1)]
+                .into_iter()
+                .filter_map(|(last, v)| {
+                    let mut row = n
+                        .control_points()
+                        .iter()
+                        .filter_map(|r| if last { r.last() } else { r.first() });
+                    let &p = row.next()?;
+                    row.all(|&q| (q - p).length() < close_tol).then_some((p, v))
+                })
+                .collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The curve of a lateral's seam from `pa` to `pb`, two points of its seam
+/// meridian `seam_u`: a cylinder's or cone's ruling, and on a B-spline wall
+/// the face's own boundary curve along the seam, which bends with the wall.
+/// Where the seam is stored in pieces, it is the piece that reaches nearest
+/// both points. A circle's or ellipse's arc is turned over where the stored
+/// one runs from `pb` to `pa`.
+pub(super) fn seam_curve_between(
+    surface: &FaceSurface,
+    boundary_edges: &[OrientedPCurveEdge],
+    (seam_u, period): (f64, f64),
+    (pa, pb): (Point3, Point3),
+    close_tol: f64,
+) -> Option<EdgeCurve> {
+    if !matches!(surface, FaceSurface::Nurbs(_)) {
+        return Some(EdgeCurve::Line);
+    }
+    let half = 0.5 * period;
+    // Every meridian runs to a pole, the seam among them.
+    let poles = lateral_apexes(surface, close_tol);
+    let on_seam = |p: Point3| {
+        poles
+            .iter()
+            .any(|&(pole, _)| (p - pole).length() < close_tol)
+            || surface.project_point(p).is_some_and(|(u, _)| {
+                ((u - seam_u + half).rem_euclid(period) - half).abs() < 1e-6 * period
+            })
+    };
+    let mut nearest: Option<(f64, &OrientedPCurveEdge)> = None;
+    for e in boundary_edges {
+        if matches!(e.curve_3d, EdgeCurve::Line)
+            || (e.start_3d - e.end_3d).length() <= close_tol
+            || !on_seam(e.start_3d)
+            || !on_seam(e.end_3d)
+        {
+            continue;
+        }
+        let off = |p: Point3| match &e.curve_3d {
+            EdgeCurve::Line => f64::INFINITY,
+            EdgeCurve::NurbsCurve(n) => {
+                brepkit_math::nurbs::projection::project_point_to_curve(n, p, 1e-9)
+                    .map_or(f64::INFINITY, |found| found.distance)
+            }
+            EdgeCurve::Circle(c) => (c.evaluate(c.project(p)) - p).length(),
+            EdgeCurve::Ellipse(c) => (c.evaluate(c.project(p)) - p).length(),
+        };
+        let worst = off(pa).max(off(pb));
+        if nearest.is_none_or(|(least, _)| worst < least) {
+            nearest = Some((worst, e));
+        }
+    }
+    match nearest {
+        None => Some(EdgeCurve::Line),
+        Some((_, e)) => arc_from_to(e, pa, pb),
+    }
+}
+
+/// The curve of `e` for its piece from `pa` to `pb`: a circle's or ellipse's
+/// runs counterclockwise about its axis, which is turned round where `e`
+/// passes `pb` first. Any other curve is read either way, and is `e`'s own.
+fn arc_from_to(e: &OrientedPCurveEdge, pa: Point3, pb: Point3) -> Option<EdgeCurve> {
+    use brepkit_math::curves::{Circle3D, Ellipse3D};
+    use std::f64::consts::TAU;
+    let (from, to) = if e.forward {
+        (e.start_3d, e.end_3d)
+    } else {
+        (e.end_3d, e.start_3d)
+    };
+    let (t0, t1) = e.curve_3d.domain_with_endpoints(from, to);
+    // How far along the arc a point lies; one a hair before its start is not
+    // a turn past it.
+    let along = |t: f64| {
+        let past = (t - t0).rem_euclid(TAU);
+        if past > f64::midpoint(t1 - t0, TAU) {
+            past - TAU
+        } else {
+            past
+        }
+    };
+    match &e.curve_3d {
+        EdgeCurve::Circle(c) if along(c.project(pa)) > along(c.project(pb)) => {
+            Circle3D::with_axes(c.center(), -c.normal(), c.radius(), c.u_axis(), -c.v_axis())
+                .ok()
+                .map(EdgeCurve::Circle)
+        }
+        EdgeCurve::Ellipse(c) if along(c.project(pa)) > along(c.project(pb)) => {
+            Ellipse3D::with_axes(
+                c.center(),
+                -c.normal(),
+                c.semi_major(),
+                c.semi_minor(),
+                c.u_axis(),
+                -c.v_axis(),
+            )
+            .ok()
+            .map(EdgeCurve::Ellipse)
+        }
+        curve @ (EdgeCurve::Line
+        | EdgeCurve::NurbsCurve(_)
+        | EdgeCurve::Circle(_)
+        | EdgeCurve::Ellipse(_)) => Some(curve.clone()),
+    }
+}
+
+/// The point a fraction `f` along `e` the way the face walks it. A closed
+/// curve has one vertex to start and end on, and runs as it is stored.
+pub(super) fn point_along(e: &OrientedPCurveEdge, f: f64, close_tol: f64) -> Point3 {
+    let open = (e.start_3d - e.end_3d).length() >= close_tol;
+    let arc = matches!(e.curve_3d, EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_));
+    if open && arc && !e.forward {
+        let (t0, t1) = e.curve_3d.domain_with_endpoints(e.end_3d, e.start_3d);
+        let t = (t0 - t1).madd(f, t1);
+        return e.curve_3d.evaluate_with_endpoints(t, e.end_3d, e.start_3d);
+    }
+    let (t0, t1) = e.curve_3d.domain_with_endpoints(e.start_3d, e.end_3d);
+    e.curve_3d
+        .evaluate_with_endpoints((t1 - t0).madd(f, t0), e.start_3d, e.end_3d)
+}
+
 /// Whether a closed curve winds a lateral of `u` period `period` once.
 fn winds_once(
     surface: &FaceSurface,
@@ -1998,9 +2141,10 @@ fn winds_once(
 }
 
 /// Read a lateral's boundary as a band stack: closed rims plus seam lines on
-/// one meridian, where a pointed cone's seam runs up to its apex in place of
-/// a second rim. A rim is a circle or a closed curve that winds the lateral
-/// once, and every rim must start on the seam.
+/// one meridian, where a pointed cone's seam runs up to its apex, or a
+/// B-spline dome's to its pole, in place of a second rim. A rim is a circle or
+/// a closed curve that winds the lateral once, and every rim must start on the
+/// seam.
 #[allow(clippy::too_many_lines)]
 pub(super) fn band_stack<'a>(
     surface: &FaceSurface,
@@ -2012,13 +2156,13 @@ pub(super) fn band_stack<'a>(
     let is_torus = matches!(surface, FaceSurface::Torus(_));
     let half = 0.5 * period;
     let wrap = |d: f64| (d + half).rem_euclid(period) - half;
-    // A closed curve's `(u, v)` samples along its own domain, in its sense.
+    // A curve's `(u, v)` samples the way the face walks it: a piece of a rim
+    // can end off its vertex, and read as an edge it would run as stored.
     let rim_samples = |e: &OrientedPCurveEdge| -> Option<Vec<(f64, f64)>> {
-        let (t0, t1) = e.curve_3d.domain_with_endpoints(e.start_3d, e.end_3d);
         (0..=RIM_SAMPLES)
             .map(|k| {
-                let t = (t1 - t0).madd(f64::from(k) / f64::from(RIM_SAMPLES), t0);
-                surface.project_point(e.curve_3d.evaluate_with_endpoints(t, e.start_3d, e.end_3d))
+                let f = f64::from(k) / f64::from(RIM_SAMPLES);
+                surface.project_point(point_along(e, f, close_tol))
             })
             .collect()
     };
@@ -2046,11 +2190,13 @@ pub(super) fn band_stack<'a>(
         Some(turn_of(&rim_samples(e)?))
     };
 
-    let apex = match surface {
-        FaceSurface::Cone(c) => Some(c.apex()),
-        _ => None,
+    let apexes = lateral_apexes(surface, close_tol);
+    let apex_at = |p: Point3| {
+        apexes
+            .iter()
+            .find(|(a, _)| (p - *a).length() < close_tol)
+            .map(|&(_, v)| v)
     };
-    let at_apex = |p: Point3| apex.is_some_and(|a| (p - a).length() < close_tol);
 
     let is_nurbs = matches!(surface, FaceSurface::Nurbs(_));
     let mut rims: Vec<Vec<&OrientedPCurveEdge>> = Vec::new();
@@ -2058,7 +2204,8 @@ pub(super) fn band_stack<'a>(
     let mut open_arcs: Vec<&OrientedPCurveEdge> = Vec::new();
     let mut seam_points: Vec<Point3> = Vec::new();
     let mut seam_vs: Vec<f64> = Vec::new();
-    let mut reaches_apex = false;
+    // The `v` of each apex the seam runs to.
+    let mut reached: Vec<f64> = Vec::new();
     for e in boundary_edges {
         let is_closed = (e.start_3d - e.end_3d).length() < close_tol;
         match (&e.curve_3d, is_closed) {
@@ -2076,13 +2223,15 @@ pub(super) fn band_stack<'a>(
             {
                 rims.push(vec![e]);
             }
-            (EdgeCurve::NurbsCurve(_) | EdgeCurve::Circle(_), false) if is_nurbs => {
+            (EdgeCurve::NurbsCurve(_) | EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_), false)
+                if is_nurbs =>
+            {
                 open_arcs.push(e);
             }
             (EdgeCurve::Line, false) => {
                 for p in [e.start_3d, e.end_3d] {
-                    if at_apex(p) {
-                        reaches_apex = true;
+                    if let Some(v) = apex_at(p) {
+                        reached.push(v);
                     } else {
                         seam_points.push(p);
                     }
@@ -2095,6 +2244,18 @@ pub(super) fn band_stack<'a>(
     // chain end to end into rims, each winding the wall once.
     let mut rim_arcs: Vec<&OrientedPCurveEdge> = Vec::new();
     for e in open_arcs {
+        // One that runs to a pole is a seam's: no rim does.
+        let ends = [e.start_3d, e.end_3d];
+        if ends.iter().any(|&p| apex_at(p).is_some()) {
+            for p in ends {
+                match apex_at(p) {
+                    Some(v) => reached.push(v),
+                    None => seam_points.push(p),
+                }
+            }
+            seam_points.extend((1..8).map(|k| point_along(e, f64::from(k) / 8.0, close_tol)));
+            continue;
+        }
         let (ua, _) = surface.project_point(e.start_3d)?;
         let (ub, _) = surface.project_point(e.end_3d)?;
         if wrap(ub - ua).abs() < 1e-6 * period && rim_turn(e)?.abs() < 0.25 * period {
@@ -2129,6 +2290,12 @@ pub(super) fn band_stack<'a>(
             return None;
         }
     }
+    reached.dedup();
+    let apex_v = match reached.as_slice() {
+        [] => None,
+        &[v] => Some(v),
+        _ => return None,
+    };
     // A chained rim starts where it crosses the seam.
     for chain in &mut rims {
         if chain.len() > 1 {
@@ -2163,16 +2330,19 @@ pub(super) fn band_stack<'a>(
     // other about the axis.
     let traversal_tangent = |chain: &[&OrientedPCurveEdge]| -> Option<brepkit_math::vec::Vec3> {
         let e = *chain.first()?;
-        let t = if let EdgeCurve::Circle(c) = &e.curve_3d {
-            c.tangent(c.project(e.start_3d))
+        // A rim of several arcs is read the way the face walks it; a closed
+        // curve has one vertex to start and end on, and a circle's tangent
+        // is the stored one.
+        let (t, as_walked) = if let EdgeCurve::Circle(c) = &e.curve_3d {
+            (c.tangent(c.project(e.start_3d)), false)
         } else {
             let (_, v) = surface.project_point(e.start_3d)?;
             let step = 1e-4;
             let along = surface.evaluate(seam_u + step, v)? - surface.evaluate(seam_u - step, v)?;
             let turn: f64 = chain.iter().map(|&p| rim_turn(p)).sum::<Option<f64>>()?;
-            along * turn.signum()
+            (along * turn.signum(), chain.len() > 1)
         };
-        Some(if e.forward { t } else { -t })
+        Some(if e.forward || as_walked { t } else { -t })
     };
     let u_opposite = (seam_u + half - u_start).rem_euclid(period) + u_start;
     // A rim's `v` on the meridian opposite the seam.
@@ -2196,8 +2366,8 @@ pub(super) fn band_stack<'a>(
             .map(|(_, q)| q)
     };
 
-    let stack = match (rims.as_slice(), reaches_apex) {
-        ([a, b], false) => {
+    let stack = match (rims.as_slice(), apex_v) {
+        ([a, b], None) => {
             let (va, vb) = (rim_v(a)?, rim_v(b)?);
             let ((v_bot, bot), (v_top, top)) = if va < vb {
                 ((va, a), (vb, b))
@@ -2216,19 +2386,19 @@ pub(super) fn band_stack<'a>(
                 v_mid,
             }
         }
-        // A cone's apex sits at v = 0; its rim is on either side of it.
-        ([rim], true) => {
+        // The rim is on either side of an apex.
+        ([rim], Some(v_apex)) => {
             let v = rim_v(rim)?;
             let q = rim_q(rim, v)?;
             let lower_tan = traversal_tangent(rim)?;
-            if v > 0.0 {
+            if v > v_apex {
                 BandStack {
                     seam_u,
-                    v_bot: 0.0,
+                    v_bot: v_apex,
                     bot: BandEnd::Apex,
                     v_top: v,
                     top: BandEnd::Rim(rim.clone()),
-                    q_bot: 0.0,
+                    q_bot: v_apex,
                     q_top: q,
                     lower_tan: -lower_tan,
                     v_mid,
@@ -2238,10 +2408,10 @@ pub(super) fn band_stack<'a>(
                     seam_u,
                     v_bot: v,
                     bot: BandEnd::Rim(rim.clone()),
-                    v_top: 0.0,
+                    v_top: v_apex,
                     top: BandEnd::Apex,
                     q_bot: q,
-                    q_top: 0.0,
+                    q_top: v_apex,
                     lower_tan,
                     v_mid,
                 }
@@ -3558,29 +3728,15 @@ pub(super) fn split_periodic_face_into_bands(
 
     // A torus's seam is a meridian, the tube's circle at `seam_u`, run the
     // short way from `pa` to `pb` (its two copies, up and down, one arc).
-    // A B-spline tube's seam is its own boundary curve along the seam, not
-    // a line: its pieces run along that curve.
-    let nurbs_seam: Option<EdgeCurve> = match surface {
-        FaceSurface::Nurbs(_) => boundary_edges
-            .iter()
-            .find(|e| {
-                matches!(e.curve_3d, EdgeCurve::NurbsCurve(_))
-                    && (e.start_3d - e.end_3d).length() > close_tol
-                    && [e.start_3d, e.end_3d].iter().all(|&p| {
-                        surface.project_point(p).is_some_and(|(u, _)| {
-                            ((u - seam_u + half).rem_euclid(period) - half).abs() < 1e-6 * period
-                        })
-                    })
-            })
-            .map(|e| e.curve_3d.clone()),
-        _ => None,
-    };
     let seam_curve = |pa: Point3, pb: Point3| -> Option<EdgeCurve> {
-        if let Some(curve) = &nurbs_seam {
-            return Some(curve.clone());
-        }
         let FaceSurface::Torus(torus) = surface else {
-            return Some(EdgeCurve::Line);
+            return seam_curve_between(
+                surface,
+                boundary_edges,
+                (seam_u, period),
+                (pa, pb),
+                close_tol,
+            );
         };
         let ring = surface.evaluate(seam_u, 0.0)? - torus.center();
         let ring = ring * (1.0 / ring.length());
