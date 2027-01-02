@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798878891987,
+  "lastUpdate": 1798880502736,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -88505,6 +88505,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 17890808,
             "range": "± 155306",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2f2dce48beb9505ebc9113509bc2cc380df2667b",
+          "message": "fix(blend): read a narrow face's straight spline ends as straight (#3204)\n\n## What\n\nA round wider than a narrow open face beside it is now the same whether\nthat face's straight end edges are stored as lines or as B-splines.\n\n## Why\n\nWhere a round is wider than the face beside it, the ball rests on the\nwall, pivots on the narrow face's far edge, and the face goes. An open\nface was read as one only where its two end edges were\n`EdgeCurve::Line`. Some STEP writers store the straight edges of a swept\nface as B-splines. Such a face was passed over, and the round was built\ntangent to the face carried on past its far edge. That solid was valid\nbut took off up to twice as much as the ball does.\n\n## How\n\n`open_band_far_run` asks `trimmer::is_straight`, which also takes a\nB-spline whose control points lie on the line through its ends.\n\n## Tests\n\n`fillet_swallow_with_spline_ends.rs` rounds the top of a thin curved\nblade (a sector of a ring, its straight edges stored as B-splines) at\n0.8, 1.5 and 2.5 on the outer wall and 1.5 on the inner one, as built,\nturned and mirrored. The volume taken off is checked within 1e-4 against\nthe ball's section turned through the sector's angle. Without the change\nthe first case takes off 3.14 where the ball takes 2.45.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes a round wider than the narrow face beside it so it now behaves the\nsame whether that face's straight end edges are stored as lines or as\nB-splines. Previously the round was built tangent to the face carried on\npast its far edge, which took off up to twice as much as the ball.\n\n**Tests**\n- Rounds the top of a thin curved blade with straight edges stored as\nB-splines, at several radii on the outer and inner walls, as built,\nturned, and mirrored, checking the removed volume against the ball's\nsection within 1e-4.\n\n<sup>Written for commit ef88eaf5e56d52dd34b7820de8897c13909152c6.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3204?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-02T00:56:45-08:00",
+          "tree_id": "99d91145e78676dad132743e8c0cb0711b58af58",
+          "url": "https://github.com/andymai/brepkit/commit/2f2dce48beb9505ebc9113509bc2cc380df2667b"
+        },
+        "date": 1798880489497,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 959715,
+            "range": "± 11358",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1012602,
+            "range": "± 25324",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 14084,
+            "range": "± 246",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 580566,
+            "range": "± 7034",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 21040668,
+            "range": "± 104283",
             "unit": "ns/iter"
           }
         ]
