@@ -759,6 +759,7 @@ fn a_plane_faces_parameters_are_lengths_in_its_own_plane() {
                     [r[0], r[1]]
                 })
                 .collect();
+            let normal = k.evaluate_surface_normal(face, uv[0][0], uv[0][1]).unwrap();
             for (i, (p, a)) in corners.iter().zip(&uv).enumerate() {
                 let back = k.evaluate_surface(face, a[0], a[1]).unwrap();
                 let back = Point3::new(back[0], back[1], back[2]);
@@ -774,7 +775,7 @@ fn a_plane_faces_parameters_are_lengths_in_its_own_plane() {
                     );
                 }
                 let level = corners.iter().all(|q| (q.z() - p.z()).abs() < 1e-9);
-                if level {
+                if level && normal[2] > 0.0 {
                     assert!((a[0] - p.x()).abs() < 1e-9 && (a[1] - p.y()).abs() < 1e-9);
                 }
             }
@@ -784,6 +785,15 @@ fn a_plane_faces_parameters_are_lengths_in_its_own_plane() {
             let at = |u: f64, v: f64| k.evaluate_surface(face, u, v).unwrap();
             let steps = [at(1.0, 0.0), at(0.0, 1.0)];
             let foot = at(0.0, 0.0);
+            let [u, v] = [&curvature[2..5], &curvature[5..8]];
+            for k in 0..3 {
+                let (i, j) = ((k + 1) % 3, (k + 2) % 3);
+                let across = u[i] * v[j] - u[j] * v[i];
+                assert!(
+                    (across - normal[k]).abs() < 1e-12,
+                    "{pose}: not right-handed"
+                );
+            }
             for (d, step) in [&curvature[2..5], &curvature[5..8]].into_iter().zip(steps) {
                 for ((d, to), from) in d.iter().zip(&step).zip(&foot) {
                     assert!((to - from - d).abs() < 1e-12, "{pose}: {d:?} is no step");
@@ -793,36 +803,14 @@ fn a_plane_faces_parameters_are_lengths_in_its_own_plane() {
     }
 }
 
-/// A box turned onto its side has upright faces whose normals read a little
-/// above or below level. Their `v` runs the way it does on an exact one.
+/// A plane's normal may come from a file longer than one unit.
 #[test]
-fn an_upright_faces_axes_do_not_turn_with_rounding() {
-    use brepkit_math::mat::Mat4;
+fn a_plane_with_a_long_normal_has_unit_axes() {
     use brepkit_math::vec::Vec3;
-    for lean in [0.0, 1e-16, -1e-16] {
-        let normal = Vec3::new(0.0, 1.0, lean);
-        let (u, v) = super::plane_axes(normal);
-        assert!((u - Vec3::new(1.0, 0.0, 0.0)).length() < 1e-12);
-        assert!(
-            (v - Vec3::new(0.0, 0.0, -1.0)).length() < 1e-12,
-            "{lean}: {v:?}"
-        );
-    }
-    let mut k = crate::kernel::BrepKernel::new();
-    let solid = brepkit_operations::primitives::make_box(k.topo_mut(), 10.0, 20.0, 30.0).unwrap();
-    let turn = Mat4::rotation_x(std::f64::consts::FRAC_PI_2);
-    brepkit_operations::transform::transform_solid(k.topo_mut(), solid, &turn).unwrap();
-    for face in brepkit_topology::explorer::solid_faces(k.topo(), solid).unwrap() {
-        let face = face_id_to_u32(face);
-        let n = k.evaluate_surface_normal(face, 0.0, 0.0).unwrap();
-        let (from, to) = (
-            k.evaluate_surface(face, 0.0, 0.0).unwrap(),
-            k.evaluate_surface(face, 0.0, 1.0).unwrap(),
-        );
-        if n[1].abs() > 0.5 {
-            assert!((to[2] - from[2] + n[1]).abs() < 1e-9, "{n:?}");
-        }
-    }
+    let (foot, u, v) = super::plane_frame(Vec3::new(0.0, 0.0, 2.0), 6.0);
+    assert!((foot - Point3::new(0.0, 0.0, 3.0)).length() < 1e-12);
+    assert!((u - Vec3::new(1.0, 0.0, 0.0)).length() < 1e-12);
+    assert!((v - Vec3::new(0.0, 1.0, 0.0)).length() < 1e-12);
 }
 
 /// A point off a 45° cone's wall lands at its nearest point, down the
