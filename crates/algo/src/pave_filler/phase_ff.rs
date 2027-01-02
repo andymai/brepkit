@@ -3840,13 +3840,94 @@ fn plane_face_clear_of_loop(topo: &Topology, face: FaceId, raw: &RawCurve, tol: 
     true
 }
 
+/// Whether the edge of `curve` between `ends` keeps off a circle about
+/// `center`, proved piece by piece: `clears` takes the least and the most
+/// distance of a piece from the centre. A B-spline's Bezier piece, its weights
+/// of one sign, lies in the hull of its control points, and an ellipse's arc
+/// within its middle point's reach at the ellipse's fastest speed. A piece
+/// that does not clear is halved, up to `MAX_HALVINGS` times.
+fn curve_keeps_off_circle(
+    curve: &EdgeCurve,
+    (start, end): (Point3, Point3),
+    center: Point3,
+    clears: &dyn Fn((f64, f64)) -> bool,
+) -> bool {
+    const MAX_HALVINGS: u32 = 24;
+    const MAX_PIECES: usize = 1 << 14;
+    // A ball the piece from `a` to `b` lies in.
+    let ball = |a: f64, b: f64| -> Option<(Point3, f64)> {
+        match curve {
+            EdgeCurve::NurbsCurve(spline) => {
+                let hull =
+                    brepkit_math::nurbs::decompose::curve_bezier_between(spline, a, b).ok()?;
+                if !(hull.iter().all(|q| q[3] > 0.0) || hull.iter().all(|q| q[3] < 0.0)) {
+                    return None;
+                }
+                let points: Vec<Point3> = hull
+                    .iter()
+                    .map(|q| Point3::new(q[0] / q[3], q[1] / q[3], q[2] / q[3]))
+                    .collect();
+                let middle = Aabb3::from_points(points.iter().copied()).center();
+                let radius = points
+                    .iter()
+                    .map(|&p| (p - middle).length())
+                    .fold(0.0, f64::max);
+                Some((middle, radius))
+            }
+            EdgeCurve::Ellipse(ellipse) => {
+                let speed = ellipse.semi_major().max(ellipse.semi_minor());
+                Some((
+                    ellipse.evaluate(f64::midpoint(a, b)),
+                    0.5 * speed * (b - a).abs(),
+                ))
+            }
+            EdgeCurve::Line | EdgeCurve::Circle(_) => None,
+        }
+    };
+    let (t0, t1) = curve.domain_with_endpoints(start, end);
+    let (t0, t1) = (t0.min(t1), t0.max(t1));
+    let mut cuts = vec![t0];
+    if let EdgeCurve::NurbsCurve(spline) = curve {
+        for &k in spline.knots() {
+            if k > cuts[cuts.len() - 1] && k < t1 {
+                cuts.push(k);
+            }
+        }
+    }
+    cuts.push(t1);
+    let mut pending: Vec<(f64, f64, u32)> = cuts.windows(2).map(|w| (w[0], w[1], 0)).collect();
+    let mut read = 0;
+    while let Some((a, b, halvings)) = pending.pop() {
+        read += 1;
+        let Some((middle, radius)) = ball(a, b) else {
+            return false;
+        };
+        let off = (middle - center).length();
+        if clears((off - radius, off + radius)) {
+            continue;
+        }
+        if halvings == MAX_HALVINGS || read > MAX_PIECES {
+            return false;
+        }
+        let half = f64::midpoint(a, b);
+        // A point of the curve that does not clear ends it: no halving does.
+        let at = (curve.evaluate_with_endpoints(half, start, end) - center).length();
+        if !clears((at, at)) {
+            return false;
+        }
+        pending.push((a, half, halvings + 1));
+        pending.push((half, b, halvings + 1));
+    }
+    true
+}
+
 /// Whether `face` is a plane face that the whole `circle`, in its plane,
-/// lies off. Every boundary edge must be a line or a circle arc, each kept
-/// farther than ten times the linear tolerance from the circle: then the
-/// circle crosses no edge and lies wholly on one side, which one point of it
-/// decides against the face's exact region. `false` for any other face, an
-/// edge of another kind, an edge near the circle, or a region that cannot be
-/// read.
+/// lies off. Every boundary edge must keep farther than ten times the linear
+/// tolerance from the circle: then the circle crosses no edge and lies wholly
+/// on one side, which one point of it decides against the face's exact
+/// region. Lines and circle arcs are read exactly, other edges piece by piece
+/// ([`curve_keeps_off_circle`]). `false` for any other face, an edge near the
+/// circle, or a region that cannot be read.
 fn plane_face_clear_of(
     topo: &Topology,
     face: FaceId,
@@ -3862,8 +3943,9 @@ fn plane_face_clear_of(
         return false;
     };
     let (center, radius) = (circle.center(), circle.radius());
+    let clears = |(near, far): (f64, f64)| near > radius + depth || far < radius - depth;
     // The least and the most distance from the circle's centre to a point of
-    // the edge, all in the face's plane.
+    // a line or a circle arc, all in the face's plane.
     let reach = |edge: &brepkit_topology::edge::Edge| -> Option<(f64, f64)> {
         let (a, b) = (
             topo.vertex(edge.start()).ok()?.point(),
@@ -3912,10 +3994,20 @@ fn plane_face_clear_of(
             return false;
         };
         for oe in wire.edges() {
-            let Some((near, far)) = topo.edge(oe.edge()).ok().and_then(&reach) else {
+            let Ok(edge) = topo.edge(oe.edge()) else {
                 return false;
             };
-            if near <= radius + depth && far >= radius - depth {
+            let clear = match edge.curve() {
+                EdgeCurve::Line | EdgeCurve::Circle(_) => reach(edge).is_some_and(clears),
+                EdgeCurve::Ellipse(_) | EdgeCurve::NurbsCurve(_) => {
+                    let (Ok(a), Ok(b)) = (topo.vertex(edge.start()), topo.vertex(edge.end()))
+                    else {
+                        return false;
+                    };
+                    curve_keeps_off_circle(edge.curve(), (a.point(), b.point()), center, &clears)
+                }
+            };
+            if !clear {
                 return false;
             }
         }
@@ -7512,6 +7604,14 @@ fn compute_face_bbox(topo: &Topology, face_id: FaceId, tol: Tolerance) -> Result
         };
         if let Some(b) = arc {
             points.extend([b.min, b.max]);
+            continue;
+        }
+        // Nor does a B-spline arc's: its pieces' control nets hold it.
+        if matches!(edge.curve(), EdgeCurve::NurbsCurve(_))
+            && let Some(pieces) =
+                super::phase_ef::curve_piece_boxes(edge.curve(), start_pos, end_pos, t0, t1)
+        {
+            points.extend(pieces.iter().flat_map(|b| [b.min, b.max]));
             continue;
         }
         let n: usize = 8;
@@ -12990,9 +13090,7 @@ mod tests {
     /// A circle of radius 9.99 whose centre lies 0.01001 off the thin ring's
     /// runs into the ring along a short arc between 24 samples of it. It
     /// is not off the ring, whichever way the rims are stored. A circle of
-    /// radius 9.9 about the ring's centre lies in its hole: off the ring with
-    /// circle rims, and not read off it with spline rims, whose crossings
-    /// with the circle the check does not compute.
+    /// radius 9.9 about the ring's centre lies in its hole, off the ring.
     #[test]
     fn a_circle_into_a_thin_ring_between_its_samples_is_not_off_it() {
         use brepkit_math::curves::Circle3D;
@@ -13010,10 +13108,9 @@ mod tests {
                 !plane_face_clear_of(&topo, ring, &into, tol),
                 "spline {spline}: the circle into the ring reads off it"
             );
-            assert_eq!(
+            assert!(
                 plane_face_clear_of(&topo, ring, &in_hole, tol),
-                !spline,
-                "spline {spline}: the circle in the hole"
+                "spline {spline}: the circle in the hole reads on the ring"
             );
         }
     }

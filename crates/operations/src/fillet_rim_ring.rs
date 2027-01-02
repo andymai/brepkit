@@ -176,6 +176,18 @@ fn ring(
     radius: f64,
     from: f64,
 ) -> Result<SolidId, crate::OperationsError> {
+    let face = section(topo, rim, radius, from)?;
+    crate::revolve::revolve_with_spindle_bands(topo, face, rim.circle.center(), turn_axis(rim))
+}
+
+/// The section of what the round of `rim` at `radius` cuts away, at the
+/// angle `from` about [`turn_axis`] from the rim's start.
+fn section(
+    topo: &mut Topology,
+    rim: &Rim,
+    radius: f64,
+    from: f64,
+) -> Result<FaceId, crate::OperationsError> {
     let axis = turn_axis(rim);
     let (o, h) = (rim.circle.center(), rim.into);
     let u = radial_at(rim, axis, from);
@@ -200,8 +212,197 @@ fn ring(
         true,
     )?;
     let wire = topo.add_wire(wire);
-    let face = brepkit_topology::builder::make_planar_face_from_wire(topo, wire)?;
-    crate::revolve::revolve_with_spindle_bands(topo, face, o, axis)
+    Ok(brepkit_topology::builder::make_planar_face_from_wire(
+        topo, wire,
+    )?)
+}
+
+/// Where the round of a rim's arc stops at one of its ends.
+#[derive(Clone, Copy)]
+enum ArcEnd {
+    /// On the arc's own section there: a picked edge runs on from it, or a
+    /// plane face square to it ends the part.
+    Square,
+    /// On a plane face leaning to it: the face's outward normal, and how far
+    /// round the ring runs past the rim's end to clear the face's plane.
+    Leaning(Vec3, f64),
+}
+
+/// Where the round of `rim` stops at its end `vertex`, at the angle `at`
+/// from its start, the arc running out along `out`. `None` where neither a
+/// picked edge nor one plane face ends it.
+#[allow(clippy::too_many_arguments)]
+fn arc_end(
+    topo: &Topology,
+    solid: SolidId,
+    rim: &Rim,
+    radius: f64,
+    edge_id: EdgeId,
+    vertex: brepkit_topology::vertex::VertexId,
+    (at, forward): (f64, bool),
+    picked: &[EdgeId],
+) -> Result<Option<ArcEnd>, crate::OperationsError> {
+    const STEPS: u32 = 256;
+    let axis = turn_axis(rim);
+    let sign = if forward { 1.0 } else { -1.0 };
+    let out = axis.cross(radial_at(rim, axis, at)) * sign;
+    let p = topo.vertex(vertex)?.point();
+    for &other in picked {
+        let edge = topo.edge(other)?;
+        if other == edge_id || (edge.start() != vertex && edge.end() != vertex) {
+            continue;
+        }
+        let (a, b) = (
+            topo.vertex(edge.start())?.point(),
+            topo.vertex(edge.end())?.point(),
+        );
+        let (t0, t1) = edge.curve().domain_with_endpoints(a, b);
+        let t = if edge.start() == vertex { t0 } else { t1 };
+        if let Ok(d) = edge.curve().tangent_with_endpoints(t, a, b).normalize()
+            && 1.0 - d.dot(out).abs() <= 1e-9
+        {
+            return Ok(Some(ArcEnd::Square));
+        }
+    }
+    let mut normal = None;
+    for face_id in brepkit_topology::explorer::solid_faces(topo, solid)? {
+        if face_id == rim.cap
+            || face_id == rim.wall
+            || !brepkit_topology::explorer::face_vertices(topo, face_id)?.contains(&vertex)
+        {
+            continue;
+        }
+        let face = topo.face(face_id)?;
+        let FaceSurface::Plane { normal: n, .. } = face.surface() else {
+            return Ok(None);
+        };
+        let n = if face.is_reversed() { -*n } else { *n };
+        if n.dot(out) > 0.2 && normal.replace(n).is_some() {
+            return Ok(None);
+        }
+    }
+    let Some(n) = normal else {
+        return Ok(None);
+    };
+    if 1.0 - n.dot(out) <= PARALLEL_TOL {
+        return Ok(Some(ArcEnd::Square));
+    }
+    // The rim itself stays on the face's material side.
+    let (o, big) = (rim.circle.center(), rim.circle.radius());
+    let off = |angle: f64, rho: f64| (o + radial_at(rim, axis, angle) * rho - p).dot(n);
+    let tol = 1e-6 * big.max(1.0);
+    if (0..=STEPS).any(|k| off(rim.span.abs() * f64::from(k) / f64::from(STEPS), big) > tol) {
+        return Ok(None);
+    }
+    // On round until the whole section is past the plane.
+    let step = radius / big / 16.0;
+    for k in 1..=STEPS {
+        let past = step * f64::from(k);
+        if past > 0.25 * PI {
+            break;
+        }
+        let angle = at + sign * past;
+        if off(angle, big) > 0.01 * radius && off(angle, big - radius) > 0.01 * radius {
+            return Ok(Some(ArcEnd::Leaning(n, past)));
+        }
+    }
+    Ok(None)
+}
+
+/// What rounding `edge` of `solid` at `radius` cuts away where it is an arc
+/// of a rim: the ring's sector under the arc, stopping at each end on the
+/// plane face the arc ends on, or on the arc's own section where one of
+/// `picked` runs on from it. `None` for any other edge.
+///
+/// # Errors
+///
+/// Returns an error if a topology lookup fails.
+pub fn arc_tool(
+    topo: &mut Topology,
+    solid: SolidId,
+    edge: EdgeId,
+    radius: f64,
+    picked: &[EdgeId],
+) -> Result<Option<SolidId>, crate::OperationsError> {
+    let Some(rim) = rim(topo, solid, edge)? else {
+        return Ok(None);
+    };
+    let span = rim.span.abs();
+    if radius <= 0.0 || radius >= rim.circle.radius() || span > PI {
+        return Ok(None);
+    }
+    if !rests_under_its_middle(topo, &rim, radius)? {
+        return Ok(None);
+    }
+    let (start, end) = (topo.edge(edge)?.start(), topo.edge(edge)?.end());
+    let mut ends = Vec::with_capacity(2);
+    for (vertex, at) in [(start, (0.0, false)), (end, (span, true))] {
+        let Some(stop) = arc_end(topo, solid, &rim, radius, edge, vertex, at, picked)? else {
+            return Ok(None);
+        };
+        ends.push((vertex, stop));
+    }
+    let past = |k: usize| match ends[k].1 {
+        ArcEnd::Square => 0.0,
+        ArcEnd::Leaning(_, past) => past,
+    };
+    let face = section(topo, &rim, radius, -past(0))?;
+    let (o, axis) = (rim.circle.center(), turn_axis(&rim));
+    let mut tool = crate::revolve::revolve(topo, face, o, axis, span + past(0) + past(1))?;
+    for &(vertex, stop) in &ends {
+        let ArcEnd::Leaning(n, past) = stop else {
+            continue;
+        };
+        // A block past the face's plane that takes in what ran on past it.
+        let p = topo.vertex(vertex)?.point();
+        let size = 2.0f64.madd(rim.circle.radius() * past, 4.0 * radius);
+        let across = rim.into.cross(n);
+        let corners = [
+            p + across * size + rim.into * size,
+            p - across * size + rim.into * size,
+            p - across * size - rim.into * size,
+            p + across * size - rim.into * size,
+        ];
+        let wire = brepkit_topology::builder::make_polygon_wire(topo, &corners, 1e-7)?;
+        let base = brepkit_topology::builder::make_planar_face_from_wire(topo, wire)?;
+        let block = crate::extrude::extrude(topo, base, n, size)?;
+        match crate::boolean::boolean_with_options(
+            topo,
+            crate::boolean::BooleanOp::Cut,
+            tool,
+            block,
+            crate::boolean::BooleanOptions {
+                mesh_fallback: false,
+                ..crate::boolean::BooleanOptions::default()
+            },
+        ) {
+            Ok(kept) => tool = kept,
+            Err(e) => {
+                log::debug!("fillet rim by ring: stopping an arc on its end face failed: {e}");
+                return Ok(None);
+            }
+        }
+    }
+    Ok(Some(tool))
+}
+
+/// Whether the round of `edge`, an arc of a rim of `solid`, cut a groove
+/// into something standing beside it in `result` (see [`grooves`]).
+///
+/// # Errors
+///
+/// Returns an error if a topology lookup fails.
+pub fn arc_grooves(
+    topo: &Topology,
+    solid: SolidId,
+    edge: EdgeId,
+    radius: f64,
+    result: SolidId,
+) -> Result<bool, crate::OperationsError> {
+    match rim(topo, solid, edge)? {
+        Some(rim) => grooves(topo, result, &rim, radius),
+        None => Ok(false),
+    }
 }
 
 /// Points along every edge of `face`'s wires, and the farthest an edge
