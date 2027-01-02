@@ -29,17 +29,15 @@ pub type Range = (f64, f64);
 /// searched for. Two turns closer than this to each other are not seen.
 const PIECE_STEPS: u32 = 24;
 
+/// Places read along a parameter, less one, to tell if it moves no point.
+const ACROSS: u32 = 7;
+
 /// Gaps no wider than this part of a parameter's whole length are rounding.
 const GAP: f64 = 1e-9;
 
 /// Readings taken between two samples of an edge at most. An edge on a round
 /// wall's axis has a turn there that is only rounding, and no halving ends it.
 const MOST_READINGS: usize = 1024;
-
-/// A parameter has no value of its own where it moves a point by less than
-/// this part of what the other one does, or on a B-spline surface, of what it
-/// does elsewhere.
-const POLE: f64 = 1e-6;
 
 /// One parameter of a surface.
 #[derive(Clone, Copy)]
@@ -520,11 +518,8 @@ fn on_analytic<S: ParametricSurface>(
             (off <= OFF.madd(size(p), linear)).then_some((u, v))
         },
         pole: &|(u, v)| {
-            let (along_u, along_v) = (surface.partial_u(u, v), surface.partial_v(u, v));
-            [
-                narrows && along_u.length() <= POLE * along_v.length(),
-                false,
-            ]
+            let across = surface.evaluate(u, v) - surface.evaluate(u + 0.5 * TAU, v);
+            [narrows && across.length() <= linear, false]
         },
         evaluate: &|(u, v)| surface.evaluate(u, v),
     };
@@ -549,18 +544,6 @@ pub fn in_domain(surface: &NurbsSurface, (u, v): Uv) -> Uv {
         _ => x,
     };
     (back(u, du, round_u), back(v, dv, round_v))
-}
-
-/// The most a surface moves for a step of `u`, and of `v`, over a grid.
-fn fastest(s: &NurbsSurface) -> (f64, f64) {
-    const STEPS: u32 = 8;
-    let at = |(a, b): Range, i: u32| (b - a).madd(f64::from(i) / f64::from(STEPS), a);
-    (0..=STEPS)
-        .flat_map(|i| (0..=STEPS).map(move |j| (i, j)))
-        .fold((0.0, 0.0), |most: (f64, f64), (i, j)| {
-            let (_, su, sv) = s.first_derivatives(at(s.domain_u(), i), at(s.domain_v(), j));
-            (most.0.max(su.length()), most.1.max(sv.length()))
-        })
 }
 
 /// The range of `u` and of `v` that a face covers on its surface.
@@ -630,13 +613,23 @@ pub fn face_range(topo: &Topology, face_id: FaceId) -> Result<Option<(Range, Ran
             };
             let (round_u, round_v) = nurbs_periods(s);
             let reach = off_surface_reach(s);
-            let fast = fastest(s);
+            let linear = Tolerance::new().linear;
             let chart = Chart {
                 axes: [axis(du, round_u.is_some()), axis(dv, round_v.is_some())],
                 locate: &|p, seed| point_on_surface(s, p, seed, reach),
                 pole: &|(u, v)| {
-                    let (_, su, sv) = s.first_derivatives(u, v);
-                    [su.length() <= POLE * fast.0, sv.length() <= POLE * fast.1]
+                    let (u, v) = in_domain(s, (u, v));
+                    let p = ParametricSurface::evaluate(s, u, v);
+                    let on_one_point = |(a, b): Range, at: &dyn Fn(f64) -> Point3| {
+                        (0..=ACROSS).all(|i| {
+                            let x = (b - a).madd(f64::from(i) / f64::from(ACROSS), a);
+                            (at(x) - p).length() <= linear
+                        })
+                    };
+                    [
+                        on_one_point(du, &|x| ParametricSurface::evaluate(s, x, v)),
+                        on_one_point(dv, &|x| ParametricSurface::evaluate(s, u, x)),
+                    ]
                 },
                 evaluate: &|uv| {
                     let (u, v) = in_domain(s, uv);
@@ -984,5 +977,92 @@ mod tests {
         );
         let (u, _) = plane_range(&topo, disc, origin, (x, y)).unwrap().unwrap();
         assert!((u.1 - (1e9 + 10.0)).abs() < 1e-5, "{u:?}");
+    }
+
+    /// The face on `surface` over a box of its `(u, v)`, its edges lines and
+    /// arcs of circles round the z axis. A ball's meridian is straight over a
+    /// hair.
+    fn boxed(
+        topo: &mut Topology,
+        surface: FaceSurface,
+        at: &dyn Fn(f64, f64) -> Point3,
+        [u0, u1, v0, v1]: [f64; 4],
+        round: bool,
+    ) -> FaceId {
+        let axis = Vec3::new(0.0, 0.0, 1.0);
+        let corners = [(u0, v0), (u1, v0), (u1, v1), (u0, v1)]
+            .map(|(u, v)| topo.add_vertex(Vertex::new(at(u, v), 1e-9)));
+        let arc = |v: f64| {
+            if !round {
+                return EdgeCurve::Line;
+            }
+            let across = at(0.0, v);
+            let centre = Point3::new(0.0, 0.0, across.z());
+            let radius = (across - centre).length();
+            let (x, y) = (Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
+            EdgeCurve::Circle(Circle3D::with_axes(centre, axis, radius, x, y).unwrap())
+        };
+        let wire = [
+            (Edge::new(corners[0], corners[1], arc(v0)), true),
+            (Edge::new(corners[1], corners[2], EdgeCurve::Line), true),
+            (Edge::new(corners[3], corners[2], arc(v1)), false),
+            (Edge::new(corners[3], corners[0], EdgeCurve::Line), true),
+        ]
+        .map(|(edge, forward)| OrientedEdge::new(topo.add_edge(edge), forward));
+        let wire = topo.add_wire(Wire::new(wire.to_vec(), true).unwrap());
+        topo.add_face(Face::new(wire, vec![], surface))
+    }
+
+    /// Faces close to a pole and an apex without reaching it, and on a patch
+    /// far faster in one knot span than in the face's: each keeps its range.
+    #[test]
+    fn a_face_beside_a_place_where_a_parameter_ends_keeps_its_range() {
+        let (apex, up) = (Point3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0));
+        let (from, to) = (0.3, 0.3 + 0.25 * TAU);
+
+        let mut topo = Topology::new();
+        let ball = SphericalSurface::new(apex, 1e6).unwrap();
+        let range = [from, to, FRAC_PI_2 - 8e-7, FRAC_PI_2 - 4e-7];
+        let at = |u: f64, v: f64| ball.evaluate(u, v);
+        let face = boxed(
+            &mut topo,
+            FaceSurface::Sphere(ball.clone()),
+            &at,
+            range,
+            true,
+        );
+        let found = face_range(&topo, face).unwrap().unwrap();
+        assert_range(found, range, 1e-6);
+
+        let mut topo = Topology::new();
+        let cone = ConicalSurface::new(apex, up, 0.125 * TAU).unwrap();
+        let range = [from, to, 5e-7, 1e-6];
+        let at = |u: f64, v: f64| cone.evaluate(u, v);
+        let face = boxed(&mut topo, FaceSurface::Cone(cone.clone()), &at, range, true);
+        let found = face_range(&topo, face).unwrap().unwrap();
+        assert_range((found.0, found.0), [from, to, from, to], 1e-6);
+
+        let mut topo = Topology::new();
+        let row = |x: f64| vec![Point3::new(x, 0.0, 0.0), Point3::new(x, 1.0, 0.0)];
+        let patch = NurbsSurface::new(
+            1,
+            1,
+            vec![0.0, 0.0, 0.5, 1.0, 1.0],
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![row(0.0), row(5e7), row(5e7 + 25.0)],
+            vec![vec![1.0; 2]; 3],
+        )
+        .unwrap();
+        let range = [0.6, 0.8, 0.2, 0.7];
+        let at = |u: f64, v: f64| patch.evaluate(u, v);
+        let face = boxed(
+            &mut topo,
+            FaceSurface::Nurbs(patch.clone()),
+            &at,
+            range,
+            false,
+        );
+        let found = face_range(&topo, face).unwrap().unwrap();
+        assert_range(found, range, 1e-6);
     }
 }
