@@ -21,10 +21,12 @@ use brepkit_topology::face::{Face, FaceSurface};
 #[test]
 fn a_boss_whose_side_steps_by_a_hair_fuses_with_its_plate() {
     let turned = Mat4::translation(3.0, -7.0, 11.0) * Mat4::rotation_x(0.7) * Mat4::rotation_z(1.9);
-    for (pose, to) in [
-        ("as built", Mat4::identity()),
-        ("turned", turned),
-        ("mirrored", turned * Mat4::scale(-1.0, 1.0, 1.0)),
+    for (pose, to, boss_first) in [
+        ("as built", Mat4::identity(), false),
+        ("turned", turned, false),
+        ("mirrored", turned * Mat4::scale(-1.0, 1.0, 1.0), false),
+        ("as built, the boss first", Mat4::identity(), true),
+        ("turned, the boss first", turned, true),
     ] {
         let mut topo = Topology::new();
         let plate = make_box(&mut topo, 20.0, 20.0, 3.0).unwrap();
@@ -46,11 +48,16 @@ fn a_boss_whose_side_steps_by_a_hair_fuses_with_its_plate() {
         for solid in [plate, boss] {
             transform_solid(&mut topo, solid, &to).unwrap();
         }
+        let (a, b) = if boss_first {
+            (boss, plate)
+        } else {
+            (plate, boss)
+        };
         let exact = BooleanOptions {
             mesh_fallback: false,
             ..BooleanOptions::default()
         };
-        let fused = boolean_with_options(&mut topo, BooleanOp::Fuse, plate, boss, exact).unwrap();
+        let fused = boolean_with_options(&mut topo, BooleanOp::Fuse, a, b, exact).unwrap();
         let report = validate_solid(&topo, fused).unwrap();
         assert!(report.is_valid(), "{pose}: {:?}", report.issues);
         assert_eq!(solid_faces(&topo, fused).unwrap().len(), 13, "{pose}");
