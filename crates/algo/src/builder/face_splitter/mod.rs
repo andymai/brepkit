@@ -7,6 +7,7 @@
 mod containment;
 mod conversion;
 mod edge_splitting;
+mod outline_gaps;
 mod pole_round;
 mod sampling;
 mod special_cases;
@@ -9391,6 +9392,20 @@ fn split_face_2d_chart(
             .collect();
         &filtered_sections
     };
+
+    let cut_sections = (is_plane && !original_inner_wires.is_empty())
+        .then(|| {
+            outline_gaps::cut_at_outline_gaps(
+                topo,
+                face_id,
+                sections,
+                &original_inner_wires,
+                frame,
+                tol.linear,
+            )
+        })
+        .flatten();
+    let sections = cut_sections.as_deref().unwrap_or(sections);
 
     // Deduplicate sections sharing endpoints: a face-face interference can be
     // recorded more than once (e.g. the same wall reached via two adjacent
