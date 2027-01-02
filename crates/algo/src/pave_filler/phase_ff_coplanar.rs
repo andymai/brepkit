@@ -1669,6 +1669,26 @@ fn clip_to_region(
                 {
                     *end = nf;
                 }
+                // Chords can cross where the curves pass each other by: the
+                // curve is on one side of the partner before such a place and
+                // after it, and is not cut there.
+                let side = |s0: f64, s1: f64| {
+                    let p = on_curve(0.5 * (s0 + s1));
+                    target.exact.as_ref().and_then(|region| region.side(p, tol))
+                };
+                let paved = |s: f64| e.cut.iter().any(|c| c.2 && (c.0 - at(s)).length() <= tol);
+                let passes: Vec<bool> = ss
+                    .windows(3)
+                    .map(|w| {
+                        let before = side(w[0], w[1]);
+                        before.is_some() && before == side(w[1], w[2]) && !paved(w[1])
+                    })
+                    .collect();
+                let mut k = 0;
+                ss.retain(|_| {
+                    k += 1;
+                    !(k >= 2 && passes.get(k - 2) == Some(&true))
+                });
                 for w in ss.windows(2) {
                     let (sa, sb) = (w[0], w[1]);
                     if dist(sa, sb) < tol {
