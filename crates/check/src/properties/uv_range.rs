@@ -8,6 +8,7 @@
 use std::f64::consts::{FRAC_PI_2, TAU};
 
 use brepkit_math::madd::Madd;
+use brepkit_math::tolerance::Tolerance;
 use brepkit_math::traits::ParametricSurface;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
@@ -25,8 +26,8 @@ use crate::classify::boundary::{face_contains_each, nurbs_periods};
 pub type Range = (f64, f64);
 
 /// Readings taken in each piece of an edge before its turning points are
-/// searched for.
-const PIECE_STEPS: u32 = 6;
+/// searched for. Two turns closer than this to each other are not seen.
+const PIECE_STEPS: u32 = 24;
 
 /// Gaps no wider than this part of a parameter's whole length are rounding.
 const GAP: f64 = 1e-9;
@@ -35,8 +36,9 @@ const GAP: f64 = 1e-9;
 /// wall's axis has a turn there that is only rounding, and no halving ends it.
 const MOST_READINGS: usize = 1024;
 
-/// A parameter has no value of its own where the whole of it moves a point by
-/// less than this part of what the other one does.
+/// A parameter has no value of its own where it moves a point by less than
+/// this part of what the other one does, or on a B-spline surface, of what it
+/// does elsewhere.
 const POLE: f64 = 1e-6;
 
 /// One parameter of a surface.
@@ -164,16 +166,14 @@ fn approach(
         }
     }
     let last = way[way.len() - 1];
-    let before = way.len().checked_sub(2).map_or(last, |i| way[i]);
+    let before = way.len().checked_sub(2).map(|i| way[i]);
     let limit = |k: usize| {
-        let (x, y) = (last.1[k]?, before.1[k]?);
-        let step = last.0 - before.0;
-        let on = if step == 0.0 {
-            0.0
-        } else {
-            (pole.0 - last.0) / step
+        let x = last.1[k]?;
+        let Some(before) = before else {
+            return Some(x);
         };
-        Some((x - chart.axes[k].beside(y, x)).madd(on, x))
+        let on = (pole.0 - last.0) / (last.0 - before.0);
+        Some((x - chart.axes[k].beside(before.1[k]?, x)).madd(on, x))
     };
     let end = [0, 1].map(|k| pole.1[k].or_else(|| limit(k)));
     way.push((pole.0, end));
@@ -294,7 +294,11 @@ fn span_of(
             .iter()
             .map(|s| sign * s.1)
             .fold(f64::NEG_INFINITY, f64::max);
-        let slack = 1e-12 * best.abs().max(1.0);
+        let least = stretch
+            .iter()
+            .map(|s| sign * s.1)
+            .fold(f64::INFINITY, f64::min);
+        let slack = 1e-12 * (best - least);
         let mut search = |between: (f64, f64), near: [f64; 2]| {
             if let Some(x) = turning_point(chart, edge, between, near, k, sign) {
                 best = best.max(sign * x);
@@ -495,19 +499,32 @@ fn range_in(
     Ok(out[0].zip(out[1]))
 }
 
+/// `size` is the surface's own about a point, against which an edge lies off
+/// it, and `narrows` whether its turns shrink to a point.
 fn on_analytic<S: ParametricSurface>(
     topo: &Topology,
     face_id: FaceId,
     surface: &S,
     v: Axis,
+    narrows: bool,
+    size: &dyn Fn(Point3) -> f64,
     locate: &dyn Fn(Point3) -> Uv,
 ) -> Result<Option<(Range, Range)>, CheckError> {
+    const OFF: f64 = 1e-3;
+    let linear = Tolerance::new().linear;
     let chart = Chart {
         axes: [Axis::TURN, v],
-        locate: &|p, _| Some(locate(p)),
+        locate: &|p, _| {
+            let (u, v) = locate(p);
+            let off = (surface.evaluate(u, v) - p).length();
+            (off <= OFF.madd(size(p), linear)).then_some((u, v))
+        },
         pole: &|(u, v)| {
             let (along_u, along_v) = (surface.partial_u(u, v), surface.partial_v(u, v));
-            [along_u.length() <= POLE * along_v.length(), false]
+            [
+                narrows && along_u.length() <= POLE * along_v.length(),
+                false,
+            ]
         },
         evaluate: &|(u, v)| surface.evaluate(u, v),
     };
@@ -517,7 +534,8 @@ fn on_analytic<S: ParametricSurface>(
 /// `(u, v)` moved back by whole turns into the surface's own range, where it
 /// can be evaluated.
 ///
-/// Only a parameter of a direction that closes on itself moves. [`face_range`] gives such ends for a face across the closing.
+/// Only a parameter of a direction that closes on itself moves. [`face_range`]
+/// gives such ends for a face across the closing.
 #[must_use]
 pub fn in_domain(surface: &NurbsSurface, (u, v): Uv) -> Uv {
     let (du, dv) = (surface.domain_u(), surface.domain_v());
@@ -531,6 +549,18 @@ pub fn in_domain(surface: &NurbsSurface, (u, v): Uv) -> Uv {
         _ => x,
     };
     (back(u, du, round_u), back(v, dv, round_v))
+}
+
+/// The most a surface moves for a step of `u`, and of `v`, over a grid.
+fn fastest(s: &NurbsSurface) -> (f64, f64) {
+    const STEPS: u32 = 8;
+    let at = |(a, b): Range, i: u32| (b - a).madd(f64::from(i) / f64::from(STEPS), a);
+    (0..=STEPS)
+        .flat_map(|i| (0..=STEPS).map(move |j| (i, j)))
+        .fold((0.0, 0.0), |most: (f64, f64), (i, j)| {
+            let (_, su, sv) = s.first_derivatives(at(s.domain_u(), i), at(s.domain_v(), j));
+            (most.0.max(su.length()), most.1.max(sv.length()))
+        })
 }
 
 /// The range of `u` and of `v` that a face covers on its surface.
@@ -550,23 +580,47 @@ pub fn in_domain(surface: &NurbsSurface, (u, v): Uv) -> Uv {
 pub fn face_range(topo: &Topology, face_id: FaceId) -> Result<Option<(Range, Range)>, CheckError> {
     match topo.face(face_id)?.surface() {
         FaceSurface::Plane { .. } => Ok(None),
-        FaceSurface::Cylinder(s) => {
-            on_analytic(topo, face_id, s, Axis::ENDLESS, &|p| s.project_point(p))
-        }
-        FaceSurface::Cone(s) => {
-            on_analytic(topo, face_id, s, Axis::FROM_APEX, &|p| s.project_point(p))
-        }
+        FaceSurface::Cylinder(s) => on_analytic(
+            topo,
+            face_id,
+            s,
+            Axis::ENDLESS,
+            false,
+            &|_| s.radius(),
+            &|p| s.project_point(p),
+        ),
+        FaceSurface::Cone(s) => on_analytic(
+            topo,
+            face_id,
+            s,
+            Axis::FROM_APEX,
+            true,
+            &|p| (p - s.apex()).length(),
+            &|p| {
+                // Before the apex the surface's `u` runs from the other side.
+                let (u, v) = s.project_point(p);
+                (if v < 0.0 { u + 0.5 * TAU } else { u }, v)
+            },
+        ),
         FaceSurface::Sphere(s) => {
             let v = Axis {
                 whole: Some((-FRAC_PI_2, FRAC_PI_2)),
                 periodic: false,
                 tip: false,
             };
-            on_analytic(topo, face_id, s, v, &|p| s.project_point(p))
+            on_analytic(topo, face_id, s, v, true, &|_| s.radius(), &|p| {
+                s.project_point(p)
+            })
         }
-        FaceSurface::Torus(s) => on_analytic(topo, face_id, s, Axis::TURN, &|p| {
-            s.project_point_nearest(p)
-        }),
+        FaceSurface::Torus(s) => on_analytic(
+            topo,
+            face_id,
+            s,
+            Axis::TURN,
+            true,
+            &|_| s.major_radius() + s.minor_radius(),
+            &|p| s.project_point_nearest(p),
+        ),
         FaceSurface::Nurbs(s) => {
             let (du, dv) = (s.domain_u(), s.domain_v());
             let axis = |whole, periodic| Axis {
@@ -576,15 +630,18 @@ pub fn face_range(topo: &Topology, face_id: FaceId) -> Result<Option<(Range, Ran
             };
             let (round_u, round_v) = nurbs_periods(s);
             let reach = off_surface_reach(s);
+            let fast = fastest(s);
             let chart = Chart {
                 axes: [axis(du, round_u.is_some()), axis(dv, round_v.is_some())],
                 locate: &|p, seed| point_on_surface(s, p, seed, reach),
                 pole: &|(u, v)| {
                     let (_, su, sv) = s.first_derivatives(u, v);
-                    let (su, sv) = (su.length() * (du.1 - du.0), sv.length() * (dv.1 - dv.0));
-                    [su <= POLE * sv, sv <= POLE * su]
+                    [su.length() <= POLE * fast.0, sv.length() <= POLE * fast.1]
                 },
-                evaluate: &|(u, v)| ParametricSurface::evaluate(s, u, v),
+                evaluate: &|uv| {
+                    let (u, v) = in_domain(s, uv);
+                    ParametricSurface::evaluate(s, u, v)
+                },
             };
             range_in(topo, face_id, &chart)
         }
@@ -802,13 +859,130 @@ mod tests {
     fn an_edge_on_the_axis_of_its_wall_gives_no_range() {
         let origin = Point3::new(0.1, -2.3, 0.7);
         let axis = Vec3::new(0.3, 0.4, 1.0).normalize().unwrap();
-        let wall = CylindricalSurface::new(origin, axis, 2.0).unwrap();
+        for radius in [2.0, 5e-8] {
+            let wall = CylindricalSurface::new(origin, axis, radius).unwrap();
+            let mut topo = Topology::new();
+            let ends =
+                [1.0 / 3.0, 7.1].map(|t| topo.add_vertex(Vertex::new(origin + axis * t, 1e-7)));
+            let edge = topo.add_edge(Edge::new(ends[0], ends[1], EdgeCurve::Line));
+            let wire = [true, false].map(|forward| OrientedEdge::new(edge, forward));
+            let wire = topo.add_wire(Wire::new(wire.to_vec(), true).unwrap());
+            let face = topo.add_face(Face::new(wire, vec![], FaceSurface::Cylinder(wall)));
+            let found = face_range(&topo, face).unwrap();
+            assert!(found.is_none(), "radius {radius}: {found:?}");
+        }
+    }
+
+    /// A quarter of a cylinder thinner than a surface's turn is long where it
+    /// narrows to a point: still a quarter.
+    #[test]
+    fn a_quarter_of_a_hair_thin_cylinder_covers_a_quarter() {
+        let radius = 8e-7;
+        let origin = Point3::new(0.0, 0.0, 0.0);
+        let axis = Vec3::new(0.0, 0.0, 1.0);
+        let wall = CylindricalSurface::new(origin, axis, radius).unwrap();
+        let (from, to) = (0.5, 0.5 + 0.25 * TAU);
         let mut topo = Topology::new();
-        let ends = [1.0 / 3.0, 7.1].map(|t| topo.add_vertex(Vertex::new(origin + axis * t, 1e-7)));
-        let edge = topo.add_edge(Edge::new(ends[0], ends[1], EdgeCurve::Line));
-        let wire = [true, false].map(|forward| OrientedEdge::new(edge, forward));
+        let corners = [(from, 0.0), (to, 0.0), (to, 1.0), (from, 1.0)]
+            .map(|(u, v)| topo.add_vertex(Vertex::new(wall.evaluate(u, v), 1e-9)));
+        let arc = |z: f64| {
+            let centre = origin + axis * z;
+            let (x, y) = (wall.x_axis(), axis.cross(wall.x_axis()));
+            EdgeCurve::Circle(Circle3D::with_axes(centre, axis, radius, x, y).unwrap())
+        };
+        let wire = [
+            (Edge::new(corners[0], corners[1], arc(0.0)), true),
+            (Edge::new(corners[1], corners[2], EdgeCurve::Line), true),
+            (Edge::new(corners[3], corners[2], arc(1.0)), false),
+            (Edge::new(corners[3], corners[0], EdgeCurve::Line), true),
+        ]
+        .map(|(edge, forward)| OrientedEdge::new(topo.add_edge(edge), forward));
         let wire = topo.add_wire(Wire::new(wire.to_vec(), true).unwrap());
         let face = topo.add_face(Face::new(wire, vec![], FaceSurface::Cylinder(wall)));
-        assert!(face_range(&topo, face).unwrap().is_none());
+        let found = face_range(&topo, face).unwrap().unwrap();
+        assert_range(found, [from, to, 0.0, 1.0], 1e-6);
+    }
+
+    /// A quarter of a turn on a cone's far side of the apex: the range's ends
+    /// give back the face's corners.
+    #[test]
+    fn a_face_before_the_apex_reads_the_surface_s_own_turn() {
+        let apex = Point3::new(0.0, 0.0, 0.0);
+        let axis = Vec3::new(0.0, 0.0, 1.0);
+        let cone = ConicalSurface::new(apex, axis, 0.125 * TAU).unwrap();
+        let (from, to) = (0.3, 0.3 + 0.25 * TAU);
+        let mut topo = Topology::new();
+        let corners = [(from, -2.0), (to, -2.0), (to, -1.0), (from, -1.0)]
+            .map(|(u, v)| topo.add_vertex(Vertex::new(cone.evaluate(u, v), 1e-7)));
+        let arc = |v: f64| {
+            let across = cone.evaluate(0.0, v);
+            let centre = Point3::new(0.0, 0.0, across.z());
+            let x = (across - centre).normalize().unwrap();
+            let radius = (across - centre).length();
+            EdgeCurve::Circle(Circle3D::with_axes(centre, axis, radius, x, axis.cross(x)).unwrap())
+        };
+        let wire = [
+            (Edge::new(corners[0], corners[1], arc(-2.0)), true),
+            (Edge::new(corners[1], corners[2], EdgeCurve::Line), true),
+            (Edge::new(corners[3], corners[2], arc(-1.0)), false),
+            (Edge::new(corners[3], corners[0], EdgeCurve::Line), true),
+        ]
+        .map(|(edge, forward)| OrientedEdge::new(topo.add_edge(edge), forward));
+        let wire = topo.add_wire(Wire::new(wire.to_vec(), true).unwrap());
+        let face = topo.add_face(Face::new(wire, vec![], FaceSurface::Cone(cone)));
+        let found = face_range(&topo, face).unwrap().unwrap();
+        assert_range(found, [from, to, -2.0, -1.0], 1e-9);
+    }
+
+    /// An outline with a dip and a rise close to its corner, and a disc far
+    /// from the origin: the plane's range reaches the curve's own ends.
+    #[test]
+    fn a_plane_face_reaches_the_turns_of_its_outline() {
+        let (x, y) = (Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
+        let plane = |topo: &mut Topology, edges: Vec<(Edge, bool)>| {
+            let run = edges
+                .into_iter()
+                .map(|(edge, forward)| OrientedEdge::new(topo.add_edge(edge), forward))
+                .collect();
+            let wire = topo.add_wire(Wire::new(run, true).unwrap());
+            let normal = Vec3::new(0.0, 0.0, 1.0);
+            topo.add_face(Face::new(
+                wire,
+                vec![],
+                FaceSurface::Plane { normal, d: 0.0 },
+            ))
+        };
+        let origin = Point3::new(0.0, 0.0, 0.0);
+
+        // y = -t + 55 t^2 - 1000/3 t^3 over x = t.
+        let poles = [0.0, -1.0 / 3.0, 53.0 / 3.0, 54.0 - 1000.0 / 3.0];
+        let poles = [0.0, 1.0, 2.0, 3.0]
+            .map(|i| i / 3.0)
+            .into_iter()
+            .zip(poles)
+            .map(|(x, y)| Point3::new(x, y, 0.0))
+            .collect();
+        let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+        let curve = NurbsCurve::new(3, knots, poles, vec![1.0; 4]).unwrap();
+        let mut topo = Topology::new();
+        let ends = [curve.evaluate(0.0), curve.evaluate(1.0)]
+            .map(|p| topo.add_vertex(Vertex::new(p, 1e-7)));
+        let bent = Edge::new(ends[0], ends[1], EdgeCurve::NurbsCurve(curve.clone()));
+        let back = Edge::new(ends[1], ends[0], EdgeCurve::Line);
+        let face = plane(&mut topo, vec![(bent, true), (back, true)]);
+        let (_, v) = plane_range(&topo, face, origin, (x, y)).unwrap().unwrap();
+        let peak = (55.0 + (55.0_f64 * 55.0 - 1000.0).sqrt()) / 1000.0;
+        assert!((v.1 - curve.evaluate(peak).y()).abs() < 1e-9, "{v:?}");
+
+        let centre = Point3::new(1e9, 0.0, 0.0);
+        let rim = Circle3D::new(centre, Vec3::new(0.0, 0.0, 1.0), 10.0).unwrap();
+        let mut topo = Topology::new();
+        let start = topo.add_vertex(Vertex::new(rim.evaluate(TAU / 48.0), 1e-7));
+        let disc = plane(
+            &mut topo,
+            vec![(Edge::new(start, start, EdgeCurve::Circle(rim)), true)],
+        );
+        let (u, _) = plane_range(&topo, disc, origin, (x, y)).unwrap().unwrap();
+        assert!((u.1 - (1e9 + 10.0)).abs() < 1e-5, "{u:?}");
     }
 }

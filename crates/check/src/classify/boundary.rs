@@ -1766,12 +1766,12 @@ pub fn nurbs_periods(
     let near = 1e-7;
     let span = |(lo, hi): (f64, f64)| hi - lo;
     let closed_u = if clamped(surface.knots_u(), surface.degree_u()) {
-        surface.is_periodic_u()
+        surface.is_periodic_u() && ends_meet(surface, true, near)
     } else {
         ends_meet(surface, true, near)
     };
     let closed_v = if clamped(surface.knots_v(), surface.degree_v()) {
-        surface.is_periodic_v()
+        surface.is_periodic_v() && ends_meet(surface, false, near)
     } else {
         ends_meet(surface, false, near)
     };
