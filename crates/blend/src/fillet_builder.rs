@@ -10423,8 +10423,13 @@ fn compute_stripe_for_spine(
         };
         if !closed
             && check_contacts_run_on(&result.sections).is_err()
-            && let Some(cut) =
-                cut_contact_crossing(&walker, spine.length(), &result.sections, planes)
+            && let Some(cut) = cut_contact_crossing(
+                &walker,
+                spine.length(),
+                &result.sections,
+                planes,
+                [ps1, ps2],
+            )
         {
             result.sections = cut.sections;
             crossing_cut = Some(cut.bounds);
@@ -11386,7 +11391,10 @@ struct CrossingCut {
 /// the contact on the plane stands still at the crossing point and the
 /// contact on the wall runs on as walked; each section there is the arc
 /// from the crossing point to the wall contact, tangent to the wall there.
-/// At the two bounds those arcs are the ball's own.
+/// At the two bounds those arcs are the ball's own. Sections are added until
+/// the band's side through their wall contacts keeps to the wall between
+/// them: round a tight tip the contact runs far along the wall in the cut,
+/// and a few sections let it bow off the wall.
 ///
 /// `None` unless one side's contact crosses itself once, that side is a
 /// plane, and every cut section solves.
@@ -11395,11 +11403,13 @@ fn cut_contact_crossing<F: crate::blend_func::BlendFunction>(
     spine_length: f64,
     sections: &[crate::section::CircSection],
     planes: [Option<Vec3>; 2],
+    surfaces: [&dyn brepkit_math::traits::ParametricSurface; 2],
 ) -> Option<CrossingCut> {
     use crate::blend_func::BlendParams;
     use crate::section::CircSection;
 
-    const CUT_STEPS: usize = 8;
+    const FEWEST_STEPS: u32 = 8;
+    const MOST_STEPS: u32 = 256;
     let contact = |sec: &CircSection, side: usize| if side == 0 { sec.p1 } else { sec.p2 };
     let params = |sec: &CircSection| BlendParams {
         u1: sec.uv1.0,
@@ -11509,42 +11519,82 @@ fn cut_contact_crossing<F: crate::blend_func::BlendFunction>(
         }
         // Between the bounds: from the crossing point to the walked wall
         // contact, tangent to the wall there.
-        let mut cut = Vec::with_capacity(CUT_STEPS + 1);
-        let mut guess = ga;
-        for k in 1..CUT_STEPS {
-            #[allow(clippy::cast_precision_loss)]
-            let s = sa + (sb - sa) * (k as f64 / CUT_STEPS as f64);
-            let (p, sec) = walker.solve_section(s, Some(guess))?;
-            guess = p;
-            let wall = contact(&sec, 1 - side);
-            let inward = (sec.center - wall).normalize().ok()?;
-            let chord = crossing - wall;
-            let along = chord.dot(inward);
-            if along <= 1e-9 * sec.radius {
-                return None;
+        let across = |steps: u32| {
+            let mut cut = vec![a.clone()];
+            let mut guess = ga;
+            for k in 1..steps {
+                let s = (sb - sa).madd(f64::from(k) / f64::from(steps), sa);
+                let (p, sec) = walker.solve_section(s, Some(guess))?;
+                guess = p;
+                let wall = contact(&sec, 1 - side);
+                let inward = (sec.center - wall).normalize().ok()?;
+                let chord = crossing - wall;
+                let along = chord.dot(inward);
+                if along <= 1e-9 * sec.radius {
+                    return None;
+                }
+                let radius = chord.dot(chord) / (2.0 * along);
+                if !(radius.is_finite() && radius < 4.0 * sec.radius) {
+                    return None;
+                }
+                let mut mid = sec.clone();
+                mid.center = wall + inward * radius;
+                mid.radius = radius;
+                if side == 0 {
+                    mid.p1 = crossing;
+                    mid.uv1 = a.uv1;
+                } else {
+                    mid.p2 = crossing;
+                    mid.uv2 = a.uv2;
+                }
+                cut.push(mid);
             }
-            let radius = chord.dot(chord) / (2.0 * along);
-            if !(radius.is_finite() && radius < 4.0 * sec.radius) {
-                return None;
-            }
-            let mut mid = sec.clone();
-            mid.center = wall + inward * radius;
-            mid.radius = radius;
-            if side == 0 {
-                mid.p1 = crossing;
-                mid.uv1 = a.uv1;
+            cut.push(b.clone());
+            Some(cut)
+        };
+        // How far the band's side through the wall contacts bows off the wall.
+        let bows = |cut: &[CircSection]| -> Option<f64> {
+            let band = interpolate_blend_surface(cut).ok()?;
+            let row = if side == 0 {
+                band.control_points().len() - 1
             } else {
-                mid.p2 = crossing;
-                mid.uv2 = a.uv2;
-            }
-            cut.push(mid);
+                0
+            };
+            let along = band_side(&band, row).ok()?;
+            let (t0, t1) = along.domain();
+            let count = 4 * u32::try_from(cut.len()).ok()?;
+            let wall = surfaces[1 - side];
+            Some(
+                (0..=count)
+                    .map(|k| {
+                        let p = along.evaluate((t1 - t0).madd(f64::from(k) / f64::from(count), t0));
+                        let (u, v) = wall.project_point(p);
+                        (wall.evaluate(u, v) - p).length()
+                    })
+                    .fold(0.0, f64::max),
+            )
+        };
+        let mut cut = across(FEWEST_STEPS)?;
+        let mut off = bows(&cut)?;
+        let mut steps = FEWEST_STEPS;
+        while off > 1e-7 * a.radius && steps < MOST_STEPS {
+            steps *= 2;
+            let Some(finer) = across(steps) else {
+                break;
+            };
+            let Some(finer_off) = bows(&finer).filter(|&finer_off| finer_off < off) else {
+                break;
+            };
+            (cut, off) = (finer, finer_off);
         }
+        log::debug!(
+            "crossing cut: {} sections, {off:.2e} off the wall",
+            cut.len()
+        );
         let mut out: Vec<CircSection> = sections[..=i].to_vec();
         let first = out.len();
-        out.push(a);
         out.extend(cut);
-        let last = out.len();
-        out.push(b);
+        let last = out.len() - 1;
         out.extend_from_slice(&sections[j + 1..]);
         // Each piece must hold enough sections for a cubic of its own.
         if first < 3 || out.len() - last < 4 {

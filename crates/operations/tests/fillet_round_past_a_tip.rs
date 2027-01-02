@@ -165,9 +165,37 @@ fn a_round_past_the_whole_top_is_right_or_refused() {
     }
 }
 
+/// The farthest any edge of a curved face lies from that face, its stored
+/// curve in the face's parameters read against the edge all along.
+fn farthest_off_a_face(topo: &Topology, solid: SolidId) -> f64 {
+    let mut farthest = 0.0_f64;
+    for face in solid_faces(topo, solid).unwrap() {
+        let data = topo.face(face).unwrap();
+        for oriented in topo.wire(data.outer_wire()).unwrap().edges() {
+            let Some(pcurve) = topo.pcurves().get(oriented.edge(), face) else {
+                continue;
+            };
+            let edge = topo.edge(oriented.edge()).unwrap();
+            let [a, b] = [edge.start(), edge.end()].map(|v| topo.vertex(v).unwrap().point());
+            let (from, to) = edge.curve().domain_with_endpoints(a, b);
+            for k in 0..=500 {
+                let at = |from: f64, to: f64| from + (to - from) * f64::from(k) / 500.0;
+                let uv = pcurve.evaluate(at(pcurve.t_start(), pcurve.t_end()));
+                let Some(on) = data.surface().evaluate(uv.x(), uv.y()) else {
+                    continue;
+                };
+                let point = edge.curve().evaluate_with_endpoints(at(from, to), a, b);
+                farthest = farthest.max((on - point).length());
+            }
+        }
+    }
+    farthest
+}
+
 /// Across the cut the band's side on the top is the crossing point alone. That
 /// stretch is a face of its own, with three sides; no face keeps a side that
-/// is a point over part of its length.
+/// is a point over part of its length. The band's edges keep to their faces
+/// across the cut too, where the contact runs far along the wall.
 #[test]
 fn a_cut_crossing_s_band_is_three_faces() {
     let poses = [
@@ -180,7 +208,7 @@ fn a_cut_crossing_s_band_is_three_faces() {
             [0.0, 0.0, 0.0, 1.0],
         ]),
     ];
-    for (past, want) in [(-0.5, 5), (0.5, 7), (3.5, 7)] {
+    for (past, want) in [(-0.5, 5), (0.5, 7), (3.5, 7), (6.0, 7)] {
         let r = BEND + past;
         for (pose, turn) in poses.iter().enumerate() {
             let mut topo = Topology::new();
@@ -222,6 +250,11 @@ fn a_cut_crossing_s_band_is_three_faces() {
                 solid_faces(&topo, solid).unwrap().len(),
                 want,
                 "r = {r}, pose {pose}: faces"
+            );
+            let off = farthest_off_a_face(&topo, solid);
+            assert!(
+                off < 3e-5,
+                "r = {r}, pose {pose}: an edge {off} off its face"
             );
             for edge in solid_edges(&topo, solid).unwrap() {
                 let EdgeCurve::NurbsCurve(curve) = topo.edge(edge).unwrap().curve() else {
