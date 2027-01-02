@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798889104452,
+  "lastUpdate": 1798889382814,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -88883,6 +88883,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 20377603,
             "range": "± 141879",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4a13621bd70badf5690e14597682d8e8772ee3e8",
+          "message": "fix(algo): read spline sides on their curves, not their chords (#3213)\n\n## What\n\nFusing an arm with the disc its end wraps round left extra faces on the\ndisc, and for some positions of the disc's seam fell back to a mesh,\nwhen the arm's sides are B-splines leaving the rim close to its tangent.\n\n## Why\n\nWhere two faces lie on one plane, each side of one is clipped to the\nother, and a B-spline side is clipped by its chords. A side that leaves\na round rim close to the tangent passes just outside the disc, but its\nfirst chord cuts across it. That chord's middle lies inside the disc, so\nthe chord was kept as a section and divided the disc's cap where no\nother face meets it.\n\nThe edge-edge search has the same weakness. Two edges that leave one\nvertex close together have sample chords that cross where the curves do\nnot. Where no meeting was found on the curves, the place read from the\nchords was kept as a crossing, and both edges were split there.\n\n## Fix\n\n- A run of a B-spline side with no known crossing at both its ends is\ndropped where the curve itself, at the run's middle, lies outside the\nother face.\n- A chord crossing that cannot be refined on the curves is dropped when\nthe curves keep apart there by more than the largest tolerance an edge\ncan take (1e-3). Nearer misses, such as a file's own gaps, are kept as\nbefore.\n\nThe two go together: `halves_of_a_closed_spline_wall_fuse_exactly` has a\nfalse edge-edge crossing that was hidden by the false sections, and it\nfalls back to a mesh with the first change alone.\n\n## Tests\n\n- `arm_round_a_disc.rs` fuses such an arm with its disc, for three\nangles between the sides and the rim's tangent and four positions of the\ndisc's seam, with and without bores. Each case runs as built, turned,\nmirrored, and both. The volume is compared with the closed form to 1e-9\nand the face count is checked. It fails on main.\n- `chords_that_cross_where_the_curves_do_not_are_no_crossing` reads two\nnested parabolas whose chords cross, in both orders, and a pair that\ndoes cross once. It fails on main.\n- The whole workspace's tests pass on the branch.\n\nSides that leave exactly along the tangent still fall back in some\nturned positions. That is a different fault and is not addressed here.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes fusing an arm whose B-spline sides leave a disc's rim close to its\ntangent, which left extra faces on the disc or fell back to a mesh where\nno other face meets the cut.\n\n- Clips B-spline sides by their curve, not their chords, so a run whose\ncurve passes outside the partner is no longer kept as a section.\n- Drops edge-edge crossings where the curves keep apart by more than the\nlargest tolerance an edge can take (1e-3); nearer misses are kept as\nbefore.\n- Drops a cut that no pave marks where an outline passes the partner\nclose by without its curve changing side.\n- Adds `arm_round_a_disc.rs` covering lean angles, seam positions,\nbores, and mirrored and turned poses, plus a nested-parabola unit test\nand `closed_splines_that_pass_close_by.rs` for two close outlines; all\nfail on main.\n\nSides that leave exactly along the tangent still fall back in some\nturned positions; that is a separate fault not addressed here.\n\n<sup>Written for commit e96045e9f17e78b1f34ec451a5180544287be2ab.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3213?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2027-01-02T03:20:51-08:00",
+          "tree_id": "aa2de595d0623e78aa4d45e19b1ef5fb944139e2",
+          "url": "https://github.com/andymai/brepkit/commit/4a13621bd70badf5690e14597682d8e8772ee3e8"
+        },
+        "date": 1798889371213,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 966161,
+            "range": "± 26242",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 983351,
+            "range": "± 28346",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 14299,
+            "range": "± 22",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 604481,
+            "range": "± 6121",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 21037775,
+            "range": "± 51860",
             "unit": "ns/iter"
           }
         ]
