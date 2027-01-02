@@ -747,10 +747,16 @@ pub(super) fn integrate_by_boundary<S: ParametricSurface>(
             });
             pending.reverse();
             while let Some((ta, tb)) = pending.pop() {
-                let (ua, va) = at(ta);
+                let ((mut ua, va), (mut ub, vb)) = (at(ta), at(tb));
+                // `u` at an apex is rounding, and may lie half a turn from the
+                // ruling's: the piece has its other end's.
+                if singular(ua, va) {
+                    ua = ub;
+                } else if singular(ub, vb) {
+                    ub = ua;
+                }
                 let u_a = u + wrap_pi(ua - u);
                 let v_a = v + v_wrap(va - v);
-                let (ub, vb) = at(tb);
                 let u_b = u_a + wrap_pi(ub - u_a);
                 let v_b = v_a + v_wrap(vb - v_a);
                 let mid = f64::midpoint(ta, tb);
