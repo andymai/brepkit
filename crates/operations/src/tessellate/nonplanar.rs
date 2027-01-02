@@ -3062,11 +3062,40 @@ fn cdt_in_surface_frame(
             .collect();
 
         // A torus sector's seam runs along the ring (a latitude arc, or a
-        // curve winding the tube), not along a meridian: its samples keep
+        // curve winding the tube), not along a meridian, and a cylinder's or
+        // cone's may step round it between two rulings: its samples keep
         // their unwrapped (u, v), which the placement below would pin to one u.
         // Read along each run of seam samples: a meridian seam's two copies
         // lie a period apart in u, but neither run moves in u.
-        let seam_along_ring = matches!(face_data.surface(), FaceSurface::Torus(_)) && {
+        // A wall's step is an arc: its rulings read no `u` at a cone's tip.
+        // A seam that runs up to the tip stays with that placement, which
+        // opens the tip into the row between the seam's two copies.
+        let mut to_the_tip = false;
+        // How far off the apex a boundary point is still the tip.
+        let mut tip_reach = 1e-9_f64;
+        if let FaceSurface::Cone(cone) = face_data.surface() {
+            for oe in wire.edges() {
+                let e = topo.edge(oe.edge())?;
+                for v in [e.start(), e.end()] {
+                    if at_tip(topo, wire.edges(), v, cone.apex())? {
+                        to_the_tip = true;
+                        let off = (topo.vertex(v)?.point() - cone.apex()).length();
+                        tip_reach = tip_reach.max(off + 1e-9);
+                    }
+                }
+            }
+        }
+        let may_turn = |edge: EdgeId| match face_data.surface() {
+            FaceSurface::Torus(_) => true,
+            FaceSurface::Cylinder(_) | FaceSurface::Cone(_) => {
+                !to_the_tip
+                    && topo
+                        .edge(edge)
+                        .is_ok_and(|e| matches!(e.curve(), EdgeCurve::Circle(_)))
+            }
+            _ => false,
+        };
+        let seam_along_ring = {
             let on_seam = |i: usize| seam_edge_indices.contains(&boundary_3d[i].2.index());
             (0..n_boundary).any(|i| {
                 let j = (i + 1) % n_boundary;
@@ -3074,6 +3103,7 @@ fn cdt_in_surface_frame(
                     && on_seam(j)
                     && boundary_3d[i].2 == boundary_3d[j].2
                     && (boundary_uv[j].0 - boundary_uv[i].0).abs() > 1e-6
+                    && may_turn(boundary_3d[i].2)
             })
         };
         if !seam_edge_indices.is_empty() && ring.is_none() && !seam_along_ring {
@@ -3119,6 +3149,7 @@ fn cdt_in_surface_frame(
                 &boundary_3d,
                 &boundary_uv,
                 &seam_edge_indices,
+                tip_reach,
             )
             .map_or((u_min_bnd, u_max_bnd), |(seam_u, period)| {
                 let slack = 1e-9 * period;
@@ -3251,7 +3282,7 @@ fn cdt_in_surface_frame(
                 let at_apex = apex.and_then(|apex| {
                     run.indices
                         .iter()
-                        .position(|&i| (boundary_3d[i].0 - apex).length() < 1e-9)
+                        .position(|&i| (boundary_3d[i].0 - apex).length() <= tip_reach)
                 });
                 if let Some(turn) = at_apex {
                     // The seam's other copy is one period on, whichever rim
@@ -3358,7 +3389,7 @@ fn cdt_in_surface_frame(
                     .flat_map(|run| run.indices.iter().map(|&i| boundary_3d[i].1))
                     .collect();
                 let at_apex = |p: Point3| match face_data.surface() {
-                    FaceSurface::Cone(cone) => (p - cone.apex()).length() < 1e-9,
+                    FaceSurface::Cone(cone) => (p - cone.apex()).length() <= tip_reach,
                     _ => false,
                 };
                 for i in (0..n_boundary).filter(|&i| off_seam(i)) {
@@ -4456,6 +4487,32 @@ fn project_via_pcurve(
     }
 }
 
+/// Whether `vertex`, an end of one of a cone wall's `edges`, is the cone's
+/// tip: its point lies off the apex by up to the vertex's own tolerance.
+///
+/// No circle or ellipse on a cone runs through its apex. A vertex that one
+/// ends at is on the rim of a small head, which a loose tolerance can reach
+/// across.
+fn at_tip(
+    topo: &Topology,
+    edges: &[brepkit_topology::wire::OrientedEdge],
+    vertex: brepkit_topology::vertex::VertexId,
+    apex: Point3,
+) -> Result<bool, crate::OperationsError> {
+    let data = topo.vertex(vertex)?;
+    if (data.point() - apex).length() > data.tolerance().max(1e-9) {
+        return Ok(false);
+    }
+    for oe in edges {
+        let edge = topo.edge(oe.edge())?;
+        let on_rim = matches!(edge.curve(), EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_));
+        if on_rim && (edge.start() == vertex || edge.end() == vertex) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// The u of a straight seam on a periodic face, from one of its samples off
 /// a cone's apex, with the face's u period.
 fn seam_span(
@@ -4463,6 +4520,7 @@ fn seam_span(
     boundary_3d: &[(Point3, u32, brepkit_topology::edge::EdgeId, bool)],
     boundary_uv: &[(f64, f64)],
     seam_edges: &DetHashSet<usize>,
+    tip_reach: f64,
 ) -> Option<(f64, f64)> {
     let (_, period) = surface_periods(surface).0?;
     let apex = match surface {
@@ -4473,7 +4531,7 @@ fn seam_span(
         .iter()
         .zip(boundary_uv)
         .find(|((p, _, edge, _), _)| {
-            seam_edges.contains(&edge.index()) && apex.is_none_or(|a| (*p - a).length() > 1e-9)
+            seam_edges.contains(&edge.index()) && apex.is_none_or(|a| (*p - a).length() > tip_reach)
         })
         .map(|(_, &(u, _))| (u, period))
 }
@@ -4504,7 +4562,7 @@ fn pointed_cone_seams(
     for oe in edges {
         let edge = topo.edge(oe.edge())?;
         for v in [edge.start(), edge.end()] {
-            if (topo.vertex(v)?.point() - cone.apex()).length() < 1e-9 {
+            if at_tip(topo, edges, v, cone.apex())? {
                 return Ok(twice);
             }
         }
@@ -4534,7 +4592,11 @@ fn seam_vertex_u(
         let edge = topo.edge(oe.edge())?;
         for v in [edge.start(), edge.end()] {
             let p = topo.vertex(v)?.point();
-            if apex.is_some_and(|a| (p - a).length() < 1e-9) || poles.v_of(p).is_some() {
+            let tip = match apex {
+                Some(apex) => at_tip(topo, edges, v, apex)?,
+                None => false,
+            };
+            if tip || poles.v_of(p).is_some() {
                 continue;
             }
             if let Ok((u, _)) = project_to_surface_uv(surface, p) {
@@ -6686,7 +6748,7 @@ pub(super) fn is_wound_wall(
         let edge = topo.edge(oe.edge())?;
         if let Some(apex) = apex {
             for v in [edge.start(), edge.end()] {
-                if (topo.vertex(v)?.point() - apex).length() < 1e-9 {
+                if at_tip(topo, edges, v, apex)? {
                     return Ok(false);
                 }
             }
@@ -6712,10 +6774,11 @@ pub(super) fn is_section_tip(
         return Ok(false);
     };
     let (mut apex, mut section) = (false, false);
-    for oe in topo.wire(face_data.outer_wire())?.edges() {
+    let edges = topo.wire(face_data.outer_wire())?.edges();
+    for oe in edges {
         let edge = topo.edge(oe.edge())?;
         for v in [edge.start(), edge.end()] {
-            apex |= (topo.vertex(v)?.point() - cone.apex()).length() < 1e-9;
+            apex |= at_tip(topo, edges, v, cone.apex())?;
         }
         section |= matches!(
             edge.curve(),
