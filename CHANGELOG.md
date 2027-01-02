@@ -1,5 +1,19 @@
 # Changelog
 
+## [4.14.1](https://github.com/andymai/brepkit/compare/v4.14.0...v4.14.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* **algo,operations:** read a spline wall closed to a tip at both ends ([#3210](https://github.com/andymai/brepkit/issues/3210)) ([633fdca](https://github.com/andymai/brepkit/commit/633fdca861d376efee4fc692473be198c629ed4a))
+* **algo,operations:** round a rim over a lug on its wall ([#3207](https://github.com/andymai/brepkit/issues/3207)) ([3cf5807](https://github.com/andymai/brepkit/commit/3cf5807402a9db7210a6e48a93c7594ca725a9f4))
+* **algo:** read spline sides on their curves, not their chords ([#3213](https://github.com/andymai/brepkit/issues/3213)) ([4a13621](https://github.com/andymai/brepkit/commit/4a13621bd70badf5690e14597682d8e8772ee3e8))
+* **blend:** rest the second round of a tapering strip on the first ([#3206](https://github.com/andymai/brepkit/issues/3206)) ([ee06ba5](https://github.com/andymai/brepkit/commit/ee06ba5ec44e195f3d7fd59dcc9441adfb56043a))
+* **check:** integrate a cone face exactly through its apex ([#3214](https://github.com/andymai/brepkit/issues/3214)) ([b9dd45b](https://github.com/andymai/brepkit/commit/b9dd45bab7e4b8d7d31f90597a4a2ad9ed18cb2a))
+* **math:** keep the nearest-point search off a loop's far side ([#3222](https://github.com/andymai/brepkit/issues/3222)) ([44447e8](https://github.com/andymai/brepkit/commit/44447e895dc520b91745f461fedf39fb5b03fd48))
+* **operations:** run a round on past a step narrower than it ([#3203](https://github.com/andymai/brepkit/issues/3203)) ([0497d3f](https://github.com/andymai/brepkit/commit/0497d3f45ecfa439f1f4b84bed32b15c4331509d))
+* **wasm:** give a point on a plane its own u and v in any direction ([#3215](https://github.com/andymai/brepkit/issues/3215)) ([4061dc9](https://github.com/andymai/brepkit/commit/4061dc94a23657a66ee9251c176d5e3582cdcaf7))
+
 ## [4.14.0](https://github.com/andymai/brepkit/compare/v4.13.10...v4.14.0) (2027-01-02)
 
 
