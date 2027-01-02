@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798874119453,
+  "lastUpdate": 1798875818540,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -88289,6 +88289,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 16329159,
             "range": "± 67400",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "265643962+brepkit[bot]@users.noreply.github.com",
+            "name": "brepkit[bot]",
+            "username": "brepkit[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2c8c2a46c2356c72f391df20ddafd933ed747fa4",
+          "message": "chore(main): release 4.13.8 (#3217)\n\n:robot: I have created a release *beep* *boop*\n---\n\n\n##\n[4.13.8](https://github.com/andymai/brepkit/compare/v4.13.7...v4.13.8)\n(2027-01-02)\n\n\n### Bug Fixes\n\n* **algo:** keep the seam of a dome whose rim is several edges\n([#3205](https://github.com/andymai/brepkit/issues/3205))\n([db6ab95](https://github.com/andymai/brepkit/commit/db6ab951000ea7cddfd20c701f276691263b4df2))\n* **heal:** add no seam to a cone slice with its corner at the apex\n([#3208](https://github.com/andymai/brepkit/issues/3208))\n([7114fcf](https://github.com/andymai/brepkit/commit/7114fcfef4b1ae51fd038a33acbd7de880c28db4))\n* **heal:** join coplanar faces when one is stored facing away\n([#3199](https://github.com/andymai/brepkit/issues/3199))\n([16c7ced](https://github.com/andymai/brepkit/commit/16c7cedce899075eef279306b986aafd9b656864))\n\n---\nThis PR was generated with [Release\nPlease](https://github.com/googleapis/release-please). See\n[documentation](https://github.com/googleapis/release-please#release-please).\n\nCo-authored-by: brepkit[bot] <265643962+brepkit[bot]@users.noreply.github.com>",
+          "timestamp": "2027-01-02T07:38:16Z",
+          "tree_id": "0c25181a9489c116c7bb00a8e50d2fa21486c31f",
+          "url": "https://github.com/andymai/brepkit/commit/2c8c2a46c2356c72f391df20ddafd933ed747fa4"
+        },
+        "date": 1798875804072,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1267667,
+            "range": "± 5825",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1341088,
+            "range": "± 7911",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 20035,
+            "range": "± 243",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 796931,
+            "range": "± 19773",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 29314216,
+            "range": "± 122388",
             "unit": "ns/iter"
           }
         ]
