@@ -492,6 +492,8 @@ struct BoundaryEdge {
     cut: Vec<(Point2, f64, bool)>,
     /// The edge's curve and its ends in the edge's own order.
     own: (EdgeCurve, Point3, Point3),
+    /// Whether the wire runs along the edge in the edge's own order.
+    forward: bool,
 }
 
 impl BoundaryEdge {
@@ -583,6 +585,15 @@ impl Region2 {
             Some(region) => region.side(p, tol) == Some(true),
             None => !on_boundary(p, &self.edges, tol) && inside_region(p, self, tol),
         }
+    }
+
+    /// Whether `p` is known to lie outside the region, farther than `tol`
+    /// from its boundary curves. Read off the chords instead, a point on a
+    /// curve that the boundary shares would stand off it by their sagitta,
+    /// so a region without exact curves clears nothing.
+    fn clears(&self, p: Point2, tol: f64) -> bool {
+        let side = self.exact.as_ref().and_then(|region| region.side(p, tol));
+        side == Some(false)
     }
 }
 
@@ -806,6 +817,7 @@ fn face_region_2d(
                 paves: Vec::new(),
                 cut: Vec::new(),
                 own,
+                forward: oe.is_forward(),
             });
         }
     }
@@ -1631,6 +1643,20 @@ fn clip_to_region(
                         (d.y() - c.y()).madd(f, c.y()),
                     )
                 };
+                // The curve's own point at the samples' `s`.
+                let on_curve = |s: f64| -> Point2 {
+                    let (curve, a, b) = &e.own;
+                    let t = if e.cut.is_empty() {
+                        let (t0, t1) = curve.domain_with_endpoints(*a, *b);
+                        let f = if e.forward { s / nf } else { 1.0 - s / nf };
+                        (t1 - t0).madd(f, t0)
+                    } else {
+                        let k = (s.floor() as usize).min(n - 1);
+                        let (c, d) = (e.cut[k].1, e.cut[k + 1].1);
+                        (d - c).madd(s - k as f64, c)
+                    };
+                    frame.project(curve.evaluate_with_endpoints(t, *a, *b))
+                };
                 let dist = |s0: f64, s1: f64| {
                     let (p, q) = (at(s0), at(s1));
                     (q.x() - p.x()).hypot(q.y() - p.y())
@@ -1647,6 +1673,26 @@ fn clip_to_region(
                 {
                     *end = nf;
                 }
+                // Chords can cross where the curves pass each other by: the
+                // curve is on one side of the partner before such a place and
+                // after it, and is not cut there.
+                let side = |s0: f64, s1: f64| {
+                    let p = on_curve(0.5 * (s0 + s1));
+                    target.exact.as_ref().and_then(|region| region.side(p, tol))
+                };
+                let paved = |s: f64| e.cut.iter().any(|c| c.2 && (c.0 - at(s)).length() <= tol);
+                let passes: Vec<bool> = ss
+                    .windows(3)
+                    .map(|w| {
+                        let before = side(w[0], w[1]);
+                        before.is_some() && before == side(w[1], w[2]) && !paved(w[1])
+                    })
+                    .collect();
+                let mut k = 0;
+                ss.retain(|_| {
+                    k += 1;
+                    !(k >= 2 && passes.get(k - 2) == Some(&true))
+                });
                 for w in ss.windows(2) {
                     let (sa, sb) = (w[0], w[1]);
                     if dist(sa, sb) < tol && !loops(sa, sb) {
@@ -1671,6 +1717,11 @@ fn clip_to_region(
                         },
                     );
                     if !target.holds(mid, tol) {
+                        continue;
+                    }
+                    // A chord can cut across the partner where the curve
+                    // passes outside it: the curve's own middle settles it.
+                    if run.is_none() && target.clears(on_curve(0.5 * (sa + sb)), tol) {
                         continue;
                     }
                     // A run along a B-spline of the partner's boundary is
