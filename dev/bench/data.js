@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798889382814,
+  "lastUpdate": 1798890053900,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -88937,6 +88937,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 21037775,
             "range": "± 51860",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0497d3f45ecfa439f1f4b84bed32b15c4331509d",
+          "message": "fix(operations): run a round on past a step narrower than it (#3203)\n\n## What\n\nOne straight edge can now be rounded past a step in the wall beside it\nthat is narrower than the round.\n\n## Why\n\nTake a block whose front steps back by 0.5 part way along, and round the\ntop edge of the first part at 4. The edge ends on the step's face, which\nis too narrow to end the round. The round was ended there anyway and\nclosed by a wall left standing across it on the step's plane. The result\nwas valid, but not the round.\n\n## How\n\nThe ball rolls on along the top and on the first wall's plane, and takes\noff what it reaches of the part set back, up to the face both walls end\non. That is the edge's prism, as `fillet_prism.rs` cuts it, run on to\nthat face.\n\nWhat the cut should take off is known: at each place along the run, the\nsection less what lies in front of the wall set back. A cut that differs\nfrom that by more than 1e-4 has met something else, and the edge goes to\nthe other engines as before.\n\nThis is only for:\n- one edge, between two planes;\n- a step narrower than the round;\n- a wall beyond it turned by less than about 3 degrees and nowhere proud\nof the first.\n\n## Tests\n\n`fillet_past_a_step_in_the_wall.rs` rounds four such blocks as built,\nturned and mirrored: set back evenly, closing up to the first wall's\nplane, drawing away from it, and set back by three quarters of the\nradius. The volume taken off is checked against the closed form within\n1e-5. They fail without the change: for the first block, 68.7 is taken\noff where the round holds 235.7. A step wider than the round still ends\nit.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nRuns a fillet past a step narrower than the round, instead of ending it\nat the step and leaving a wall across the round.\n\n- Applies to a single straight convex edge between planes when the next\nwall turns less than about 3° and isn’t proud of the first wall.\n- Uses the existing fillet engines if the cut removes unexpected volume,\ninvalidates or splits the solid, or undercuts a boss.\n- Tests cover four step profiles in rotated and mirrored poses, wide\nsteps, and bosses past the step.\n\n<sup>Written for commit 13573f0aa82853028a215e8d797ae11eb34aaf25.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3203?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2027-01-02T03:36:30-08:00",
+          "tree_id": "b1ca0e6b3dd74ace0210b832c0818a97b994291b",
+          "url": "https://github.com/andymai/brepkit/commit/0497d3f45ecfa439f1f4b84bed32b15c4331509d"
+        },
+        "date": 1798890034412,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 771234,
+            "range": "± 15339",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 810089,
+            "range": "± 13113",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 12102,
+            "range": "± 225",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 489219,
+            "range": "± 7390",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 18179637,
+            "range": "± 2578341",
             "unit": "ns/iter"
           }
         ]
