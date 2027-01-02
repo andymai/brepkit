@@ -1012,25 +1012,27 @@ fn merge_group_with_holes(
     // before the walk. A sliver that winds against the face it lies on is not:
     // the walk takes the two apart by that.
     let reversed = topo.face(group_face_ids[0])?.is_reversed();
-    // The outline winds as the widest member does.
-    let mut widest = 0.0_f64;
+    // The outline winds as the members do on the whole: a strip covered twice
+    // can be wider than each face under it, but not than all of them.
+    let mut whole = 0.0_f64;
     for &fid in group_face_ids {
         let face = topo.face(fid)?;
-        let Some(area) =
-            brepkit_topology::planar::wire_area_2d(topo, face.outer_wire(), frame.x, frame.y)?
-        else {
+        let area_of = |wire| brepkit_topology::planar::wire_area_2d(topo, wire, frame.x, frame.y);
+        let Some(outer) = area_of(face.outer_wire())? else {
             return Ok(None);
         };
-        if area.abs() > widest.abs() {
-            widest = if face.is_reversed() == reversed {
-                area
-            } else {
-                -area
+        let mut area = outer.abs();
+        for &hole in face.inner_wires() {
+            let Some(hole) = area_of(hole)? else {
+                return Ok(None);
             };
+            area -= hole.abs();
         }
+        let positive = (outer > 0.0) == (face.is_reversed() == reversed);
+        whole += if positive { area } else { -area };
     }
-    let outer_positive = if widest.abs() > lin * lin {
-        widest > 0.0
+    let outer_positive = if whole.abs() > lin * lin {
+        whole > 0.0
     } else {
         !reversed
     };
@@ -2892,6 +2894,68 @@ mod split_edge_tests {
             let expected = 3.0 - 1.5 * THIN;
             let expected = if order[0] == 0 { expected } else { -expected };
             assert!((area - expected).abs() < 1e-12, "{order:?}: {area}");
+        }
+    }
+
+    /// Two unit squares side by side, their lower part covered once more by
+    /// one strip wound against them, wider than either: in any order they join
+    /// into the upper part, wound as the squares.
+    #[test]
+    fn a_strip_wider_than_each_face_under_it_does_not_turn_the_outline() {
+        use brepkit_topology::face::FaceSurface;
+        for order in [[0, 1, 2], [1, 2, 0], [2, 1, 0]] {
+            let mut topo = Topology::new();
+            let v = [
+                (0.0, 0.0),
+                (1.0, 0.0),
+                (2.0, 0.0),
+                (2.0, 0.6),
+                (2.0, 1.0),
+                (1.0, 1.0),
+                (0.0, 1.0),
+                (0.0, 0.6),
+            ]
+            .map(|(x, y)| topo.add_vertex(Vertex::new(Point3::new(x, y, 2.0), 1e-7)));
+            let edges = [
+                (0, 1),
+                (1, 2),
+                (2, 3),
+                (3, 4),
+                (4, 5),
+                (5, 6),
+                (6, 7),
+                (7, 0),
+                (1, 5),
+                (7, 3),
+            ]
+            .map(|(a, b)| topo.add_edge(Edge::new(v[a], v[b], EdgeCurve::Line)));
+            let left = [(0, true), (8, true), (5, true), (6, true), (7, true)];
+            let right = [(1, true), (2, true), (3, true), (4, true), (8, false)];
+            let strip = [(7, false), (9, true), (2, false), (1, false), (0, false)];
+            let surface = FaceSurface::Plane {
+                normal: Vec3::new(0.0, 0.0, 1.0),
+                d: 2.0,
+            };
+            let faces = [left, right, strip].map(|steps| {
+                let run = steps.map(|(e, f)| OrientedEdge::new(edges[e], f));
+                let wire = topo.add_wire(Wire::new(run.to_vec(), true).unwrap());
+                topo.add_face(Face::new(wire, Vec::new(), surface.clone()))
+            });
+            let group = order.map(|i| faces[i]);
+            let merged =
+                merge_group_with_holes(&mut topo, &group, &surface, &UnifyOptions::default())
+                    .unwrap()
+                    .unwrap();
+            assert_eq!(merged.len(), 1, "{order:?}");
+            let area = brepkit_topology::planar::wire_area_2d(
+                &topo,
+                topo.face(merged[0]).unwrap().outer_wire(),
+                Vec3::new(1.0, 0.0, 0.0),
+                Vec3::new(0.0, 1.0, 0.0),
+            )
+            .unwrap()
+            .unwrap();
+            assert!((area - 0.8).abs() < 1e-12, "{order:?}: {area}");
         }
     }
 }
