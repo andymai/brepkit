@@ -1,0 +1,23 @@
+crates/wasm/src/bindings/nurbs.rs
+  s_abe24e0cd2b5f1::t_41679b57e02f66 345-346
+crates/wasm/src/bindings/query.rs
+  s_abe24e0cd2b5f1::t_76383ff6717555 23-40,844-846,856-858,886-898,1140-1141,1167-1176
+crates/wasm/src/bindings/query/tests.rs
+  s_abe24e0cd2b5f1::t_27704f6611f971 726-827
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "51fd833ca96055202750a86e9d9bd0de92560212",
+  "prompts": {},
+  "sessions": {
+    "s_abe24e0cd2b5f1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "0fde48e8-30aa-4576-aaa2-04768ec81072",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
