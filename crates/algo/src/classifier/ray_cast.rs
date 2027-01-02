@@ -1645,7 +1645,10 @@ pub struct SpanTrim {
     /// The wires in `(u, v)`, outer first, each unwrapped across a closed
     /// patch's seam; `None` when the face is its whole patch.
     trim: Option<Vec<Vec<Point2>>>,
-    /// A closed patch's period in each direction.
+    /// Whether [`Self::trim`] holds each point as `(v, u)`: the patch closes
+    /// in `v` alone, and is read as one closed in `u`.
+    swapped: bool,
+    /// A closed patch's period in each direction of [`Self::trim`].
     periods: (Option<f64>, Option<f64>),
     /// How near the patch a point placed from a neighbour's `(u, v)` must
     /// come to stand placed.
@@ -1851,10 +1854,21 @@ impl SpanTrim {
                     .closest_point(surface, p)
                     .is_some_and(|(u, v, _)| on_border(&Point2::new(u, v)))
             });
-        let ray_down = ray_down(surface, &loops_3d, band + on_patch);
-        let round_both_poles = [false, true].into_iter().all(|last| {
-            pole_point(surface, last)
-                .is_some_and(|pole| loops_3d.iter().any(|w| turns_back_at(w, pole, on_patch)))
+        // A wall closed in `v` alone is one closed in `u` with its parameters
+        // swapped; a wire round it encloses nothing in either's `(u, v)`.
+        let swapped = periods.0.is_none() && periods.1.is_some();
+        let periods = if swapped {
+            for q in loops_uv.iter_mut().flatten() {
+                *q = Point2::new(q.y(), q.x());
+            }
+            (periods.1, periods.0)
+        } else {
+            periods
+        };
+        let poles = [false, true].map(|last| pole_point(surface, swapped, last));
+        let ray_down = ray_down(poles, &loops_3d, band + on_patch);
+        let round_both_poles = poles.into_iter().all(|pole| {
+            pole.is_some_and(|pole| loops_3d.iter().any(|w| turns_back_at(w, pole, on_patch)))
         });
         Ok(Some(Self {
             surface: surface.clone(),
@@ -1862,6 +1876,7 @@ impl SpanTrim {
             loops_3d,
             band,
             trim: (!whole).then_some(loops_uv),
+            swapped,
             periods,
             on_patch,
             ray_down,
@@ -1881,6 +1896,7 @@ impl SpanTrim {
         let Some(loops) = &self.trim else {
             return true;
         };
+        let (u, v) = if self.swapped { (v, u) } else { (u, v) };
         if self.periods.1.is_some() {
             return self.holds_in_polygons(loops, u, v);
         }
@@ -1915,7 +1931,7 @@ impl SpanTrim {
         crossings % 2 == 1
     }
 
-    /// [`Self::holds`] on a patch closed in `v` too: inside the outer wire
+    /// [`Self::holds`] on a patch closed both ways: inside the outer wire
     /// and no hole, each read at the period copy nearest its middle.
     fn holds_in_polygons(&self, loops: &[Vec<Point2>], u: f64, v: f64) -> bool {
         let inside = |poly: &[Point2]| {
@@ -1977,19 +1993,12 @@ impl SpanTrim {
 /// or (closing at both ends, as a whole ball's patch does) the face's wires
 /// reach the last pole within `near` and not the first. A ray toward a pole
 /// the face reaches meets no edge there, and a point on the face reads off
-/// it.
-fn ray_down(
-    surface: &brepkit_math::nurbs::surface::NurbsSurface,
-    loops: &[Vec<Point3>],
-    near: f64,
-) -> bool {
-    let reached = |last: bool| {
-        pole_point(surface, last)
-            .is_some_and(|pole| loops.iter().flatten().any(|&p| (p - pole).length() <= near))
-    };
-    match (pole_point(surface, false), pole_point(surface, true)) {
-        (None, Some(_)) => true,
-        (Some(_), Some(_)) => reached(true) && !reached(false),
+/// it. `poles` are the patch's poles along its first and last rows.
+fn ray_down(poles: [Option<Point3>; 2], loops: &[Vec<Point3>], near: f64) -> bool {
+    let reached = |pole: Point3| loops.iter().flatten().any(|&p| (p - pole).length() <= near);
+    match poles {
+        [None, Some(_)] => true,
+        [Some(first), Some(last)] => reached(last) && !reached(first),
         _ => false,
     }
 }
@@ -2004,40 +2013,34 @@ fn turns_back_at(wire: &[Point3], pole: Point3, near: f64) -> bool {
     })
 }
 
-/// The patch's pole along its last (`last`) or first `v` row, if that row
-/// collapses to a point.
-fn pole_point(surface: &brepkit_math::nurbs::surface::NurbsSurface, last: bool) -> Option<Point3> {
-    if !pole_row(surface, last) {
-        return None;
-    }
-    let row = surface.control_points().first()?;
-    if last {
-        row.last().copied()
-    } else {
-        row.first().copied()
-    }
-}
-
-/// Whether the patch's last (`last`) or first `v` row collapses to a point
-/// (a pole): every control point there one point.
-fn pole_row(surface: &brepkit_math::nurbs::surface::NurbsSurface, last: bool) -> bool {
-    let rows = surface.control_points();
-    let at = |row: &Vec<Point3>| -> Option<Point3> {
+/// The patch's pole along its last (`last`) or first `v` row, or `u` row on a
+/// `swapped` patch: the point all of that row's control points share, if
+/// they do.
+fn pole_point(
+    surface: &brepkit_math::nurbs::surface::NurbsSurface,
+    swapped: bool,
+    last: bool,
+) -> Option<Point3> {
+    let end = |row: &Vec<Point3>| {
         if last {
             row.last().copied()
         } else {
             row.first().copied()
         }
     };
-    let Some(first) = rows.first().and_then(at) else {
-        return false;
+    let net = surface.control_points();
+    let row: Vec<Point3> = if swapped {
+        if last { net.last() } else { net.first() }?.clone()
+    } else {
+        net.iter().filter_map(end).collect()
     };
-    let scale = rows.iter().flatten().fold(1.0_f64, |m, p| {
+    let &first = row.first()?;
+    let scale = net.iter().flatten().fold(1.0_f64, |m, p| {
         m.max(p.x().abs()).max(p.y().abs()).max(p.z().abs())
     });
-    rows.iter()
-        .filter_map(at)
-        .all(|p| (p - first).length() <= 1e-9 * scale)
+    row.iter()
+        .all(|&p| (p - first).length() <= 1e-9 * scale)
+        .then_some(first)
 }
 
 /// A NURBS face whose two control rows (or columns) differ by one vector:
@@ -6499,6 +6502,66 @@ mod tests {
         let on = |q: Point3| trim.contains_strict(q, &std::cell::Cell::new(None), 1e-3);
         assert!(on(p(0.25, 0.5, 0.0)));
         assert!(!on(p(0.75, 0.5, 0.0)));
+    }
+
+    /// A pointed hood, closed round its axis and run together to its point,
+    /// its face stopping at a rim above the patch's edge: the face holds the
+    /// same points whichever parameter runs round the axis.
+    #[test]
+    fn a_hood_closed_in_either_parameter_holds_the_same_points() {
+        use brepkit_math::curves::Circle3D;
+        use brepkit_math::nurbs::surface::NurbsSurface;
+        let p = Point3::new;
+        let corner = std::f64::consts::FRAC_1_SQRT_2;
+        let round = [
+            (1.0, 0.0),
+            (1.0, 1.0),
+            (0.0, 1.0),
+            (-1.0, 1.0),
+            (-1.0, 0.0),
+            (-1.0, -1.0),
+            (0.0, -1.0),
+            (1.0, -1.0),
+            (1.0, 0.0),
+        ];
+        let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 4.0];
+        let straight = vec![0.0, 0.0, 1.0, 1.0];
+        let weight = |k: usize| if k.is_multiple_of(2) { 1.0 } else { corner };
+        let foot = |k: usize| p(1.5 * round[k].0, 1.5 * round[k].1, -0.5);
+        let tip = p(0.0, 0.0, 1.0);
+        for swapped in [false, true] {
+            let surface = if swapped {
+                let net = vec![(0..9).map(foot).collect(), vec![tip; 9]];
+                let weights = vec![(0..9).map(weight).collect::<Vec<_>>(); 2];
+                NurbsSurface::new(1, 2, straight.clone(), knots.clone(), net, weights)
+            } else {
+                let net = (0..9).map(|k| vec![foot(k), tip]).collect();
+                let weights = (0..9).map(|k| vec![weight(k); 2]).collect();
+                NurbsSurface::new(2, 1, knots.clone(), straight.clone(), net, weights)
+            }
+            .unwrap();
+            let mut topo = Topology::new();
+            let low = topo.add_vertex(Vertex::new(p(1.0, 0.0, 0.0), 1e-7));
+            let high = topo.add_vertex(Vertex::new(tip, 1e-7));
+            // The rim starts on the seam.
+            let [x, y, z] = [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]
+                .map(|(x, y, z)| Vec3::new(x, y, z));
+            let rim = Circle3D::with_axes(p(0.0, 0.0, 0.0), z, 1.0, x, y).unwrap();
+            let rim = topo.add_edge(Edge::new(low, low, EdgeCurve::Circle(rim)));
+            let seam = topo.add_edge(Edge::new(low, high, EdgeCurve::Line));
+            let edges = [(rim, true), (seam, true), (seam, false)]
+                .map(|(edge, forward)| OrientedEdge::new(edge, forward));
+            let wire = topo.add_wire(Wire::new(edges.to_vec(), true).unwrap());
+            let face_id = topo.add_face(Face::new(wire, vec![], FaceSurface::Nurbs(surface)));
+            let trim = SpanTrim::of_face(&topo, face_id).unwrap().unwrap();
+            for turn in [0.4_f64, 2.0, 3.5, 5.9] {
+                for (z, want) in [(0.9, true), (0.3, true), (-0.2, false)] {
+                    let q = p((1.0 - z) * turn.cos(), (1.0 - z) * turn.sin(), z);
+                    let held = trim.contains_strict(q, &std::cell::Cell::new(None), 1e-3);
+                    assert_eq!(held, want, "swapped {swapped}, turn {turn}, height {z}");
+                }
+            }
+        }
     }
 
     /// The ray cast reads a face on a NURBS surface by its wires in the
