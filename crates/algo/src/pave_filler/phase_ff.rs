@@ -12166,7 +12166,7 @@ fn clip_line_to_face(topo: &Topology, face_id: FaceId, raw: &RawCurve) -> FaceCl
 /// plane, where it runs through that face, read on the face's own lines and
 /// arcs, holes included. A run along the boundary counts as inside. `None`
 /// when the face is not a plane or has a NURBS edge.
-fn line_face_intervals(
+pub fn line_face_intervals(
     topo: &Topology,
     face_id: FaceId,
     p0: Point3,
