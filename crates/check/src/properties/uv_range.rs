@@ -296,7 +296,13 @@ fn span_of(
             .iter()
             .map(|s| sign * s.1)
             .fold(f64::INFINITY, f64::min);
-        let slack = 1e-12 * (best - least);
+        let rounding = 4.0 * f64::EPSILON * best.abs().max(least.abs());
+        let whole = chart.axes[k].whole.map_or(0.0, |(a, b)| b - a);
+        // Along an edge of constant parameter each turn is rounding.
+        if best - least <= rounding.max(GAP * whole) {
+            return sign * best;
+        }
+        let slack = rounding.max(1e-12 * (best - least));
         let mut search = |between: (f64, f64), near: [f64; 2]| {
             if let Some(x) = turning_point(chart, edge, between, near, k, sign) {
                 best = best.max(sign * x);
@@ -509,13 +515,15 @@ fn on_analytic<S: ParametricSurface>(
     locate: &dyn Fn(Point3) -> Uv,
 ) -> Result<Option<(Range, Range)>, CheckError> {
     const OFF: f64 = 1e-3;
+    // A file's six decimals leave a vertex this far off an apex.
+    const NEAR: f64 = 1e-6;
     let linear = Tolerance::new().linear;
     let chart = Chart {
         axes: [Axis::TURN, v],
         locate: &|p, _| {
             let (u, v) = locate(p);
             let off = (surface.evaluate(u, v) - p).length();
-            (off <= OFF.madd(size(p), linear)).then_some((u, v))
+            (off <= OFF.madd(size(p), NEAR)).then_some((u, v))
         },
         pole: &|(u, v)| {
             let across = surface.evaluate(u, v) - surface.evaluate(u + 0.5 * TAU, v);
@@ -1064,5 +1072,48 @@ mod tests {
         );
         let found = face_range(&topo, face).unwrap().unwrap();
         assert_range(found, range, 1e-6);
+    }
+
+    /// A quarter of a cone whose vertex lies off the apex by a file's last
+    /// decimal keeps about its quarter of the turn.
+    #[test]
+    fn a_vertex_a_hair_off_the_apex_leaves_the_turn() {
+        let cone = ConicalSurface::new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+            0.125 * TAU,
+        )
+        .unwrap();
+        let (from, to, reach) = (0.3, 0.3 + 0.25 * TAU, 2.0);
+        let mut topo = Topology::new();
+        let corners = [
+            Point3::new(-3e-7, -3e-7, 0.0),
+            cone.evaluate(from, reach),
+            cone.evaluate(to, reach),
+        ]
+        .map(|p| topo.add_vertex(Vertex::new(p, 1e-6)));
+        let across = cone.evaluate(0.0, reach);
+        let centre = Point3::new(0.0, 0.0, across.z());
+        let radius = (across - centre).length();
+        let x = (across - centre).normalize().unwrap();
+        let axis = Vec3::new(0.0, 0.0, 1.0);
+        let rim = Circle3D::with_axes(centre, axis, radius, x, axis.cross(x)).unwrap();
+        let wire = [
+            Edge::new(corners[0], corners[1], EdgeCurve::Line),
+            Edge::new(corners[1], corners[2], EdgeCurve::Circle(rim)),
+            Edge::new(corners[2], corners[0], EdgeCurve::Line),
+        ]
+        .map(|edge| OrientedEdge::new(topo.add_edge(edge), true));
+        let wire = topo.add_wire(Wire::new(wire.to_vec(), true).unwrap());
+        let face = topo.add_face(Face::new(wire, vec![], FaceSurface::Cone(cone)));
+        let found = face_range(&topo, face).unwrap().unwrap();
+        let (u, v) = found;
+        assert!(
+            (v.0.abs() < 1e-5) && (v.1 - reach).abs() < 1e-5,
+            "{found:?}"
+        );
+        // The sides miss the apex, so `u` swings a little past them there.
+        assert!(u.0 > from - 0.2 && u.0 <= from + 1e-6, "{found:?}");
+        assert!(u.1 < to + 0.2 && u.1 >= to - 1e-6, "{found:?}");
     }
 }
