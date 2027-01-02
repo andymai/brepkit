@@ -2576,11 +2576,14 @@ fn closed_split_forward(
         topo.vertex(rim_edge.end())?.point(),
     );
     let (r0, r1) = rim_edge.curve().domain_with_endpoints(rs, re);
-    let mut rim_tangent = rim_edge.curve().tangent_with_endpoints(
-        if rim_first.is_forward() { r0 } else { r1 },
-        rs,
-        re,
-    );
+    // A closed circle runs from its frame's own zero, which need not be its
+    // vertex: the tangent is the one at the vertex.
+    let at = match rim_edge.curve() {
+        EdgeCurve::Circle(circle) if rim_edge.start() == rim_edge.end() => circle.project(rs),
+        _ if rim_first.is_forward() => r0,
+        _ => r1,
+    };
+    let mut rim_tangent = rim_edge.curve().tangent_with_endpoints(at, rs, re);
     if !rim_first.is_forward() {
         rim_tangent = -rim_tangent;
     }
@@ -3754,6 +3757,32 @@ struct ClosedOutline {
     rounds: std::collections::HashSet<EdgeId>,
 }
 
+/// Whether a B-spline face other than `face` runs all round on a closed edge of
+/// `hole`.
+fn has_closed_spline_wall(topo: &Topology, face: FaceId, hole: WireId) -> Result<bool, BlendError> {
+    for oe in topo.wire(hole)?.edges() {
+        let edge = topo.edge(oe.edge())?;
+        if edge.start() != edge.end() {
+            continue;
+        }
+        for beside in topo.faces_of_edge(oe.edge()) {
+            if beside != face && matches!(topo.face(beside)?.surface(), FaceSurface::Nurbs(_)) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Whether `p` lies farther than `margin` from the closed polyline.
+fn clear_of_polyline(p: Flat, line: &FlatPolyline, margin: f64) -> bool {
+    let next = line.points.iter().cycle().skip(1);
+    line.points
+        .iter()
+        .zip(next)
+        .all(|(&a, &b)| flat_length(p, flat_closest_on_segment(p, a, b)) > margin)
+}
+
 /// Whether `p` lies inside the closed polygon `outline` (even-odd).
 fn inside_flat(p: Flat, outline: &[Flat]) -> bool {
     let mut odd = false;
@@ -4091,6 +4120,23 @@ fn check_holes_clear_of_closed_contacts(
         };
         for outline in &outlines {
             if outline.rounds.iter().any(|edge| edges.contains(edge)) {
+                continue;
+            }
+            // A boss's foot the contact crosses: the boss's walls run on down
+            // to the band once the solid is whole. One that the contact only
+            // touches has no wall to run down, and a B-spline wall closed round
+            // the boss can mesh open where the band round a whole rim cuts it.
+            let margin = line.sag + outline.line.sag + CONTACT_END_TOL;
+            let crossed = [true, false].into_iter().all(|within| {
+                line.points.iter().any(|&point| {
+                    inside_flat(point, &outline.line.points) == within
+                        && clear_of_polyline(point, &outline.line, margin)
+                })
+            });
+            if crossed
+                && !has_closed_spline_wall(topo, face_id, hole)?
+                && crate::builder_utils::is_boss_foot(topo, face_id, hole)?
+            {
                 continue;
             }
             if inside_flat(probe, &outline.line.points) != outline.keep_inside

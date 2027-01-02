@@ -21,6 +21,7 @@ Paths are under `crates/blend/src/`.
 | Closed rim on a leaning B-spline wall whose outline bends tighter than the round's radius, its sheets cut off along the creases they fold on | `folded_rim.rs` |
 | Chamfer builder (orchestration) | `chamfer_builder.rs` |
 | Vertex blend / corner solver | `corner.rs` |
+| A boss's foot reaching over a round's contact: its walls run down to the band | `fillet_builder/foot_run_down.rs` |
 | A walked round whose end runs past the far end of its cap's corner edge | `fillet_builder/end_past_corner.rs` |
 | A round whose contact lies all off its face refused; the piece of a face left past a round turned right side out | `fillet_builder/off_face.rs` |
 | Two rounds a short step of the outline sets apart, each ended on the step's plane | `corner/step.rs` |

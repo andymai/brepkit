@@ -793,6 +793,10 @@ fn crossing_rounds_ellipse(
 /// Gauss-Newton steps, as a B-spline's projection stops about `1e-7` short
 /// of its foot, ten times what a crease is held to.
 fn surface_distance(surface: &FaceSurface, point: Point3) -> Option<f64> {
+    if let FaceSurface::Plane { normal, d } = surface {
+        let off = normal.dot(point - Point3::new(0.0, 0.0, 0.0)) - d;
+        return Some(off.abs() / normal.length());
+    }
     let (mut u, mut v) = surface.project_point(point)?;
     for _ in 0..4 {
         let r = surface.evaluate(u, v)? - point;
@@ -813,7 +817,7 @@ fn surface_distance(surface: &FaceSurface, point: Point3) -> Option<f64> {
 /// laid on both stripes' surfaces `first` and `second`, their count doubled
 /// until the cubic lies on both between them, read at the quarters between
 /// each two points within [`CREASE_FIT`]. `None` where it never does.
-fn fitted_crease(
+pub fn fitted_crease(
     sample: impl Fn(usize) -> Option<Vec<Point3>>,
     first: &FaceSurface,
     second: &FaceSurface,
