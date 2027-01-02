@@ -1016,6 +1016,8 @@ fn merge_group_with_holes(
     // Each member's winding, and whether it faces as the first does. A face of
     // no area has no winding to read.
     let mut ways: Vec<(f64, bool)> = Vec::with_capacity(group_face_ids.len());
+    let mut widest = 0.0_f64;
+    let mut widest_winds = None;
     for &fid in group_face_ids {
         let face = topo.face(fid)?;
         let brepkit_topology::face::FaceSurface::Plane { normal: n, .. } = face.surface() else {
@@ -1026,19 +1028,21 @@ fn merge_group_with_holes(
         else {
             return Ok(None);
         };
-        ways.push((
-            if area.abs() > lin * lin { area } else { 0.0 },
-            (n.dot(*normal) > 0.0) == (face.is_reversed() == reversed),
-        ));
+        let along = n.dot(*normal) > 0.0;
+        let area = if area.abs() > lin * lin { area } else { 0.0 };
+        if area.abs() > widest {
+            widest = area.abs();
+            widest_winds = Some((area > 0.0) == along);
+        }
+        ways.push((area, along == (face.is_reversed() == reversed)));
     }
     // Which way round a loop facing as the first member does winds: as the
-    // first does, or where it has no area, as the widest tells.
-    let outer_positive = std::iter::once(&ways[0])
-        .filter(|(area, _)| area.abs() > 0.0)
-        .chain(ways.iter().max_by(|a, b| a.0.abs().total_cmp(&b.0.abs())))
-        .next()
-        .filter(|(area, _)| area.abs() > 0.0)
-        .map_or(!reversed, |&(area, as_first)| (area > 0.0) == as_first);
+    // first does, or where it has no area, round its own plane's normal as the
+    // widest winds round its own.
+    let outer_positive = match ways[0].0 {
+        area if area.abs() > 0.0 => area > 0.0,
+        _ => widest_winds.unwrap_or(!reversed),
+    };
 
     // XOR edge selection across outer + inner wires of every member face,
     // preserving each surviving edge's orientation as it appeared.
@@ -1252,7 +1256,8 @@ fn merge_group_with_holes(
     let outer_indices: Vec<usize> = (0..n_loops).filter(|&i| is_outer[i]).collect();
     let hole_indices: Vec<usize> = (0..n_loops).filter(|&i| !is_outer[i]).collect();
 
-    if outer_indices.is_empty() {
+    // A face folded back on another can leave more pieces than there were faces.
+    if outer_indices.is_empty() || outer_indices.len() > group_face_ids.len() {
         return Ok(None);
     }
 
@@ -2823,6 +2828,109 @@ mod split_edge_tests {
             .unwrap();
             assert!((area.abs() - 2.0).abs() < 1e-12, "{area}");
         }
+    }
+
+    /// Two squares stored facing away with their flag set, and first between
+    /// them a face of no area along their common side, stored facing up: they
+    /// join into one face that faces up and winds so.
+    #[test]
+    fn a_first_face_of_no_area_does_not_turn_the_outline() {
+        use brepkit_topology::face::FaceSurface;
+        let mut topo = Topology::new();
+        let v = [
+            (0.0, 0.0),
+            (0.0, 1.0),
+            (1.0, 0.0),
+            (1.0, 0.5),
+            (1.0, 1.0),
+            (2.0, 0.0),
+            (2.0, 1.0),
+        ]
+        .map(|(x, y)| topo.add_vertex(Vertex::new(Point3::new(x, y, 2.0), 1e-7)));
+        let edges = [
+            (0, 1),
+            (1, 4),
+            (2, 4),
+            (2, 0),
+            (2, 3),
+            (3, 4),
+            (4, 6),
+            (6, 5),
+            (5, 2),
+        ]
+        .map(|(a, b)| topo.add_edge(Edge::new(v[a], v[b], EdgeCurve::Line)));
+        let mut wire = |steps: &[(usize, bool)]| {
+            let run = steps.iter().map(|&(e, f)| OrientedEdge::new(edges[e], f));
+            topo.add_wire(Wire::new(run.collect(), true).unwrap())
+        };
+        let thin = wire(&[(4, true), (5, true), (2, false)]);
+        let left = wire(&[(0, true), (1, true), (2, false), (3, true)]);
+        let right = wire(&[(4, true), (5, true), (6, true), (7, true), (8, true)]);
+        let plane = |z: f64| FaceSurface::Plane {
+            normal: Vec3::new(0.0, 0.0, z),
+            d: 2.0 * z,
+        };
+        let group = [
+            topo.add_face(Face::new(thin, Vec::new(), plane(1.0))),
+            topo.add_face(Face::new_reversed(left, Vec::new(), plane(-1.0))),
+            topo.add_face(Face::new_reversed(right, Vec::new(), plane(-1.0))),
+        ];
+        let merged =
+            merge_group_with_holes(&mut topo, &group, &plane(1.0), &UnifyOptions::default())
+                .unwrap()
+                .unwrap();
+        assert_eq!(merged.len(), 1);
+        let face = topo.face(merged[0]).unwrap();
+        assert!(face.effective_plane_normal().unwrap().z() > 0.0);
+        let area = brepkit_topology::planar::wire_area_2d(
+            &topo,
+            face.outer_wire(),
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+        )
+        .unwrap()
+        .unwrap();
+        assert!((area - 2.0).abs() < 1e-12, "{area}");
+    }
+
+    /// A cross folded back on a square, its four ends on the middles of the
+    /// square's sides, leaves the four corners: more faces than there were, so
+    /// the two stay.
+    #[test]
+    fn a_fold_that_leaves_more_faces_than_it_joins_is_left_alone() {
+        use brepkit_topology::face::FaceSurface;
+        let mut topo = Topology::new();
+        let at: Vec<_> = (0..16)
+            .map(|i| Point3::new(f64::from(i % 4), f64::from(i / 4), 2.0))
+            .map(|p| topo.add_vertex(Vertex::new(p, 1e-7)))
+            .collect();
+        let square = [0, 1, 2, 3, 7, 11, 15, 14, 13, 12, 8, 4];
+        let cross = [1, 5, 4, 8, 9, 13, 14, 10, 11, 7, 6, 2];
+        let mut lines: HashMap<(usize, usize), brepkit_topology::edge::EdgeId> = HashMap::new();
+        let [square, cross] = [square, cross].map(|run| {
+            let steps = run.iter().zip(run.iter().cycle().skip(1));
+            let steps = steps
+                .map(|(&a, &b)| {
+                    let (from, to) = (a.min(b), a.max(b));
+                    let line = *lines.entry((from, to)).or_insert_with(|| {
+                        topo.add_edge(Edge::new(at[from], at[to], EdgeCurve::Line))
+                    });
+                    OrientedEdge::new(line, a < b)
+                })
+                .collect();
+            topo.add_wire(Wire::new(steps, true).unwrap())
+        });
+        let plane = |z: f64| FaceSurface::Plane {
+            normal: Vec3::new(0.0, 0.0, z),
+            d: 2.0 * z,
+        };
+        let group = [
+            topo.add_face(Face::new(square, Vec::new(), plane(1.0))),
+            topo.add_face(Face::new(cross, Vec::new(), plane(-1.0))),
+        ];
+        let merged =
+            merge_group_with_holes(&mut topo, &group, &plane(1.0), &UnifyOptions::default());
+        assert!(merged.unwrap().is_none());
     }
 
     /// Two halves of a square in one plane, one stored as the opposite plane

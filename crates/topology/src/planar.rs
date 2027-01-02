@@ -120,6 +120,26 @@ fn cross(a: Vec2, b: Vec2) -> f64 {
     a.x() * b.y() - a.y() * b.x()
 }
 
+/// The origin of a plane face's parameters and the unit axes of `u` and `v`.
+///
+/// The origin is the foot of the world's origin on the plane. `u x v` points
+/// out of the solid: it is the plane's normal, turned round where the face is
+/// `reversed`. A face looking straight up has the world's x and y.
+#[must_use]
+pub fn parameter_frame(normal: Vec3, d: f64, reversed: bool) -> (Point3, Vec3, Vec3) {
+    let (x, y) = (Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
+    let length = if reversed {
+        -normal.length()
+    } else {
+        normal.length()
+    };
+    let normal = normal * (1.0 / length);
+    let seed = if normal.x().abs() < 0.9 { x } else { y };
+    let u_axis = (seed - normal * normal.dot(seed)).normalize().unwrap_or(x);
+    let foot = Point3::new(0.0, 0.0, 0.0) + normal * (d / length);
+    (foot, u_axis, normal.cross(u_axis))
+}
+
 /// A planar face's boundary flattened into its plane, holes included.
 ///
 /// The plane runs through `origin`, spanned by the orthonormal `x` and `y`.

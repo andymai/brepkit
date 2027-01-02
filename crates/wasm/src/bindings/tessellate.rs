@@ -161,8 +161,7 @@ impl BrepKernel {
     ///
     /// Returns a JSON string containing `{ positions, normals, indices, uvs }`.
     /// `uvs` is a flat array of `[u0, v0, u1, v1, ...]` values, two per vertex.
-    /// For analytic and NURBS surfaces, these are the parametric (u, v) values.
-    /// For planar faces, UVs are computed by projection onto the face plane.
+    /// They are the face's parameters, as `evaluateSurface` takes them.
     ///
     /// # Errors
     ///

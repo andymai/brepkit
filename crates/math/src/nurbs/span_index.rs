@@ -401,21 +401,42 @@ impl SpanIndex {
     /// Each span's own closest point is found by Gauss-Newton from its
     /// middle, kept within the span, and the spans are searched nearest box
     /// first: a span whose box lies farther than the best point found so far
-    /// holds no closer one. `None` for an empty index.
+    /// holds no closer one. Gauss-Newton can stop where the distance is
+    /// stationary but not least (a loop's far side, seen from the point it
+    /// closes at), so a span whose point stands off `p` is searched again
+    /// from the middle of each of its sub-patches whose box comes nearer.
+    /// `None` for an empty index.
     #[must_use]
     pub fn closest_point(&self, surface: &NurbsSurface, p: Point3) -> Option<(f64, f64, f64)> {
+        let least = std::cell::Cell::new(f64::INFINITY);
         let in_span = |i: usize| {
             let span = self.spans[i];
-            closest_from(
-                surface,
-                p,
-                (
-                    f64::midpoint(span.u.0, span.u.1),
-                    f64::midpoint(span.v.0, span.v.1),
-                ),
-                span.u,
-                span.v,
-            )
+            let middle = (
+                f64::midpoint(span.u.0, span.u.1),
+                f64::midpoint(span.v.0, span.v.1),
+            );
+            let mut best = closest_from(surface, p, middle, span.u, span.v);
+            if best.2 > self.pad
+                && let Some(boxes) = self.sub_boxes_of(surface, i)
+            {
+                let mut near: Vec<(usize, f64)> = boxes
+                    .iter()
+                    .map(|b| b.distance_squared_to_point(p).sqrt())
+                    .enumerate()
+                    .collect();
+                near.sort_by(|a, b| a.1.total_cmp(&b.1));
+                for (k, gap) in near {
+                    if best.2 <= self.pad || gap > best.2.min(least.get()) {
+                        break;
+                    }
+                    let found = closest_from(surface, p, sub_patch_middle(span, k), span.u, span.v);
+                    if found.2 < best.2 {
+                        best = found;
+                    }
+                }
+            }
+            least.set(least.get().min(best.2));
+            best
         };
         let best = self
             .bvh
@@ -562,6 +583,22 @@ fn sub_patch_boxes(surface: &NurbsSurface, net: &[Hpoint], pad: f64) -> SubBoxes
     })
 }
 
+/// The middle of `span`'s sub-patch `k`, in the order of
+/// [`sub_patch_boxes`]: each pair of `k`'s bits, from the highest, picks the
+/// half along `u` and then along `v`.
+fn sub_patch_middle(span: Span, k: usize) -> (f64, f64) {
+    let (mut u, mut v) = (span.u, span.v);
+    let half = |(lo, hi): Interval, upper: bool| {
+        let m = f64::midpoint(lo, hi);
+        if upper { (m, hi) } else { (lo, m) }
+    };
+    for level in (0..SUB_DEPTH).rev() {
+        u = half(u, k >> (2 * level + 1) & 1 == 1);
+        v = half(v, k >> (2 * level) & 1 == 1);
+    }
+    (f64::midpoint(u.0, u.1), f64::midpoint(v.0, v.1))
+}
+
 /// The Bezier control points of a B-spline curve over its knot span
 /// `[a, b]`, the span `i` (`knots[i] <= a < knots[i + 1]`) shaped by the
 /// homogeneous de Boor points `points` (the curve's `i - p` to `i`): point
@@ -631,7 +668,9 @@ pub(crate) fn halve(
 }
 
 /// Gauss-Newton for the point of `surface` nearest `p` from `start`, kept
-/// within the parameter window `(u_win, v_win)`, as `(u, v, distance)`.
+/// within the parameter window `(u_win, v_win)`, as `(u, v, distance)`. A
+/// step that ends farther from `p` than it began is halved: whole steps
+/// toward a point off the outside of a tight bend swing from side to side.
 fn closest_from(
     surface: &NurbsSurface,
     p: Point3,
@@ -640,11 +679,21 @@ fn closest_from(
     v_win: Interval,
 ) -> (f64, f64, f64) {
     const MAX_ITER: usize = 30;
+    // A step's growth in distance that rounding alone can make.
+    const GROWTH: f64 = 1e-9;
     let (mut u, mut v) = start;
     let gap = |u: f64, v: f64| (surface.evaluate(u, v) - p).length();
+    let mut from: Option<(f64, f64, f64)> = None;
     for _ in 0..MAX_ITER {
         let (s, su, sv) = surface.first_derivatives(u, v);
         let r = Vec3::new(s.x() - p.x(), s.y() - p.y(), s.z() - p.z());
+        let off = r.length();
+        if let Some((u0, v0, off0)) = from
+            && off > off0 * (1.0 + GROWTH) + GROWTH * GROWTH
+        {
+            (u, v) = (f64::midpoint(u0, u), f64::midpoint(v0, v));
+            continue;
+        }
         let (a11, a12, a22) = (su.dot(su), su.dot(sv), sv.dot(sv));
         let (b1, b2) = (-su.dot(r), -sv.dot(r));
         let det = a11.madd(a22, -(a12 * a12));
@@ -658,12 +707,18 @@ fn closest_from(
             (v + dv).clamp(v_win.0, v_win.1),
         );
         let moved = (nu - u).abs() + (nv - v).abs();
+        from = Some((u, v, off));
         (u, v) = (nu, nv);
         if moved <= 1e-15 * (1.0 + u.abs() + v.abs()) {
             break;
         }
     }
-    (u, v, gap(u, v))
+    let end = gap(u, v);
+    match from {
+        // The last step ran out of halvings short of a nearer point.
+        Some((u0, v0, off0)) if off0 < end => (u0, v0, off0),
+        _ => (u, v, end),
+    }
 }
 
 #[cfg(test)]
@@ -945,6 +1000,66 @@ mod tests {
             Vec3::new(1.0, 0.0, 0.0),
         );
         assert_eq!(hits.len(), 2, "{hits:?}");
+    }
+
+    /// A wall on one cubic span that leaves the origin and comes back to it,
+    /// turned by `turn` about the z axis. Seen from the edge it closes at,
+    /// the span's middle is the farthest point, where the distance stands
+    /// still.
+    fn drop_wall(turn: f64) -> NurbsSurface {
+        let (sin, cos) = turn.sin_cos();
+        let cps = [(0.0, 0.0), (30.0, -20.0), (30.0, 20.0), (0.0, 0.0)]
+            .iter()
+            .map(|&(x, y): &(f64, f64)| {
+                let (x, y) = (x * cos - y * sin, x * sin + y * cos);
+                vec![Point3::new(x, y, 0.0), Point3::new(x, y, 10.0)]
+            })
+            .collect();
+        let knots_u = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+        let knots_v = vec![0.0, 0.0, 1.0, 1.0];
+        NurbsSurface::new(3, 1, knots_u, knots_v, cps, vec![vec![1.0; 2]; 4]).unwrap()
+    }
+
+    #[test]
+    fn closest_point_leaves_a_loop_s_far_side() {
+        for turn in [0.0, 0.3, 0.7, 2.1] {
+            let s = drop_wall(turn);
+            let index = SpanIndex::new(&s).unwrap();
+            for k in 0..=40 {
+                for v in [0.0, 0.4, 1.0] {
+                    let u = f64::from(k) / 40.0;
+                    let p = s.evaluate(u, v);
+                    let (fu, fv, d) = index.closest_point(&s, p).unwrap();
+                    assert!(
+                        d < 1e-8,
+                        "turn {turn}: ({u}, {v}) read {d} off, at ({fu}, {fv})"
+                    );
+                }
+            }
+            // A point off the wall is read no farther than its samples lie.
+            for q in [(8.0, 1.0), (-3.0, 2.0), (15.0, -9.0), (30.0, 4.0)] {
+                let p = Point3::new(q.0, q.1, 3.0);
+                let sampled = sampled_gap(&s, &index, 0, p);
+                let (_, _, d) = index.closest_point(&s, p).unwrap();
+                assert!(d <= sampled + 1e-9, "turn {turn}: {q:?} {d} for {sampled}");
+            }
+        }
+    }
+
+    #[test]
+    fn sub_patch_middles_lie_in_their_boxes() {
+        let s = bump();
+        let index = SpanIndex::new(&s).unwrap();
+        for i in 0..index.len() {
+            let boxes = index.sub_boxes_of(&s, i).unwrap();
+            for (k, b) in boxes.iter().enumerate() {
+                let (u, v) = sub_patch_middle(index.spans[i], k);
+                assert!(
+                    b.distance_squared_to_point(s.evaluate(u, v)) <= 0.0,
+                    "span {i}, sub-patch {k}"
+                );
+            }
+        }
     }
 
     #[test]
