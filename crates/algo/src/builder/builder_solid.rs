@@ -2152,35 +2152,34 @@ fn excise_out_and_back_spurs(
     face_ids: &mut Vec<FaceId>,
     sources: &mut Vec<Option<FaceId>>,
 ) {
-    let excise =
-        |oes: &mut Vec<OrientedEdge>, seam: Option<brepkit_topology::edge::EdgeId>| -> bool {
-            let mut changed = false;
-            loop {
-                let n = oes.len();
-                if n < 2 {
-                    return changed;
-                }
-                let mut removed = false;
-                for i in 0..n {
-                    let j = (i + 1) % n;
-                    if i != j
-                        && oes[i].edge() == oes[j].edge()
-                        && oes[i].is_forward() != oes[j].is_forward()
-                        && Some(oes[i].edge()) != seam
-                    {
-                        let (hi, lo) = if i > j { (i, j) } else { (j, i) };
-                        oes.remove(hi);
-                        oes.remove(lo);
-                        removed = true;
-                        changed = true;
-                        break;
-                    }
-                }
-                if !removed {
-                    return changed;
+    let excise = |oes: &mut Vec<OrientedEdge>, seams: &[brepkit_topology::edge::EdgeId]| -> bool {
+        let mut changed = false;
+        loop {
+            let n = oes.len();
+            if n < 2 {
+                return changed;
+            }
+            let mut removed = false;
+            for i in 0..n {
+                let j = (i + 1) % n;
+                if i != j
+                    && oes[i].edge() == oes[j].edge()
+                    && oes[i].is_forward() != oes[j].is_forward()
+                    && !seams.contains(&oes[i].edge())
+                {
+                    let (hi, lo) = if i > j { (i, j) } else { (j, i) };
+                    oes.remove(hi);
+                    oes.remove(lo);
+                    removed = true;
+                    changed = true;
+                    break;
                 }
             }
-        };
+            if !removed {
+                return changed;
+            }
+        }
+    };
 
     let mut drop: Vec<usize> = Vec::new();
     for (fi, &fid) in face_ids.iter().enumerate() {
@@ -2190,13 +2189,13 @@ fn excise_out_and_back_spurs(
         let ring = super::whole_ring(topo, fid).is_some();
         let outer_wid = face.outer_wire();
         let inner_wids: Vec<WireId> = face.inner_wires().to_vec();
-        let seam = pointed_cone_seam(topo, fid);
+        let seams = pole_seams(topo, fid);
 
         let mut outer = match topo.wire(outer_wid) {
             Ok(w) => w.edges().to_vec(),
             Err(_) => continue,
         };
-        if !ring && excise(&mut outer, seam) {
+        if !ring && excise(&mut outer, &seams) {
             if outer.len() < 3 {
                 drop.push(fi);
                 continue;
@@ -2217,7 +2216,7 @@ fn excise_out_and_back_spurs(
                 continue;
             };
             let mut inner = inner_wire.edges().to_vec();
-            if excise(&mut inner, None) {
+            if excise(&mut inner, &[]) {
                 if inner.len() < 3 {
                     // The hole WAS the excursion (a zero-width slit): dropping
                     // it entirely is the only consistent outcome — writing the
@@ -2249,21 +2248,24 @@ fn excise_out_and_back_spurs(
     }
 }
 
-/// The seam of a dome: the edge its outer wire runs from the rim out to one
-/// of `poles` and straight back. The rim may be one closed edge or several.
-fn dome_seam(
+/// The seams of a dome, or of a wall closed to a point at both ends: each
+/// edge its outer wire runs from the rim out to one of `poles` and straight
+/// back. The rim may be one closed edge or several.
+fn dome_seams(
     topo: &Topology,
     face: &brepkit_topology::face::Face,
     poles: &[Point3],
-) -> Option<brepkit_topology::edge::EdgeId> {
-    let wire = topo.wire(face.outer_wire()).ok()?;
+) -> Vec<brepkit_topology::edge::EdgeId> {
+    let Ok(wire) = topo.wire(face.outer_wire()) else {
+        return Vec::new();
+    };
     let edges = wire.edges();
     // The rim is at least one edge past the seam's two runs.
     if edges.len() < 3 {
-        return None;
+        return Vec::new();
     }
     let next = edges.iter().cycle().skip(1);
-    edges.iter().zip(next).find_map(|(out, back)| {
+    let seams = edges.iter().zip(next).filter_map(|(out, back)| {
         if out.edge() != back.edge() || out.is_forward() == back.is_forward() {
             return None;
         }
@@ -2272,7 +2274,8 @@ fn dome_seam(
         let tip_at = topo.vertex(tip).ok()?.point();
         (foot != tip && poles.iter().any(|&p| (tip_at - p).length() < MERGE_TOL))
             .then_some(out.edge())
-    })
+    });
+    seams.collect()
 }
 
 /// The points a B-spline surface collapses to: each boundary row or column
@@ -2302,12 +2305,15 @@ fn nurbs_poles(surface: &brepkit_math::nurbs::surface::NurbsSurface) -> Vec<Poin
 
 /// A pointed cone face's seam, or a spherical cap's: the line or meridian
 /// its outer wire runs up to the apex or pole and straight back down, which
-/// reads like a spur but is the cut the surface is opened along.
-fn pointed_cone_seam(topo: &Topology, fid: FaceId) -> Option<brepkit_topology::edge::EdgeId> {
+/// reads like a spur but is the cut the surface is opened along. A B-spline
+/// wall can have one at each of its ends.
+fn pole_seams(topo: &Topology, fid: FaceId) -> Vec<brepkit_topology::edge::EdgeId> {
     use brepkit_topology::edge::EdgeCurve;
     use brepkit_topology::face::FaceSurface;
 
-    let face = topo.face(fid).ok()?;
+    let Ok(face) = topo.face(fid) else {
+        return Vec::new();
+    };
     let points: Vec<Point3> = match face.surface() {
         FaceSurface::Cone(cone) => vec![cone.apex()],
         FaceSurface::Sphere(sphere) => {
@@ -2316,12 +2322,13 @@ fn pointed_cone_seam(topo: &Topology, fid: FaceId) -> Option<brepkit_topology::e
         }
         // A B-spline dome read from a file: its rim, and its seam run up to
         // the pole and back down.
-        FaceSurface::Nurbs(surface) => return dome_seam(topo, face, &nurbs_poles(surface)),
-        _ => return None,
+        FaceSurface::Nurbs(surface) => return dome_seams(topo, face, &nurbs_poles(surface)),
+        _ => return Vec::new(),
     };
-    topo.wire(face.outer_wire())
-        .ok()?
-        .edges()
+    let Ok(wire) = topo.wire(face.outer_wire()) else {
+        return Vec::new();
+    };
+    wire.edges()
         .iter()
         .map(OrientedEdge::edge)
         .find(|&eid| {
@@ -2337,6 +2344,8 @@ fn pointed_cone_seam(topo: &Topology, fid: FaceId) -> Option<brepkit_topology::e
                     })
             })
         })
+        .into_iter()
+        .collect()
 }
 
 /// Iteratively remove edges that cannot belong to any closed loop: in a

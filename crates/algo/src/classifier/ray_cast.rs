@@ -1656,6 +1656,10 @@ pub struct SpanTrim {
     /// seam to the pole and back has no edge along the pole for a ray toward
     /// it to cross.
     ray_down: bool,
+    /// A wire runs up a seam to the patch's pole at each end and back, so the
+    /// face lies all round both poles: no ray avoids one, and
+    /// [`Self::holds`] counts the pole its ray runs into as a crossing.
+    round_both_poles: bool,
 }
 
 impl SpanTrim {
@@ -1848,6 +1852,10 @@ impl SpanTrim {
                     .is_some_and(|(u, v, _)| on_border(&Point2::new(u, v)))
             });
         let ray_down = ray_down(surface, &loops_3d, band + on_patch);
+        let round_both_poles = [false, true].into_iter().all(|last| {
+            pole_point(surface, last)
+                .is_some_and(|pole| loops_3d.iter().any(|w| turns_back_at(w, pole, on_patch)))
+        });
         Ok(Some(Self {
             surface: surface.clone(),
             index,
@@ -1857,6 +1865,7 @@ impl SpanTrim {
             periods,
             on_patch,
             ray_down,
+            round_both_poles,
         }))
     }
 
@@ -1876,7 +1885,7 @@ impl SpanTrim {
             return self.holds_in_polygons(loops, u, v);
         }
         let period = self.periods.0;
-        let mut crossings = 0_u32;
+        let mut crossings = u32::from(self.round_both_poles);
         for wire in loops {
             for (k, &a) in wire.iter().enumerate() {
                 let b = wire[(k + 1) % wire.len()];
@@ -1983,6 +1992,16 @@ fn ray_down(
         (Some(_), Some(_)) => reached(true) && !reached(false),
         _ => false,
     }
+}
+
+/// Whether the closed polyline `wire` runs out to `pole` and back the way it
+/// came, each within `near`.
+fn turns_back_at(wire: &[Point3], pole: Point3, near: f64) -> bool {
+    let n = wire.len();
+    (0..n).any(|i| {
+        (wire[i] - pole).length() <= near
+            && (wire[(i + n - 1) % n] - wire[(i + 1) % n]).length() <= near
+    })
 }
 
 /// The patch's pole along its last (`last`) or first `v` row, if that row

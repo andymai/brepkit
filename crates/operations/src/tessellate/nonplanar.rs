@@ -3201,12 +3201,18 @@ fn cdt_in_surface_frame(
                 // half on its own copy of the seam, at the u its unwrap
                 // reached, and the pole opened into the stretch of its row
                 // between them. One u for the whole run would fold it onto a
-                // line.
-                if run
-                    .indices
-                    .iter()
-                    .any(|&i| poles.v_of(boundary_3d[i].0).is_some())
-                {
+                // line. A wire that starts at the pole splits the run there,
+                // and the half without the pole's sample is known by its edge.
+                let mut at_pole = false;
+                for &i in &run.indices {
+                    let (point, _, edge, _) = boundary_3d[i];
+                    let edge = topo.edge(edge)?;
+                    at_pole |= poles.v_of(point).is_some();
+                    for v in [edge.start(), edge.end()] {
+                        at_pole |= poles.v_of(topo.vertex(v)?.point()).is_some();
+                    }
+                }
+                if at_pole {
                     continue;
                 }
                 // The rim sample just before the run is the seam's own vertex
@@ -5577,7 +5583,10 @@ fn route_through_poles(
         .zip(&pole_v)
         .map(|(&(u, _), pole)| pole.is_none().then_some(u))
         .collect();
-    let (unwrapped, _) = unwrap_loop_u(&us, period);
+    let (mut unwrapped, winding) = unwrap_loop_u(&us, period);
+    if winding.abs() < 0.5 * period {
+        part_seam_at_both_poles(&mut unwrapped, uv, points, &pole_v, period);
+    }
     #[allow(clippy::cast_precision_loss)]
     let steps = uv.len().max(8) as f64;
     let mut routed = Vec::with_capacity(uv.len() + 16);
@@ -5595,6 +5604,61 @@ fn route_through_poles(
         }));
     }
     Some(routed)
+}
+
+/// Puts the two copies of a seam a period apart on a wall closed to a point
+/// at both ends, whose loop runs up the seam to one pole and back, and down it
+/// to the other and back, with an opening's sides between: the face is all of
+/// the wall but the opening. The nearest `u` lays both halves of each run on
+/// one copy, which leaves the opening alone. The loop runs along one pole's
+/// row a whole turn one way and along the other's a whole turn back; which
+/// way, the smaller of the two areas tells (the other counts the opening
+/// twice). Any other loop is left as it is.
+fn part_seam_at_both_poles(
+    unwrapped: &mut [(f64, f64)],
+    uv: &[(f64, f64)],
+    points: &[Point3],
+    pole_v: &[Option<f64>],
+    period: f64,
+) {
+    let n = points.len();
+    // Where the loop turns back at a pole on to the sample it came from.
+    let visits: Vec<usize> = (0..n)
+        .filter(|&i| pole_v[i].is_some() && pole_v[(i + n - 1) % n].is_none())
+        .collect();
+    let [first, second] = visits[..] else {
+        return;
+    };
+    let turns_back = |i: usize| {
+        pole_v[(i + 1) % n].is_none()
+            && (points[(i + 1) % n] - points[(i + n - 1) % n]).length() <= MERGE_GRID
+    };
+    if !turns_back(first) || !turns_back(second) || pole_v[first] == pole_v[second] {
+        return;
+    }
+    let parted = |turn: f64| -> Vec<(f64, f64)> {
+        let mut out = unwrapped.to_vec();
+        out[first].1 += turn;
+        for at in &mut out[first + 1..second] {
+            at.0 += turn;
+            at.1 += turn;
+        }
+        out[second].0 += turn;
+        out
+    };
+    let area = |us: &[(f64, f64)]| {
+        let v = |i: usize| pole_v[i].unwrap_or(uv[i].1);
+        (0..n)
+            .map(|i| {
+                let next = (i + 1) % n;
+                // Along a pole's row, then on to the next sample.
+                (us[i].1 - us[i].0) * v(i) + (us[next].0 - us[i].1) * f64::midpoint(v(i), v(next))
+            })
+            .sum::<f64>()
+            .abs()
+    };
+    let (on, back) = (parted(period), parted(-period));
+    unwrapped.copy_from_slice(if area(&on) <= area(&back) { &on } else { &back });
 }
 
 /// The lobes of a loop that touches itself at a vertex and run the other way

@@ -193,17 +193,24 @@ impl NurbsFaceRegion {
     /// which a file can have wrong.
     #[must_use]
     pub fn may_contain_at(&self, surface: &NurbsSurface, at: (f64, f64)) -> bool {
-        matches!(self.reading, Reading::Sides { .. }) || self.contains_at(at) || {
-            let q = self.chart.share(at);
-            let p = self.chart.point(surface, q);
-            self.chords.iter().any(|chord| {
-                (p - chord.middle).length() <= chord.radius
-                    && self
-                        .chart
-                        .off_chord(surface, (q, p), chord.from, chord.step)
-                        <= ROOM * chord.stray
-            })
-        }
+        matches!(self.reading, Reading::Sides { .. })
+            || self.contains_at(at)
+            || self.beside_edge_at(surface, at)
+    }
+
+    /// Whether the surface's point at `(u, v)` lies so near an edge that the
+    /// edge can run on its other side from the chord it is read by.
+    #[must_use]
+    pub fn beside_edge_at(&self, surface: &NurbsSurface, at: (f64, f64)) -> bool {
+        let q = self.chart.share(at);
+        let p = self.chart.point(surface, q);
+        self.chords.iter().any(|chord| {
+            (p - chord.middle).length() <= chord.radius
+                && self
+                    .chart
+                    .off_chord(surface, (q, p), chord.from, chord.step)
+                    <= ROOM * chord.stray
+        })
     }
 }
 
@@ -847,7 +854,13 @@ fn sides<'l>(
         if let Some((end, _)) = at_pole {
             // The way round the pole that has the face on its left.
             let onward = (end < 0.5) == left;
-            let turn = if onward { b[0] - a[0] } else { a[0] - b[0] }.rem_euclid(1.0);
+            let turn = if a[0].to_bits() == b[0].to_bits() {
+                // Out to the pole along a seam and back: the face lies on
+                // both sides of it, and so all the way round the pole.
+                1.0
+            } else {
+                if onward { b[0] - a[0] } else { a[0] - b[0] }.rem_euclid(1.0)
+            };
             let step = if onward { turn } else { -turn } / 4.0;
             let on = |k: f64| [step.madd(k, a[0]).rem_euclid(1.0), end];
             sides.extend([0.0, 1.0, 2.0, 3.0].map(|k| Side {
