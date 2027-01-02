@@ -4272,12 +4272,15 @@ fn side_flips(
     if let Some(roots) = analytic_side_roots(curve, start_pos, end_pos, t0, t1, surface, tol)? {
         return Ok((roots, true));
     }
-    let samples: Vec<(f64, Option<f64>)> = (0..=N_SAMPLES)
+    let mut samples: Vec<(f64, Option<f64>)> = (0..=N_SAMPLES)
         .map(|i| {
             let t = (t1 - t0).madd(i as f64 / N_SAMPLES as f64, t0);
             (t, side(t))
         })
         .collect();
+    if let EdgeCurve::NurbsCurve(spline) = curve {
+        add_dips(&mut samples, spline, &side, tol);
+    }
     // A side within this of zero can take either sign from the projection's
     // rounding, so it neither starts nor ends a change of side.
     let floor = 1e-3 * tol.linear;
@@ -4340,6 +4343,86 @@ fn side_flips(
         prev = Some((t, s));
     }
     Ok((out, false))
+}
+
+/// Adds to `samples` of an edge's `side` of a surface one on the other side
+/// wherever the edge passes through the surface and back between two of them:
+/// a bore far smaller than the samples' step lies so on a long edge.
+///
+/// The edge moves no farther than its speed bound times the step, and its
+/// distance from the surface changes by no more than it moves. So between two
+/// samples on one side whose distances add up to more than that, it stays
+/// there; any other stretch is halved until it does, or is too short to tell.
+fn add_dips(
+    samples: &mut Vec<(f64, Option<f64>)>,
+    spline: &brepkit_math::nurbs::curve::NurbsCurve,
+    side: &dyn Fn(f64) -> Option<f64>,
+    tol: Tolerance,
+) {
+    // The most places looked at for one edge.
+    const MOST: usize = 1 << 12;
+    let knots = spline.knots();
+    let mut speeds = Vec::new();
+    for span in spline.degree()..knots.len().saturating_sub(spline.degree() + 1) {
+        if knots[span + 1] <= knots[span] {
+            continue;
+        }
+        let Some([speed, ..]) = spline_span_derivative_bounds(spline, span) else {
+            return;
+        };
+        speeds.push((knots[span], knots[span + 1], speed));
+    }
+    let moved = |a: f64, b: f64| {
+        let speed = speeds
+            .iter()
+            .filter(|&&(from, to, _)| from < b && to > a)
+            .map(|&(.., speed)| speed)
+            .fold(0.0_f64, f64::max);
+        speed * (b - a)
+    };
+    let mut looked = 0;
+    // Every place looked at clear of the surface, those between two dips too:
+    // without one there, two dips read as one.
+    let mut seen = Vec::new();
+    let mut dips = false;
+    for pair in samples.windows(2) {
+        let ((t_a, Some(s_a)), (t_b, Some(s_b))) = (pair[0], pair[1]) else {
+            continue;
+        };
+        if s_a * s_b <= 0.0 {
+            continue;
+        }
+        let mut open = vec![(t_a, s_a, t_b, s_b)];
+        while let Some((a, near_a, b, near_b)) = open.pop() {
+            let far = moved(a.min(b), a.max(b));
+            // On the surface all along, or clear of it all along.
+            if near_a.abs().max(near_b.abs()) <= tol.linear
+                || near_a.abs() + near_b.abs() > far
+                || far <= 100.0 * tol.linear
+                || looked == MOST
+            {
+                continue;
+            }
+            looked += 1;
+            let mid = f64::midpoint(a, b);
+            let Some(at) = side(mid) else {
+                continue;
+            };
+            if at.abs() > tol.linear {
+                seen.push((mid, Some(at)));
+                if at * s_a < 0.0 {
+                    dips = true;
+                    continue;
+                }
+            }
+            open.push((a, near_a, mid, at));
+            open.push((mid, at, b, near_b));
+        }
+    }
+    if dips {
+        samples.append(&mut seen);
+        samples.sort_by(|a, b| a.0.total_cmp(&b.0));
+    }
 }
 
 /// Find crossings by sampling a signed distance function and detecting sign changes.
@@ -4543,6 +4626,37 @@ mod tests {
     use super::*;
     use brepkit_math::vec::Point3;
     use brepkit_topology::edge::EdgeCurve;
+
+    /// A long B-spline edge through a bore far smaller than the step between
+    /// its samples, wherever the bore stands: it goes in and comes out.
+    #[test]
+    fn a_long_spline_crosses_a_small_bore_twice() {
+        use brepkit_math::surfaces::CylindricalSurface;
+        use brepkit_math::vec::Vec3;
+        let points: Vec<Point3> = (0..=12)
+            .map(|k| {
+                let x = 125.0 * f64::from(k);
+                Point3::new(x, 40.0 * (x / 300.0).sin(), 0.0)
+            })
+            .collect();
+        let spline = brepkit_math::nurbs::fitting::interpolate(&points, 3).unwrap();
+        let tol = Tolerance::new();
+        for k in 0..23_u32 {
+            let middle = spline.evaluate(0.04f64.madd(f64::from(k), 0.053));
+            let bore = FaceSurface::Cylinder(
+                CylindricalSurface::new(middle, Vec3::new(0.0, 0.0, 1.0), 1.5).unwrap(),
+            );
+            let curve = EdgeCurve::NurbsCurve(spline.clone());
+            let roots =
+                find_side_flips(&curve, points[0], points[12], 0.0, 1.0, &bore, tol).unwrap();
+            assert_eq!(roots.len(), 2, "bore {k}");
+            for root in roots {
+                assert!(matches!(root, SideRoot::Crossing(..)), "bore {k}");
+                let off = (root.at().1 - middle).length() - 1.5;
+                assert!(off.abs() < 1e-6, "bore {k}: {off}");
+            }
+        }
+    }
 
     /// The closed-form distances to a cylinder and a sphere equal the
     /// projection's foot distance they replace, for surfaces placed off the
@@ -5499,6 +5613,27 @@ mod tests {
             read <= RUN_INTERVALS + 2 * (ts.len() + MOST_HALVINGS as usize),
             "read {read}"
         );
+    }
+
+    /// An edge that passes through two small balls between two samples, the
+    /// first look half way landing between them: each is entered and left.
+    #[test]
+    fn two_dips_between_two_samples_stay_apart() {
+        use brepkit_math::nurbs::curve::NurbsCurve;
+        let (from, to) = (Point3::new(0.0, 0.0, 0.0), Point3::new(100.0, 0.0, 0.0));
+        let line = NurbsCurve::new(1, vec![0.0, 0.0, 1.0, 1.0], vec![from, to], vec![1.0; 2]);
+        let line = line.unwrap();
+        let side = |t: f64| {
+            let x = line.evaluate(t).x();
+            Some((x - 49.0).abs().min((x - 51.2).abs()) - 0.3)
+        };
+        let mut samples = vec![(0.0, side(0.0)), (1.0, side(1.0))];
+        add_dips(&mut samples, &line, &side, Tolerance::new());
+        let flips = samples
+            .windows(2)
+            .filter(|w| w[0].1.unwrap() * w[1].1.unwrap() < 0.0)
+            .count();
+        assert_eq!(flips, 4, "{samples:?}");
     }
 
     /// An edge that dips 6.4e-10 into the wall of a rod of radius 1000
