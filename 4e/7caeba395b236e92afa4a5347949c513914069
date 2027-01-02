@@ -1,0 +1,85 @@
+.claude/skills/module-map/operations.md
+  s_73e8663a51c07e::t_c6aa15b36aa0a3 53
+.claude/skills/pr-workflow/reference.md
+  s_73e8663a51c07e::t_6465d985b557e4 7,17,21-22
+.claude/skills/wasm-bindings/SKILL.md
+  s_73e8663a51c07e::t_e8682689b8cdc4 3,94
+.claude/skills/wasm-bindings/reference.md
+  s_73e8663a51c07e::t_0f1858a8d6bd1c 95,97,99,101,110
+.github/workflows/ci.yml
+  s_73e8663a51c07e::t_f953340874428b 140-142,166
+.release-please-manifest.json
+  s_73e8663a51c07e::t_c857e0ada00590 2
+CHANGELOG.md
+  s_73e8663a51c07e::t_57b65820ac9391 3-27
+Cargo.toml
+  s_73e8663a51c07e::t_ad7c144f07a32f 15,58-68
+STABILITY.md
+  s_73e8663a51c07e::t_e46348e35367de 60,63,72
+crates/algo/src/builder/wire_builder.rs
+  s_73e8663a51c07e::t_ad2e6b4c6ba4e0 21-23,202-213,224-226
+crates/algo/src/pave_filler/phase_ef.rs
+  s_73e8663a51c07e::t_9c1f0b87406b57 4384-4387,4411-4416,4422-4423,5618-5638
+crates/algo/src/pave_filler/phase_ff_coplanar.rs
+  s_73e8663a51c07e::t_2a7fac934e05a2 1639-1645
+crates/blend/src/analytic.rs
+  s_73e8663a51c07e::t_34463df40110c0 474-511,521-541
+crates/blend/src/builder_utils.rs
+  s_73e8663a51c07e::t_1e455dff603aef 1774-1792,1823-1855
+crates/blend/src/chamfer_builder.rs
+  s_73e8663a51c07e::t_bf28686de2272f 880-881,1845
+crates/blend/src/fillet_builder.rs
+  s_73e8663a51c07e::t_08fe82c643afbb 92-94,107,453,517,3480-3486,3491-3496,5068-5089,5091-5103,5106-5117,5123-5127,5135,6420-6422,6498-6506,6557,6983-6984,7117-7129,7147-7167,7173-7178,7218-7222,7227-7228,7231,7242,7245
+crates/blend/src/fillet_builder/tangent_hand_over.rs
+  s_73e8663a51c07e::t_3a89377f1a7cd8 31-32,68-74,385-387,393,426,485,552-570,586-587,686-696
+crates/blend/src/fillet_plan.rs
+  s_73e8663a51c07e::t_4dbb49c7ab0b7e 342-365
+crates/blend/src/spine.rs
+  s_73e8663a51c07e::t_9774cb4d8bcdcf 8-9,13,17-51,66-68,116,186,190-220
+crates/blend/src/trimmer.rs
+  s_73e8663a51c07e::t_057554d3add0d8 1964-1992,2339-2342,2345,2351-2352,2360,2393-2406,2408-2421,2423-2435,2987,2993-2995,3227-3230,3232-3233,3302
+crates/check/src/classify/boundary.rs
+  s_73e8663a51c07e::t_f60b253c6c72aa 720-733,769-821,1628-1629,1638,1660-1661,1692,1762,1766,1768-1777,1779-1780,1998-2001,2018,2040,2049-2156
+crates/math/src/nurbs/intersection/ray.rs
+  s_73e8663a51c07e::t_6219cf59fc8be8 150-151,607-610,612-642,644,646,648-650,653-664
+crates/math/src/nurbs/intersection/surface_marching.rs
+  s_73e8663a51c07e::t_42b8323b188742 871-874,879-937
+crates/math/src/nurbs/intersection/tests.rs
+  s_73e8663a51c07e::t_0f9eae618a8695 3779-3840
+crates/operations/src/blend_ops.rs
+  s_73e8663a51c07e::t_de311b2218bde7 181-188,441,447-460
+crates/operations/src/fillet_swallowed_wall.rs
+  s_73e8663a51c07e::t_cdb9f3ceab4ff1 1-857
+crates/operations/src/lib.rs
+  s_73e8663a51c07e::t_3c4805ddab1e32 164
+crates/operations/tests/boss_overhangs_a_spline_plate.rs
+  s_73e8663a51c07e::t_1b80d5443221b9 1-148
+crates/operations/tests/fillet_corner_off_its_planes.rs
+  s_73e8663a51c07e::t_ae495a67cf52ca 1-297
+crates/operations/tests/fillet_hole_rim_across_its_seam.rs
+  s_73e8663a51c07e::t_fe635a873cea2d 1-376
+crates/operations/tests/fillet_outline_turning_by_a_hair.rs
+  s_73e8663a51c07e::t_a7619c1c7b0547 1-301
+crates/operations/tests/fillet_over_a_swallowed_wall.rs
+  s_73e8663a51c07e::t_91671c386acd2c 1-404
+crates/operations/tests/fillet_taller_than_a_low_boss.rs
+  s_73e8663a51c07e::t_72a154e714a8b4 1-107
+crates/operations/tests/spline_floor_meets_a_bowed_top_near_its_end.rs
+  s_73e8663a51c07e::t_c344431f745c50 1-111
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4e7caeba395b236e92afa4a5347949c513914069",
+  "prompts": {},
+  "sessions": {
+    "s_73e8663a51c07e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "67310d90-d3e4-44fa-b484-a02c614e7cba",
+        "model": "unknown"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
