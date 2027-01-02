@@ -13,7 +13,7 @@ use brepkit_math::madd::Madd;
 use brepkit_math::nurbs::intersection as nurbs_isect;
 use brepkit_math::tolerance::Tolerance;
 use brepkit_math::traits::ParametricCurve;
-use brepkit_math::vec::{Point3, Vec3};
+use brepkit_math::vec::{Point2, Point3, Vec3};
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{Edge, EdgeCurve};
 use brepkit_topology::face::{FaceId, FaceSurface};
@@ -10163,15 +10163,39 @@ fn closed_circle_crosses_face_boundaries(
 /// `pieces + 1` even samples of `0..=1`, with one more wherever `gap` turns
 /// between them past zero by more than `clear`: a long edge can cross a small
 /// circle and come back within one piece, the gap keeping its sign at both of
-/// the piece's ends.
+/// the piece's ends. An edge that ends on the circle can cross it beside that
+/// end, where the gap is zero and its sign only rounding.
 fn samples_with_dips(gap: &impl Fn(f64) -> f64, pieces: u32, clear: f64) -> Vec<f64> {
     let even: Vec<f64> = (0..=pieces)
         .map(|k| f64::from(k) / f64::from(pieces))
         .collect();
     let gaps: Vec<f64> = even.iter().map(|&f| gap(f)).collect();
     let mut samples = even.clone();
+    // Where the gap of the given sign falls lowest from `lo` to `hi`, if that
+    // is clear on the other side of zero.
+    let turn = |mut lo: f64, mut hi: f64, sign: f64| {
+        for _ in 0..80 {
+            let third = (hi - lo) / 3.0;
+            if gap(lo + third) * sign < gap(hi - third) * sign {
+                hi -= third;
+            } else {
+                lo += third;
+            }
+        }
+        let turn = f64::midpoint(lo, hi);
+        (gap(turn) * sign < -clear).then_some(turn)
+    };
     for (k, &g) in gaps.iter().enumerate() {
         let (before, after) = (k.saturating_sub(1), (k + 1).min(gaps.len() - 1));
+        if g.abs() <= clear {
+            for n in [before, after] {
+                if gaps[n].abs() > clear {
+                    let (lo, hi) = (even[n.min(k)], even[n.max(k)]);
+                    samples.extend(turn(lo, hi, gaps[n].signum()));
+                }
+            }
+            continue;
+        }
         // The gap is least about here, on one side of zero.
         if [gaps[before], gaps[after]]
             .iter()
@@ -10179,19 +10203,7 @@ fn samples_with_dips(gap: &impl Fn(f64) -> f64, pieces: u32, clear: f64) -> Vec<
         {
             continue;
         }
-        let (mut lo, mut hi) = (even[before], even[after]);
-        for _ in 0..80 {
-            let third = (hi - lo) / 3.0;
-            if gap(lo + third) * g.signum() < gap(hi - third) * g.signum() {
-                hi -= third;
-            } else {
-                lo += third;
-            }
-        }
-        let turn = f64::midpoint(lo, hi);
-        if gap(turn) * g.signum() < -clear {
-            samples.push(turn);
-        }
+        samples.extend(turn(even[before], even[after], g.signum()));
     }
     samples.sort_by(f64::total_cmp);
     samples
@@ -11214,6 +11226,8 @@ fn emit_split_circle_arcs(
     };
     let loops_a = planar_loops(face_a);
     let loops_b = planar_loops(face_b);
+    let splines_a = spline_sides(topo, face_a, loops_a.as_ref());
+    let splines_b = spline_sides(topo, face_b, loops_b.as_ref());
     // A cylinder or cone face's region read against its own wires: its box
     // holds the arc of a wall's circle that runs above an oblique rim.
     let lateral = |fid: FaceId| {
@@ -11233,8 +11247,13 @@ fn emit_split_circle_arcs(
     // The sagitta band applies per chord, and only to a chord short enough to
     // be one of a rim arc's sixteen samples on this circle: a straight side
     // (a turned box face's ten-unit edge) would otherwise widen the band by
-    // its own sagitta, several units.
-    let in_region = |loops: &Option<crate::classifier::FaceLoops2d>, p: Point3| -> bool {
+    // its own sagitta, several units. A chord of a B-spline edge admits only
+    // what lies between it and its curve: an arc running just outside such an
+    // edge is no part of the face.
+    let in_region = |loops: &Option<crate::classifier::FaceLoops2d>,
+                     splines: &[SplineSide],
+                     p: Point3|
+     -> bool {
         use crate::builder::classify_2d::{boundary_eps, distance_to_polygon_boundary};
         let radius = circle.radius();
         loops.as_ref().is_none_or(|l| {
@@ -11259,6 +11278,10 @@ fn emit_split_circle_arcs(
                                 let half = 0.5 * chord;
                                 let sagitta = radius - radius.madd(radius, -half * half).sqrt();
                                 (q - foot).length() <= sagitta + side_eps
+                                    && splines
+                                        .iter()
+                                        .find(|side| side.gives(*a, *b))
+                                        .is_none_or(|side| side.reaches(p, q, foot, l, side_eps))
                             })
                     })
             })
@@ -11295,8 +11318,8 @@ fn emit_split_circle_arcs(
         a_ok && b_ok
             && (ball_a.is_some() || side_ok(&side_a))
             && (ball_b.is_some() || side_ok(&side_b))
-            && in_region(&loops_a, p)
-            && in_region(&loops_b, p)
+            && in_region(&loops_a, &splines_a, p)
+            && in_region(&loops_b, &splines_b, p)
             && trim_a.as_ref().is_none_or(|t| t.holds(p, side_eps))
             && trim_b.as_ref().is_none_or(|t| t.holds(p, side_eps))
             && ball_a.as_ref().is_none_or(|t| t.holds(p, side_eps))
@@ -11490,6 +11513,88 @@ fn emit_split_circle_arcs(
     }
 
     log::debug!("FF: emitted {emitted}/{n} arcs after AABB filter for {face_a:?}/{face_b:?}");
+}
+
+/// A B-spline edge of a plane face, with the points of it that the face's
+/// sampled loops ([`crate::classifier::FaceLoops2d`]) run through.
+struct SplineSide {
+    curve: brepkit_math::nurbs::curve::NurbsCurve,
+    held: f64,
+    samples: Vec<Point2>,
+}
+
+impl SplineSide {
+    /// Whether the chord from `a` to `b` of a sampled loop is one of this
+    /// edge's.
+    fn gives(&self, a: Point2, b: Point2) -> bool {
+        self.samples.windows(2).any(|w| {
+            let same = |p: Point2, q: Point2| (p - q).length() <= 1e-9;
+            (same(w[0], a) && same(w[1], b)) || (same(w[0], b) && same(w[1], a))
+        })
+    }
+
+    /// Whether `p`, at `q` in the face's plane and nearest the point `foot`
+    /// of one of the edge's chords, lies between that chord and the curve, or
+    /// on the curve within `eps` or the edge's own tolerance.
+    fn reaches(
+        &self,
+        p: Point3,
+        q: Point2,
+        foot: Point2,
+        loops: &crate::classifier::FaceLoops2d,
+        eps: f64,
+    ) -> bool {
+        use brepkit_math::nurbs::projection::project_point_to_curve;
+        let Ok(near) = project_point_to_curve(&self.curve, p, 0.1 * eps) else {
+            return true;
+        };
+        let Some(on) = loops.to_uv(near.point) else {
+            return true;
+        };
+        (q - on).length() <= eps.max(self.held) || (q - on).dot(q - foot) < 0.0
+    }
+}
+
+/// The B-spline edges of the plane face `loops` samples, empty for any other.
+fn spline_sides(
+    topo: &Topology,
+    face: FaceId,
+    loops: Option<&crate::classifier::FaceLoops2d>,
+) -> Vec<SplineSide> {
+    // As many chords as the loops take of a curved edge.
+    const CHORDS: u32 = 16;
+    let (Some(loops), Ok(face)) = (loops, topo.face(face)) else {
+        return Vec::new();
+    };
+    std::iter::once(face.outer_wire())
+        .chain(face.inner_wires().iter().copied())
+        .filter_map(|wire| topo.wire(wire).ok())
+        .flat_map(|wire| {
+            wire.edges()
+                .iter()
+                .map(brepkit_topology::wire::OrientedEdge::edge)
+        })
+        .filter_map(|edge| {
+            let edge = topo.edge(edge).ok()?;
+            let EdgeCurve::NurbsCurve(curve) = edge.curve() else {
+                return None;
+            };
+            let start = topo.vertex(edge.start()).ok()?.point();
+            let end = topo.vertex(edge.end()).ok()?.point();
+            let (t0, t1) = edge.curve().domain_with_endpoints(start, end);
+            let samples = (0..=CHORDS)
+                .filter_map(|k| {
+                    let t = (t1 - t0).madd(f64::from(k) / f64::from(CHORDS), t0);
+                    loops.to_uv(edge.curve().evaluate_with_endpoints(t, start, end))
+                })
+                .collect();
+            Some(SplineSide {
+                curve: curve.clone(),
+                held: edge.tolerance().unwrap_or(0.0),
+                samples,
+            })
+        })
+        .collect()
 }
 
 /// A ring torus face read in its own angles: the arc of the tube its
@@ -16816,5 +16921,29 @@ mod tests {
         let other_side = |f: f64| -dip(-1e-5)(f);
         assert_eq!(samples_with_dips(&other_side, 64, 1e-6).len(), 66);
         assert_eq!(samples_with_dips(&dip(0.0), 64, 1e-6).len(), 65);
+    }
+
+    /// A gap that ends at zero, and dips past it just before, gets a sample
+    /// at its turn whatever the rounding makes of its sign at the end.
+    #[test]
+    fn a_dip_beside_an_end_on_the_circle_is_sampled() {
+        for rounding in [0.0, 1e-16, -1e-16] {
+            for sign in [1.0, -1.0] {
+                let gap = |f: f64| {
+                    if f >= 1.0 {
+                        rounding
+                    } else {
+                        sign * (1.0 - f) * (0.994 - f)
+                    }
+                };
+                let from_the_end = |f: f64| gap(1.0 - f);
+                for samples in [
+                    samples_with_dips(&gap, 64, 1e-6),
+                    samples_with_dips(&from_the_end, 64, 1e-6),
+                ] {
+                    assert_eq!(samples.len(), 66, "{sign}, {rounding}");
+                }
+            }
+        }
     }
 }

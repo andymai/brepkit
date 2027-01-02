@@ -1753,6 +1753,30 @@ fn loop_area_in_frame(wire: &[OrientedPCurveEdge], frame: &PlaneFrame) -> f64 {
     signed_area_2d(&pts) + segments
 }
 
+/// An area with the proved sign of the one a loop with a B-spline piece
+/// encloses in `frame`. `None` for a loop without one.
+///
+/// Two B-splines a hair apart bound a strip thinner than their chords stand
+/// off them, and samples of such a loop can wind the other way round.
+fn spline_loop_winding(wire: &[OrientedPCurveEdge], frame: &PlaneFrame) -> Option<f64> {
+    wire.iter()
+        .any(|e| matches!(e.curve_3d, EdgeCurve::NurbsCurve(_)))
+        .then(|| {
+            let edges: Vec<_> = wire
+                .iter()
+                .map(|e| {
+                    let (a, b) = if e.forward {
+                        (e.start_3d, e.end_3d)
+                    } else {
+                        (e.end_3d, e.start_3d)
+                    };
+                    (&e.curve_3d, a, b, e.forward)
+                })
+                .collect();
+            brepkit_topology::planar::loop_winding_area_2d(&edges, frame.u_axis(), frame.v_axis())
+        })
+}
+
 /// Whether planar sub-faces tile the area their boundary encloses: every outer
 /// wire winding the same way (the arrangement traces each region
 /// counter-clockwise, whichever way the face itself winds), no region's
@@ -12981,11 +13005,11 @@ fn split_face_2d_chart(
             } else {
                 sample_wire_loop_uv_periodic(&wire_loop, u_per_opt, v_per_opt)
             };
-            let area = if cw_loops {
-                -signed_area_2d(&pts)
-            } else {
-                signed_area_2d(&pts)
-            };
+            let area = is_plane
+                .then(|| spline_loop_winding(&wire_loop, frame))
+                .flatten()
+                .unwrap_or_else(|| signed_area_2d(&pts));
+            let area = if cw_loops { -area } else { area };
             // Sliver guard: a loop enclosing less area than a tol-wide band
             // along its own perimeter is degenerate — e.g. an arc traversed
             // forward then backward when a coplanar partner's boundary

@@ -3068,7 +3068,7 @@ fn build_section_edges(
                         });
                         let along_partner_edge = opposing_face.is_some_and(|of| {
                             runs_along_a_straight_edge_of(topo, of, raw_start, raw_end, tol)
-                        });
+                        }) && !joins_curved_sections(arena, sources, pb);
                         let Some(clipped_list) = clip_section_to_face_boundary(
                             topo,
                             face_id,
@@ -5411,6 +5411,33 @@ fn clip_line_to_face_boundary(
         chords_are_edges,
         false,
     )
+}
+
+/// Whether both ends of the block `pb` are ends of curved sections among
+/// `sources`, a face's own. A partner's outline lying on the face then comes
+/// as its curves (a gear's flanks, cut at the rim they run past), and the
+/// straight section between them closes it: the coplanar phase left that one
+/// out, as the partner's wall already gave it.
+fn joins_curved_sections(
+    arena: &GfaArena,
+    sources: &[SectionSource],
+    pb: &crate::ds::PaveBlock,
+) -> bool {
+    let ends = [pb.start.vertex, pb.end.vertex].map(|v| arena.resolve_vertex(v));
+    ends[0] != ends[1]
+        && ends.iter().all(|&end| {
+            sources.iter().any(|source| match source {
+                SectionSource::Curve(idx) => arena.curves.get(*idx).is_some_and(|curve| {
+                    curve
+                        .pave_blocks
+                        .iter()
+                        .filter_map(|&id| arena.pave_blocks.get(id))
+                        .flat_map(|block| [block.start.vertex, block.end.vertex])
+                        .any(|v| arena.resolve_vertex(v) == end)
+                }),
+                SectionSource::PaveBlock(..) => false,
+            })
+        })
 }
 
 /// Whether the segment `a`-`b` lies along one of `face_id`'s straight edges.
