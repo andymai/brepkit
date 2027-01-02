@@ -1635,7 +1635,11 @@ fn clip_to_region(
                     let (p, q) = (at(s0), at(s1));
                     (q.x() - p.x()).hypot(q.y() - p.y())
                 };
-                ss.dedup_by(|x, y| dist(*x, *y) < tol);
+                // A closed edge's two ends are one point, and its run from one to
+                // the other, past no crossing, is the whole loop.
+                let loops =
+                    |s0: f64, s1: f64| s0 <= 0.0 && s1 >= nf && (e.own.1 - e.own.2).length() <= tol;
+                ss.dedup_by(|x, y| dist(*x, *y) < tol && !loops(*y, *x));
                 // Of two equal places the first stays: a crossing a rounding
                 // short of the end would leave a whole run read as a part.
                 if let Some(end) = ss.last_mut()
@@ -1645,7 +1649,7 @@ fn clip_to_region(
                 }
                 for w in ss.windows(2) {
                     let (sa, sb) = (w[0], w[1]);
-                    if dist(sa, sb) < tol {
+                    if dist(sa, sb) < tol && !loops(sa, sb) {
                         continue;
                     }
                     let known = |s: f64| {
@@ -2235,7 +2239,10 @@ fn create_curve_section_edge(
     (t_s, t_e): (f64, f64),
     tol: Tolerance,
 ) {
-    if (p_e - p_s).length() < tol.linear {
+    // Two ends at one point are a whole closed B-spline's, or a run of nothing.
+    let whole = matches!(along.curve, EdgeCurve::NurbsCurve(_))
+        && (along.point(f64::midpoint(t_s, t_e)) - p_s).length() > tol.linear;
+    if (p_e - p_s).length() < tol.linear && !whole {
         return;
     }
     let [face_a, face_b] = faces;

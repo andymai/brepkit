@@ -27,6 +27,10 @@ const WINDING_SAMPLES: u32 = 16;
 /// Samples per edge when looking for where a rim crosses a generator.
 const CROSSING_SAMPLES: u32 = 64;
 
+/// A loop this near a cone's apex, over its farthest corner's distance from
+/// it, runs through the apex: a file's digits.
+const APEX: f64 = 1e-6;
+
 /// Add the missing seam to every face of `faces` that needs one.
 ///
 /// `apexes` holds the vertex a face's vertex loop puts at its cone's apex. A
@@ -194,6 +198,39 @@ fn winding(topo: &Topology, rev: &Revolution, wire: WireId) -> Result<i64, HealE
     Ok((turn / TAU).round() as i64)
 }
 
+/// Whether a loop goes round the axis, as a rim does.
+///
+/// One that runs through a cone's apex closes there and needs no seam. The
+/// angle has no value at the apex, so its winding says nothing.
+fn is_rim(topo: &Topology, rev: &Revolution, wire: WireId) -> Result<bool, HealError> {
+    Ok(!through_apex(topo, rev, wire)? && winding(topo, rev, wire)? != 0)
+}
+
+/// Whether a loop has the cone's apex for a corner, or on a straight edge.
+fn through_apex(topo: &Topology, rev: &Revolution, wire: WireId) -> Result<bool, HealError> {
+    let Some(apex) = rev.apex else {
+        return Ok(false);
+    };
+    let mut off = f64::INFINITY;
+    let mut reach = 0.0_f64;
+    let mut tolerance = 1e-7_f64;
+    for &oe in topo.wire(wire)?.edges() {
+        let (start, end) = oriented_ends(topo, oe)?;
+        let (from, to) = (topo.vertex(start)?, topo.vertex(end)?);
+        tolerance = tolerance.max(from.tolerance());
+        let (a, b) = (from.point(), to.point());
+        off = off.min((a - apex).length());
+        reach = reach.max((a - apex).length());
+        let along = b - a;
+        let length = along.dot(along);
+        if matches!(topo.edge(oe.edge())?.curve(), EdgeCurve::Line) && length > 0.0 {
+            let t = ((apex - a).dot(along) / length).clamp(0.0, 1.0);
+            off = off.min((a + along * t - apex).length());
+        }
+    }
+    Ok(off <= tolerance.max(APEX * reach))
+}
+
 /// A loop that already runs down a seam uses some edge both ways.
 fn has_seam(topo: &Topology, wire: WireId) -> Result<bool, HealError> {
     let mut seen = HashSet::new();
@@ -230,7 +267,7 @@ pub fn lacks_seam(topo: &Topology, fid: FaceId) -> Result<bool, HealError> {
     }
     let mut rims = 0;
     for &w in &wires {
-        if winding(topo, &rev, w)? != 0 {
+        if is_rim(topo, &rev, w)? {
             rims += 1;
         }
     }
@@ -257,10 +294,10 @@ fn close_seam(
         if has_seam(topo, w)? {
             return Ok(());
         }
-        if winding(topo, &rev, w)? == 0 {
-            holes.push(w);
-        } else {
+        if is_rim(topo, &rev, w)? {
             rims.push(w);
+        } else {
+            holes.push(w);
         }
     }
 

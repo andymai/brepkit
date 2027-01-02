@@ -11024,7 +11024,7 @@ fn open_band_far_run(
         // end section closes the end face where it was; leaning across it
         // (an end face tilted to the round), the end face cuts the band
         // back (`walked_run_back`).
-        if !matches!(edge.curve(), EdgeCurve::Line) || end_edges[end] {
+        if !crate::trimmer::is_straight(edge.curve(), a, b) || end_edges[end] {
             return Ok(None);
         }
         end_edges[end] = true;
