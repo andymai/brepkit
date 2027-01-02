@@ -2305,8 +2305,9 @@ fn nurbs_poles(surface: &brepkit_math::nurbs::surface::NurbsSurface) -> Vec<Poin
 
 /// A pointed cone face's seam, or a spherical cap's: the line or meridian
 /// its outer wire runs up to the apex or pole and straight back down, which
-/// reads like a spur but is the cut the surface is opened along. A B-spline
-/// wall can have one at each of its ends.
+/// reads like a spur but is the cut the surface is opened along. A ball's
+/// face can have one to each of its poles, and a B-spline wall one at each of
+/// its ends.
 fn pole_seams(topo: &Topology, fid: FaceId) -> Vec<brepkit_topology::edge::EdgeId> {
     use brepkit_topology::edge::EdgeCurve;
     use brepkit_topology::face::FaceSurface;
@@ -2328,23 +2329,24 @@ fn pole_seams(topo: &Topology, fid: FaceId) -> Vec<brepkit_topology::edge::EdgeI
     let Ok(wire) = topo.wire(face.outer_wire()) else {
         return Vec::new();
     };
-    wire.edges()
-        .iter()
-        .map(OrientedEdge::edge)
-        .find(|&eid| {
-            topo.edge(eid).is_ok_and(|edge| {
-                matches!(edge.curve(), EdgeCurve::Line | EdgeCurve::Circle(_))
-                    && edge.start() != edge.end()
-                    && [edge.start(), edge.end()].iter().any(|&v| {
-                        topo.vertex(v).is_ok_and(|vertex| {
-                            points
-                                .iter()
-                                .any(|&p| (vertex.point() - p).length() < MERGE_TOL)
-                        })
-                    })
-            })
+    let runs_to = |eid: brepkit_topology::edge::EdgeId, p: Point3| {
+        topo.edge(eid).is_ok_and(|edge| {
+            matches!(edge.curve(), EdgeCurve::Line | EdgeCurve::Circle(_))
+                && edge.start() != edge.end()
+                && [edge.start(), edge.end()].iter().any(|&v| {
+                    topo.vertex(v)
+                        .is_ok_and(|vertex| (vertex.point() - p).length() < MERGE_TOL)
+                })
         })
-        .into_iter()
+    };
+    points
+        .iter()
+        .filter_map(|&p| {
+            wire.edges()
+                .iter()
+                .map(OrientedEdge::edge)
+                .find(|&eid| runs_to(eid, p))
+        })
         .collect()
 }
 
