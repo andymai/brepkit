@@ -6364,6 +6364,28 @@ fn line_segment_cylinder_crossings(
     let a = dp.dot(dp);
     let b = 2.0 * wp.dot(dp);
     let c = wp.dot(wp) - r * r;
+    // A segment reaching no deeper than the tolerance into the cylinder
+    // touches it once, as the circle's own solver reads it: at the foot of
+    // the perpendicular from the axis, or at an end of the segment on the
+    // cylinder within that stretch. The two roots lie far apart beside the
+    // tolerance, and a vertex at each would part this contact from the one
+    // vertex the other solvers give it.
+    let disc = b * b - 4.0 * a * c;
+    let tol = Tolerance::default().linear;
+    if a > tol * tol && (0.0..=8.0 * r * tol * a).contains(&disc) {
+        let foot = -b / (2.0 * a);
+        let reach = disc.sqrt() / (2.0 * a) + tol / a.sqrt();
+        let on_wall = |s: f64| ((wp + dp * s).length() - r).abs() <= tol;
+        let s = [0.0, 1.0]
+            .into_iter()
+            .find(|&s: &f64| (s - foot).abs() <= reach && on_wall(s))
+            .unwrap_or(foot);
+        return if (0.0..=1.0).contains(&s) {
+            vec![sp + d * s]
+        } else {
+            Vec::new()
+        };
+    }
     solve_segment_quadratic(a, b, c, sp, d)
 }
 
@@ -9289,7 +9311,10 @@ fn plane_cylinder_parallel_lines(
     let ratio = c / amp;
     // |ratio| > 1: the plane misses the cylinder; |ratio| ≈ 1: tangent (single
     // grazing line that never splits a face — skip).
-    if ratio.abs() > 1.0 - 1e-9 {
+    // So is a plane reaching no deeper than the tolerance into it: the two
+    // lines bound a strip where the surfaces coincide, one contact.
+    let depth = r * (1.0 - ratio.abs());
+    if ratio.abs() > 1.0 - 1e-9 || depth <= Tolerance::default().linear {
         return Ok(Vec::new());
     }
     let phi = b.atan2(a);

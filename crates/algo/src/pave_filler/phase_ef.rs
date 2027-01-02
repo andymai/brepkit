@@ -472,6 +472,16 @@ fn stands_in_for_a_section(
     on_nurbs
 }
 
+/// What a crossing of an edge with a face is one contact with.
+enum Touch {
+    /// Nothing: a crossing of its own.
+    None,
+    /// An end of the edge.
+    End,
+    /// A pave between the edge's ends.
+    Pave(Pave),
+}
+
 /// Check each edge against each face.
 #[allow(clippy::too_many_lines)]
 fn check_edge_face_pairs(
@@ -538,12 +548,13 @@ fn check_edge_face_pairs(
     );
     for (edge_idx, &eid) in edges.iter().enumerate() {
         // Snapshot edge data to avoid holding immutable borrow across add_vertex
-        let (curve, start_pos, end_pos, t0, t1) = {
+        let (curve, start_pos, end_pos, t0, t1, start_vid, end_vid) = {
             let edge = topo.edge(eid)?;
             let sp = topo.vertex(edge.start())?.point();
             let ep = topo.vertex(edge.end())?.point();
             let (t0, t1) = edge.curve().domain_with_endpoints(sp, ep);
-            (edge.curve().clone(), sp, ep, t0, t1)
+            let (start, end) = (edge.start(), edge.end());
+            (edge.curve().clone(), sp, ep, t0, t1, start, end)
         };
 
         // Broad-phase AABB for the edge, reused across all faces. The vast
@@ -934,6 +945,61 @@ fn check_edge_face_pairs(
                 })
                 .collect();
 
+            // Two crossings of a line or conic with the edge inside the
+            // tolerance of the surface all the way between them are one
+            // contact, however far apart they solve to: a side leaning a few
+            // microradians off tangent meets a rod again millimetres/1000 on.
+            let exact = matches!(
+                curve,
+                EdgeCurve::Line | EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_)
+            ) && !matches!(surface, FaceSurface::Nurbs(_));
+            let one_contact = |a: f64, b: f64| {
+                const PIECES: u32 = 8;
+                exact
+                    && (0..=PIECES).all(|k| {
+                        let t = (b - a).madd(f64::from(k) / f64::from(PIECES), a);
+                        on_surface(curve.evaluate_with_endpoints(t, start_pos, end_pos))
+                    })
+            };
+            // The edge's ends first, then the paves between them. A closed
+            // rim's block runs from the circle's own origin, but its one
+            // vertex sits at the seam: a crossing at the origin is no end.
+            let end_params = match super::helpers::closed_seam_parameter(topo, eid) {
+                Some(seam) if start_vid == end_vid => {
+                    let turn = std::f64::consts::TAU;
+                    vec![seam - turn, seam, seam + turn]
+                }
+                _ => vec![t0, t1],
+            };
+            let inner_paves: Vec<Pave> = arena
+                .edge_pave_blocks
+                .get(&eid)
+                .into_iter()
+                .flatten()
+                .filter_map(|&pb| arena.pave_blocks.get(pb))
+                .flat_map(|pb| {
+                    [pb.start, pb.end]
+                        .into_iter()
+                        .chain(pb.extra_paves.iter().copied())
+                })
+                .filter(|pave| {
+                    let at = arena.resolve_vertex(pave.vertex);
+                    at != arena.resolve_vertex(start_vid) && at != arena.resolve_vertex(end_vid)
+                })
+                .collect();
+            let touches: Vec<Touch> = crossings
+                .iter()
+                .map(|&(t, _)| {
+                    let ends = end_params.iter().map(|&end| (end, Touch::End));
+                    let paves = inner_paves
+                        .iter()
+                        .map(|&pave| (pave.parameter, Touch::Pave(pave)));
+                    ends.chain(paves)
+                        .filter(|&(at, _)| one_contact(t, at))
+                        .min_by(|a, b| (a.0 - t).abs().total_cmp(&(b.0 - t).abs()))
+                        .map_or(Touch::None, |(_, touch)| touch)
+                })
+                .collect();
             // Mid-edge tangential junction snap. A grazing contact solved to
             // within the tolerance WELL (distance to the surface grows only
             // quadratically away from a tangency, so a whole ~sqrt(2r*tol)
@@ -984,11 +1050,12 @@ fn check_edge_face_pairs(
                 })
                 .collect();
 
-            for ((((t, pt), (start_window, end_window, _)), snap), band) in crossings
+            for (((((t, pt), (start_window, end_window, _)), snap), band), touch) in crossings
                 .into_iter()
                 .zip(endpoint_windows)
                 .zip(snaps)
                 .zip(bands)
+                .zip(touches)
             {
                 if !containments[face_idx].accepts(pt) {
                     log::debug!(
@@ -1015,7 +1082,15 @@ fn check_edge_face_pairs(
                 }
 
                 let existing = find_nearby_vertex(topo, arena, pt, tol);
-                let (vertex_id, t) = if let Some(vid) = existing {
+                if matches!(touch, Touch::End) {
+                    log::debug!(
+                        "EF: edge {eid:?} only touches face {fid:?} at its end, to t={t:.6}"
+                    );
+                    continue;
+                }
+                let (vertex_id, t) = if let Touch::Pave(pave) = touch {
+                    (arena.resolve_vertex(pave.vertex), pave.parameter)
+                } else if let Some(vid) = existing {
                     (vid, t)
                 } else if let Some((vid, t_new)) = snap {
                     log::debug!(
