@@ -8882,17 +8882,21 @@ fn a_disc_swept_along_a_gentle_path_meshes_on_its_wall() {
 
         for deflection in [0.05, 0.02] {
             let mesh = tessellate_solid(&topo, solid, deflection).unwrap();
+            assert!(super::is_watertight(&mesh), "{pose}, {deflection}: open");
+            let mut on_wall = 0;
             for corners in mesh.indices.chunks(3) {
                 let [a, b, c] = [0, 1, 2].map(|k| mesh.positions[corners[k] as usize]);
                 let middle = a + ((b - a) + (c - a)) * (1.0 / 3.0);
                 let nearest = project_point_to_curve(&path, middle, 1e-9).unwrap();
                 let on_cap = nearest.parameter < 1e-6 || nearest.parameter > 1.0 - 1e-6;
+                on_wall += u32::from(!on_cap);
                 assert!(
                     on_cap || (nearest.distance - 1.0).abs() < deflection,
                     "{pose}, deflection {deflection}: {middle:?} is {} off the path",
                     nearest.distance
                 );
             }
+            assert!(on_wall > 100, "{pose}, {deflection}: {on_wall} on the wall");
         }
     }
 }
