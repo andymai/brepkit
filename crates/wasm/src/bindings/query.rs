@@ -6,6 +6,7 @@ use std::f64::consts::PI;
 
 use wasm_bindgen::prelude::*;
 
+use brepkit_check::properties::{axial_v_range, uv_range};
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::edge::EdgeCurve;
 use brepkit_topology::face::{Face, FaceSurface};
@@ -818,6 +819,7 @@ impl BrepKernel {
         let n = match face_data.surface() {
             FaceSurface::Plane { normal, .. } => *normal,
             FaceSurface::Nurbs(surface) => {
+                let (u, v) = uv_range::in_domain(surface, (u, v));
                 let derivs = surface.derivatives(u, v, 1);
                 let du = if derivs.len() > 1 && !derivs[1].is_empty() {
                     derivs[1][0]
@@ -857,7 +859,10 @@ impl BrepKernel {
                 let (foot, u_axis, v_axis) = plane_frame(*normal, *d, face_data.is_reversed());
                 foot + u_axis * u + v_axis * v
             }
-            FaceSurface::Nurbs(surface) => surface.evaluate(u, v),
+            FaceSurface::Nurbs(surface) => {
+                let (u, v) = uv_range::in_domain(surface, (u, v));
+                surface.evaluate(u, v)
+            }
             FaceSurface::Cylinder(cyl) => cyl.evaluate(u, v),
             FaceSurface::Cone(cone) => cone.evaluate(u, v),
             FaceSurface::Sphere(sph) => sph.evaluate(u, v),
@@ -897,6 +902,7 @@ impl BrepKernel {
                 ])
             }
             FaceSurface::Nurbs(surface) => {
+                let (u, v) = uv_range::in_domain(surface, (u, v));
                 let derivs = surface.derivatives(u, v, 2);
                 // derivs[i][j] = d^(i+j) S / du^i dv^j
                 let su = if derivs.len() > 1 && !derivs[1].is_empty() {
@@ -1109,7 +1115,6 @@ impl BrepKernel {
     /// Returns `[u_min, u_max, v_min, v_max]`.
     #[wasm_bindgen(js_name = "getSurfaceDomain")]
     pub fn get_surface_domain(&self, face: u32) -> Result<Vec<f64>, JsError> {
-        use brepkit_check::properties::{axial_v_range, uv_range};
         let face_id = self.resolve_face(face)?;
         let face_data = self.topo.face(face_id)?;
         let surface = face_data.surface();

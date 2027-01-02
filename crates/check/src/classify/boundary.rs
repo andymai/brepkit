@@ -1760,7 +1760,7 @@ fn ray_crossings_nurbs(
 
 /// A closed NURBS patch's period in each direction: its parameter span
 /// where its two ends are one curve.
-fn nurbs_periods(
+pub fn nurbs_periods(
     surface: &brepkit_math::nurbs::surface::NurbsSurface,
 ) -> (Option<f64>, Option<f64>) {
     let near = 1e-7;

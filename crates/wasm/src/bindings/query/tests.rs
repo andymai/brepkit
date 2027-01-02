@@ -1088,8 +1088,53 @@ fn a_range_across_the_start_of_a_turn_is_one_run() {
         assert!((r[1] - r[0] - 2.0).abs() < 1e-9, "from {start}: {r:?}");
         assert!((0.0..TAU).contains(&r[0]), "from {start}: {r:?}");
         across += usize::from(r[1] > TAU + 1e-6);
+
+        // The same wall as a B-spline: the range's corners are the face's.
+        let stretch = brepkit_math::mat::Mat4::scale(1.0, 2.0, 1.0);
+        brepkit_operations::transform::transform_solid(kernel.topo_mut(), solid, &stretch).unwrap();
+        let face = only_face(kernel.topo(), solid, "nurbs");
+        let corners = brepkit_topology::explorer::face_vertices(kernel.topo(), face).unwrap();
+        let corners: Vec<Point3> = corners
+            .into_iter()
+            .map(|v| kernel.topo().vertex(v).unwrap().point())
+            .collect();
+        let face = face_id_to_u32(face);
+        let r = kernel.get_surface_domain(face).unwrap();
+        for (u, v) in [(r[0], r[2]), (r[1], r[2]), (r[0], r[3]), (r[1], r[3])] {
+            let p = kernel.evaluate_surface(face, u, v).unwrap();
+            let p = Point3::new(p[0], p[1], p[2]);
+            let off = corners
+                .iter()
+                .map(|c| (p - *c).length())
+                .fold(f64::MAX, f64::min);
+            assert!(off < 1e-6, "from {start}: {r:?} has a corner at {p:?}");
+        }
     }
     assert!(across > 0);
+}
+
+/// A cap's rim turned so that it starts just beside its farthest point on an
+/// axis still reaches that point.
+#[test]
+fn a_range_reaches_a_rim_s_farthest_point_beside_its_start() {
+    use brepkit_math::mat::Mat4;
+    for angle in [-0.03, -1e-3, 1e-5, 0.03] {
+        let mut k = crate::kernel::BrepKernel::new();
+        let topo = k.topo_mut();
+        let solid = brepkit_operations::primitives::make_cylinder(topo, 3.0, 10.0).unwrap();
+        let to = Mat4::rotation_z(angle);
+        brepkit_operations::transform::transform_solid(topo, solid, &to).unwrap();
+        for face in brepkit_topology::explorer::solid_faces(k.topo(), solid).unwrap() {
+            if k.topo().face(face).unwrap().surface().type_tag() == "plane" {
+                let r = k.get_surface_domain(face_id_to_u32(face)).unwrap();
+                let off = r.iter().zip([-3.0, 3.0, -3.0, 3.0]);
+                assert!(
+                    off.into_iter().all(|(a, b)| (a - b).abs() < 1e-9),
+                    "{angle}: {r:?}"
+                );
+            }
+        }
+    }
 }
 
 /// A plane's range is its outline's, along the axes of `evaluateSurface`.

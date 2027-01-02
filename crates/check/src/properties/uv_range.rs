@@ -13,9 +13,13 @@ use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
 use brepkit_topology::face::{FaceId, FaceSurface};
 
-use super::boundary::{BoundaryEdge, edge_pieces, off_surface_reach, point_on_surface, wires_of};
+use brepkit_math::nurbs::surface::NurbsSurface;
+
+use super::boundary::{
+    BoundaryEdge, edge_pieces, edges_along, off_surface_reach, point_on_surface,
+};
 use crate::CheckError;
-use crate::classify::boundary::face_contains;
+use crate::classify::boundary::{face_contains_each, nurbs_periods};
 
 /// A parameter's least and greatest value.
 pub type Range = (f64, f64);
@@ -26,6 +30,10 @@ const PIECE_STEPS: u32 = 6;
 
 /// Gaps no wider than this part of a parameter's whole length are rounding.
 const GAP: f64 = 1e-9;
+
+/// A parameter has no value of its own where the whole of it moves a point by
+/// less than this part of what the other one does.
+const POLE: f64 = 1e-6;
 
 /// One parameter of a surface.
 #[derive(Clone, Copy)]
@@ -63,19 +71,20 @@ struct Chart<'a> {
     axes: [Axis; 2],
     /// A point's `(u, v)`, searched for from a neighbour's.
     locate: &'a dyn Fn(Point3, Option<Uv>) -> Option<Uv>,
-    /// Whether `u` has no value of its own there, as at a pole or an apex.
-    pole: &'a dyn Fn(Uv) -> bool,
+    /// Whether `u`, and whether `v`, has no value of its own there, as `u` at
+    /// a pole or an apex.
+    pole: &'a dyn Fn(Uv) -> [bool; 2],
     evaluate: &'a dyn Fn(Uv) -> Point3,
 }
 
-/// A reading of an edge: where along it, and its `(u, v)`, `u` only where it
-/// has one.
+/// A reading of an edge: where along it, and its `(u, v)`, each only where it
+/// has a value.
 type Reading = (f64, [Option<f64>; 2]);
 
 fn read(chart: &Chart<'_>, edge: &BoundaryEdge<'_>, t: f64, seed: Option<Uv>) -> Option<Reading> {
     let uv = (chart.locate)(edge.point_at(t), seed)?;
-    let u = (!(chart.pole)(uv)).then_some(uv.0);
-    Some((t, [u, Some(uv.1)]))
+    let [no_u, no_v] = (chart.pole)(uv);
+    Some((t, [(!no_u).then_some(uv.0), (!no_v).then_some(uv.1)]))
 }
 
 /// The edge read from `a` to `b`, `a` already read: halved where a parameter
@@ -103,6 +112,73 @@ fn follow(
     }
     out.push(end);
     Some(())
+}
+
+/// Whether a parameter has no value at a reading.
+fn lacks(reading: &Reading) -> bool {
+    reading.1.iter().any(Option::is_none)
+}
+
+/// The readings on the way from `near` to `pole`, where a parameter has no
+/// value: the last one is at the pole, with the limit the parameter runs to.
+fn approach(
+    chart: &Chart<'_>,
+    edge: &BoundaryEdge<'_>,
+    near: Reading,
+    pole: Reading,
+) -> Vec<Reading> {
+    const HALVINGS: u32 = 14;
+    const DEPTH: u32 = 8;
+    let mut way = vec![near];
+    for i in 1..=HALVINGS {
+        let t = (near.0 - pole.0).madd(0.5_f64.powi(i.cast_signed()), pole.0);
+        let (known, last) = (way.len(), way[way.len() - 1]);
+        let read_on = follow(chart, edge, last, t, DEPTH, &mut way).is_some();
+        if !read_on || way[known..].iter().any(lacks) {
+            way.truncate(known);
+            break;
+        }
+    }
+    let last = way[way.len() - 1];
+    let before = way.len().checked_sub(2).map_or(last, |i| way[i]);
+    let limit = |k: usize| {
+        let (x, y) = (last.1[k]?, before.1[k]?);
+        let step = last.0 - before.0;
+        let on = if step == 0.0 {
+            0.0
+        } else {
+            (pole.0 - last.0) / step
+        };
+        Some((x - chart.axes[k].beside(y, x)).madd(on, x))
+    };
+    let end = [0, 1].map(|k| pole.1[k].or_else(|| limit(k)));
+    way.push((pole.0, end));
+    way.remove(0);
+    way
+}
+
+/// The edge's readings with the way to each pole on it filled in.
+fn with_ways_to_poles(
+    chart: &Chart<'_>,
+    edge: &BoundaryEdge<'_>,
+    readings: &[Reading],
+) -> Vec<Reading> {
+    let mut out = Vec::with_capacity(readings.len());
+    for (i, &here) in readings.iter().enumerate() {
+        if !lacks(&here) {
+            out.push(here);
+            continue;
+        }
+        let beside = |j: Option<usize>| j.and_then(|j| readings.get(j)).filter(|r| !lacks(r));
+        if let Some(&near) = beside(i.checked_sub(1)) {
+            out.extend(approach(chart, edge, near, here));
+        }
+        out.push(here);
+        if let Some(&near) = beside(Some(i + 1)) {
+            out.extend(approach(chart, edge, near, here).into_iter().rev());
+        }
+    }
+    out
 }
 
 /// The most a parameter reaches between two readings of an edge, on the side
@@ -148,6 +224,7 @@ fn runs_of(chart: &Chart<'_>, edge: &BoundaryEdge<'_>) -> Option<[Vec<Range>; 2]
             follow(chart, edge, last, t, MOST_HALVINGS, &mut readings)?;
         }
     }
+    let readings = with_ways_to_poles(chart, edge, &readings);
     let mut out = [Vec::new(), Vec::new()];
     for (k, runs) in out.iter_mut().enumerate() {
         let axis = chart.axes[k];
@@ -181,27 +258,55 @@ fn span_of(
     stretch: &[(usize, f64)],
     k: usize,
 ) -> Range {
+    // Of an interval: where one that turns beside its end has risen from it.
+    const BESIDE: f64 = 1e-4;
+    let at = |(i, x): (usize, f64)| {
+        let other = readings[i].1[1 - k].unwrap_or(0.0);
+        if k == 0 { [x, other] } else { [other, x] }
+    };
     let side = |sign: f64| {
         let mut best = stretch
             .iter()
             .map(|s| sign * s.1)
             .fold(f64::NEG_INFINITY, f64::max);
         let slack = 1e-12 * best.abs().max(1.0);
+        let mut search = |between: (f64, f64), near: [f64; 2]| {
+            if let Some(x) = turning_point(chart, edge, between, near, k, sign) {
+                best = best.max(sign * x);
+            }
+        };
         for w in stretch.windows(3) {
             let [before, mid, after] = [w[0], w[1], w[2]];
             let (x, y, z) = (sign * before.1, sign * mid.1, sign * after.1);
             if y < x || y < z || (y - x).max(y - z) <= slack {
                 continue;
             }
-            let other = readings[mid.0].1[1 - k].unwrap_or(0.0);
-            let near = if k == 0 {
-                [mid.1, other]
-            } else {
-                [other, mid.1]
+            search((readings[before.0].0, readings[after.0].0), at(mid));
+        }
+        let from_end = |i: usize| stretch.len().checked_sub(i).and_then(|i| stretch.get(i));
+        for (end, next) in [
+            (stretch.first(), stretch.get(1)),
+            (from_end(1), from_end(2)),
+        ] {
+            let Some((&end, &next)) = end.zip(next) else {
+                continue;
             };
-            let between = (readings[before.0].0, readings[after.0].0);
-            if let Some(x) = turning_point(chart, edge, between, near, k, sign) {
-                best = best.max(sign * x);
+            let (from, to) = (readings[end.0].0, readings[next.0].0);
+            if sign * end.1 < sign * next.1 || from.total_cmp(&to).is_eq() {
+                continue;
+            }
+            let near = at(end);
+            let beside = read(
+                chart,
+                edge,
+                (to - from).madd(BESIDE, from),
+                Some((near[0], near[1])),
+            );
+            let rises = beside
+                .and_then(|r| r.1[k])
+                .is_some_and(|x| sign * chart.axes[k].beside(x, end.1) > sign.madd(end.1, slack));
+            if rises {
+                search((from, to), near);
             }
         }
         sign * best
@@ -235,12 +340,15 @@ fn merged(runs: &[Range], period: f64, slack: f64) -> Vec<Range> {
     out
 }
 
+/// Whether the face holds the lines of constant parameter at each of these.
+type Holds<'a> = &'a dyn Fn(&[f64]) -> Result<Vec<bool>, CheckError>;
+
 /// The one run round a period that the edges' `runs` and the gaps in the
 /// face cover.
 fn round(
     (start, period): (f64, f64),
     runs: &[Range],
-    in_face: &dyn Fn(f64) -> Result<bool, CheckError>,
+    holds: Holds<'_>,
 ) -> Result<Range, CheckError> {
     let slack = GAP * period;
     let shifted: Vec<Range> = runs.iter().map(|r| (r.0 - start, r.1 - start)).collect();
@@ -254,15 +362,17 @@ fn round(
         .skip(1)
         .copied()
         .chain([(first.0 + period, 0.0)]);
-    let mut off: Option<Range> = None;
-    for (run, next) in covered.iter().zip(nexts) {
-        let gap = (run.1, next.0);
-        let wider = off.is_none_or(|o| gap.1 - gap.0 > o.1 - o.0);
-        if gap.1 - gap.0 > slack && wider && !in_face(start + 0.5 * (gap.0 + gap.1))? {
-            off = Some(gap);
-        }
-    }
-    let Some((end, next)) = off else {
+    let gaps: Vec<Range> = covered
+        .iter()
+        .zip(nexts)
+        .map(|(run, next)| (run.1, next.0))
+        .filter(|gap| gap.1 - gap.0 > slack)
+        .collect();
+    let middles: Vec<f64> = gaps.iter().map(|g| 0.5f64.madd(g.0 + g.1, start)).collect();
+    let held = holds(&middles)?;
+    let off = gaps.iter().zip(held).filter(|&(_, held)| !held);
+    let widest = off.max_by(|(a, _), (b, _)| (a.1 - a.0).total_cmp(&(b.1 - b.0)));
+    let Some((&(end, next), _)) = widest else {
         return Ok(whole);
     };
     let from = if next > period - slack {
@@ -278,7 +388,7 @@ fn round(
 fn straight(
     whole: Option<Range>,
     runs: &[Range],
-    in_face: &dyn Fn(f64) -> Result<bool, CheckError>,
+    holds: Holds<'_>,
 ) -> Result<Option<Range>, CheckError> {
     let lo = runs.iter().map(|r| r.0).fold(f64::INFINITY, f64::min);
     let hi = runs.iter().map(|r| r.1).fold(f64::NEG_INFINITY, f64::max);
@@ -289,12 +399,14 @@ fn straight(
         return Ok(whole);
     }
     let slack = GAP * (most - least);
-    let low = if lo <= least + slack || in_face(0.5 * (least + lo))? {
+    let past = holds(&[0.5 * (least + lo), 0.5 * (hi + most)])?;
+    let held = |i: usize| past.get(i).copied().unwrap_or(false);
+    let low = if lo <= least + slack || held(0) {
         least
     } else {
         lo
     };
-    let high = if hi >= most - slack || in_face(0.5 * (hi + most))? {
+    let high = if hi >= most - slack || held(1) {
         most
     } else {
         hi
@@ -312,11 +424,8 @@ fn range_in(
     ids.extend_from_slice(face.inner_wires());
     let mut runs = [Vec::new(), Vec::new()];
     for &id in &ids {
-        let Some(wires) = wires_of(topo, &[id])? else {
-            continue;
-        };
-        for edge in wires.iter().flatten() {
-            let Some([u, v]) = runs_of(chart, edge) else {
+        for edge in edges_along(topo, id)?.0 {
+            let Some([u, v]) = runs_of(chart, &edge) else {
                 return Ok(None);
             };
             runs[0].extend(u);
@@ -326,23 +435,26 @@ fn range_in(
     // A line of constant `u` that the edges do not meet is bounded, so it
     // can lie in the face, only where `v` is.
     let bounded = |k: usize| chart.axes[k].whole.is_some();
-    let holds = |k: usize, x: f64| -> Result<bool, CheckError> {
+    let holds = |k: usize, at: &[f64]| -> Result<Vec<bool>, CheckError> {
         let Some((a, b)) = chart.axes[1 - k].whole else {
-            return Ok(false);
+            return Ok(vec![false; at.len()]);
         };
         let across = (b - a).madd(0.437, a);
-        let uv = if k == 0 { (x, across) } else { (across, x) };
-        face_contains(topo, face_id, (chart.evaluate)(uv))
+        let points: Vec<Point3> = at
+            .iter()
+            .map(|&x| (chart.evaluate)(if k == 0 { (x, across) } else { (across, x) }))
+            .collect();
+        face_contains_each(topo, face_id, &points)
     };
     let mut out = [None, None];
     for (k, range) in out.iter_mut().enumerate() {
         let axis = chart.axes[k];
-        let in_face = |x: f64| holds(k, x);
+        let on_axis = |at: &[f64]| holds(k, at);
         *range = match (axis.whole, axis.period()) {
-            (Some((start, _)), Some(period)) => Some(round((start, period), &runs[k], &in_face)?),
+            (Some((start, _)), Some(period)) => Some(round((start, period), &runs[k], &on_axis)?),
             (whole, _) => {
                 let open = whole.filter(|_| chart.axes[1 - k].periodic && bounded(1 - k));
-                straight(open, &runs[k], &in_face)?
+                straight(open, &runs[k], &on_axis)?
             }
         };
     }
@@ -359,10 +471,32 @@ fn on_analytic<S: ParametricSurface>(
     let chart = Chart {
         axes: [Axis::TURN, v],
         locate: &|p, _| Some(locate(p)),
-        pole: &|(u, v)| surface.partial_u(u, v).length() <= 1e-6 * surface.partial_v(u, v).length(),
+        pole: &|(u, v)| {
+            let (along_u, along_v) = (surface.partial_u(u, v), surface.partial_v(u, v));
+            [along_u.length() <= POLE * along_v.length(), false]
+        },
         evaluate: &|(u, v)| surface.evaluate(u, v),
     };
     range_in(topo, face_id, &chart)
+}
+
+/// `(u, v)` moved back by whole turns into the surface's own range, where it
+/// can be evaluated.
+///
+/// Only a parameter of a direction that closes on itself moves. [`face_range`] gives such ends for a face across the closing.
+#[must_use]
+pub fn in_domain(surface: &NurbsSurface, (u, v): Uv) -> Uv {
+    let (du, dv) = (surface.domain_u(), surface.domain_v());
+    let past = |x: f64, (a, b): Range| x < a || x > b;
+    if !past(u, du) && !past(v, dv) {
+        return (u, v);
+    }
+    let (round_u, round_v) = nurbs_periods(surface);
+    let back = |x: f64, own: Range, period: Option<f64>| match period {
+        Some(p) if past(x, own) => own.0 + (x - own.0).rem_euclid(p),
+        _ => x,
+    };
+    (back(u, du, round_u), back(v, dv, round_v))
 }
 
 /// The range of `u` and of `v` that a face covers on its surface.
@@ -404,13 +538,15 @@ pub fn face_range(topo: &Topology, face_id: FaceId) -> Result<Option<(Range, Ran
                 whole: Some(whole),
                 periodic,
             };
+            let (round_u, round_v) = nurbs_periods(s);
             let reach = off_surface_reach(s);
             let chart = Chart {
-                axes: [axis(du, s.is_periodic_u()), axis(dv, s.is_periodic_v())],
+                axes: [axis(du, round_u.is_some()), axis(dv, round_v.is_some())],
                 locate: &|p, seed| point_on_surface(s, p, seed, reach),
                 pole: &|(u, v)| {
                     let (_, su, sv) = s.first_derivatives(u, v);
-                    su.length() * (du.1 - du.0) <= 1e-6 * sv.length() * (dv.1 - dv.0)
+                    let (su, sv) = (su.length() * (du.1 - du.0), sv.length() * (dv.1 - dv.0));
+                    [su <= POLE * sv, sv <= POLE * su]
                 },
                 evaluate: &|(u, v)| ParametricSurface::evaluate(s, u, v),
             };
@@ -435,8 +571,145 @@ pub fn plane_range(
     let chart = Chart {
         axes: [Axis::ENDLESS; 2],
         locate: &|p, _| Some(((p - origin).dot(u_axis), (p - origin).dot(v_axis))),
-        pole: &|_| false,
+        pole: &|_| [false; 2],
         evaluate: &|(u, v)| origin + u_axis * u + v_axis * v,
     };
     range_in(topo, face_id, &chart)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use brepkit_math::curves::Circle3D;
+    use brepkit_math::nurbs::curve::NurbsCurve;
+    use brepkit_math::nurbs::knot_ops::closed_curve_span;
+    use brepkit_math::surfaces::SphericalSurface;
+    use brepkit_topology::edge::{Edge, EdgeCurve};
+    use brepkit_topology::face::Face;
+    use brepkit_topology::vertex::Vertex;
+    use brepkit_topology::wire::{OrientedEdge, Wire};
+
+    fn assert_range(found: (Range, Range), wanted: [f64; 4], within: f64) {
+        let ((a, b), (c, d)) = found;
+        assert!(
+            [a, b, c, d]
+                .iter()
+                .zip(wanted)
+                .all(|(x, y)| (x - y).abs() < within),
+            "{found:?}, expected {wanted:?}"
+        );
+    }
+
+    /// A window across the seam of a wall on periodic cubic knots, whose first
+    /// and last control rows lie apart: one run, past the surface's end, whose
+    /// corners are the face's.
+    #[test]
+    fn a_window_across_the_seam_of_periodic_knots_is_one_run() {
+        let (degree, n) = (3, 8_u32);
+        let knots: Vec<f64> = (0..n + 7).map(f64::from).collect();
+        let ring = |z: f64| -> Vec<Point3> {
+            (0..n + 3)
+                .map(|k| {
+                    let turn = TAU * f64::from(k % n) / f64::from(n);
+                    Point3::new(3.0 * turn.cos(), 2.0 * turn.sin(), z)
+                })
+                .collect()
+        };
+        let rows = ring(0.0).into_iter().zip(ring(1.0));
+        let wall = NurbsSurface::new(
+            degree,
+            1,
+            knots.clone(),
+            vec![0.0, 0.0, 1.0, 1.0],
+            rows.map(|(a, b)| vec![a, b]).collect(),
+            vec![vec![1.0; 2]; ring(0.0).len()],
+        )
+        .unwrap();
+        let (lo, hi) = wall.domain_u();
+        let (from, to, heights) = (hi - 1.2, lo + 1.3, [0.25, 0.75]);
+        let mut topo = Topology::new();
+        let mut side =
+            |u: f64| heights.map(|z| topo.add_vertex(Vertex::new(wall.evaluate(u, z), 1e-7)));
+        let (a, b) = (side(from), side(to));
+        let arcs = [0, 1].map(|i| {
+            let points = ring(heights[i]);
+            let weights = vec![1.0; points.len()];
+            let rim = NurbsCurve::new(degree, knots.clone(), points, weights).unwrap();
+            let arc = closed_curve_span(&rim, from, to).unwrap();
+            topo.add_edge(Edge::new(a[i], b[i], EdgeCurve::NurbsCurve(arc)))
+        });
+        let up = topo.add_edge(Edge::new(b[0], b[1], EdgeCurve::Line));
+        let down = topo.add_edge(Edge::new(a[0], a[1], EdgeCurve::Line));
+        let wire = [(arcs[0], true), (up, true), (arcs[1], false), (down, false)]
+            .map(|(edge, forward)| OrientedEdge::new(edge, forward));
+        let wire = topo.add_wire(Wire::new(wire.to_vec(), true).unwrap());
+        let face = topo.add_face(Face::new(wire, vec![], FaceSurface::Nurbs(wall.clone())));
+
+        let found = face_range(&topo, face).unwrap().unwrap();
+        assert_range(found, [from, to + (hi - lo), 0.25, 0.75], 1e-6);
+        let (u, v) = in_domain(&wall, (found.0.1, found.1.0));
+        let corner = topo.vertex(b[0]).unwrap().point();
+        assert!((wall.evaluate(u, v) - corner).length() < 1e-6);
+    }
+
+    /// A patch whose `v` shrinks to a point at `u = 0`, and a face on it from
+    /// that point over a part of `v`, with and without an edge at the point.
+    #[test]
+    fn a_face_from_a_point_where_v_has_no_value_keeps_its_part_of_v() {
+        let tip = Point3::new(1.0, 2.0, 0.5);
+        let (low, high) = (Point3::new(4.0, 0.0, 0.0), Point3::new(4.0, 5.0, 1.0));
+        let patch = NurbsSurface::new(
+            1,
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![vec![tip, tip], vec![low, high]],
+            vec![vec![1.0; 2]; 2],
+        )
+        .unwrap();
+        for point_edge in [false, true] {
+            let mut topo = Topology::new();
+            let corners = [tip, patch.evaluate(1.0, 0.2), patch.evaluate(1.0, 0.7)]
+                .map(|p| topo.add_vertex(Vertex::new(p, 1e-7)));
+            let mut line = |a: usize, b: usize| {
+                let edge = Edge::new(corners[a], corners[b], EdgeCurve::Line);
+                OrientedEdge::new(topo.add_edge(edge), true)
+            };
+            let mut wire = vec![line(0, 1), line(1, 2), line(2, 0)];
+            if point_edge {
+                wire.push(line(0, 0));
+            }
+            let wire = topo.add_wire(Wire::new(wire, true).unwrap());
+            let face = topo.add_face(Face::new(wire, vec![], FaceSurface::Nurbs(patch.clone())));
+            let found = face_range(&topo, face).unwrap().unwrap();
+            assert_range(found, [0.0, 1.0, 0.2, 0.7], 1e-6);
+        }
+    }
+
+    /// The small cap a plane through a ball's pole cuts off: its one edge runs
+    /// through the pole, and `u` covers half a turn beside it.
+    #[test]
+    fn a_cap_whose_rim_runs_through_the_pole_covers_half_a_turn() {
+        for split_at_pole in [true, false] {
+            let centre = Point3::new(0.0, 0.0, 0.0);
+            let ball = SphericalSurface::new(centre, 5.0).unwrap();
+            let normal = Vec3::new(2.0, 0.0, 1.0).normalize().unwrap();
+            let middle = centre + normal * (5.0 / 5.0_f64.sqrt());
+            let to_pole = Point3::new(0.0, 0.0, 5.0) - middle;
+            let ahead = to_pole.normalize().unwrap();
+            let across = normal.cross(ahead);
+            let rim = Circle3D::with_axes(middle, normal, to_pole.length(), ahead, across).unwrap();
+            let at = if split_at_pole { 0.0 } else { 1.0 };
+            let mut topo = Topology::new();
+            let vertex = topo.add_vertex(Vertex::new(rim.evaluate(at), 1e-7));
+            let edge = topo.add_edge(Edge::new(vertex, vertex, EdgeCurve::Circle(rim)));
+            let wire = Wire::new(vec![OrientedEdge::new(edge, true)], true).unwrap();
+            let wire = topo.add_wire(wire);
+            let face = topo.add_face(Face::new(wire, vec![], FaceSurface::Sphere(ball)));
+            let ((a, b), (_, top)) = face_range(&topo, face).unwrap().unwrap();
+            assert!((b - a - 0.5 * TAU).abs() < 1e-6, "{a} to {b}");
+            assert!((top - FRAC_PI_2).abs() < 1e-7, "{top}");
+        }
+    }
 }
