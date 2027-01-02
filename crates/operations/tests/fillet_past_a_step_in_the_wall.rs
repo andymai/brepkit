@@ -14,9 +14,12 @@ use std::f64::consts::PI;
 use brepkit_math::mat::Mat4;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_operations::blend_ops::fillet_v2;
+use brepkit_operations::boolean::{BooleanOp, boolean};
+use brepkit_operations::compound_ops::solid_pieces;
 use brepkit_operations::extrude::extrude;
 use brepkit_operations::measure::solid_volume;
 use brepkit_operations::mirror::mirror;
+use brepkit_operations::primitives::make_box;
 use brepkit_operations::transform::transform_solid;
 use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
@@ -133,4 +136,32 @@ fn a_wide_step_ends_the_round() {
     let (solid, edge) = block(&mut topo, 6.0, 6.0);
     let taken = STEP * R * R * (1.0 - PI / 4.0);
     check(&mut topo, solid, edge, taken, "a wide step");
+}
+
+/// A boss on the strip past the step, over the round's contact or wholly
+/// inside it, is neither hollowed out from below nor cut free.
+#[test]
+fn a_boss_past_the_step_is_not_undercut() {
+    for (near, far) in [(3.0, 6.0), (1.0, 3.0)] {
+        let mut topo = Topology::new();
+        let (base, _) = block(&mut topo, 0.5, 0.5);
+        let boss = make_box(&mut topo, 10.0, far - near, 5.0).unwrap();
+        transform_solid(&mut topo, boss, &Mat4::translation(50.0, near, HEIGHT)).unwrap();
+        let solid = boolean(&mut topo, BooleanOp::Fuse, base, boss).unwrap();
+        let edge = picked(&topo, solid, 1.0);
+        let Ok(result) = fillet_v2(&mut topo, solid, &[edge], R) else {
+            continue;
+        };
+        for face in solid_faces(&topo, result.solid).unwrap() {
+            let wire = topo.face(face).unwrap().outer_wire();
+            let first = topo.wire(wire).unwrap().edges()[0].edge();
+            let at = topo.edge(first).unwrap().start();
+            let z = topo.vertex(at).unwrap().point().z();
+            let up = topo.face(face).unwrap().effective_plane_normal();
+            let roof = up.is_some_and(|n| n.z() < -0.999) && (z - HEIGHT).abs() < 1e-9;
+            assert!(!roof, "the boss at {near} to {far} hangs over the round");
+        }
+        let pieces = solid_pieces(&mut topo, result.solid).unwrap();
+        assert_eq!(pieces.len(), 1, "the boss at {near} to {far} is cut free");
+    }
 }

@@ -173,6 +173,49 @@ fn beyond_step(
     Ok(None)
 }
 
+/// Whether the cut hollowed out something that stands on either plane of
+/// `sides`, each an outward normal: a face beside the round about `centre`
+/// and `along` then lies in that plane and looks back into it.
+fn undercuts(
+    topo: &Topology,
+    result: SolidId,
+    (centre, along, radius): (Point3, Vec3, f64),
+    sides: [Vec3; 2],
+) -> Result<bool, OperationsError> {
+    let near = 1e-6 * radius.max(1.0);
+    let faces = solid_faces(topo, result)?;
+    let adjacency = AdjacencyIndex::build_from_faces(topo, &faces)?;
+    for &round in &faces {
+        let face = topo.face(round)?;
+        let FaceSurface::Cylinder(c) = face.surface() else {
+            continue;
+        };
+        if (c.radius() - radius).abs() > near
+            || c.axis().cross(along).length() > 1e-6
+            || (c.origin() - centre).cross(along).length() > near
+        {
+            continue;
+        }
+        for wire in std::iter::once(face.outer_wire()).chain(face.inner_wires().iter().copied()) {
+            for oe in topo.wire(wire)?.edges() {
+                for &beside in adjacency.faces_for_edge(oe.edge()) {
+                    let at = topo.vertex(topo.edge(oe.edge())?.start())?.point();
+                    let Some(normal) = plane_normal(topo, beside, at) else {
+                        continue;
+                    };
+                    if sides.iter().any(|&side| {
+                        normal.dot(side) < -1.0 + 1e-9
+                            && ((at - centre).dot(side) - radius).abs() <= near
+                    }) {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// The round of `edge`, a straight convex edge between two planes, run on
 /// past a step at one of its ends or both. `None` where neither end is such
 /// a step (see the module docs), or where the cut takes off anything but
@@ -323,6 +366,10 @@ pub fn fillet_past_step(
     let pieces = crate::compound_ops::solid_pieces(topo, result)?.len();
     if pieces > 1 && pieces > crate::compound_ops::solid_pieces(topo, solid)?.len() {
         log::debug!("fillet past a step: the cut parts the solid");
+        return Ok(None);
+    }
+    if undercuts(topo, result, (centre, along, radius), [n1, n2])? {
+        log::debug!("fillet past a step: the cut goes under what stands beside the edge");
         return Ok(None);
     }
     Ok(Some(result))
