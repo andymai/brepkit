@@ -34,12 +34,14 @@
 use std::collections::{HashMap, HashSet};
 
 use brepkit_math::nurbs::curve::NurbsCurve;
+use brepkit_math::traits::ParametricSurface;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
 use brepkit_topology::face::{FaceId, FaceSurface};
 use brepkit_topology::vertex::VertexId;
 
 use crate::BlendError;
+use crate::builder_utils::PlaneAdapter;
 use crate::corner::{find_equal_two_edge_miter_junctions, shared_and_walls};
 use crate::fillet_plan::{CornerClassification, FilletPlan, VertexJunction};
 use crate::section::CircSection;
@@ -305,9 +307,35 @@ fn solve(mut m: Vec<Vec<f64>>) -> Option<Vec<f64>> {
 /// A surface point: its parameters (none on a plane) and the point.
 type Foot = ((f64, f64), Point3);
 
+/// The walk's parameters at `point` on a plane the ball rests on, read off
+/// `known`, the contacts of three of its sections there, with the ball's
+/// centre `ball` over the first. Contacts in line, as a straight round's
+/// are, span no frame; the walk's own is then read from the plane, as it
+/// faces the ball, where it gives the contacts their parameters.
+pub(super) fn walk_plane_uv(
+    known: &[(Point3, (f64, f64))],
+    ball: Point3,
+    point: Point3,
+) -> Option<(f64, f64)> {
+    if let Some(uv) = plane_uv(known, point) {
+        return Some(uv);
+    }
+    let (first, _) = known.first()?;
+    let normal = (ball - *first).normalize().ok()?;
+    let frame = PlaneAdapter::from_normal_and_d(normal, normal.dot(to_vec(*first)));
+    let near = 1e-6 * (ball - *first).length().max(1.0);
+    known
+        .iter()
+        .all(|&(p, (u, v))| {
+            let (fu, fv) = frame.project_point(p);
+            (fu - u).hypot(fv - v) <= near
+        })
+        .then(|| frame.project_point(point))
+}
+
 /// The parameters at `point` of the affine frame that carries each of
 /// `known`'s three points to its parameters, in the plane they span.
-pub(super) fn plane_uv(known: &[(Point3, (f64, f64))], point: Point3) -> Option<(f64, f64)> {
+fn plane_uv(known: &[(Point3, (f64, f64))], point: Point3) -> Option<(f64, f64)> {
     let [(p0, a0), (p1, a1), (p2, a2)] = known else {
         return None;
     };
@@ -443,7 +471,7 @@ fn end_carry(
             .filter_map(|&i| outward.get(i))
             .map(|s| if side_f { on_f(s) } else { on_wall(s) })
             .collect();
-        plane_uv(&known, point)
+        walk_plane_uv(&known, outward.first()?.center, point)
     };
     let (Some(uv_f), Some(uv_w)) = (
         from_sections(true, p_f, uv_f),

@@ -194,6 +194,22 @@ pub fn fillet_v2(
             Err(e) => log::debug!("fillet with edges redrawn on their faces: {e}"),
         }
     }
+    // Rounds past a corner that bends tighter than their radius, cut off at a
+    // crease there.
+    if !result.as_ref().is_ok_and(|result| result.failed.is_empty()) {
+        match crate::fillet_tight_corner::fillet_past_tight_corners(topo, solid, edges, radius) {
+            Ok(Some(rounded)) => {
+                result = Ok(BlendResult {
+                    solid: rounded,
+                    succeeded: edges.to_vec(),
+                    failed: Vec::new(),
+                    is_partial: false,
+                });
+            }
+            Ok(None) => {}
+            Err(e) => log::debug!("fillet past tight corners: {e}"),
+        }
+    }
     name_smooth_edges(topo, solid, edges, result?)
 }
 
