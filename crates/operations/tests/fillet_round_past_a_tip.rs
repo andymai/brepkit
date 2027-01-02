@@ -11,9 +11,11 @@
 //! them the band runs from that point down to the wall's contact, tangent to
 //! the wall. It had been refused ("turns back on itself").
 //!
-//! The volume a round takes off grows with its radius as its section's piece
-//! does, `r² (1 - π/4)`, along a contact that barely changes: past the tip's
-//! bend it keeps growing at that rate, within the little the tip's cut adds.
+//! What a round takes off is known: at each place, the height it takes at the
+//! distance to the nose, the nearest way.
+//!
+//! On a slab too shallow for the round to leave anything of its top, it is
+//! refused, or right: a strip of the top's plane beside the slab was built.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use brepkit_math::nurbs::curve::NurbsCurve;
@@ -31,19 +33,19 @@ use brepkit_topology::solid::SolidId;
 use brepkit_topology::vertex::Vertex;
 use brepkit_topology::wire::{OrientedEdge, Wire};
 
-const A: f64 = 30.0;
-const H: f64 = 40.0;
 const T: f64 = 30.0;
 
 /// The tip's bend radius.
-const BEND: f64 = A * A / H;
+const BEND: f64 = 22.5;
 
-fn slab(topo: &mut Topology) -> SolidId {
-    let (left, right) = (Point3::new(-A, 0.0, 0.0), Point3::new(A, 0.0, 0.0));
+/// The slab whose nose's poles stand `h` up, twice as far as its tip.
+fn slab(topo: &mut Topology, h: f64) -> SolidId {
+    let a = (BEND * h).sqrt();
+    let (left, right) = (Point3::new(-a, 0.0, 0.0), Point3::new(a, 0.0, 0.0));
     let nose = NurbsCurve::new(
         2,
         vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-        vec![right, Point3::new(0.0, H, 0.0), left],
+        vec![right, Point3::new(0.0, h, 0.0), left],
         vec![1.0, 1.0, 1.0],
     )
     .unwrap();
@@ -76,33 +78,87 @@ fn nose_top(topo: &Topology, solid: SolidId) -> EdgeId {
         .expect("the nose's top edge")
 }
 
-/// The volume the round takes off, with its result checked.
-fn taken_off(r: f64) -> f64 {
+/// The volume the round should take off the slab: over its left half, twice,
+/// closer places taken near the nose, where the round is steep.
+fn known(h: f64, r: f64) -> f64 {
+    const ALONG: u32 = 400;
+    const ACROSS: u32 = 300;
+    let a = (BEND * h).sqrt();
+    // The nose at `x`, carried on straight past its end, and its slope.
+    let nose = |x: f64| {
+        let on = x.max(-a);
+        let slope = -on / BEND;
+        (0.5 * (h - on * on / BEND) + slope * (x - on), slope)
+    };
+    let mut sum = 0.0;
+    for i in 0..ALONG {
+        let x = -a * (f64::from(i) + 0.5) / f64::from(ALONG);
+        let (top, _) = nose(x);
+        for j in 0..ACROSS {
+            let q = (f64::from(j) + 0.5) / f64::from(ACROSS);
+            let y = top - top * q * q;
+            // The foot on this half: from the place to it, the way is square
+            // to the nose. Its left end stands past any foot.
+            let (mut lo, mut hi) = (x - 2.0 * r - top, 0.0);
+            for _ in 0..50 {
+                let foot = f64::midpoint(lo, hi);
+                let (up, slope) = nose(foot);
+                if (x - foot) + (y - up) * slope > 0.0 {
+                    lo = foot;
+                } else {
+                    hi = foot;
+                }
+            }
+            let d = (x - lo).hypot(y - nose(lo).0);
+            if d < r {
+                let height = r - (r * r - (r - d).powi(2)).sqrt();
+                sum += height * 2.0 * top * q / f64::from(ACROSS);
+            }
+        }
+    }
+    2.0 * sum * a / f64::from(ALONG)
+}
+
+/// Rounds the nose, checks the result and gives the volume taken off; `None`
+/// where it is refused.
+fn taken_off(h: f64, r: f64) -> Option<f64> {
     let mut topo = Topology::new();
-    let solid = slab(&mut topo);
+    let solid = slab(&mut topo, h);
     let edge = nose_top(&topo, solid);
     let before = solid_volume(&topo, solid, 1e-3).unwrap();
-    let result = fillet_v2(&mut topo, solid, &[edge], r).unwrap();
-    assert!(result.failed.is_empty(), "r = {r}: {:?}", result.failed);
+    let result = fillet_v2(&mut topo, solid, &[edge], r).ok()?;
+    if !result.failed.is_empty() {
+        return None;
+    }
     let report = validate_solid(&topo, result.solid).unwrap();
     assert!(report.is_valid(), "r = {r}: {:?}", report.issues);
     let mesh = tessellate_solid(&topo, result.solid, 0.05).unwrap();
     assert!(is_watertight(&mesh), "r = {r}: mesh not watertight");
-    before - solid_volume(&topo, result.solid, 1e-3).unwrap()
+    Some(before - solid_volume(&topo, result.solid, 1e-3).unwrap())
 }
 
 #[test]
 fn a_round_past_its_tip_s_bend_cuts_its_contact_s_crossing() {
-    let piece = |r: f64| r * r * (1.0 - std::f64::consts::FRAC_PI_4);
-    let below = [BEND - 1.5, BEND - 0.5].map(|r| (r, taken_off(r)));
-    // Below the bend the removed volume runs along a nearly fixed length.
-    let along = (below[1].1 - below[0].1) / (piece(below[1].0) - piece(below[0].0));
-    for r in [BEND + 0.5, BEND + 1.5, BEND + 3.5] {
-        let lost = taken_off(r);
-        let want = below[1].1 + along * (piece(r) - piece(below[1].0));
+    for past in [-1.5, -0.5, 0.5, 1.5, 3.5] {
+        let r = BEND + past;
+        let (lost, want) = (taken_off(120.0, r).unwrap(), known(120.0, r));
         assert!(
-            (lost - want).abs() <= 0.02 * want,
-            "r = {r}: lost {lost}, the rate below the bend gives {want}"
+            (lost - want).abs() < 1e-3 * want,
+            "r = {r}: lost {lost}, not {want}"
+        );
+    }
+}
+
+#[test]
+fn a_round_past_the_whole_top_is_right_or_refused() {
+    for r in [BEND - 1.5, BEND + 0.5, BEND + 3.5] {
+        let Some(lost) = taken_off(40.0, r) else {
+            continue;
+        };
+        let want = known(40.0, r);
+        assert!(
+            (lost - want).abs() < 1e-3 * want,
+            "r = {r}: lost {lost}, not {want}"
         );
     }
 }

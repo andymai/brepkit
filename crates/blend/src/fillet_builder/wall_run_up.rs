@@ -97,7 +97,7 @@ fn uses_of(
 }
 
 /// The one use of `edge` among `faces` but `skip`'s.
-fn one_use(
+pub(super) fn one_use(
     topo: &Topology,
     faces: &[FaceId],
     skip: FaceId,
@@ -112,7 +112,7 @@ fn one_use(
 /// A point's offset from `surface` along its normal there (either way, the
 /// same way at every point near the surface), `None` where it does not
 /// project on to it.
-fn surface_offset(surface: &FaceSurface, point: Point3) -> Option<f64> {
+pub(super) fn surface_offset(surface: &FaceSurface, point: Point3) -> Option<f64> {
     if let FaceSurface::Plane { normal, d } = surface {
         return Some(normal.dot(Vec3::new(point.x(), point.y(), point.z())) - d);
     }
@@ -406,7 +406,10 @@ fn nurbs_run_on_v_end(surface: &NurbsSurface, by: f64) -> Option<NurbsSurface> {
 }
 
 /// An edge's curve between its stored ends, and those ends' points.
-fn edge_curve(topo: &Topology, edge: &Edge) -> Result<(EdgeCurve, Point3, Point3), BlendError> {
+pub(super) fn edge_curve(
+    topo: &Topology,
+    edge: &Edge,
+) -> Result<(EdgeCurve, Point3, Point3), BlendError> {
     Ok((
         edge.curve().clone(),
         topo.vertex(edge.start())?.point(),

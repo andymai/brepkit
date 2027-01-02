@@ -4,10 +4,11 @@ use brepkit_math::vec::Vec3;
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{Edge, EdgeCurve};
 use brepkit_topology::face::{Face, FaceId, FaceSurface};
+use brepkit_topology::orientation::propagate_orientation;
 use brepkit_topology::shell::Shell;
 use brepkit_topology::solid::{Solid, SolidId};
 use brepkit_topology::vertex::{Vertex, VertexId};
-use brepkit_topology::wire::{OrientedEdge, Wire};
+use brepkit_topology::wire::{OrientedEdge, Wire, WireId};
 
 use crate::data::{OffsetData, OffsetStatus};
 use crate::error::OffsetError;
@@ -16,37 +17,66 @@ use crate::error::OffsetError;
 /// faces, and wire loops.
 ///
 /// For each non-excluded offset face that has reconstructed wire loops,
-/// a new [`Face`] is created with the offset surface and wires. All
+/// a new [`Face`] is created with the offset surface and wires, reversed as
+/// its source is. The loops run either way, and are wound here. All
 /// new faces (including any joint faces from Phase 6) are collected
 /// into a [`Shell`], which is then wrapped in a [`Solid`].
 ///
 /// # Errors
 ///
-/// Returns [`OffsetError::AssemblyFailed`] if no faces could be
-/// assembled or the shell construction fails.
+/// Returns [`OffsetError::AssemblyFailed`] if an offset face has no wire
+/// loops, no faces could be assembled or the shell construction fails.
 pub fn assemble_solid(topo: &mut Topology, data: &OffsetData) -> Result<SolidId, OffsetError> {
     let mut new_faces = Vec::new();
+    let mut flat_faces = Vec::new();
+    let mut curved_faces = Vec::new();
 
     for (face_id, offset_face) in &data.offset_faces {
         if offset_face.status == OffsetStatus::Excluded {
             continue;
         }
 
-        let Some(wires) = data.face_wires.get(face_id) else {
-            continue;
+        let Some(mut wires) = data
+            .face_wires
+            .get(face_id)
+            .filter(|wires| !wires.is_empty())
+            .cloned()
+        else {
+            return Err(OffsetError::AssemblyFailed {
+                reason: format!(
+                    "the offset of face {} has no closed boundary",
+                    face_id.index()
+                ),
+            });
         };
-
-        if wires.is_empty() {
-            continue;
+        let normal = match offset_face.surface {
+            FaceSurface::Plane { normal, .. } => Some(normal),
+            FaceSurface::Cylinder(_)
+            | FaceSurface::Cone(_)
+            | FaceSurface::Sphere(_)
+            | FaceSurface::Torus(_)
+            | FaceSurface::Nurbs(_) => None,
+        };
+        if let Some(normal) = normal {
+            wind_flat_wires(topo, &mut wires, normal)?;
         }
+        let inner_wires = wires.split_off(1);
 
-        let outer_wire = wires[0];
-        let inner_wires = wires[1..].to_vec();
-
-        let face = Face::new(outer_wire, inner_wires, offset_face.surface.clone());
+        let mut face = Face::new(wires[0], inner_wires, offset_face.surface.clone());
+        face.set_reversed(topo.face(*face_id)?.is_reversed());
+        let source = *face_id;
         let face_id = topo.add_face(face);
         new_faces.push(face_id);
+        if normal.is_some() {
+            flat_faces.push(face_id);
+        } else {
+            curved_faces.push((source, face_id));
+        }
     }
+    if flat_faces.is_empty() {
+        flat_faces.extend(wind_as_source(topo, &curved_faces)?);
+    }
+    wind_beside(topo, &new_faces, &flat_faces)?;
 
     if !data.excluded_faces.is_empty() {
         let wall_faces = build_wall_faces(topo, data)?;
@@ -70,6 +100,138 @@ pub fn assemble_solid(topo: &mut Topology, data: &OffsetData) -> Result<SolidId,
     let solid_id = topo.add_solid(solid);
 
     Ok(solid_id)
+}
+
+/// Puts the widest of a flat face's wires first, as its outline, and winds it
+/// counterclockwise about `normal` and the others clockwise.
+fn wind_flat_wires(
+    topo: &mut Topology,
+    wires: &mut [WireId],
+    normal: Vec3,
+) -> Result<(), OffsetError> {
+    let mut areas = Vec::with_capacity(wires.len());
+    for &wire in wires.iter() {
+        areas.push((area_vector(topo, wire)?.dot(normal), wire));
+    }
+    areas.sort_by(|a, b| b.0.abs().total_cmp(&a.0.abs()));
+    for (k, (area, wire)) in areas.into_iter().enumerate() {
+        wires[k] = wire;
+        if (area < 0.0) == (k == 0) {
+            turn(topo, wire)?;
+        }
+    }
+    Ok(())
+}
+
+/// Winds one of the curved faces as the face it was offset from, and returns
+/// it: the one whose outlines, old and new, enclose the most area along one
+/// direction. The outline of a whole wall encloses none.
+fn wind_as_source(
+    topo: &mut Topology,
+    faces: &[(FaceId, FaceId)],
+) -> Result<Option<FaceId>, OffsetError> {
+    let mut widest: Option<(f64, FaceId)> = None;
+    for &(source, face) in faces {
+        let was = area_vector(topo, topo.face(source)?.outer_wire())?;
+        let is = area_vector(topo, topo.face(face)?.outer_wire())?;
+        let along = was.dot(is);
+        if widest.is_none_or(|(most, _)| along.abs() > most.abs()) {
+            widest = Some((along, face));
+        }
+    }
+    let Some((along, face)) = widest else {
+        return Ok(None);
+    };
+    if along < 0.0 {
+        let face = topo.face(face)?;
+        let wires: Vec<WireId> = std::iter::once(face.outer_wire())
+            .chain(face.inner_wires().iter().copied())
+            .collect();
+        for wire in wires {
+            turn(topo, wire)?;
+        }
+    }
+    Ok(Some(face))
+}
+
+/// Winds the wires of `faces` so that two faces run each edge they share in
+/// opposite ways, as the wires of the `wound` ones have it.
+fn wind_beside(topo: &mut Topology, faces: &[FaceId], wound: &[FaceId]) -> Result<(), OffsetError> {
+    let mut reversed = Vec::with_capacity(faces.len());
+    for &id in faces {
+        reversed.push(topo.face(id)?.is_reversed());
+    }
+    propagate_orientation(topo, faces, wound)?;
+    for (&id, reversed) in faces.iter().zip(reversed) {
+        let face = topo.face_mut(id)?;
+        if face.is_reversed() == reversed {
+            continue;
+        }
+        face.set_reversed(reversed);
+        let mut wires = vec![face.outer_wire()];
+        wires.extend_from_slice(face.inner_wires());
+        for wire in wires {
+            turn(topo, wire)?;
+        }
+    }
+    Ok(())
+}
+
+/// Turns a wire to run the other way.
+fn turn(topo: &mut Topology, wire: WireId) -> Result<(), OffsetError> {
+    let edges = topo.wire_mut(wire)?.edges_mut();
+    edges.reverse();
+    for oriented in edges {
+        *oriented = OrientedEdge::new(oriented.edge(), !oriented.is_forward());
+    }
+    Ok(())
+}
+
+/// Twice the area that a wire encloses, as a vector along the normal that it
+/// runs counterclockwise about: the sum over its projections, for a wire that
+/// is not flat. Exact for lines, circles and ellipses.
+fn area_vector(topo: &Topology, wire: WireId) -> Result<Vec3, OffsetError> {
+    const SPLINE_SAMPLES: u32 = 64;
+    let mut points = Vec::new();
+    let mut area = Vec3::new(0.0, 0.0, 0.0);
+    for oriented in topo.wire(wire)?.edges() {
+        let edge = topo.edge(oriented.edge())?;
+        let curve = edge.curve();
+        let start = topo.vertex(edge.start())?.point();
+        let end = topo.vertex(edge.end())?.point();
+        let (t0, t1) = curve.domain_with_endpoints(start, end);
+        let (from, to) = if oriented.is_forward() {
+            (t0, t1)
+        } else {
+            (t1, t0)
+        };
+        // Between a conic and its chord.
+        let bulge = (to - from) - (to - from).sin();
+        match curve {
+            EdgeCurve::Line => {}
+            EdgeCurve::Circle(c) => {
+                area += c.u_axis().cross(c.v_axis()) * (c.radius() * c.radius() * bulge);
+            }
+            EdgeCurve::Ellipse(e) => {
+                area += e.u_axis().cross(e.v_axis()) * (e.semi_major() * e.semi_minor() * bulge);
+            }
+            EdgeCurve::NurbsCurve(_) => {
+                points.extend((0..SPLINE_SAMPLES).map(|k| {
+                    let t = from + (to - from) * f64::from(k) / f64::from(SPLINE_SAMPLES);
+                    curve.evaluate_with_endpoints(t, start, end)
+                }));
+                continue;
+            }
+        }
+        // The vertex: a whole circle's own range need not begin there.
+        points.push(if oriented.is_forward() { start } else { end });
+    }
+    let Some(&about) = points.first() else {
+        return Ok(area);
+    };
+    Ok(points.windows(2).fold(area, |sum, pair| {
+        sum + (pair[0] - about).cross(pair[1] - about)
+    }))
 }
 
 /// Build wall faces connecting excluded face edges to offset vertices.
@@ -269,6 +431,97 @@ mod tests {
         crate::inter2d::intersect_pcurves_2d(topo, solid, &mut data).unwrap();
         crate::loops::build_wire_loops(topo, &mut data).unwrap();
         assemble_solid(topo, &data).unwrap()
+    }
+
+    /// Two balls' lens has no flat face to take the winding from.
+    #[test]
+    fn a_lens_offset_from_its_intersections_is_the_wider_or_the_thinner_lens() {
+        use brepkit_math::mat::Mat4;
+        use brepkit_operations::boolean::{BooleanOp, boolean};
+        use brepkit_operations::primitives::make_sphere;
+        use brepkit_operations::transform::transform_solid;
+        for up in [3.0, -3.0] {
+            for distance in [0.5, -0.5] {
+                let mut topo = Topology::new();
+                let [a, b] = [up, -up].map(|z| {
+                    let ball = make_sphere(&mut topo, 5.0, 32).unwrap();
+                    transform_solid(&mut topo, ball, &Mat4::translation(0.0, 0.0, z)).unwrap();
+                    ball
+                });
+                let lens = boolean(&mut topo, BooleanOp::Intersect, a, b).unwrap();
+                let result = run_full_pipeline(&mut topo, lens, distance);
+                let volume = brepkit_operations::measure::solid_volume(&topo, result, 0.01);
+                let (radius, height) = (5.0 + distance, 2.0 + distance);
+                let want = std::f64::consts::TAU * height * height * (3.0 * radius - height) / 3.0;
+                let got = volume.unwrap();
+                assert!(
+                    (got - want).abs() < 1e-9 * want,
+                    "{distance} from the ball at {up} first: {got}, want {want}"
+                );
+            }
+        }
+    }
+
+    /// A tall wall's outline runs round one rim, up the seam, back round the
+    /// other rim and down the seam. The rims' own angles begin off the seam, and
+    /// not above each other.
+    #[test]
+    fn a_whole_walls_outline_encloses_no_area() {
+        use brepkit_math::curves::Circle3D;
+        use brepkit_math::vec::Point3;
+        let mut topo = Topology::new();
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        let [low, high] = [(0.0, 1.0), (40.0, -1.0)].map(|(z, side)| {
+            let begin = Vec3::new(side, 0.0, 0.0);
+            let circle = Circle3D::new_with_ref(Point3::new(0.0, 0.0, z), up, 1.0, begin).unwrap();
+            let seam = topo.add_vertex(Vertex::new(Point3::new(0.0, 1.0, z), 1e-7));
+            (
+                seam,
+                topo.add_edge(Edge::new(seam, seam, EdgeCurve::Circle(circle))),
+            )
+        });
+        let seam = topo.add_edge(Edge::new(low.0, high.0, EdgeCurve::Line));
+        let edges = [(low.1, true), (seam, true), (high.1, false), (seam, false)]
+            .map(|(edge, forward)| OrientedEdge::new(edge, forward));
+        let wall = topo.add_wire(Wire::new(edges.to_vec(), true).unwrap());
+        assert!(area_vector(&topo, wall).unwrap().length() < 1e-12);
+    }
+
+    /// A round outline of two arcs and a hole of 32 straight sides close
+    /// inside it, which few points along the arcs would make the smaller.
+    #[test]
+    fn a_round_outline_is_wider_than_the_hole_close_inside_it() {
+        use brepkit_math::curves::Circle3D;
+        use brepkit_math::vec::Point3;
+        let mut topo = Topology::new();
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        let mut ring = |radius: f64, sides: u32, curve: &EdgeCurve| {
+            let corners: Vec<VertexId> = (0..sides)
+                .map(|k| {
+                    let (y, x) =
+                        (std::f64::consts::TAU * f64::from(k) / f64::from(sides)).sin_cos();
+                    topo.add_vertex(Vertex::new(Point3::new(radius * x, radius * y, 0.0), 1e-7))
+                })
+                .collect();
+            let edges = (0..corners.len())
+                .map(|k| {
+                    let next = corners[(k + 1) % corners.len()];
+                    let edge = topo.add_edge(Edge::new(corners[k], next, curve.clone()));
+                    OrientedEdge::new(edge, true)
+                })
+                .collect();
+            topo.add_wire(Wire::new(edges, true).unwrap())
+        };
+        let circle = Circle3D::new(Point3::new(0.0, 0.0, 0.0), up, 1.0).unwrap();
+        let hole = ring(0.995, 32, &EdgeCurve::Line);
+        let outline = ring(1.0, 2, &EdgeCurve::Circle(circle));
+
+        let mut wires = [hole, outline];
+        wind_flat_wires(&mut topo, &mut wires, up).unwrap();
+        assert_eq!(wires, [outline, hole]);
+        let areas = wires.map(|w| area_vector(&topo, w).unwrap().dot(up));
+        assert!((areas[0] - std::f64::consts::TAU).abs() < 1e-12);
+        assert!(areas[1] < 0.0);
     }
 
     /// Thick solid with excluded face.

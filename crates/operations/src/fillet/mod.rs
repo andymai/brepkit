@@ -395,7 +395,8 @@ pub fn fillet(
 ///
 /// # Errors
 ///
-/// Returns errors similar to [`fillet_rolling_ball`], and an error where
+/// Returns errors similar to [`fillet_rolling_ball`], an error where an edge
+/// has no angle to round ([`crate::query::smooth_edges`]), and one where
 /// neither the planar rebuild nor the walking engine gives a closed, valid
 /// solid with every edge rounded.
 #[allow(clippy::too_many_lines)]
@@ -420,6 +421,15 @@ pub fn fillet_variable(
                 });
             }
         }
+    }
+
+    // The rebuild would give such an edge a band of no width, and the round
+    // of every other edge would read as a round of the whole pick.
+    let edges: Vec<EdgeId> = edge_laws.iter().map(|(edge, _)| *edge).collect();
+    if !crate::query::smooth_edges(topo, solid, &edges)?.is_empty() {
+        return Err(crate::OperationsError::InvalidInput {
+            reason: "some requested edges are smooth, with no angle to round".into(),
+        });
     }
 
     let solid_data = topo.solid(solid)?;

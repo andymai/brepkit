@@ -51,11 +51,14 @@ use crate::data::OffsetData;
 /// Offset all faces of a solid by the given signed distance.
 ///
 /// Positive distance offsets outward (enlarges), negative inward (shrinks).
+/// A solid with cavities is offset outward only, and only while each cavity
+/// keeps its faces. The result is not checked for walls that passed each other.
 ///
 /// # Errors
 ///
 /// Returns [`OffsetError`] if the offset collapses the solid, any
-/// intersection fails, or the result cannot be assembled into a valid solid.
+/// intersection fails, the solid has cavities that it cannot offset, or the
+/// result cannot be assembled into a valid solid.
 pub fn offset_solid(
     topo: &mut Topology,
     solid: SolidId,
@@ -68,7 +71,9 @@ pub fn offset_solid(
         });
     }
     if options.joint == JointType::Intersection
-        && let Some(result) = image::offset_solid(topo, solid, distance, options.tolerance.linear)?
+        && let Some(result) = or_undone(topo, |topo| {
+            image::offset_solid(topo, solid, distance, options.tolerance.linear)
+        })?
     {
         return Ok(result);
     }
@@ -101,8 +106,9 @@ pub fn thick_solid(
         });
     }
     if options.joint == JointType::Intersection
-        && let Some(result) =
-            image::thick_solid(topo, solid, distance, exclude, options.tolerance.linear)?
+        && let Some(result) = or_undone(topo, |topo| {
+            image::thick_solid(topo, solid, distance, exclude, options.tolerance.linear)
+        })?
     {
         return Ok(result);
     }
@@ -121,8 +127,9 @@ pub fn thick_solid(
 ///
 /// It does not apply when the wall would not keep the input's topology (a
 /// face collapses, an edge turns round, loops meet), or to NURBS faces,
-/// edges other than lines and circles, open faces that are curved, holed,
-/// or touch each other, and solids with cavities.
+/// edges other than lines, circles, planes' ellipses and the spline seam of a
+/// cylinder, a cone or a torus, open faces that are curved, holed, or touch
+/// each other, and solids with cavities.
 ///
 /// # Errors
 ///
@@ -140,11 +147,26 @@ pub fn thick_solid_by_image(
             reason: "offset distance must be non-zero and finite".into(),
         });
     }
-    image::thick_solid(topo, solid, distance, exclude, tolerance)
+    or_undone(topo, |topo| {
+        image::thick_solid(topo, solid, distance, exclude, tolerance)
+    })
+}
+
+/// What `build` makes. Where it declines or fails, the topology is as it was
+/// before.
+fn or_undone<T>(
+    topo: &mut Topology,
+    build: impl FnOnce(&mut Topology) -> Result<Option<T>, OffsetError>,
+) -> Result<Option<T>, OffsetError> {
+    match topo.transaction(|topo| build(topo).map_err(Some)?.ok_or(None)) {
+        Ok(made) => Ok(Some(made)),
+        Err(None) => Ok(None),
+        Err(Some(error)) => Err(error),
+    }
 }
 
 /// The phased pipeline: offset faces intersected pairwise and rebuilt into
-/// loops.
+/// loops. It builds one shell, so it takes no solid with cavities.
 fn offset_by_intersection(
     topo: &mut Topology,
     solid: SolidId,
@@ -152,6 +174,11 @@ fn offset_by_intersection(
     exclude: &[FaceId],
     options: OffsetOptions,
 ) -> Result<SolidId, OffsetError> {
+    if !topo.solid(solid)?.inner_shells().is_empty() {
+        return Err(OffsetError::InvalidInput {
+            reason: "this offset of a solid with cavities is not supported".into(),
+        });
+    }
     let mut data = OffsetData::new(distance, options, exclude.to_vec());
 
     analyse::analyse_edges(topo, solid, &mut data)?;

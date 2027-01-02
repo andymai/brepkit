@@ -805,6 +805,7 @@ fn start_at_seam(
 ) -> Result<(), BlendError> {
     const SAMPLES: usize = 256;
     let vertex = topo.edge(edge_id)?.start();
+    let on_seam = crate::builder_utils::close_on_seam(topo, vertex, stripe)?;
     let (face, side, (along, seam, period)) = match (
         seam_through(topo, stripe.face1, vertex)?,
         seam_through(topo, stripe.face2, vertex)?,
@@ -819,6 +820,9 @@ fn start_at_seam(
             });
         }
     };
+    if on_seam[side] {
+        return Ok(());
+    }
     let surface = topo.face(face)?.surface().clone();
     let across = |p: Point3| {
         surface
@@ -873,8 +877,8 @@ fn start_at_seam(
         }
     }
     let t = 0.5 * (lo + hi);
-    stripe.contact1 = rotated(&stripe.contact1, t)?;
-    stripe.contact2 = rotated(&stripe.contact2, t)?;
+    stripe.contact1 = crate::builder_utils::rotated(&stripe.contact1, t)?;
+    stripe.contact2 = crate::builder_utils::rotated(&stripe.contact2, t)?;
     if let FaceSurface::Nurbs(band) = &stripe.surface {
         stripe.surface = FaceSurface::Nurbs(brepkit_math::nurbs::surface::NurbsSurface::new(
             band.degree_u(),
@@ -912,24 +916,12 @@ fn seam_through(
     if periods.iter().all(Option::is_none) {
         return Ok(None);
     }
-    let mut uses: Vec<(EdgeId, usize)> = Vec::new();
-    for wid in std::iter::once(f.outer_wire()).chain(f.inner_wires().iter().copied()) {
-        for oe in topo.wire(wid)?.edges() {
-            match uses.iter_mut().find(|(edge, _)| *edge == oe.edge()) {
-                Some((_, count)) => *count += 1,
-                None => uses.push((oe.edge(), 1)),
-            }
-        }
-    }
     let at = topo.vertex(vertex)?.point();
     let Some(here) = surface.project_point(at) else {
         return Ok(None);
     };
-    for (edge_id, count) in uses {
+    for edge_id in crate::builder_utils::seams_at(topo, face, vertex)? {
         let edge = topo.edge(edge_id)?;
-        if count < 2 || (edge.start() != vertex && edge.end() != vertex) {
-            continue;
-        }
         let (a, b) = (
             topo.vertex(edge.start())?.point(),
             topo.vertex(edge.end())?.point(),
@@ -955,40 +947,6 @@ fn seam_through(
         }
     }
     Ok(None)
-}
-
-/// The closed curve `curve` starting at its parameter `t`: its run from `t`
-/// to its end, then from its start to `t`, joined where the curve closes.
-fn rotated(
-    curve: &brepkit_math::nurbs::curve::NurbsCurve,
-    t: f64,
-) -> Result<brepkit_math::nurbs::curve::NurbsCurve, BlendError> {
-    let (t0, t1) = curve.domain();
-    if t - t0 <= 1e-12 * (t1 - t0) || t1 - t <= 1e-12 * (t1 - t0) {
-        return Ok(curve.clone());
-    }
-    let (left, right) = brepkit_math::nurbs::knot_ops::curve_split(curve, t)?;
-    let p = curve.degree();
-    let (lk, rk) = (left.knots(), right.knots());
-    let (lw, rw) = (left.weights(), right.weights());
-    let (Some(&end_weight), Some(&start_weight)) = (rw.last(), lw.first()) else {
-        return Err(BlendError::Math(brepkit_math::MathError::EmptyInput));
-    };
-    if rk.len() < p + 1 || lk.len() < p + 1 || start_weight <= 0.0 {
-        return Err(BlendError::Math(brepkit_math::MathError::EmptyInput));
-    }
-    let shift = t1 - t0;
-    let mut knots = rk[..rk.len() - (p + 1)].to_vec();
-    knots.extend(std::iter::repeat_n(t1, p));
-    knots.extend(lk[p + 1..].iter().map(|k| k + shift));
-    let mut points = right.control_points().to_vec();
-    points.extend_from_slice(&left.control_points()[1..]);
-    let scale = end_weight / start_weight;
-    let mut weights = rw.to_vec();
-    weights.extend(lw[1..].iter().map(|w| w * scale));
-    Ok(brepkit_math::nurbs::curve::NurbsCurve::new(
-        p, knots, points, weights,
-    )?)
 }
 
 /// Trims `face` along a stripe's `contact` in the face's own parameters,
@@ -1884,7 +1842,7 @@ mod tests {
         let (t0, t1) = curve.domain();
         for f in [0.13, 0.5, 0.77] {
             let t = t0 + f * (t1 - t0);
-            let turned = rotated(&curve, t).unwrap();
+            let turned = crate::builder_utils::rotated(&curve, t).unwrap();
             let (s0, s1) = turned.domain();
             assert!((turned.evaluate(s0) - curve.evaluate(t)).length() < 1e-12);
             assert!((turned.evaluate(s1) - curve.evaluate(t)).length() < 1e-12);

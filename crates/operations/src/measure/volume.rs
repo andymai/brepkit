@@ -11,8 +11,8 @@ use crate::tessellate;
 
 use super::helpers::{
     angular_range_from_wire_arcs, collect_solid_vertex_points, compute_angular_range,
-    on_torus_axis, planar_wire_signed_area2, torus_band_v_range, torus_sector_u_range,
-    traversal_spans,
+    on_torus_axis, planar_wire_signed_area2, torus_band_v_range, torus_patch_ranges,
+    torus_sector_u_range, traversal_spans,
 };
 
 /// Whether a sphere face's outer wire lies on a single constant-`v` latitude
@@ -2788,7 +2788,7 @@ fn sphere_patch_flux(
 /// `None` for a face with a hole that winds either angle (one of two loops
 /// round the tube), which bounds no region of its own to take away.
 #[allow(clippy::too_many_lines)]
-fn analytic_torus_signed_volume(
+pub fn analytic_torus_signed_volume(
     topo: &Topology,
     face_id: FaceId,
     about: Point3,
@@ -2887,6 +2887,7 @@ fn analytic_torus_signed_volume(
     // A sector between two tube cross-sections covers the whole tube, over
     // the ring angle its seam runs along.
     let sector = torus_sector_u_range(topo, face, tor)?;
+    let patch = torus_patch_ranges(topo, wire, tor);
     let v_min = v_vals.iter().copied().fold(f64::INFINITY, f64::min);
     let v_max = v_vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     if sector.is_none() && (v_max - v_min).abs() < 1e-15 {
@@ -2905,7 +2906,9 @@ fn analytic_torus_signed_volume(
     // tessellation rather than integrate the wrong portion.
     // A band seamed along a meridian says by its seam which side it covers.
     let seamed = torus_band_v_range(topo, face, tor)?;
-    let (v_min, v_max) = if sector.is_some() {
+    let (v_min, v_max) = if let Some((_, range)) = patch {
+        range
+    } else if sector.is_some() {
         (0.0, std::f64::consts::TAU)
     } else if let Some(range) = seamed {
         range
@@ -2942,7 +2945,7 @@ fn analytic_torus_signed_volume(
             _ => false,
         })
     });
-    let u_range = sector.unwrap_or_else(|| {
+    let u_range = patch.map(|(range, _)| range).or(sector).unwrap_or_else(|| {
         if whole_parallel {
             (0.0, std::f64::consts::TAU)
         } else {
@@ -5274,6 +5277,72 @@ mod tests {
                 "band reads {read}, expected {expected}"
             );
         }
+    }
+
+    /// A torus patch between two parallels and two meridians, each an arc
+    /// of its circle, a quarter turn to most of one each way: its flux about
+    /// the torus's centre is `P.N dA`, with `P.N = R cos v + r` and
+    /// `dA = r (R + r cos v) du dv`, over its own arcs.
+    #[test]
+    fn a_torus_patch_reads_as_far_round_as_its_arcs_run() {
+        use brepkit_math::surfaces::ToroidalSurface;
+        let (big, small) = (5.0, 1.0);
+        let centre = Point3::new(0.0, 0.0, 0.0);
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        let torus = ToroidalSurface::new(centre, big, small).unwrap();
+        let mut wrong = Vec::new();
+        for turn in [90.0_f64, 200.0, 270.0, 330.0] {
+            for middle in [0.0_f64, 100.0, 180.0] {
+                for arc in [90.0_f64, 200.0, 270.0, 330.0] {
+                    let label = format!("turn {turn}, middle {middle}, arc {arc}");
+                    let [turn, middle, arc] = [turn, middle, arc].map(f64::to_radians);
+                    let (v0, v1) = (middle - arc / 2.0, middle + arc / 2.0);
+                    let mut topo = Topology::new();
+                    let corners = [(0.3, v0), (0.3 + turn, v0), (0.3 + turn, v1), (0.3, v1)]
+                        .map(|(u, v)| topo.add_vertex(Vertex::new(torus.evaluate(u, v), 1e-7)));
+                    let parallel = |v: f64| {
+                        let level = centre + up * (small * v.sin());
+                        Circle3D::new(level, up, big + small * v.cos()).unwrap()
+                    };
+                    let meridian = |u: f64| {
+                        let out = Vec3::new(u.cos(), u.sin(), 0.0);
+                        Circle3D::new(centre + out * big, out.cross(up), small).unwrap()
+                    };
+                    let [a, b, c, d] = corners;
+                    let edges = [
+                        (a, b, parallel(v0), true),
+                        (b, c, meridian(0.3 + turn), true),
+                        (d, c, parallel(v1), false),
+                        (a, d, meridian(0.3), false),
+                    ]
+                    .map(|(from, to, circle, forward)| {
+                        let edge = Edge::new(from, to, EdgeCurve::Circle(circle));
+                        OrientedEdge::new(topo.add_edge(edge), forward)
+                    });
+                    let wire = topo.add_wire(Wire::new(edges.to_vec(), true).unwrap());
+                    let surface = FaceSurface::Torus(torus.clone());
+                    let patch = topo.add_face(Face::new(wire, vec![], surface));
+
+                    let sines = v1.sin() - v0.sin();
+                    let double = (2.0 * v1).sin() - (2.0 * v0).sin();
+                    let expected = turn * small / 3.0
+                        * ((big * big + small * small) * sines
+                            + big * small * (1.5 * arc + 0.25 * double));
+                    let read = analytic_torus_signed_volume(&topo, patch, centre)
+                        .unwrap()
+                        .unwrap();
+                    if (read - expected).abs() > 1e-9 * expected.abs() {
+                        wrong.push(format!("{label}: {read}, not {expected}"));
+                    }
+                }
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "{} wrong:\n{}",
+            wrong.len(),
+            wrong.join("\n")
+        );
     }
 
     /// A quarter cylinder as a rational NURBS patch, meshed on a coarse

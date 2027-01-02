@@ -66,18 +66,6 @@ pub fn is_cw_winding(positions: &[Point3], reference_dir: &Vec3) -> bool {
     dot < -WINDING_DOT_TOL
 }
 
-/// Reverse positions in-place if they wind CW relative to the reference direction.
-///
-/// Returns `true` if the positions were reversed.
-pub fn ensure_ccw_positions(positions: &mut [Point3], reference_dir: Vec3) -> bool {
-    if is_cw_winding(positions, &reference_dir) {
-        positions.reverse();
-        true
-    } else {
-        false
-    }
-}
-
 /// Determine if a polygon (inner wire) is CW when viewed from the
 /// extrusion direction.
 ///
@@ -190,34 +178,6 @@ mod tests {
         ];
         let up = Vec3::new(0.0, 0.0, 1.0);
         assert!(!is_cw_winding(&ccw, &up));
-    }
-
-    #[test]
-    fn ensure_ccw_reverses_cw() {
-        let mut cw = vec![
-            Point3::new(0.0, 0.0, 0.0),
-            Point3::new(0.0, 1.0, 0.0),
-            Point3::new(1.0, 1.0, 0.0),
-            Point3::new(1.0, 0.0, 0.0),
-        ];
-        let up = Vec3::new(0.0, 0.0, 1.0);
-        let reversed = ensure_ccw_positions(&mut cw, up);
-        assert!(reversed);
-        // After reversal, should be CCW
-        assert!(!is_cw_winding(&cw, &up));
-    }
-
-    #[test]
-    fn ensure_ccw_preserves_ccw() {
-        let mut ccw = vec![
-            Point3::new(0.0, 0.0, 0.0),
-            Point3::new(1.0, 0.0, 0.0),
-            Point3::new(1.0, 1.0, 0.0),
-            Point3::new(0.0, 1.0, 0.0),
-        ];
-        let up = Vec3::new(0.0, 0.0, 1.0);
-        let reversed = ensure_ccw_positions(&mut ccw, up);
-        assert!(!reversed);
     }
 
     // ── inner_wire_is_cw tests ──

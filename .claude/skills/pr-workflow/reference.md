@@ -1,24 +1,25 @@
 # pr-workflow reference
 
-Deep catalog behind SKILL.md. Everything here was verified against the repo; when it disagrees with prose elsewhere (including CLAUDE.md's "Git Conventions"), the workflow files (`.husky/*`, `.github/workflows/*.yml`) are authoritative.
+Deep catalog behind SKILL.md. Everything here was verified against the repo; when it disagrees with prose elsewhere, the workflow files (`.husky/*`, `.github/workflows/*.yml`) are authoritative.
 
 ## CI jobs (`.github/workflows/ci.yml`)
 
-All jobs except `wasm-size` fan into `ci-pass` (display name `CI Pass`), the only check required by branch protection.
+All jobs except `doc-paths` and `semver` fan into `ci-pass` (display name `CI Pass`), the only check required by branch protection.
 
 | Job | Display name | What it runs |
 |-----|--------------|--------------|
 | `fmt` | Format | `cargo fmt --all -- --check` |
 | `clippy` | Clippy | `cargo clippy --all-targets --all-features -- -D warnings` |
 | `test` | Test | `cargo nextest run --workspace`, doc tests, complexity guards |
-| `coverage` | Coverage | llvm-cov coverage report |
 | `msrv` | MSRV (1.88) | build on the minimum supported Rust |
 | `wasm` | WASM Build & Validate | `cargo xtask wasm-build --skip-opt` (wasm-pack build + validation for `wasm32-unknown-unknown`) |
-| `wasm-size` | WASM Size Report | PR-only size delta comment (informational, not gated by `ci-pass`) |
 | `boundaries` | Layer Boundaries | `./scripts/check-boundaries.sh` |
+| `doc-paths` | Doc Paths | `./scripts/check-doc-paths.sh`, not gated by `ci-pass` |
 | `deny` | Cargo Deny | license/advisory/ban checks |
 | `audit` | Security Audit | `cargo audit` |
 | `docs` | Rustdoc | doc build with warnings denied |
+| `publish-dry-run` | Publish Dry Run | `cargo publish --workspace --dry-run`, on `main` and the release PR only (skipped counts as a pass) |
+| `semver` | SemVer Check (advisory) | `cargo semver-checks`, on `main` only, not gated by `ci-pass` |
 | `machete` | Unused Dependencies | `cargo machete` |
 | `taplo` | TOML Format | `taplo fmt --check` |
 
@@ -138,7 +139,7 @@ Bumping wasm-bindgen is its own change with its own PR. Never bump it as a drive
 
 - "CI is green so the PR is done": review findings do not block CI. The gate is the review check completing plus findings addressed.
 - "The pre-push hook printed one line and passed, so the change is validated": the hook intentionally runs nothing. Validation is CI plus the local tests you ran yourself.
-- "CLAUDE.md says pre-push runs tests and cargo-deny": stale. The hook file delegates to CI; do not re-add local suites to it and do not cite the stale description.
+- "Pre-push should run the tests and cargo-deny": the hook file delegates to CI on purpose. Do not re-add local suites to it.
 - "High-risk change, better wait for a human": no human gate exists. Address findings, then auto-merge.
 - "gh pr view showed no comments, so there are no findings": inline findings live on `pulls/<N>/comments` (the API), check both surfaces.
 - "The plan doc helps reviewers, commit it": working plans and specs never get committed.

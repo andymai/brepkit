@@ -80,14 +80,55 @@ pub fn solid_volume(
 /// Returns an error if any topology entity is missing.
 pub fn exact_solid_volume(topo: &Topology, solid: SolidId) -> Result<Option<f64>, CheckError> {
     let about = Point3::new(0.0, 0.0, 0.0) + volume_anchor(topo, solid);
-    let mut total = 0.0;
-    for fid in brepkit_topology::explorer::solid_faces(topo, solid)? {
-        let Some(volume) = exact_face_volume(topo, fid, about)? else {
+    let faces = brepkit_topology::explorer::solid_faces(topo, solid)?;
+    // One face that does not read fails the solid, so the faces that cost
+    // least are read first: a long trimmed B-spline wall can take a second,
+    // and the caller then reads it again. A face that its boundary cannot
+    // give goes before all of them, however large: most such faces decline
+    // before any integral. The sum keeps the faces' order.
+    let mut order = Vec::with_capacity(faces.len());
+    for (at, &fid) in faces.iter().enumerate() {
+        order.push((face_cost(topo, fid)?, at));
+    }
+    order.sort_unstable();
+    let mut volumes = vec![0.0; faces.len()];
+    for (_, at) in order {
+        let Some(volume) = exact_face_volume(topo, faces[at], about)? else {
             return Ok(None);
         };
-        total += volume;
+        volumes[at] = volume;
     }
-    Ok(Some(total))
+    Ok(Some(volumes.iter().sum()))
+}
+
+/// About how much work [`exact_face_volume`] is for a face: its surface's
+/// control points times its edges', or nothing where the face does not read
+/// along its boundary.
+fn face_cost(topo: &Topology, face_id: FaceId) -> Result<usize, CheckError> {
+    use brepkit_topology::edge::EdgeCurve;
+    use brepkit_topology::face::FaceSurface;
+    let face = topo.face(face_id)?;
+    if !boundary::reads_along_boundary(topo, face)? {
+        return Ok(0);
+    }
+    let net = match face.surface() {
+        FaceSurface::Nurbs(s) => s.control_points().iter().map(Vec::len).sum(),
+        FaceSurface::Plane { .. }
+        | FaceSurface::Cylinder(_)
+        | FaceSurface::Cone(_)
+        | FaceSurface::Sphere(_)
+        | FaceSurface::Torus(_) => 1,
+    };
+    let mut along: usize = 0;
+    for &wire in std::iter::once(&face.outer_wire()).chain(face.inner_wires()) {
+        for oe in topo.wire(wire)?.edges() {
+            along += match topo.edge(oe.edge())?.curve() {
+                EdgeCurve::NurbsCurve(c) => c.control_points().len(),
+                EdgeCurve::Line | EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_) => 1,
+            };
+        }
+    }
+    Ok(net.saturating_mul(along))
 }
 
 /// The volume one face adds to its solid's, integrated exactly.
@@ -106,11 +147,40 @@ pub fn exact_face_volume(
     face_id: FaceId,
     about: Point3,
 ) -> Result<Option<f64>, CheckError> {
+    Ok(exact_face(topo, face_id, about)?.map(|c| c.volume))
+}
+
+/// The area of one face, integrated exactly.
+///
+/// It is taken along the face's wires as [`exact_face_volume`] takes the
+/// volume: less the holes, and between the rims where the wires wind round
+/// the surface (a torus's band, one rim its outline and the other a hole).
+/// `None` for a face that neither reads.
+///
+/// # Errors
+///
+/// Returns an error if any topology entity is missing.
+pub fn exact_face_area(topo: &Topology, face_id: FaceId) -> Result<Option<f64>, CheckError> {
+    let outline = topo.wire(topo.face(face_id)?.outer_wire())?;
+    let Some(first) = outline.edges().first() else {
+        return Ok(None);
+    };
+    // About a point of its own, a face far from the origin settles to the
+    // digits of its size and not of its coordinates.
+    let about = topo.vertex(topo.edge(first.edge())?.start())?.point();
+    Ok(exact_face(topo, face_id, about)?.map(|c| c.area))
+}
+
+fn exact_face(
+    topo: &Topology,
+    face_id: FaceId,
+    about: Point3,
+) -> Result<Option<face_integrator::FaceContribution>, CheckError> {
     use brepkit_topology::face::FaceSurface;
     let about = about - Point3::new(0.0, 0.0, 0.0);
     let face = topo.face(face_id)?;
     let sign = if face.is_reversed() { -1.0 } else { 1.0 };
-    let contribution = match face.surface() {
+    Ok(match face.surface() {
         FaceSurface::Plane { normal, .. } => {
             face_integrator::planar_face_by_edges(topo, face_id, *normal * sign, about)?
         }
@@ -122,8 +192,7 @@ pub fn exact_face_volume(
             Some(whole) => Some(whole),
             None => boundary::nurbs_face_by_boundary(topo, face, sign, about)?,
         },
-    };
-    Ok(contribution.map(|c| c.volume))
+    })
 }
 
 /// The point [`solid_volume`] sums about: the origin, as it always has, unless
@@ -290,6 +359,35 @@ mod tests {
         assert!((combined.center.z() - 0.5).abs() < 1e-12);
     }
 
+    /// A face with an edge off its B-spline surface does not read along its
+    /// boundary, so it is taken before the faces that do.
+    #[test]
+    fn a_face_that_does_not_read_costs_nothing() {
+        use brepkit_math::nurbs::surface::NurbsSurface;
+        use brepkit_topology::builder::make_polygon_wire;
+        use brepkit_topology::face::{Face, FaceSurface};
+        let corners = [
+            (0.0, 0.0, 0.0),
+            (0.0, 1.0, 0.0),
+            (1.0, 0.0, 0.0),
+            (1.0, 1.0, 0.5),
+        ]
+        .map(|(x, y, z)| Point3::new(x, y, z));
+        let [a, b, c, d] = corners;
+        let ends = || vec![0.0, 0.0, 1.0, 1.0];
+        let net = vec![vec![a, b], vec![c, d]];
+        let patch = NurbsSurface::new(1, 1, ends(), ends(), net, vec![vec![1.0; 2]; 2]).unwrap();
+        let mut topo = Topology::new();
+        let mut cost = |corner: Point3| {
+            let wire = make_polygon_wire(&mut topo, &[a, c, corner, b], 1e-7).unwrap();
+            let surface = FaceSurface::Nurbs(patch.clone());
+            let face = topo.add_face(Face::new(wire, Vec::new(), surface));
+            face_cost(&topo, face).unwrap()
+        };
+        assert!(cost(d) > 0);
+        assert_eq!(cost(Point3::new(1.0, 1.0, 0.6)), 0);
+    }
+
     #[test]
     fn empty_solid_has_no_volume() {
         let mut topo = Topology::new();
@@ -435,7 +533,8 @@ mod tests {
     /// angle round the tube. Each wire carries `u` on from where it starts,
     /// so a band across the surface's `u = 0` starts its wires a turn
     /// apart; it still holds `(u1 - u0)` of the turn's area `2 pi R r` and of
-    /// its volume term `pi R r^2`, wherever its wires start.
+    /// its volume term `pi R r^2`, wherever its wires start. Two wires that
+    /// run the same way round the tube bound no band.
     #[test]
     fn a_torus_band_between_tube_circles_holds_its_share() {
         use brepkit_math::curves::Circle3D;
@@ -471,12 +570,15 @@ mod tests {
                 let mut topo = Topology::new();
                 let high = tube_circle(&mut topo, u1, a, true);
                 let low = tube_circle(&mut topo, u0, b, false);
+                let low_the_same_way = tube_circle(&mut topo, u0, b, true);
                 let torus = ToroidalSurface::new(Point3::new(0.0, 0.0, 0.0), big, small).unwrap();
-                let face = Face::new(high, vec![low], FaceSurface::Torus(torus));
-                let c =
-                    boundary::curved_face_by_boundary(&topo, &face, 1.0, Vec3::new(0.0, 0.0, 0.0))
-                        .unwrap()
-                        .unwrap();
+                let read = |hole| {
+                    let face = Face::new(high, vec![hole], FaceSurface::Torus(torus.clone()));
+                    let origin = Vec3::new(0.0, 0.0, 0.0);
+                    boundary::curved_face_by_boundary(&topo, &face, 1.0, origin).unwrap()
+                };
+                assert!(read(low_the_same_way).is_none(), "u {u0}..{u1}");
+                let c = read(low).unwrap();
                 let (area, volume) = (
                     (u1 - u0) * 2.0 * PI * big * small,
                     (u1 - u0) * PI * big * small * small,

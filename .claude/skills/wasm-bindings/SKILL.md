@@ -1,6 +1,6 @@
 ---
 name: wasm-bindings
-description: Use when adding or changing methods on BrepKernel in crates/wasm, wiring ops into executeBatch, writing tests for bindings, building the wasm package (wasm-pack or cargo xtask wasm-build), testing a local kernel build inside brepjs or another JS consumer, or debugging wasm-only failures such as tests that will not compile with JsError, panics that abort the wasm instance, "recursive use of an object" errors, or a JS app silently loading a stale wasm build. Also use when the CI "WASM Binary Size" PR comment shows growth or a change adds a dependency to the wasm graph.
+description: Use when adding or changing methods on BrepKernel in crates/wasm, wiring ops into executeBatch, writing tests for bindings, building the wasm package (wasm-pack or cargo xtask wasm-build), testing a local kernel build inside brepjs or another JS consumer, or debugging wasm-only failures such as tests that will not compile with JsError, panics that abort the wasm instance, "recursive use of an object" errors, or a JS app silently loading a stale wasm build. Also use to measure the wasm binary size when a change touches crates/wasm or its dependency tree, or adds a dependency to that tree.
 ---
 
 # wasm-bindings
@@ -21,12 +21,37 @@ Never `wasm-pack build --target web` for node consumption: the web target's init
 
 ## Procedure: add a binding
 
-CLAUDE.md Recipe 4 covers the skeleton (js_name, `validate_positive`/`validate_finite`, `?` via the blanket `From<E> for JsError`). What it omits or gets stale:
+This is Recipe 4 of the CLAUDE.md cookbook. The skeleton:
 
-1. Pick or create `crates/wasm/src/bindings/<domain>.rs`. Do not add bindings to `kernel.rs` (it holds the struct, constructor, and private helpers only, despite Recipe 1's stale wording).
+```rust
+// In bindings/my_domain.rs:
+use wasm_bindgen::prelude::*;
+use crate::error::validate_positive;
+use crate::handles::solid_id_to_u32;
+use crate::kernel::BrepKernel;
+
+#[wasm_bindgen]
+impl BrepKernel {
+    #[wasm_bindgen(js_name = "myOperation")]
+    pub fn my_operation(&mut self, param: f64) -> Result<u32, JsError> {
+        validate_positive(param, "param")?;
+        let result = some_operation(self.topo_mut(), param)?;
+        Ok(solid_id_to_u32(result))
+    }
+}
+```
+
+- `js_name` gives the camelCase JS name.
+- Validate inputs with the helpers in `crates/wasm/src/error.rs`.
+- Return entity IDs as `u32` (a JS number).
+- Errors use `?`: `WasmError` becomes `JsError` through wasm-bindgen's blanket `From<E: Error> for JsError`.
+
+Steps:
+
+1. Pick or create `crates/wasm/src/bindings/<domain>.rs`. Do not add bindings to `kernel.rs` (it holds the struct, constructor, and private helpers only).
 2. Reads go through `self.topo` / `self.topo()`; writes go through `self.topo_mut()`. A checkpoint is a record inside the topology (`Topology::open_checkpoint` in `crates/topology/src/topology.rs`): while one is open, each change keeps the old value of what it touches, and `restore` undoes those changes. Never put another `Topology` in place of `self.topo`: the open checkpoints' records go with the old one.
 3. Resolve incoming handles with `resolve_solid` / `resolve_face` / etc. from `crates/wasm/src/handles.rs`; convert results back with `*_id_to_u32`.
-4. **Batch dispatch**: there are no `batch_*` companion functions (Recipe 4's wording is stale; the only `batch_*` names are test helpers). To add an op to `executeBatch`, add a match arm in `fn dispatch_op` in `crates/wasm/src/bindings/batch.rs`. Parse args with `get_f64` / `get_u32` from `crates/wasm/src/helpers.rs`, map errors with `.map_err(|e| e.to_string())`, return `Ok(serde_json::json!(...))`. Copy the `"makeBox"` arm as the template. Note: `tessellateSolid` is deliberately not in the dispatcher.
+4. **Batch dispatch**: there are no `batch_*` companion functions (the only `batch_*` names are test helpers). To add an op to `executeBatch`, add a match arm in `fn dispatch_op` in `crates/wasm/src/bindings/batch.rs`. Parse args with `get_f64` / `get_u32` from `crates/wasm/src/helpers.rs`, map errors with `.map_err(|e| e.to_string())`, return `Ok(serde_json::json!(...))`. Copy the `"makeBox"` arm as the template. Note: `tessellateSolid` is deliberately not in the dispatcher.
 5. **Panic safety** for panic-prone ops (booleans, fillets): wrap the body in `std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ...))` and build the error with `panic_message` (`crates/wasm/src/helpers.rs`, rg: `fn panic_message`). KNOW ITS LIMIT: on wasm32-unknown-unknown panics ABORT, so `catch_unwind` catches nothing there — it protects native (rlib/test) consumers only; on wasm the panic still traps and permanently locks the object's borrow flag (see Symptom-to-cause). The kernel-wide backstop is the panic hook in `crates/wasm/src/panics.rs` (installed by `BrepKernel::new`): it records the panic text for `lastPanicMessage()` and mirrors it to `console.error` before the abort. Live catch_unwind examples: `fillet` in `bindings/operations.rs`, `compound_cut` in `bindings/booleans.rs` (that one also checks and sets `self.poisoned`; subsequent guarded calls refuse with "Kernel poisoned after panic" — native-only behavior). Do NOT use the `#[wasm_binding]` attribute from `crates/wasm-macros`: the macro is fully written but unwired (not a dependency of `brepkit-wasm`, zero usages), and its poisoned-path message tells callers to use a `reset()` that does not exist. The manual pattern is the live one.
 6. Checkpoint: `cargo build -p brepkit-wasm --target wasm32-unknown-unknown` compiles, then write a contract test (below), then `cargo test -p brepkit-wasm`.
 
@@ -61,12 +86,12 @@ Cheap path first: brepjs already aliases `'brepkit-wasm'` in `~/Git/brepjs/vites
 - Do not conclude "re-entrancy bug" from the "recursive use of an object" error; look for an earlier panic first.
 - Do not trust that a JS consumer picked up your local build; verify (md5 the `.wasm`, or probe a binding that only exists in the new build).
 - Do not add timing code with bare `std::time::Instant` anywhere reachable from `brepkit-wasm`.
-- Do not follow CLAUDE.md Recipe 4's "add a `batch_*` companion fn" literally; add a `dispatch_op` match arm.
+- Do not write a `batch_*` companion fn for a batch op; add a `dispatch_op` match arm.
 - Do not reach for the `#[wasm_binding]` macro; it is unwired.
 
 ## Binary size
 
-Small wasm size is a headline competitive property of this kernel (several times smaller than the reference kernel's wasm). The `wasm-size` CI job only posts a PR comment ("WASM Binary Size") and never fails, so read that comment as a review item on every wasm-touching PR. Rule: an unexplained increase above roughly 1% needs a justification sentence in the PR body; a new dependency in the wasm graph always does. Measurement details and the twiggy diagnosis recipe: [reference.md](reference.md) section 6.
+Small wasm size is a headline competitive property of this kernel (several times smaller than the reference kernel's wasm). CI does not report the size, so measure it yourself on every wasm-touching PR. Rule: an unexplained increase above roughly 1% needs a justification sentence in the PR body; a new dependency in the wasm graph always does. Measurement details and the twiggy diagnosis recipe: [reference.md](reference.md) section 6.
 
 ## Related skills
 

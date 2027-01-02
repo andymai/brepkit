@@ -9,7 +9,10 @@
 //! there, through the slot, which split the rod's wall and the wall's
 //! surface off its trim: the result was left with a strip of the wall
 //! inside the rod, and the cut fell back to a mesh. The rod only touches
-//! the part, so the cut leaves it whole.
+//! the part, so the cut leaves it whole. A sliver of each cap, 2 long and
+//! 0.05 wide, lies on the plates: the wall's long edge crosses the rod's rim
+//! and comes back within a sixty-fourth of its length. The cap and the plate
+//! are split along the same arc there, and the cap's two pieces merge again.
 //!
 //! Read from STEP, written by brepkit's own writer.
 
@@ -18,7 +21,7 @@
 use std::path::Path;
 
 use brepkit_io::step::read_step;
-use brepkit_operations::boolean::{BooleanOp, boolean};
+use brepkit_operations::boolean::{BooleanOp, BooleanOptions, boolean, boolean_with_options};
 use brepkit_operations::measure::solid_volume;
 use brepkit_operations::validate::validate_solid;
 use brepkit_topology::Topology;
@@ -40,7 +43,15 @@ fn a_rod_in_a_slot_is_left_whole() {
     let part = load(&mut topo, "slot_wall_part.step");
     let rod_volume = solid_volume(&topo, rod, 1e-3).unwrap();
 
-    let res = boolean(&mut topo, BooleanOp::Cut, rod, part).unwrap();
+    let split = boolean(&mut topo, BooleanOp::Cut, rod, part).unwrap();
+    let kept = solid_volume(&topo, split, 1e-3).unwrap();
+    assert!(
+        (kept - rod_volume).abs() < 1e-9 * rod_volume,
+        "volume {kept} before merging, the rod's {rod_volume}"
+    );
+
+    let opts = BooleanOptions::default();
+    let res = boolean_with_options(&mut topo, BooleanOp::Cut, rod, part, opts).unwrap();
 
     let report = validate_solid(&topo, res).unwrap();
     assert!(report.is_valid(), "{:?}", report.issues);

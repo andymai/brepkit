@@ -259,7 +259,7 @@ fn classify_surface(surface: &FaceSurface) -> SurfaceClass {
 }
 
 /// Classify dihedral angle into a concavity type.
-fn classify_concavity(angle: f64) -> ConcavityType {
+pub(crate) fn classify_concavity(angle: f64) -> ConcavityType {
     const TOLERANCE: f64 = 0.01;
     if angle < std::f64::consts::PI - TOLERANCE {
         ConcavityType::Concave
@@ -278,7 +278,7 @@ fn classify_concavity(angle: f64) -> ConcavityType {
 /// runs as face A's boundary traverses it, which is counter-clockwise about
 /// A's outward normal, so the edge is convex exactly when `n_A × n_B` points
 /// along it.
-fn compute_dihedral_angle(
+pub(crate) fn compute_dihedral_angle(
     topo: &Topology,
     face_a: FaceId,
     face_b: FaceId,
@@ -295,9 +295,11 @@ fn compute_dihedral_angle(
     let mid = 0.5 * (t0 + t1);
     let point = curve.evaluate_with_endpoints(mid, sp, ep);
     let mut tangent = curve.tangent_with_endpoints(mid, sp, ep);
-    // A whole NURBS edge can keep a domain that runs from its end vertex.
+    // An edge stored against its NURBS curve runs down the curve's domain, or
+    // keeps the whole of it, from its end vertex.
     let from = curve.evaluate_with_endpoints(t0, sp, ep);
-    if edge.start() != edge.end() && (from - sp).length() > (from - ep).length() {
+    let from_end = edge.start() != edge.end() && (from - sp).length() > (from - ep).length();
+    if t1 < t0 || from_end {
         tangent = -tangent;
     }
     if forward_in_a == topo.face(face_a)?.is_reversed() {

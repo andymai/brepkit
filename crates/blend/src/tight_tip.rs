@@ -17,7 +17,7 @@ use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
 use brepkit_math::madd::Madd;
 use brepkit_math::nurbs::curve::NurbsCurve;
 use brepkit_math::nurbs::fitting::interpolate;
-use brepkit_math::nurbs::knot_ops::curve_split;
+use brepkit_math::nurbs::knot_ops::{closed_curve_span, curve_split};
 use brepkit_math::nurbs::projection::project_point_to_curve;
 use brepkit_math::nurbs::surface::NurbsSurface;
 use brepkit_math::vec::{Point3, Vec3};
@@ -552,27 +552,6 @@ fn arc(centre: Point3, from: Point3, to: Point3) -> Result<NurbsCurve, BlendErro
     )?)
 }
 
-/// `first` followed by `second`, which starts where `first` ends.
-fn join(first: &NurbsCurve, second: &NurbsCurve) -> Result<NurbsCurve, BlendError> {
-    let p = first.degree();
-    if second.degree() != p {
-        return Err(tip_failure("pieces of one outline of two degrees"));
-    }
-    let k1 = first.knots();
-    let k2 = second.knots();
-    let shift = k1[k1.len() - 1] - k2[0];
-    let mut knots = k1[..k1.len() - 1].to_vec();
-    knots.extend(k2[p + 1..].iter().map(|k| k + shift));
-    let w1 = first.weights();
-    let w2 = second.weights();
-    let scale = w1[w1.len() - 1] / w2[0];
-    let mut points = first.control_points().to_vec();
-    points.extend_from_slice(&second.control_points()[1..]);
-    let mut weights = w1.to_vec();
-    weights.extend(w2[1..].iter().map(|w| w * scale));
-    Ok(NurbsCurve::new(p, knots, points, weights)?)
-}
-
 /// The outline from fraction `a` forward to `b` (past 1 when it runs across
 /// the outline's start), moved by `by`.
 fn piece_moved(curve: &NurbsCurve, a: f64, b: f64, by: Vec3) -> Result<NurbsCurve, BlendError> {
@@ -597,7 +576,7 @@ fn piece_moved(curve: &NurbsCurve, a: f64, b: f64, by: Vec3) -> Result<NurbsCurv
     } else if a >= 1.0 - edge {
         part(a - 1.0, b - 1.0)?
     } else {
-        join(&part(a, 1.0)?, &part(0.0, b - 1.0)?)?
+        closed_curve_span(curve, at(a), at(b - 1.0))?
     };
     Ok(NurbsCurve::new(
         piece.degree(),

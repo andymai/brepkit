@@ -5670,6 +5670,46 @@ fn grid_lines_stand_close_only_where_the_surface_turns() {
     assert!(us.len() < 40, "{} lines", us.len());
 }
 
+/// A knot repeated many times is one knot: a span holding it is read as any
+/// other is, and not halved without end beside it. A shallow trough, its
+/// outline of degree eleven in two pieces, takes the few lines its turn needs,
+/// whole or trimmed a hair before the knot between them.
+#[test]
+fn a_knot_repeated_many_times_is_no_reason_to_cut_a_span() {
+    const DEGREE: usize = 11;
+    // Evenly spaced control points on a parabola.
+    let outline = |z: f64| -> Vec<Point3> {
+        (0..=2 * DEGREE)
+            .map(|i| {
+                let x = i as f64 / 2.2;
+                Point3::new(x, 0.02 * x * x, z)
+            })
+            .collect()
+    };
+    let mut knots = vec![0.0; DEGREE + 1];
+    knots.extend([1.0; DEGREE]);
+    knots.extend([2.0; DEGREE + 1]);
+    let surface = NurbsSurface::new(
+        1,
+        DEGREE,
+        vec![0.0, 0.0, 1.0, 1.0],
+        knots,
+        vec![outline(0.0), outline(5.0)],
+        vec![vec![1.0; 2 * DEGREE + 1]; 2],
+    )
+    .unwrap();
+    let at = |u: f64, v: f64| surface.evaluate(u, v);
+    let normal_at = |u: f64, v: f64| surface.normal(u, v).unwrap();
+    for from in [0.0, 0.3, 1.0 - 4e-8] {
+        let spans = ((from, 2.0), (0.0, 1.0));
+        let knots = surface.knots_v();
+        let lines =
+            super::nurbs::iso_breaks_over(&at, &normal_at, false, spans, knots, 0.1, 0.5, 1024)
+                .unwrap();
+        assert!(lines.len() <= 8, "from {from}: {lines:?}");
+    }
+}
+
 /// A span with no parameter strictly between its ends cannot be cut: one
 /// that still fails its chord test is refused at once. Here a cylinder turns
 /// 1e16 radians a unit of `u`, so the span from 1 to the next float after

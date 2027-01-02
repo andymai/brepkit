@@ -5,6 +5,7 @@
 //! lies inside, outside, or on the boundary of a B-Rep solid.
 
 pub(crate) mod boundary;
+mod nurbs_region;
 pub mod ray_surface;
 pub(crate) mod winding;
 
@@ -17,6 +18,7 @@ use crate::CheckError;
 use crate::distance::analytic;
 
 pub use boundary::{face_contains, face_contains_each};
+pub use nurbs_region::NurbsFaceRegion;
 
 /// Result of classifying a point relative to a solid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -269,7 +271,7 @@ fn point_to_face(
     if let FaceSurface::Nurbs(nurbs) = topo.face(fid)?.surface() {
         let region = faces.caches[i]
             .nurbs_region
-            .get_or_init(|| boundary::NurbsFaceRegion::of(topo, fid, nurbs).ok());
+            .get_or_init(|| NurbsFaceRegion::of(topo, fid, nurbs).ok());
         if let Some(region) = region {
             return crate::distance::point_to_nurbs_face(topo, point, fid, nurbs, |q| {
                 Ok(region.contains(nurbs, q))
@@ -339,7 +341,7 @@ pub fn classify_point_robust(
 
 /// The solid's faces in a BVH over their bounding boxes, built once per
 /// point so each ray only tests the faces whose box it meets, with what
-/// each sphere or NURBS face builds for its crossings kept once built.
+/// each face builds for its crossings kept once built.
 struct FaceBvh {
     faces: Vec<FaceId>,
     aabbs: Vec<brepkit_math::aabb::Aabb3>,

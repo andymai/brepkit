@@ -544,8 +544,8 @@ mod tests {
     use super::*;
 
     /// A unit square patch, flat but for one control point raised 10 whose
-    /// basis lives on (0.05, 0.2) in u and v: between every interior sample
-    /// the measured box takes, and clear of the boundary.
+    /// basis lives on (0.05, 0.2) in u and v, clear of the boundary: the
+    /// surface rises to 5.625 there, and the bounds take the control point.
     #[test]
     fn a_nurbs_bump_between_samples_is_inside_the_bounds() {
         let knots = vec![0.0, 0.0, 0.0, 0.05, 0.1, 0.15, 0.2, 1.0, 1.0, 1.0];
@@ -578,7 +578,7 @@ mod tests {
         let shell = topo.add_shell(Shell::new(vec![face]).unwrap());
 
         let measured = crate::measure::face_set_bounding_box(&topo, &[face]).unwrap();
-        assert!(measured.max.z() < 1e-9, "{measured:?}");
+        assert!((measured.max.z() - 5.625).abs() < 1e-9, "{measured:?}");
         let bounds = shell_bounds(&topo, shell).unwrap();
         assert!(bounds.max.z() >= 10.0, "{bounds:?}");
     }

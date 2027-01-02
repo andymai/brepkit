@@ -25,6 +25,7 @@ use crate::builder::same_domain::nurbs_patch_lies_on;
 use crate::ds::{GfaArena, Interference, IntersectionCurveDS, Pave, PaveBlock};
 use crate::error::AlgoError;
 
+mod between_corners;
 mod extrusion_rulings;
 
 /// Default number of samples for NURBS intersection.
@@ -893,6 +894,14 @@ pub fn perform(
                 })
                 .flat_map(|raw| split_lens_off_boundary_edge(topo, arena, fa, fb, raw, tol))
                 .collect();
+            let raw_curves = between_corners::section_between_corners(
+                topo,
+                arena,
+                (fa, surf_a, extents_a[idx_a].get().and_then(Option::as_ref)),
+                (fb, surf_b, extents_b[idx_b].get().and_then(Option::as_ref)),
+                raw_curves,
+                tol,
+            );
             let raw_curves = drop_retraced_sections(raw_curves, tol);
             // Emit the EXACT faceted-ramp arcs with registry-aware endpoint
             // resolution: each arc's endpoints are bit-identical to the shared
@@ -902,6 +911,10 @@ pub fn perform(
                 emit_exact_arc(topo, arena, fa, fb, raw, tol, &mut exact_arc_vertices);
             }
 
+            let piece_ends: Vec<Point3> = raw_curves
+                .iter()
+                .flat_map(|raw| [raw.p_start, raw.p_end])
+                .collect();
             for raw in raw_curves {
                 let mut raw = raw;
                 let mut skip_face = None;
@@ -1031,6 +1044,9 @@ pub fn perform(
                     raw.p_end = p_seam;
                 }
 
+                if !is_closed {
+                    run_on_to_grazed_junctions(topo, arena, (fa, fb), &mut raw, &piece_ends, tol);
+                }
                 let marched = matches!(raw.curve, EdgeCurve::NurbsCurve(_));
                 let start_vid = match adopted_seam {
                     Some((vid, _, _)) => vid,
@@ -1055,6 +1071,10 @@ pub fn perform(
                         tol,
                     )
                 };
+
+                if !is_closed && start_vid == end_vid && within_its_vertex(topo, start_vid, &raw)? {
+                    continue;
+                }
 
                 let edge = Edge::new(start_vid, end_vid, raw.curve.clone());
                 let edge_id = topo.add_edge(edge);
@@ -1130,6 +1150,28 @@ pub fn perform(
     }
 
     Ok(())
+}
+
+/// Whether an open section piece whose two ends took one vertex lies no
+/// farther from it than its ends do: a crumb left where a section runs off a
+/// face's edge, not a loop. A fitted section's end lies a fitting error off
+/// the edge it stops at, and the section goes on past the edge that far
+/// (1.2e-4 beyond a rim, both ends taking the rim's vertex). The piece bounds
+/// nothing, and kept it stays in the result as an edge run out and back.
+fn within_its_vertex(
+    topo: &Topology,
+    vertex: brepkit_topology::vertex::VertexId,
+    raw: &RawCurve,
+) -> Result<bool, AlgoError> {
+    const SAMPLES: u32 = 16;
+    let at = topo.vertex(vertex)?.point();
+    let ends = (raw.p_start - at).length().max((raw.p_end - at).length());
+    let (t0, t1) = raw.t_range;
+    Ok((1..SAMPLES).all(|k| {
+        let t = t0 + (t1 - t0) * f64::from(k) / f64::from(SAMPLES);
+        let p = raw.curve.evaluate_with_endpoints(t, raw.p_start, raw.p_end);
+        (p - at).length() <= ends * (1.0 + 1e-9)
+    }))
 }
 
 /// The vertex a section ends at: an operand vertex or a boundary vertex of
@@ -1544,6 +1586,178 @@ fn split_lens_off_boundary_edge(
     ]
 }
 
+/// Runs a marched section's ends on to the corners of the face pair it
+/// grazes into.
+///
+/// Where one face's boundary edge meets the other face's boundary edge (an
+/// edge-edge crossing of the pair), and the section runs into that corner
+/// tangent to the first edge, the section lies within a hair of the edge
+/// for a stretch before the corner: two surfaces tangent along the second
+/// edge (a round's torus on the wall it rolls along) cut the first face in
+/// curves tangent there. The trims against the faces' extents take the
+/// first point of that stretch within their margin as the crossing, and
+/// the section stops short of the corner, its end dangling on neither
+/// face's boundary vertex, so the face it crosses cannot split. Such an
+/// end is moved to the corner, along the section's own curve, when the
+/// corner lies on the curve's run past the end, no further than a quarter
+/// of the section's length, and the section's tangent there runs along the
+/// grazed edge. An end that another of the pair's sections ends at too, by
+/// `piece_ends` (every section's ends, this one's among them), is where one
+/// section was cut in two, and stays: the next piece runs on from it.
+fn run_on_to_grazed_junctions(
+    topo: &Topology,
+    arena: &GfaArena,
+    (fa, fb): (FaceId, FaceId),
+    raw: &mut RawCurve,
+    piece_ends: &[Point3],
+    tol: Tolerance,
+) {
+    use brepkit_math::nurbs::projection::project_point_to_curve;
+    // The sine of the angle within which the section runs along the edge.
+    const ALONG: f64 = 0.05;
+    let EdgeCurve::NurbsCurve(curve) = &raw.curve else {
+        return;
+    };
+    let boundary = |f: FaceId| -> Vec<brepkit_topology::edge::EdgeId> {
+        topo.face(f).ok().map_or_else(Vec::new, |face| {
+            std::iter::once(face.outer_wire())
+                .chain(face.inner_wires().iter().copied())
+                .filter_map(|w| topo.wire(w).ok())
+                .flat_map(|w| {
+                    w.edges()
+                        .iter()
+                        .map(brepkit_topology::wire::OrientedEdge::edge)
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        })
+    };
+    let (edges_a, edges_b) = (boundary(fa), boundary(fb));
+    let (t0, t1) = raw.t_range;
+    if t1 <= t0 {
+        return;
+    }
+    let knots = curve.knots();
+    let (dom0, dom1) = (
+        knots[curve.degree()],
+        knots[knots.len() - 1 - curve.degree()],
+    );
+    let length = |a: f64, b: f64| -> f64 {
+        (0..16)
+            .map(|k| {
+                let at = |k: u32| curve.evaluate(a + (b - a) * f64::from(k) / 16.0);
+                (at(k + 1) - at(k)).length()
+            })
+            .sum()
+    };
+    let span = length(t0, t1);
+    let direction = |t: f64| -> Option<Vec3> {
+        let h = 1e-6 * (dom1 - dom0);
+        (curve.evaluate((t + h).min(dom1)) - curve.evaluate((t - h).max(dom0)))
+            .normalize()
+            .ok()
+    };
+    // An edge as 1024 chords, fine enough to read a graze's gap of 1e-3.
+    let edge_points = |e: brepkit_topology::edge::EdgeId| -> Option<Vec<Point3>> {
+        let edge = topo.edge(e).ok()?;
+        let a = topo.vertex(edge.start()).ok()?.point();
+        let b = topo.vertex(edge.end()).ok()?.point();
+        let (s0, s1) = edge.curve().domain_with_endpoints(a, b);
+        Some(
+            (0..=1024)
+                .map(|k| {
+                    let f = f64::from(k) / 1024.0;
+                    edge.curve()
+                        .evaluate_with_endpoints((s1 - s0).madd(f, s0), a, b)
+                })
+                .collect(),
+        )
+    };
+    let edge_direction = |along: &[Point3], p: Point3| -> Option<Vec3> {
+        let k = (0..along.len())
+            .min_by(|&i, &j| (along[i] - p).length().total_cmp(&(along[j] - p).length()))?;
+        let (i, j) = (k.saturating_sub(1), (k + 1).min(along.len() - 1));
+        (along[j] - along[i]).normalize().ok()
+    };
+    let mut new_start: Option<(f64, Point3)> = None;
+    let mut new_end: Option<(f64, Point3)> = None;
+    for i in &arena.interference.ee {
+        let Interference::EE {
+            e1,
+            e2,
+            new_vertex: Some(v),
+            ..
+        } = i
+        else {
+            continue;
+        };
+        let grazed = if edges_a.contains(e1) && edges_b.contains(e2)
+            || edges_b.contains(e1) && edges_a.contains(e2)
+        {
+            [*e1, *e2]
+        } else {
+            continue;
+        };
+        let Ok(vertex) = topo.vertex(arena.resolve_vertex(*v)) else {
+            continue;
+        };
+        let q = vertex.point();
+        let Ok(hit) = project_point_to_curve(curve, q, 1e-12) else {
+            continue;
+        };
+        let t = hit.parameter;
+        if hit.distance > JunctionRegistry::ADOPT_MAX.min(1e-2 * span) || (t0 <= t && t <= t1) {
+            continue;
+        }
+        let past = if t > t1 { length(t1, t) } else { length(t, t0) };
+        if past > 0.25 * span {
+            continue;
+        }
+        let Some(along) = direction(t) else {
+            continue;
+        };
+        // The end grazes the edge: the section runs along it, and the end
+        // lies within a hair of it, the nearer the corner the closer (its
+        // gap grows as the square of the run).
+        let end = if t > t1 { raw.p_end } else { raw.p_start };
+        let ending_here = piece_ends
+            .iter()
+            .filter(|&&p| (p - end).length() <= tol.linear)
+            .count();
+        if ending_here > 1 {
+            continue;
+        }
+        let grazes = grazed.into_iter().any(|e| {
+            edge_points(e).is_some_and(|pts| {
+                edge_direction(&pts, q).is_some_and(|d| d.cross(along).length() <= ALONG)
+                    && polyline_gap(&pts, end) <= 0.05 * past
+            })
+        });
+        if !grazes {
+            continue;
+        }
+        if t > t1 {
+            if new_end.is_none_or(|(s, _)| t < s) {
+                new_end = Some((t, q));
+            }
+        } else if new_start.is_none_or(|(s, _)| t > s) {
+            new_start = Some((t, q));
+        }
+    }
+    if let Some((t, q)) = new_start {
+        log::debug!("FF: section of {fa:?}/{fb:?} runs on to the grazed corner {q:?}");
+        raw.t_range.0 = t;
+        raw.p_start = q;
+        raw.bbox = raw.bbox.union(Aabb3::from_points([q]));
+    }
+    if let Some((t, q)) = new_end {
+        log::debug!("FF: section of {fa:?}/{fb:?} runs on to the grazed corner {q:?}");
+        raw.t_range.1 = t;
+        raw.p_end = q;
+        raw.bbox = raw.bbox.union(Aabb3::from_points([q]));
+    }
+}
+
 /// Where a boundary edge of one face of the pair crosses the other face
 /// on a marched section, clear of its ends: the crossing's vertex position
 /// and its parameter on the section, the crossing nearest the middle when
@@ -1902,6 +2116,52 @@ fn extend_ends_to_gap_corners(
     }
 }
 
+/// The points where a boundary vertex or pave of each face is one: where the
+/// two faces' boundaries cross or touch.
+fn common_corners(
+    topo: &Topology,
+    arena: &GfaArena,
+    fa: FaceId,
+    fb: FaceId,
+    tol: Tolerance,
+) -> Vec<Point3> {
+    let boundary_vertices = |fid: FaceId| -> Vec<(brepkit_topology::vertex::VertexId, Point3)> {
+        let mut out = Vec::new();
+        let Ok(face) = topo.face(fid) else {
+            return out;
+        };
+        for wid in std::iter::once(face.outer_wire()).chain(face.inner_wires().iter().copied()) {
+            let Ok(wire) = topo.wire(wid) else { continue };
+            for oe in wire.edges() {
+                let Some(pbs) = arena.edge_pave_blocks.get(&oe.edge()) else {
+                    continue;
+                };
+                for &pb_id in pbs {
+                    let Some(pb) = arena.pave_blocks.get(pb_id) else {
+                        continue;
+                    };
+                    for pave in [pb.start, pb.end].iter().chain(pb.extra_paves.iter()) {
+                        let vid = arena.resolve_vertex(pave.vertex);
+                        if let Ok(v) = topo.vertex(vid) {
+                            out.push((vid, v.point()));
+                        }
+                    }
+                }
+            }
+        }
+        out
+    };
+    let on_a = boundary_vertices(fa);
+    let on_b = boundary_vertices(fb);
+    on_a.iter()
+        .filter(|(va, pa)| {
+            on_b.iter()
+                .any(|(vb, pb)| va == vb || (*pa - *pb).length() <= tol.linear)
+        })
+        .map(|&(_, p)| p)
+        .collect()
+}
+
 /// Pull an open marched section's end onto the corner where both faces'
 /// boundaries cross, when the march stopped short of it along a direction
 /// both surfaces contain.
@@ -1933,42 +2193,7 @@ fn pull_ends_onto_corners(
         return raw;
     }
     let hug = tol.linear * 10.0;
-    let boundary_vertices = |fid: FaceId| -> Vec<(brepkit_topology::vertex::VertexId, Point3)> {
-        let mut out = Vec::new();
-        let Ok(face) = topo.face(fid) else {
-            return out;
-        };
-        for wid in std::iter::once(face.outer_wire()).chain(face.inner_wires().iter().copied()) {
-            let Ok(wire) = topo.wire(wid) else { continue };
-            for oe in wire.edges() {
-                let Some(pbs) = arena.edge_pave_blocks.get(&oe.edge()) else {
-                    continue;
-                };
-                for &pb_id in pbs {
-                    let Some(pb) = arena.pave_blocks.get(pb_id) else {
-                        continue;
-                    };
-                    for pave in [pb.start, pb.end].iter().chain(pb.extra_paves.iter()) {
-                        let vid = arena.resolve_vertex(pave.vertex);
-                        if let Ok(v) = topo.vertex(vid) {
-                            out.push((vid, v.point()));
-                        }
-                    }
-                }
-            }
-        }
-        out
-    };
-    let on_a = boundary_vertices(fa);
-    let on_b = boundary_vertices(fb);
-    let corners: Vec<Point3> = on_a
-        .iter()
-        .filter(|(va, pa)| {
-            on_b.iter()
-                .any(|(vb, pb)| va == vb || (*pa - *pb).length() <= tol.linear)
-        })
-        .map(|&(_, p)| p)
-        .collect();
+    let corners = common_corners(topo, arena, fa, fb, tol);
     let on_both = |p: Point3| {
         surface_gap(surf_a, p).is_some_and(|d| d <= hug)
             && surface_gap(surf_b, p).is_some_and(|d| d <= hug)
@@ -3241,9 +3466,11 @@ fn restrict_curves_to_faces(
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let n_fine = ((8.0 * approx_len / min_dim).ceil() as usize).clamp(N, 1024);
             if n_fine <= N {
-                out.extend(rescue_corner_crossing(
-                    topo, fa, fb, &raw, ext_a, ext_b, &inb, tol, junctions,
-                ));
+                for run in all_inboth_runs(&inb, false) {
+                    out.extend(rescue_corner_crossing(
+                        topo, fa, fb, &raw, ext_a, ext_b, &inb, run, tol, junctions,
+                    ));
+                }
                 continue;
             }
             let inboth_samples = |n: usize| -> Vec<bool> {
@@ -3306,9 +3533,11 @@ fn restrict_curves_to_faces(
                 );
             }
             if f1 - f0 < 2 {
-                out.extend(rescue_corner_crossing(
-                    topo, fa, fb, &raw, ext_a, ext_b, &inb_fine, tol, junctions,
-                ));
+                for run in all_inboth_runs(&inb_fine, false) {
+                    out.extend(rescue_corner_crossing(
+                        topo, fa, fb, &raw, ext_a, ext_b, &inb_fine, run, tol, junctions,
+                    ));
+                }
                 continue;
             }
             if f1 - f0 < n_fine
@@ -4226,7 +4455,7 @@ fn trim_torus_oval_to_box_face(
 /// so the wire builder backtracks into a zero-area slit (the lite magnet-pad
 /// fuse family).
 ///
-/// Bisects the in/out transitions around the sampled in-both run to the exact
+/// Bisects the in/out transitions around the in-both run `(b0, b1)` to the exact
 /// window crossings and emits the trimmed sub-span. Two gates keep true
 /// tangency grazes dropped: the piece midpoint must sit strictly INSIDE both
 /// faces' windows (no boundary-margin credit — a graze only ever rides the
@@ -4240,6 +4469,7 @@ fn rescue_corner_crossing(
     ext_a: &FaceExtent,
     ext_b: &FaceExtent,
     inb: &[bool],
+    (b0, b1): (usize, usize),
     tol: Tolerance,
     junctions: &mut JunctionRegistry,
 ) -> Option<RawCurve> {
@@ -4249,10 +4479,6 @@ fn rescue_corner_crossing(
         return None;
     }
     let n = inb.len() - 1;
-    let (b0, b1) = longest_inboth_run(inb, false);
-    if !inb[b0] {
-        return None; // no in-both sample at all
-    }
     let span = raw.t_range.1 - raw.t_range.0;
     #[allow(clippy::cast_precision_loss)]
     let t_at = |i: usize| raw.t_range.0 + span * (i as f64) / (n as f64);
@@ -4287,6 +4513,33 @@ fn rescue_corner_crossing(
         }
         t_hi = in_t;
     }
+    // An end bisected against the margin runs past the boundary, the farther
+    // the flatter the section crosses it (2e-3 where a round's section grazes
+    // an earlier round's edge). Where that edge crosses the partner face lies
+    // on this curve, so the piece ends there exactly.
+    #[allow(clippy::cast_precision_loss)]
+    let step = span / n as f64;
+    let band = JunctionRegistry::ADOPT_MAX;
+    let start = (b0 > 0)
+        .then(|| junctions.crossing_on_curve(fa, fb, raw, t_lo, step, band))
+        .flatten();
+    let end = (b1 < n)
+        .then(|| junctions.crossing_on_curve(fa, fb, raw, t_hi, step, band))
+        .flatten();
+    // A stretch shorter than a step can have one crossing within reach of both
+    // ends. The nearer end takes it, and the other keeps its bisected place.
+    let (start, end) = match (start, end) {
+        (Some((s, ps)), Some((e, pe))) if e <= s || (ps - pe).length() < tol.linear => {
+            if (s - t_lo).abs() <= (e - t_hi).abs() {
+                (start, None)
+            } else {
+                (None, end)
+            }
+        }
+        both => both,
+    };
+    t_lo = start.map_or(t_lo, |(t, _)| t);
+    t_hi = end.map_or(t_hi, |(t, _)| t);
     if t_hi <= t_lo {
         return None;
     }
@@ -4311,8 +4564,14 @@ fn rescue_corner_crossing(
     // surfaces), while the boundary splitters gate candidates at the exact
     // 1e-7 tolerance — the recurring fit-error-vs-exact-gate class. Adopting
     // the boundary FOOT gives both faces the identical on-boundary junction.
-    let p_start = junctions.resolve(topo, fa, fb, point_at(t_lo), tol);
-    let p_end = junctions.resolve(topo, fa, fb, point_at(t_hi), tol);
+    let p_start = match start {
+        Some((_, p)) => p,
+        None => junctions.resolve(topo, fa, fb, point_at(t_lo), tol),
+    };
+    let p_end = match end {
+        Some((_, p)) => p,
+        None => junctions.resolve(topo, fa, fb, point_at(t_hi), tol),
+    };
     Some(RawCurve {
         curve: raw.curve.clone(),
         bbox: raw.bbox,
@@ -4366,6 +4625,22 @@ fn emit_curve_windows(
     };
     for (r0, r1) in all_inboth_runs(inb, closed) {
         if r1 - r0 < 2 {
+            // A stretch between two samples is a corner crossing as much
+            // beside a longer window as alone.
+            if !closed {
+                out.extend(rescue_corner_crossing(
+                    topo,
+                    fa,
+                    fb,
+                    raw,
+                    ext_a,
+                    ext_b,
+                    inb,
+                    (r0, r1),
+                    tol,
+                    junctions,
+                ));
+            }
             continue;
         }
         // Anchor the bisection on a sample the STRICT predicate certifies.
@@ -7271,7 +7546,7 @@ fn compute_face_bbox(topo: &Topology, face_id: FaceId, tol: Tolerance) -> Result
         // A band of a ring bulges past its edges too: the tube's outer side
         // between two latitudes, whose boundary reaches the outer equator
         // only along the seam.
-        FaceSurface::Torus(t) => torus_patch_box(topo, face_id, t),
+        FaceSurface::Torus(t) => torus_patch_box(topo, face_id, t).or_else(|| Some(t.aabb())),
         // A NURBS face can bulge far past its boundary (a lofted wall
         // between its two rims); its control net bounds it.
         FaceSurface::Nurbs(n) => {
@@ -7305,16 +7580,21 @@ fn compute_face_bbox(topo: &Topology, face_id: FaceId, tol: Tolerance) -> Result
 /// seams, and the arcs between its seam points are the face's. Both read the
 /// wire's edges exactly (`torus_edge_reach`); a wire with an edge that does
 /// not read so takes the whole torus's box. `None` on a horn or spindle
-/// torus, whose far sheet's points do not project to their own angles.
+/// torus where an edge ends on the far sheet, past the axis, whose points do
+/// not project to their own angles; a face whose edges end on the near sheet
+/// (the round of a rim wider than half the rim) reads as a ring's does.
 pub(super) fn torus_patch_box(
     topo: &Topology,
     face_id: FaceId,
     torus: &brepkit_math::surfaces::ToroidalSurface,
 ) -> Option<Aabb3> {
     use std::f64::consts::TAU;
-    if torus.major_radius() <= torus.minor_radius() {
-        return None;
-    }
+    let folds = torus.major_radius() <= torus.minor_radius();
+    let near = Tolerance::new().linear * torus.minor_radius().max(1.0);
+    let on_near_sheet = |p: Point3| {
+        let (u, v) = torus.project_point(p);
+        (torus.evaluate(u, v) - p).length() <= near
+    };
     let face = topo.face(face_id).ok()?;
     let (mut ring, mut tube, mut steps) = (Vec::new(), Vec::new(), Vec::new());
     let mut first: Option<(f64, f64)> = None;
@@ -7324,6 +7604,9 @@ pub(super) fn torus_patch_box(
             topo.vertex(edge.start()).ok()?.point(),
             topo.vertex(edge.end()).ok()?.point(),
         );
+        if folds && !(on_near_sheet(ends.0) && on_near_sheet(ends.1)) {
+            return None;
+        }
         let Some(reach) = torus_edge_reach(torus, edge.curve(), ends, oe.is_forward()) else {
             return Some(torus.aabb());
         };
@@ -9877,6 +10160,43 @@ fn closed_circle_crosses_face_boundaries(
 /// only the non-plane face's crossings are used — those surfaces keep
 /// full closed section circles for the periodic band splitter, and
 /// their seam-line hit must not combine with plane-boundary hits.
+/// `pieces + 1` even samples of `0..=1`, with one more wherever `gap` turns
+/// between them past zero by more than `clear`: a long edge can cross a small
+/// circle and come back within one piece, the gap keeping its sign at both of
+/// the piece's ends.
+fn samples_with_dips(gap: &impl Fn(f64) -> f64, pieces: u32, clear: f64) -> Vec<f64> {
+    let even: Vec<f64> = (0..=pieces)
+        .map(|k| f64::from(k) / f64::from(pieces))
+        .collect();
+    let gaps: Vec<f64> = even.iter().map(|&f| gap(f)).collect();
+    let mut samples = even.clone();
+    for (k, &g) in gaps.iter().enumerate() {
+        let (before, after) = (k.saturating_sub(1), (k + 1).min(gaps.len() - 1));
+        // The gap is least about here, on one side of zero.
+        if [gaps[before], gaps[after]]
+            .iter()
+            .any(|n| n * g <= 0.0 || n.abs() < g.abs())
+        {
+            continue;
+        }
+        let (mut lo, mut hi) = (even[before], even[after]);
+        for _ in 0..80 {
+            let third = (hi - lo) / 3.0;
+            if gap(lo + third) * g.signum() < gap(hi - third) * g.signum() {
+                hi -= third;
+            } else {
+                lo += third;
+            }
+        }
+        let turn = f64::midpoint(lo, hi);
+        if gap(turn) * g.signum() < -clear {
+            samples.push(turn);
+        }
+    }
+    samples.sort_by(f64::total_cmp);
+    samples
+}
+
 /// Whether a closed section circle leaves a plane face: crosses a LINE
 /// boundary edge at a point interior to that edge (not at a shared endpoint),
 /// or runs off the face elsewhere.
@@ -9920,11 +10240,9 @@ fn circle_exits_plane_boundary(
                 let (t0, t1) = curve.domain_with_endpoints(sp, ep);
                 let at = |f: f64| curve.evaluate_with_endpoints((t1 - t0).madd(f, t0), sp, ep);
                 let off = |f: f64| (at(f) - circle.center()).length() - circle.radius();
-                for k in 0..PIECES {
-                    let (mut lo, mut hi) = (
-                        f64::from(k) / f64::from(PIECES),
-                        f64::from(k + 1) / f64::from(PIECES),
-                    );
+                let samples = samples_with_dips(&off, PIECES, tol.linear * 10.0);
+                for w in samples.windows(2) {
+                    let (mut lo, mut hi) = (w[0], w[1]);
                     let (mut f_lo, f_hi) = (off(lo), off(hi));
                     if f_lo * f_hi >= 0.0 {
                         continue;
@@ -10196,11 +10514,9 @@ fn circle_face_hits(
                 if in_plane && off_circle(mid) > tol.linear * 10.0 {
                     let clear = tol.linear * 10.0;
                     let gap = |f: f64| (at(f) - circle.center()).length() - circle.radius();
-                    for k in 0..PIECES {
-                        let (mut lo, mut hi) = (
-                            f64::from(k) / f64::from(PIECES),
-                            f64::from(k + 1) / f64::from(PIECES),
-                        );
+                    let samples = samples_with_dips(&gap, PIECES, clear);
+                    for w in samples.windows(2) {
+                        let (mut lo, mut hi) = (w[0], w[1]);
                         let (mut g_lo, g_hi) = (gap(lo), gap(hi));
                         if g_lo * g_hi >= 0.0 || g_lo.abs() <= clear || g_hi.abs() <= clear {
                             continue;
@@ -12963,6 +13279,62 @@ mod tests {
             }
         }
         assert!(bound.min.z() > -1e-9, "{bound:?}");
+    }
+
+    /// The round of a rim of radius 10 at 7: the quarter of a torus of ring
+    /// radius 3 and tube radius 7 from its outer equator to its top, a whole
+    /// turn about an axis off the world's. It bulges past both circles that
+    /// bound it, and its box holds the bulge but not the whole torus.
+    #[test]
+    fn a_spindle_torus_band_keeps_its_bulge_and_a_tight_box() {
+        use brepkit_math::curves::Circle3D;
+        use brepkit_math::surfaces::ToroidalSurface;
+        use brepkit_topology::face::Face;
+        use brepkit_topology::wire::{OrientedEdge, Wire};
+        let axis = Vec3::new(-0.6, 0.8, 0.0);
+        let centre = Point3::new(1.0, 2.0, 3.0);
+        let torus = ToroidalSurface::with_axis(centre, 3.0, 7.0, axis).unwrap();
+        let (z, x) = (torus.z_axis(), torus.x_axis());
+        let mut topo = Topology::new();
+        let low = topo.add_vertex(Vertex::new(centre + x * 10.0, 1e-7));
+        let high = topo.add_vertex(Vertex::new(centre + x * 3.0 + z * 7.0, 1e-7));
+        let circle = |c: Point3, n: Vec3, r: f64| {
+            EdgeCurve::Circle(Circle3D::new_with_ref(c, n, r, x).unwrap())
+        };
+        let equator = topo.add_edge(Edge::new(low, low, circle(centre, z, 10.0)));
+        let top = topo.add_edge(Edge::new(high, high, circle(centre + z * 7.0, z, 3.0)));
+        let meridian = circle(centre + x * 3.0, x.cross(z), 7.0);
+        let seam = topo.add_edge(Edge::new(low, high, meridian));
+        let wire = topo.add_wire(
+            Wire::new(
+                vec![
+                    OrientedEdge::new(equator, true),
+                    OrientedEdge::new(seam, true),
+                    OrientedEdge::new(top, false),
+                    OrientedEdge::new(seam, false),
+                ],
+                true,
+            )
+            .unwrap(),
+        );
+        let face = topo.add_face(Face::new(wire, vec![], FaceSurface::Torus(torus.clone())));
+        let bound = compute_face_bbox(&topo, face, Tolerance::new()).unwrap();
+        for i in 0..=64 {
+            for j in 0..=16 {
+                let u = std::f64::consts::TAU * f64::from(i) / 64.0;
+                let v = std::f64::consts::FRAC_PI_2 * f64::from(j) / 16.0;
+                let p = torus.evaluate(u, v);
+                assert!(
+                    bound.expanded(1e-9).contains_point(p),
+                    "{p:?} off {bound:?}"
+                );
+            }
+        }
+        let whole = torus.aabb();
+        assert!(
+            bound.min.y() > whole.min.y() + 1.0,
+            "{bound:?} in {whole:?}"
+        );
     }
 
     /// A face of a ring (10, 2) whose outer wire is one closed spline: a
@@ -16340,5 +16712,109 @@ mod tests {
                 && raw.t_range.1 - t > 0.0,
             "a half of the section at {t} has no length"
         );
+    }
+
+    /// A section along y = x^2 / 1000 that grazes into the corner at the
+    /// origin, where a side of one face crosses a side of the other, the
+    /// trim having stopped it at x = 1. Its end there runs on to the corner,
+    /// but not where the section's next piece starts from it.
+    #[test]
+    fn a_grazing_end_runs_on_to_its_corner_unless_the_next_piece_starts_there() {
+        let mut topo = Topology::new();
+        let mut arena = GfaArena::new();
+        let tol = Tolerance::new();
+        let square = |topo: &mut Topology, corners: [(f64, f64); 4]| {
+            let vs =
+                corners.map(|(x, y)| topo.add_vertex(Vertex::new(Point3::new(x, y, 0.0), 1e-7)));
+            let edges = [0, 1, 2, 3]
+                .map(|k| topo.add_edge(Edge::new(vs[k], vs[(k + 1) % 4], EdgeCurve::Line)));
+            let wire = topo.add_wire(
+                brepkit_topology::wire::Wire::new(
+                    edges
+                        .iter()
+                        .map(|&e| brepkit_topology::wire::OrientedEdge::new(e, true))
+                        .collect(),
+                    true,
+                )
+                .unwrap(),
+            );
+            let plane = FaceSurface::Plane {
+                normal: Vec3::new(0.0, 0.0, 1.0),
+                d: 0.0,
+            };
+            let face = topo.add_face(brepkit_topology::face::Face::new(wire, vec![], plane));
+            (face, edges[0])
+        };
+        let (fa, along) = square(
+            &mut topo,
+            [(-5.0, 0.0), (15.0, 0.0), (15.0, 9.0), (-5.0, 9.0)],
+        );
+        let (fb, across) = square(
+            &mut topo,
+            [(0.0, 5.0), (0.0, -5.0), (15.0, -5.0), (15.0, 5.0)],
+        );
+        let corner = topo.add_vertex(Vertex::new(Point3::new(0.0, 0.0, 0.0), 1e-7));
+        arena.interference.ee.push(Interference::EE {
+            e1: along,
+            e2: across,
+            new_vertex: Some(corner),
+            common_pave_block: None,
+        });
+        let curve = brepkit_math::nurbs::curve::NurbsCurve::new(
+            2,
+            vec![0.0, 0.0, 0.0, 10.0, 10.0, 10.0],
+            vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(5.0, 0.0, 0.0),
+                Point3::new(10.0, 0.1, 0.0),
+            ],
+            vec![1.0; 3],
+        )
+        .unwrap();
+        let piece = |t0: f64, t1: f64| {
+            let (p_start, p_end) = (curve.evaluate(t0), curve.evaluate(t1));
+            RawCurve {
+                curve: EdgeCurve::NurbsCurve(curve.clone()),
+                bbox: Aabb3::from_points([p_start, p_end]),
+                t_range: (t0, t1),
+                p_start,
+                p_end,
+            }
+        };
+        let (short, rest) = (piece(1.0, 10.0), piece(0.0, 1.0));
+        let ends = |raws: &[&RawCurve]| -> Vec<Point3> {
+            raws.iter().flat_map(|r| [r.p_start, r.p_end]).collect()
+        };
+
+        let mut alone = short.clone();
+        run_on_to_grazed_junctions(&topo, &arena, (fa, fb), &mut alone, &ends(&[&short]), tol);
+        assert!(
+            alone.t_range.0.abs() < 1e-9,
+            "stopped at {:?}",
+            alone.t_range
+        );
+        assert!((alone.p_start - Point3::new(0.0, 0.0, 0.0)).length() < 1e-12);
+
+        let mut cut = short.clone();
+        let both = ends(&[&short, &rest]);
+        run_on_to_grazed_junctions(&topo, &arena, (fa, fb), &mut cut, &both, tol);
+        assert!(
+            (cut.t_range.0 - 1.0).abs() < 1e-12,
+            "the piece runs over the next one, to {:?}",
+            cut.t_range
+        );
+    }
+
+    /// A gap that dips past zero and back between two samples gets a sample
+    /// at its turn; one that only reaches zero there does not.
+    #[test]
+    fn a_dip_between_two_samples_is_sampled_at_its_turn() {
+        let dip = |least: f64| move |f: f64| (f - 0.4937).powi(2) + least;
+        let found = samples_with_dips(&dip(-1e-5), 64, 1e-6);
+        assert_eq!(found.len(), 66);
+        assert!(found.iter().any(|f| (f - 0.4937).abs() < 1e-6));
+        let other_side = |f: f64| -dip(-1e-5)(f);
+        assert_eq!(samples_with_dips(&other_side, 64, 1e-6).len(), 66);
+        assert_eq!(samples_with_dips(&dip(0.0), 64, 1e-6).len(), 65);
     }
 }

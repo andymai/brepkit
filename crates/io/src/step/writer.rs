@@ -757,7 +757,7 @@ fn compute_knot_multiplicities(knots: &[f64]) -> (Vec<u32>, Vec<f64>) {
     let mut count = 1u32;
 
     for &k in &knots[1..] {
-        if (k - current).abs() < 1e-10 {
+        if (k - current).abs() < super::SAME_KNOT {
             count += 1;
         } else {
             mults.push(count);

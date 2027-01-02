@@ -686,6 +686,7 @@ pub(super) fn integrate_by_boundary<S: ParametricSurface>(
     };
     let mut total = [0.0; 8];
     let (mut turns_sum, mut winds, mut patch, mut holes) = (0_i64, false, false, true);
+    let mut tube_turns_sum = 0.0;
     for wire in wires {
         let first = wire.first()?;
         let first_walk = Walk::new(first.curve, first.start, first.end);
@@ -876,6 +877,7 @@ pub(super) fn integrate_by_boundary<S: ParametricSurface>(
                 return None;
             }
             add(&mut total, &acc, 1.0);
+            tube_turns_sum += tube_turns;
             winds = true;
             continue;
         }
@@ -891,6 +893,11 @@ pub(super) fn integrate_by_boundary<S: ParametricSurface>(
         winds |= turns != 0;
         patch |= turns == 0 && twice_area > AREA_SLACK;
         holes &= turns == 0 && twice_area < -AREA_SLACK;
+    }
+    // Wires that together wind round the tube bound no region, as nothing
+    // there takes up their turns.
+    if tube_turns_sum != 0.0 {
+        return None;
     }
     // A total of one turn holds the high pole (the face on the wire's left,
     // toward growing `v`), minus one the low; with none, a band or a patch
@@ -985,6 +992,69 @@ fn boundary_wires<'t>(
     wires_of(topo, &ids)
 }
 
+/// Whether a face passes the checks that come before the integral along its
+/// boundary, read at a few points: its wires read as [`boundary_wires`], and
+/// a B-spline surface has a [`closure`] and its edges lie on it.
+pub(super) fn reads_along_boundary(topo: &Topology, face: &Face) -> Result<bool, CheckError> {
+    let Some(wires) = boundary_wires(topo, face)? else {
+        return Ok(false);
+    };
+    let FaceSurface::Nurbs(s) = face.surface() else {
+        return Ok(true);
+    };
+    if closure(s).is_none() {
+        return Ok(false);
+    }
+    let reach = off_surface_reach(s);
+    Ok(wires.iter().flatten().all(|edge| {
+        edge_pieces(edge).into_iter().all(|(from, to)| {
+            let first = point_on_surface(s, edge, from, None, reach);
+            first.is_some_and(|uv| {
+                point_on_surface(s, edge, 0.5 * (from + to), Some(uv), reach).is_some()
+            })
+        })
+    }))
+}
+
+/// How far off a B-spline surface the points of a face's edges may lie.
+fn off_surface_reach(s: &NurbsSurface) -> f64 {
+    let ((u0, u1), (v0, v1)) = (s.domain_u(), s.domain_v());
+    let size = (s.evaluate(u1, v1) - s.evaluate(u0, v0))
+        .length()
+        .max((s.evaluate(u1, v0) - s.evaluate(u0, v1)).length());
+    1e-6 * size.max(1.0)
+}
+
+/// The `(u, v)` of an edge's point at `t`, by Newton from a neighbour's where
+/// that lands within `reach` of the surface, else by a search of the whole
+/// surface. `None` for a point off the surface.
+fn point_on_surface(
+    s: &NurbsSurface,
+    edge: &BoundaryEdge<'_>,
+    t: f64,
+    seed: Option<(f64, f64)>,
+    reach: f64,
+) -> Option<(f64, f64)> {
+    use brepkit_math::nurbs::projection::{
+        project_point_to_surface, project_point_to_surface_from,
+    };
+    let p = edge.curve.evaluate_with_endpoints(t, edge.start, edge.end);
+    // Far from the origin a point's own rounding passes a fixed tolerance:
+    // Newton could not settle, and every point of every edge would take the
+    // search.
+    let tolerance = 1e-12_f64.max(2e-14 * p.x().abs().max(p.y().abs()).max(p.z().abs()));
+    if let Some(seed) = seed
+        && let Ok(q) = project_point_to_surface_from(s, p, seed, tolerance)
+        && q.distance <= reach
+    {
+        return Some((q.u, q.v));
+    }
+    project_point_to_surface(s, p, tolerance)
+        .ok()
+        .filter(|q| q.distance <= reach)
+        .map(|q| (q.u, q.v))
+}
+
 /// [`boundary_wires`] for the wires `ids`.
 pub fn wires_of<'t>(
     topo: &'t Topology,
@@ -992,80 +1062,97 @@ pub fn wires_of<'t>(
 ) -> Result<Option<Vec<Vec<BoundaryEdge<'t>>>>, CheckError> {
     let mut wires = Vec::new();
     for &wid in ids {
-        let mut edges = Vec::new();
-        let mut cursor: Option<Point3> = None;
-        for oe in topo.wire(wid)?.edges() {
-            let edge = topo.edge(oe.edge())?;
-            let start = topo.vertex(edge.start())?.point();
-            let end = topo.vertex(edge.end())?.point();
-            let curve = edge.curve();
-            if edge.start() == edge.end() {
-                let spans = match curve {
-                    EdgeCurve::Circle(c) => {
-                        let at = c.project(start);
-                        vec![(at, at + TAU)]
-                    }
-                    EdgeCurve::Ellipse(e) => {
-                        let at = e.project(start);
-                        vec![(at, at + TAU)]
-                    }
-                    // A closed NURBS rim runs from its vertex to its domain's
-                    // end and on from its start back to the vertex.
-                    EdgeCurve::NurbsCurve(nc) => {
-                        let (u0, u1) = nc.domain();
-                        let at = crate::util::nurbs_seam_parameter(nc, start, u0, u1);
-                        vec![(at, u1), (u0, at)]
-                    }
-                    EdgeCurve::Line => return Ok(None),
-                };
-                let spans: Vec<(f64, f64)> = if oe.is_forward() {
-                    spans
-                } else {
-                    spans.into_iter().rev().map(|(a, b)| (b, a)).collect()
-                };
-                for (from, to) in spans {
-                    if (to - from).abs() > 0.0 {
-                        edges.push(BoundaryEdge {
-                            curve,
-                            start,
-                            end,
-                            from,
-                            to,
-                        });
-                    }
-                }
-                cursor = Some(start);
-                continue;
-            }
-            if matches!(curve, EdgeCurve::Line) && (end - start).length() < 1e-12 {
-                continue;
-            }
-            let (t0, t1) = curve.domain_with_endpoints(start, end);
-            let first = curve.evaluate_with_endpoints(t0, start, end);
-            let runs_start_to_end = (first - start).length() <= (first - end).length();
-            let forward = cursor.map_or_else(
-                || oe.is_forward(),
-                |c| (start - c).length() <= (end - c).length(),
-            );
-            let (from, to) = if forward == runs_start_to_end {
-                (t0, t1)
-            } else {
-                (t1, t0)
-            };
-            edges.push(BoundaryEdge {
-                curve,
-                start,
-                end,
-                from,
-                to,
-            });
-            cursor = Some(if forward { end } else { start });
+        let (edges, point_edge) = edges_along(topo, wid)?;
+        if point_edge {
+            return Ok(None);
         }
         if !edges.is_empty() {
             wires.push(edges);
         }
     }
     Ok(Some(wires))
+}
+
+/// A wire's edges as [`boundary_wires`] gives them, and whether the wire has
+/// a closed line, which is a point and not among them.
+pub fn edges_along(
+    topo: &Topology,
+    wid: brepkit_topology::wire::WireId,
+) -> Result<(Vec<BoundaryEdge<'_>>, bool), CheckError> {
+    let mut edges = Vec::new();
+    let mut point_edge = false;
+    let mut cursor: Option<Point3> = None;
+    for oe in topo.wire(wid)?.edges() {
+        let edge = topo.edge(oe.edge())?;
+        let start = topo.vertex(edge.start())?.point();
+        let end = topo.vertex(edge.end())?.point();
+        let curve = edge.curve();
+        if edge.start() == edge.end() {
+            let spans = match curve {
+                EdgeCurve::Circle(c) => {
+                    let at = c.project(start);
+                    vec![(at, at + TAU)]
+                }
+                EdgeCurve::Ellipse(e) => {
+                    let at = e.project(start);
+                    vec![(at, at + TAU)]
+                }
+                // A closed NURBS rim runs from its vertex to its domain's
+                // end and on from its start back to the vertex.
+                EdgeCurve::NurbsCurve(nc) => {
+                    let (u0, u1) = nc.domain();
+                    let at = crate::util::nurbs_seam_parameter(nc, start, u0, u1);
+                    vec![(at, u1), (u0, at)]
+                }
+                EdgeCurve::Line => {
+                    point_edge = true;
+                    vec![]
+                }
+            };
+            let spans: Vec<(f64, f64)> = if oe.is_forward() {
+                spans
+            } else {
+                spans.into_iter().rev().map(|(a, b)| (b, a)).collect()
+            };
+            for (from, to) in spans {
+                if (to - from).abs() > 0.0 {
+                    edges.push(BoundaryEdge {
+                        curve,
+                        start,
+                        end,
+                        from,
+                        to,
+                    });
+                }
+            }
+            cursor = Some(start);
+            continue;
+        }
+        if matches!(curve, EdgeCurve::Line) && (end - start).length() < 1e-12 {
+            continue;
+        }
+        let (t0, t1) = curve.domain_with_endpoints(start, end);
+        let first = curve.evaluate_with_endpoints(t0, start, end);
+        let runs_start_to_end = (first - start).length() <= (first - end).length();
+        let forward = cursor.map_or_else(
+            || oe.is_forward(),
+            |c| (start - c).length() <= (end - c).length(),
+        );
+        let (from, to) = if forward == runs_start_to_end {
+            (t0, t1)
+        } else {
+            (t1, t0)
+        };
+        edges.push(BoundaryEdge {
+            curve,
+            start,
+            end,
+            from,
+            to,
+        });
+        cursor = Some(if forward { end } else { start });
+    }
+    Ok((edges, point_edge))
 }
 
 /// Points along every wire, sixty-five to an edge.
@@ -1729,9 +1816,6 @@ pub(super) fn nurbs_face_by_boundary(
     sign: f64,
     about: Vec3,
 ) -> Result<Option<FaceContribution>, CheckError> {
-    use brepkit_math::nurbs::projection::{
-        project_point_to_surface, project_point_to_surface_from,
-    };
     const DEPTH: u32 = 24;
     let FaceSurface::Nurbs(s) = face.surface() else {
         return Ok(None);
@@ -1757,7 +1841,7 @@ pub(super) fn nurbs_face_by_boundary(
     let size = (s.evaluate(u1, v1) - s.evaluate(u0, v0))
         .length()
         .max((s.evaluate(u1, v0) - s.evaluate(u0, v1)).length());
-    let reach = 1e-6 * size.max(1.0);
+    let reach = off_surface_reach(s);
     // Where an integrand vanishes (along an edge at the start of `u`) its
     // halves agree only to rounding.
     let floor = 1e-14 * size.powi(3);
@@ -1827,24 +1911,8 @@ pub(super) fn nurbs_face_by_boundary(
         Some(acc)
     };
     let gauss = gauss_legendre_points(8);
-    // A point's `(u, v)` by Newton from a neighbour's where that lands on the
-    // surface, else by a search of the whole surface.
-    let on = |edge: &BoundaryEdge<'_>, t: f64, seed: Option<(f64, f64)>| -> Option<(f64, f64)> {
-        let p = edge.curve.evaluate_with_endpoints(t, edge.start, edge.end);
-        // Far from the origin a point's own rounding passes a fixed
-        // tolerance: Newton could not settle, and every point of every edge
-        // would take the search.
-        let tolerance = 1e-12_f64.max(2e-14 * p.x().abs().max(p.y().abs()).max(p.z().abs()));
-        if let Some(seed) = seed
-            && let Ok(q) = project_point_to_surface_from(s, p, seed, tolerance)
-            && q.distance <= reach
-        {
-            return Some((q.u, q.v));
-        }
-        project_point_to_surface(s, p, tolerance)
-            .ok()
-            .filter(|q| q.distance <= reach)
-            .map(|q| (q.u, q.v))
+    let on = |edge: &BoundaryEdge<'_>, t: f64, seed: Option<(f64, f64)>| {
+        point_on_surface(s, edge, t, seed, reach)
     };
     // Every edge cut into pieces, with the wire it is in: each piece is
     // integrated on its own, from its own seed, so the pieces can be taken at

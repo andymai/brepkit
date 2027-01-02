@@ -887,11 +887,10 @@ pub fn edge_curve_is_straight(curve: &EdgeCurve) -> bool {
             if len < 1e-12 {
                 return false;
             }
+            let dir = chord * (1.0 / len);
             pts.iter().all(|p| {
                 let v = *p - *first;
-                let along = v.dot(chord) / len;
-                let dev_sq = along.madd(-along, v.dot(v));
-                dev_sq < 1e-14
+                (v - dir * v.dot(dir)).length() < 1e-7
             })
         }
         EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_) => false,
@@ -14654,7 +14653,7 @@ pub fn section_meetings(
 
 /// Whether two curves, each read from `start` to `end` the way it is
 /// stored, with ends within `tol` of each other either way round, are proved
-/// one curve within `tol` by [`same_section_curve`].
+/// one curve within `tol` by a bound over their whole length.
 #[must_use]
 pub fn curves_one_curve(
     (a, a_start, a_end): (&EdgeCurve, Point3, Point3),
@@ -15102,43 +15101,54 @@ fn nurbs_paths_apart_counted(
         }
         s
     };
-    let match_t = |t: f64| near(n, m.evaluate(t), across(t), (n0, n1));
-    let mut cuts: Vec<(f64, f64)> = vec![(m0, n0), (m1, n1)];
+    let along_m = m1 > m0;
+    let along_n = n1 > n0;
+    let mut cuts: Vec<(f64, f64)> = Vec::with_capacity(m_knots.len() + n_knots.len() + 2);
+    cuts.push(if along_m { (m0, n0) } else { (m1, n1) });
     if aligned {
         // Each knot is cut against its partner, both read as they are.
         cuts.extend(m_knots.iter().copied().zip(n_in_order.iter().copied()));
     } else {
-        for &k in &m_knots {
-            cuts.push((k, match_t(k)));
+        let mut of_m = m_knots
+            .iter()
+            .map(|&k| (k, near(n, m.evaluate(k), across(k), (n0, n1))))
+            .peekable();
+        let mut of_n = n_in_order
+            .iter()
+            .map(|&k| (near(m, n.evaluate(k), back(k), (m0, m1)), k))
+            .peekable();
+        let before = |x: (f64, f64), y: (f64, f64)| {
+            x.0 < y.0
+                && if along_n == along_m {
+                    x.1 < y.1
+                } else {
+                    x.1 > y.1
+                }
+        };
+        // A knot of `m` and one of `n` that nearly meet can each find its
+        // nearest point past the other: they are one cut, at the two knots.
+        while let (Some(&x), Some(&y)) = (of_m.peek(), of_n.peek()) {
+            if before(x, y) {
+                cuts.extend(of_m.next());
+            } else if before(y, x) {
+                cuts.extend(of_n.next());
+            } else {
+                cuts.push((x.0, y.1));
+                of_m.next();
+                of_n.next();
+            }
         }
-        for &k in &n_knots {
-            cuts.push((near(m, n.evaluate(k), back(k), (m0, m1)), k));
-        }
+        cuts.extend(of_m);
+        cuts.extend(of_n);
     }
-    let forward_m = m1 > m0;
-    cuts.sort_by(|x, y| {
-        if forward_m {
-            x.0.total_cmp(&y.0)
-        } else {
-            y.0.total_cmp(&x.0)
-        }
-    });
-    // Two cuts at one parameter of `m` are one only where they read one
-    // parameter of `n` to rounding; else a piece of `n` would go unread.
-    if cuts
-        .windows(2)
-        .any(|w| same(w[0].0, w[1].0) && !rounding_apart(w[0].1, w[1].1))
-    {
-        return (f64::NAN, 0);
-    }
-    cuts.dedup_by(|x, y| same(x.0, y.0));
-    let rising_n = n1 > n0;
+    cuts.push(if along_m { (m1, n1) } else { (m0, n0) });
     if cuts.windows(2).any(|w| {
-        if rising_n {
-            w[1].1 < w[0].1
-        } else {
-            w[1].1 > w[0].1
-        }
+        w[1].0 < w[0].0
+            || if along_n == along_m {
+                w[1].1 < w[0].1
+            } else {
+                w[1].1 > w[0].1
+            }
     }) {
         return (f64::NAN, 0);
     }
@@ -16224,6 +16234,34 @@ mod tests {
     use brepkit_math::curves2d::Line2D;
     use brepkit_math::vec::Vec2;
     use brepkit_topology::test_utils::make_unit_square_face;
+
+    /// A spline whose control points lie on one line reads as straight
+    /// however long it is and whichever way it runs, and one bent by 1e-6
+    /// reads as curved.
+    #[test]
+    fn a_straight_spline_reads_straight_at_any_length() {
+        use brepkit_math::nurbs::curve::NurbsCurve;
+        let spline = |length: f64, turn: f64, bend: f64| {
+            let along = Vec3::new(turn.cos() * 0.8, turn.sin() * 0.8, 0.6);
+            let aside = Vec3::new(-turn.sin(), turn.cos(), 0.0);
+            let from = Point3::new(1.3, -7.7, 20.1);
+            let points = [(0.0, 0.0), (0.3, bend), (1.0, 0.0)]
+                .map(|(s, off)| from + along * (length * s) + aside * off);
+            let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+            let curve = NurbsCurve::new(2, knots, points.to_vec(), vec![1.0; 3]).unwrap();
+            EdgeCurve::NurbsCurve(curve)
+        };
+        let misread = [5.0, 42.0, 500.0, 5000.0].map(|length| {
+            (0..100)
+                .map(|k| f64::from(k) * 0.063)
+                .filter(|&turn| {
+                    !edge_curve_is_straight(&spline(length, turn, 0.0))
+                        || edge_curve_is_straight(&spline(length, turn, 1e-6))
+                })
+                .count()
+        });
+        assert_eq!(misread, [0; 4], "of 100 directions at each length");
+    }
 
     fn dummy_pcurve() -> brepkit_math::curves2d::Curve2D {
         brepkit_math::curves2d::Curve2D::Line(
@@ -22627,6 +22665,45 @@ mod tests {
                 one(&weave, &aside, 1e-5) && one(&aside, &weave, 1e-5),
                 "{name}"
             );
+        }
+    }
+
+    /// Splines fitted to one half circle through 150 and 200 points have a
+    /// knot in common every fiftieth of the way, and each is the other's
+    /// nearest only to the fit's own error. They are one curve, and one raised
+    /// by twice the tolerance is another.
+    #[test]
+    fn splines_fitted_apart_with_knots_that_nearly_meet_are_one_curve() {
+        use brepkit_math::nurbs::fitting::interpolate;
+        let fit = |n: u32, lift: f64, back: bool| {
+            let mut points: Vec<Point3> = (0..=n)
+                .map(|k| {
+                    let (sin, cos) = (std::f64::consts::PI * f64::from(k) / f64::from(n)).sin_cos();
+                    Point3::new(5.0 * cos, 5.0 * sin, lift)
+                })
+                .collect();
+            if back {
+                points.reverse();
+            }
+            let ends = (points[0], points[points.len() - 1]);
+            (
+                EdgeCurve::NurbsCurve(interpolate(&points, 3).unwrap()),
+                ends,
+            )
+        };
+        for (n, m) in [(150, 200), (200, 150), (180, 200)] {
+            for back in [false, true] {
+                let ((a, (a0, a1)), (b, (b0, b1))) = (fit(n, 0.0, false), fit(m, 0.0, back));
+                assert!(
+                    curves_one_curve((&a, a0, a1), (&b, b0, b1), 1e-5),
+                    "{n} {m} {back}"
+                );
+                let (up, (u0, u1)) = fit(m, 2e-5, back);
+                assert!(
+                    !curves_one_curve((&a, a0, a1), (&up, u0, u1), 1e-5),
+                    "{n} {m} {back}"
+                );
+            }
         }
     }
 

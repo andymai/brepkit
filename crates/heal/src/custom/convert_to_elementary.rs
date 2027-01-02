@@ -223,13 +223,21 @@ pub fn convert_edges_to_elementary(
             // Already analytic — nothing to convert.
             EdgeCurve::Line | EdgeCurve::Circle(_) | EdgeCurve::Ellipse(_) => continue,
         };
+        let start = topo.vertex(edge.start())?.point();
+        let end = topo.vertex(edge.end())?.point();
+        let (t0, t1) = edge.curve().domain_with_endpoints(start, end);
+        // An arc runs counter-clockwise about its normal from its edge's start
+        // to its end, and the recognized normal is taken along the spline.
+        let turn = if t1 < t0 { -1.0 } else { 1.0 };
         match recognize_curve(&nurbs, tolerance.linear) {
             RecognizedCurve::Circle {
                 center,
                 normal,
                 radius,
             } => {
-                if let Ok(c) = Circle3D::new(center, normal, radius) {
+                // A closed circle edge starts at its frame's x-axis.
+                let to_start = start - center;
+                if let Ok(c) = Circle3D::new_with_ref(center, normal * turn, radius, to_start) {
                     let edge_mut = topo.edge_mut(eid)?;
                     edge_mut.set_curve(EdgeCurve::Circle(c));
                     converted += 1;
@@ -238,17 +246,13 @@ pub fn convert_edges_to_elementary(
             RecognizedCurve::Ellipse {
                 center,
                 normal,
-                u_axis: _,
+                u_axis,
                 semi_major,
                 semi_minor,
             } => {
-                // Ellipse3D::new takes (center, normal, semi_major, semi_minor)
-                // and derives u_axis internally from the normal via
-                // Frame3::from_normal — so the recognized u_axis isn't
-                // directly used (the analytic form's frame may differ
-                // from the recognizer's, but both describe the same
-                // ellipse SET in 3D).
-                if let Ok(e) = Ellipse3D::new(center, normal, semi_major, semi_minor) {
+                if let Ok(e) =
+                    Ellipse3D::new_with_ref(center, normal * turn, semi_major, semi_minor, u_axis)
+                {
                     let edge_mut = topo.edge_mut(eid)?;
                     edge_mut.set_curve(EdgeCurve::Ellipse(e));
                     converted += 1;
@@ -280,7 +284,9 @@ pub fn convert_edges_to_elementary(
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
-    use brepkit_geometry::convert::curve_to_nurbs::circle_to_nurbs;
+    use brepkit_geometry::convert::curve_to_nurbs::{circle_to_nurbs, ellipse_to_nurbs};
+    use brepkit_math::nurbs::curve::NurbsCurve;
+    use brepkit_math::nurbs::projection::project_point_to_curve;
     use brepkit_math::vec::{Point3, Vec3};
     use brepkit_topology::edge::Edge;
     use brepkit_topology::face::Face;
@@ -334,6 +340,84 @@ mod tests {
                 );
             }
             other => panic!("expected Circle, got {other:?}"),
+        }
+    }
+
+    /// A solid of one plane face bounded by an edge from `curve(t0)` to
+    /// `curve(t1)` along `curve`.
+    fn solid_on_edge(
+        topo: &mut Topology,
+        curve: &NurbsCurve,
+        (t0, t1): (f64, f64),
+    ) -> (SolidId, EdgeId) {
+        let ends = [t0, t1].map(|t| curve.evaluate(t));
+        let start = topo.add_vertex(Vertex::new(ends[0], 1e-7));
+        let end = if (ends[0] - ends[1]).length() < 1e-9 {
+            start
+        } else {
+            topo.add_vertex(Vertex::new(ends[1], 1e-7))
+        };
+        let edge_id = topo.add_edge(Edge::new(start, end, EdgeCurve::NurbsCurve(curve.clone())));
+        let mut boundary = vec![OrientedEdge::new(edge_id, true)];
+        if start != end {
+            let chord = topo.add_edge(Edge::new(end, start, EdgeCurve::Line));
+            boundary.push(OrientedEdge::new(chord, true));
+        }
+        let wid = topo.add_wire(Wire::new(boundary, true).unwrap());
+        let face_id = topo.add_face(Face::new(
+            wid,
+            vec![],
+            FaceSurface::Plane {
+                normal: Vec3::new(0.0, 0.0, 1.0),
+                d: 0.0,
+            },
+        ));
+        let shell_id = topo.add_shell(Shell::new(vec![face_id]).unwrap());
+        (topo.add_solid(Solid::new(shell_id, vec![])), edge_id)
+    }
+
+    #[test]
+    fn a_converted_edge_runs_along_its_spline_between_the_same_ends() {
+        let center = Point3::new(3.0, -2.0, 1.0);
+        let normal = Vec3::new(0.0, 0.0, 1.0);
+        let full = std::f64::consts::TAU;
+        for angle in [0.0_f64, 0.7, std::f64::consts::FRAC_PI_2, 2.5] {
+            let (sin, cos) = angle.sin_cos();
+            let major = Vec3::new(cos, sin, 0.0);
+            let ellipse = Ellipse3D::new_with_ref(center, normal, 5.0, 2.0, major).unwrap();
+            let circle = Circle3D::new_with_ref(center, normal, 5.0, major).unwrap();
+            for (from, to) in [(0.0, full), (0.3, 1.4), (1.0, 5.5)] {
+                for curve in [
+                    ellipse_to_nurbs(&ellipse, from, to).unwrap(),
+                    circle_to_nurbs(&circle, from, to).unwrap(),
+                ] {
+                    let (d0, d1) = curve.domain();
+                    for span in [(d0, d1), (d1, d0)] {
+                        let case = format!("axis at {angle}, arc {from}..{to}, span {span:?}");
+                        let mut topo = Topology::new();
+                        let (solid, edge_id) = solid_on_edge(&mut topo, &curve, span);
+                        let n = convert_edges_to_elementary(&mut topo, solid, &Tolerance::new());
+                        assert_eq!(n.unwrap(), 1, "{case}");
+
+                        let edge = topo.edge(edge_id).unwrap();
+                        assert!(
+                            matches!(edge.curve(), EdgeCurve::Ellipse(_) | EdgeCurve::Circle(_)),
+                            "{case}"
+                        );
+                        let start = topo.vertex(edge.start()).unwrap().point();
+                        let end = topo.vertex(edge.end()).unwrap().point();
+                        let (t0, t1) = edge.curve().domain_with_endpoints(start, end);
+                        let at = |t| edge.curve().evaluate_with_endpoints(t, start, end);
+                        assert!((at(t0) - start).length() < 1e-6, "{case}: start");
+                        assert!((at(t1) - end).length() < 1e-6, "{case}: end");
+                        for k in 0..=8 {
+                            let p = at(t0 + (t1 - t0) * f64::from(k) / 8.0);
+                            let off = project_point_to_curve(&curve, p, 1e-9).unwrap().distance;
+                            assert!(off < 1e-6, "{case}: {p:?} is {off} off the spline");
+                        }
+                    }
+                }
+            }
         }
     }
 

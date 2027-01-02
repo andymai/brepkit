@@ -125,7 +125,17 @@ pub fn try_analytic_fillet(
     face2: FaceId,
 ) -> Result<Option<StripeResult>, BlendError> {
     match (surf1, surf2) {
-        (FaceSurface::Plane { normal: n1, d: _d1 }, FaceSurface::Plane { normal: n2, d: _d2 }) => {
+        (FaceSurface::Plane { normal: n1, d: d1 }, FaceSurface::Plane { normal: n2, d: d2 }) => {
+            // The cylinder runs along the edge, which has to be where the
+            // planes meet: a round resting on a face the edge does not lie
+            // on (past a switch of support over a crease) is walked.
+            for s in [0.0, spine.length()] {
+                let p = spine.evaluate(topo, s)?;
+                let p = Vec3::new(p.x(), p.y(), p.z());
+                if (n1.dot(p) - d1).abs().max((n2.dot(p) - d2).abs()) > 1e-2 * radius {
+                    return Ok(None);
+                }
+            }
             let result = plane_plane_fillet(spine, topo, *n1, *n2, radius, face1, face2)?;
             Ok(Some(result))
         }
@@ -461,6 +471,44 @@ pub fn material_side_witness(
     Ok(extreme)
 }
 
+/// How far a straight edge's end may stand off the line its two planes meet
+/// in for the round to follow that line: a file's vertex stands off its edges
+/// by up to its tolerance, and the edge, drawn between its vertices, with it.
+const VERTEX_OFF_PLANES: f64 = 1e-4;
+
+/// `point`, an end of the edge the plane faces `f1` and `f2` share, moved
+/// square on to the line they meet in. As it was where it lies on both
+/// already, stands farther off than a file's tolerance, or a face is not a
+/// plane.
+fn onto_both_planes(
+    topo: &Topology,
+    f1: FaceId,
+    f2: FaceId,
+    point: Point3,
+) -> Result<Point3, BlendError> {
+    let (FaceSurface::Plane { normal: n1, d: d1 }, FaceSurface::Plane { normal: n2, d: d2 }) =
+        (topo.face(f1)?.surface(), topo.face(f2)?.surface())
+    else {
+        return Ok(point);
+    };
+    let to = Vec3::new(point.x(), point.y(), point.z());
+    let (off1, off2) = (d1 - n1.dot(to), d2 - n2.dot(to));
+    if off1.abs().max(off2.abs()) <= 1e-9 {
+        return Ok(point);
+    }
+    let (a, b, c) = (n1.dot(*n1), n1.dot(*n2), n2.dot(*n2));
+    let det = a * c - b * b;
+    if det <= 1e-12 * a * c {
+        return Ok(point);
+    }
+    let shift = *n1 * ((off1 * c - off2 * b) / det) + *n2 * ((off2 * a - off1 * b) / det);
+    Ok(if shift.length() <= VERTEX_OFF_PLANES {
+        point + shift
+    } else {
+        point
+    })
+}
+
 fn plane_plane_fillet(
     spine: &Spine,
     topo: &Topology,
@@ -470,9 +518,27 @@ fn plane_plane_fillet(
     face1: FaceId,
     face2: FaceId,
 ) -> Result<StripeResult, BlendError> {
-    let p_start = spine.evaluate(topo, 0.0)?;
-    let p_end = spine.evaluate(topo, spine.length())?;
-    let tangent = spine.tangent(topo, 0.0)?;
+    let (from, to) = (
+        spine.evaluate(topo, 0.0)?,
+        spine.evaluate(topo, spine.length())?,
+    );
+    // Rounds between planes that end at one vertex meet there, each where the
+    // others do; and one end moved without the other would turn the round.
+    let end = |point: Point3| {
+        if spine.on_faces() == [true, true] {
+            onto_both_planes(topo, face1, face2, point)
+        } else {
+            Ok(point)
+        }
+    };
+    let (p_start, p_end) = (end(from)?, end(to)?);
+    // Not read again off a line left as it was.
+    let tangent = if p_start == from && p_end == to {
+        spine.tangent(topo, 0.0)?
+    } else {
+        crate::spine::note_allowance();
+        (p_end - p_start).normalize()?
+    };
 
     let half_angle = dihedral_half_angle(n1, n2);
     let sin_half = half_angle.sin();
@@ -585,6 +651,76 @@ fn plane_plane_fillet(
         sections: vec![section_start, section_end],
     };
 
+    Ok(StripeResult {
+        stripe,
+        new_edges: Vec::new(),
+    })
+}
+
+/// A round between two planes as the cylinder through the ball centres
+/// `c_start` and `c_end` (at the spine's start and end), each ball touching
+/// both planes; `n1` and `n2` are the planes' outward normals. For a round
+/// whose spine is not where the planes meet (it rests past a switch of
+/// support on a face its edge does not lie on).
+///
+/// # Errors
+///
+/// Geometry.
+#[allow(clippy::too_many_arguments)]
+pub fn plane_plane_fillet_between(
+    spine: &Spine,
+    n1: Vec3,
+    n2: Vec3,
+    c_start: Point3,
+    c_end: Point3,
+    radius: f64,
+    face1: FaceId,
+    face2: FaceId,
+) -> Result<StripeResult, BlendError> {
+    let axis = (c_end - c_start).normalize()?;
+    let cylinder = CylindricalSurface::new(c_start, axis, radius)?;
+    let (c1_start, c1_end) = (c_start + n1 * radius, c_end + n1 * radius);
+    let (c2_start, c2_end) = (c_start + n2 * radius, c_end + n2 * radius);
+    let pcurve = |n: Vec3, a: Point3, b: Point3| -> Result<Curve2D, BlendError> {
+        let adapter = crate::builder_utils::PlaneAdapter::from_normal_and_d(-n, 0.0);
+        let (u0, v0) = adapter.project_point(a);
+        let (u1, v1) = adapter.project_point(b);
+        Ok(Curve2D::Line(Line2D::new(
+            brepkit_math::vec::Point2::new(u0, v0),
+            brepkit_math::vec::Vec2::new(u1 - u0, v1 - v0),
+        )?))
+    };
+    let stripe = Stripe {
+        spine: spine.clone(),
+        surface: FaceSurface::Cylinder(cylinder),
+        pcurve1: pcurve(n1, c1_start, c1_end)?,
+        pcurve2: pcurve(n2, c2_start, c2_end)?,
+        contact1: nurbs_line(c1_start, c1_end)?,
+        contact2: nurbs_line(c2_start, c2_end)?,
+        face1,
+        face2,
+        beyond: Default::default(),
+        sections: vec![
+            CircSection {
+                p1: c1_start,
+                p2: c2_start,
+                center: c_start,
+                radius,
+                uv1: (0.0, 0.0),
+                uv2: (0.0, 0.0),
+                t: 0.0,
+            },
+            CircSection {
+                p1: c1_end,
+                p2: c2_end,
+                center: c_end,
+                radius,
+                uv1: (1.0, 0.0),
+                uv2: (1.0, 0.0),
+                t: 1.0,
+            },
+        ],
+    };
     Ok(StripeResult {
         stripe,
         new_edges: Vec::new(),
@@ -1037,7 +1173,7 @@ fn plane_cylinder_side_fillet(
     let height = |p: Point3| n_p_inward.dot(Vec3::new(p.x(), p.y(), p.z())) - d_plane;
     let p_start = spine.evaluate(topo, 0.0)?;
     let p_end = spine.evaluate(topo, spine_len)?;
-    let match_tol = tol_lin * 1e3 * r_c.max(1.0);
+    let match_tol = tol_lin * 1e3 * r_c.max(10.0);
     for p in [p_start, spine.evaluate(topo, 0.5 * spine_len)?, p_end] {
         if height(p).abs() > match_tol
             || (off_axis(p).length() - r_c).abs() > match_tol
@@ -2349,12 +2485,8 @@ pub fn plane_sphere_fillet(
         u_start + 2.0 * PI
     } else {
         let p_spine_end = spine.evaluate(topo, spine_len)?;
-        let u_end_raw = u_at(p_spine_end);
-        if u_end_raw > u_start {
-            u_end_raw
-        } else {
-            u_end_raw + 2.0 * PI
-        }
+        let p_spine_mid = spine.evaluate(topo, 0.5 * spine_len)?;
+        arc_span_end(u_start, u_at(p_spine_mid), u_at(p_spine_end))
     };
 
     // 9) Contact circles.
@@ -2923,12 +3055,8 @@ pub fn sphere_sphere_fillet(
         u_start + 2.0 * PI
     } else {
         let p_spine_end = spine.evaluate(topo, spine_len)?;
-        let u_end_raw = u_at(p_spine_end);
-        if u_end_raw > u_start {
-            u_end_raw
-        } else {
-            u_end_raw + 2.0 * PI
-        }
+        let p_spine_mid = spine.evaluate(topo, 0.5 * spine_len)?;
+        arc_span_end(u_start, u_at(p_spine_mid), u_at(p_spine_end))
     };
 
     // 3D contact circles. Each is a small circle on its sphere in a
@@ -3195,12 +3323,8 @@ pub fn sphere_cylinder_fillet(
         u_start + 2.0 * PI
     } else {
         let p_spine_end = spine.evaluate(topo, spine_len)?;
-        let u_end_raw = u_at(p_spine_end);
-        if u_end_raw > u_start {
-            u_end_raw
-        } else {
-            u_end_raw + 2.0 * PI
-        }
+        let p_spine_mid = spine.evaluate(topo, 0.5 * spine_len)?;
+        arc_span_end(u_start, u_at(p_spine_mid), u_at(p_spine_end))
     };
 
     // Sphere contact: sphere_center + R_s · (ball − sphere_center) / Q_s.
@@ -3515,12 +3639,8 @@ pub fn sphere_cone_fillet(
         u_start + 2.0 * PI
     } else {
         let p_spine_end = spine.evaluate(topo, spine_len)?;
-        let u_end_raw = u_at(p_spine_end);
-        if u_end_raw > u_start {
-            u_end_raw
-        } else {
-            u_end_raw + 2.0 * PI
-        }
+        let p_spine_mid = spine.evaluate(topo, 0.5 * spine_len)?;
+        arc_span_end(u_start, u_at(p_spine_mid), u_at(p_spine_end))
     };
 
     // Sphere contact: sphere_center + R_s · (ball − sphere_center) / |ball − sphere_center|.
@@ -4903,12 +5023,8 @@ pub fn cone_cone_coaxial_fillet(
         u_start + 2.0 * PI
     } else {
         let p_spine_end = spine.evaluate(topo, spine_len)?;
-        let u_end_raw = u_at(p_spine_end);
-        if u_end_raw > u_start {
-            u_end_raw
-        } else {
-            u_end_raw + 2.0 * PI
-        }
+        let p_spine_mid = spine.evaluate(topo, 0.5 * spine_len)?;
+        arc_span_end(u_start, u_at(p_spine_mid), u_at(p_spine_end))
     };
 
     // Cone i contact: foot of perpendicular from ball (R_t, z_b) onto

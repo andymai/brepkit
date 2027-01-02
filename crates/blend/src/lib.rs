@@ -14,11 +14,13 @@ pub mod chamfer_builder;
 pub(crate) mod corner;
 pub mod fillet_builder;
 pub mod fillet_plan;
+pub(crate) mod folded_rim;
 #[allow(dead_code)]
 pub(crate) mod g1_chain;
 pub(crate) mod kinked_rim;
 pub mod radius_law;
 pub(crate) mod rim_roll_over;
+pub(crate) mod rim_run_on;
 pub(crate) mod section;
 pub mod setback_corner;
 pub(crate) mod signed_volume;
@@ -107,7 +109,21 @@ pub enum BlendError {
     Math(#[from] brepkit_math::MathError),
 }
 
+impl BlendError {
+    /// Why an edge whose faces are tangent along it is not rounded.
+    #[must_use]
+    pub fn no_angle() -> Self {
+        Self::PlanningFailure {
+            reason: "the edge's two faces are tangent along it, with no angle to round".to_owned(),
+        }
+    }
+}
+
 /// Result of a blend operation.
+///
+/// A fillet leaves an edge whose two faces are tangent along it out of both
+/// lists where it rounds others: there is no angle to round. Where no edge
+/// has an angle, each is in `failed`.
 pub struct BlendResult {
     /// The resulting solid.
     pub solid: SolidId,

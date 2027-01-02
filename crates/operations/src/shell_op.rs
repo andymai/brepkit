@@ -14,6 +14,7 @@ use brepkit_topology::solid::SolidId;
 
 use crate::boolean::{FaceSpec, assemble_solid_mixed};
 use crate::dot_normal_point;
+use crate::offset_v2::keep_walls_apart;
 
 /// Compute the inner vertex position using miter-vector offset.
 ///
@@ -129,13 +130,31 @@ fn compute_miter_offset(outer: Point3, unique_normals: &[(Vec3, bool)], thicknes
 /// - Any face in `open_faces` is not part of the solid
 /// - Face offset fails (e.g., negative radius for curved surfaces)
 /// - The resulting shell is degenerate
-#[allow(clippy::too_many_lines)]
+/// - The inner walls pass each other or leave the solid (not checked where they
+///   are polygons in place of curved faces)
 pub fn shell(
     topo: &mut Topology,
     solid: SolidId,
     thickness: f64,
     open_faces: &[FaceId],
 ) -> Result<SolidId, crate::OperationsError> {
+    topo.transaction(|topo| {
+        let (result, exact) = hollow(topo, solid, thickness, open_faces)?;
+        if exact {
+            keep_walls_apart(topo, solid, result, -thickness, Some(open_faces))?;
+        }
+        Ok(result)
+    })
+}
+
+/// The shell, and whether its walls are exact.
+#[allow(clippy::too_many_lines)]
+fn hollow(
+    topo: &mut Topology,
+    solid: SolidId,
+    thickness: f64,
+    open_faces: &[FaceId],
+) -> Result<(SolidId, bool), crate::OperationsError> {
     let tol = Tolerance::new();
 
     if thickness <= tol.linear {
@@ -170,7 +189,7 @@ pub fn shell(
             crate::offset_v2::shell_by_image(topo, solid, -thickness, open_faces, tol.linear)?
     {
         if crate::validate::validate_solid(topo, hollow)?.is_valid() {
-            return Ok(hollow);
+            return Ok((hollow, true));
         }
         log::debug!("shell: the exact wall is invalid, building polygon walls");
     }
@@ -529,7 +548,7 @@ pub fn shell(
 
     if boundary_edge_ids.is_empty() {
         // No open boundary — shell is already closed (no open faces, or all faces present).
-        return Ok(solid);
+        return Ok((solid, !curved));
     }
 
     // `edge_to_face_map` iterates in hash order, so without this sort the rim
@@ -589,7 +608,7 @@ pub fn shell(
     if loops.len() < 2 {
         // Need at least 2 loops (outer + inner) for an annular face.
         // If only 1 loop, something is wrong — return the solid as-is.
-        return Ok(solid);
+        return Ok((solid, !curved));
     }
 
     // Classify loops: the outer loop has larger average distance from centroid.
@@ -681,7 +700,7 @@ pub fn shell(
         brepkit_topology::shell::Shell::new(new_faces).map_err(crate::OperationsError::Topology)?;
     *topo.shell_mut(shell_id)? = new_shell;
 
-    Ok(solid)
+    Ok((solid, !curved))
 }
 
 /// The rim each open face leaves on its own plane, or `None` when an open

@@ -1,0 +1,5 @@
+# This test has 60 s to read a part and measure it. Three heavy tests beside it
+# on a slow CI runner take that time from it.
+[[profile.default.overrides]]
+filter = 'package(brepkit-io) & test(=a_spline_walled_part_measures_promptly)'
+threads-required = "num-test-threads"

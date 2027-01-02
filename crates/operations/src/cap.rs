@@ -1,6 +1,6 @@
-//! Shared loft/sweep/pipe/revolve end-cap construction.
+//! Loft end-cap construction.
 //!
-//! A swept/lofted/revolved end is closed by filling its section *boundary* — a
+//! A lofted end is closed by filling its section *boundary* — a
 //! ring of chord edges — rather than by reusing the section's own surface.
 //! brepkit tessellates and integrates a non-planar face over its full u/v
 //! extent rather than clipping to a chord-polygon wire, so a reused parent
@@ -15,24 +15,9 @@ use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
 use brepkit_topology::edge::EdgeId;
 use brepkit_topology::face::{Face, FaceId, FaceSurface};
-use brepkit_topology::vertex::VertexId;
 use brepkit_topology::wire::{OrientedEdge, Wire, WireId};
 
 use crate::dot_normal_point;
-
-/// Collect the 3D positions of a ring of vertices (a cap's outer boundary).
-///
-/// # Errors
-///
-/// Returns an error if a vertex id is missing from the arena.
-pub fn ring_point_positions(
-    topo: &Topology,
-    ring: &[VertexId],
-) -> Result<Vec<Point3>, crate::OperationsError> {
-    ring.iter()
-        .map(|&vid| -> Result<Point3, crate::OperationsError> { Ok(topo.vertex(vid)?.point()) })
-        .collect()
-}
 
 /// A cap ring whose vertices deviate from their best-fit plane by less than this
 /// fraction of the ring's size is treated as planar (capped by an exact
@@ -71,17 +56,6 @@ fn bilinear_cap_patch(corners: &[Point3]) -> Result<NurbsSurface, brepkit_math::
         vec![vec![corners[0], corners[1]], vec![corners[3], corners[2]]],
         vec![vec![1.0, 1.0], vec![1.0, 1.0]],
     )
-}
-
-/// The ring's outward cap normal: its Newell normal, flipped to agree with
-/// `toward` (the side the cap should face, e.g. away from the swept body).
-///
-/// # Errors
-///
-/// Returns an error if the ring is degenerate (zero-area Newell normal).
-pub fn outward_normal(verts: &[Point3], toward: Vec3) -> Result<Vec3, crate::OperationsError> {
-    let n = crate::winding::newell_normal(verts).normalize()?;
-    Ok(if n.dot(toward) < 0.0 { -n } else { n })
 }
 
 /// Build one end-cap face that fills the ring boundary (and any holes).

@@ -194,7 +194,7 @@ fn to_analytic(surf: &FaceSurface) -> Option<AnalyticSurface<'_>> {
         FaceSurface::Cone(c) => Some(AnalyticSurface::Cone(c)),
         FaceSurface::Sphere(s) => Some(AnalyticSurface::Sphere(s)),
         FaceSurface::Torus(t) => Some(AnalyticSurface::Torus(t)),
-        _ => None,
+        FaceSurface::Plane { .. } | FaceSurface::Nurbs(_) => None,
     }
 }
 
@@ -373,7 +373,15 @@ fn surfaces_same_domain(
             (sa.radius() - sb.radius()).abs() < tol.linear
                 && (sa.center() - sb.center()).length() < tol.linear
         }
-        _ => false,
+        (
+            FaceSurface::Plane { .. }
+            | FaceSurface::Cylinder(_)
+            | FaceSurface::Cone(_)
+            | FaceSurface::Sphere(_)
+            | FaceSurface::Torus(_)
+            | FaceSurface::Nurbs(_),
+            _,
+        ) => false,
     }
 }
 
@@ -403,7 +411,8 @@ fn project_edge_onto_surface(
     Ok(vec![proj0, proj1])
 }
 
-/// Project a point onto a surface (radially for sphere/cylinder, normally for plane).
+/// Project a point onto a surface (radially for sphere/cylinder, normally for
+/// the others).
 fn project_point_onto_surface(p: Point3, surface: &FaceSurface) -> Point3 {
     match surface {
         FaceSurface::Sphere(sph) => {
@@ -448,7 +457,17 @@ fn project_point_onto_surface(p: Point3, surface: &FaceSurface) -> Point3 {
                 p.z() + dist * normal.z(),
             )
         }
-        _ => p,
+        // A cone reads a point at its own height, off its nearest point but
+        // on that point's ruling, along which the normal holds.
+        FaceSurface::Cone(cone) => {
+            let (u, v) = cone.project_point(p);
+            let normal = cone.normal(u, v);
+            p - normal * (p - cone.evaluate(u, v)).dot(normal)
+        }
+        FaceSurface::Torus(_) | FaceSurface::Nurbs(_) => surface
+            .project_point(p)
+            .and_then(|(u, v)| surface.evaluate(u, v))
+            .unwrap_or(p),
     }
 }
 
@@ -490,6 +509,32 @@ mod tests {
                 "intersection for edge {:?} should have points",
                 fi.original_edge
             );
+        }
+    }
+
+    /// A point off a cone and a point off a torus project to the surface's
+    /// nearest points, straight along its normals there.
+    #[test]
+    fn a_point_projects_onto_a_cone_and_a_torus() {
+        use brepkit_math::surfaces::{ConicalSurface, ToroidalSurface};
+        let origin = Point3::new(0.0, 0.0, 0.0);
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        let cone = ConicalSurface::new(origin, up, std::f64::consts::FRAC_PI_4).unwrap();
+        let torus = ToroidalSurface::new(origin, 5.0, 1.0).unwrap();
+        for (surface, from, onto) in [
+            (
+                FaceSurface::Cone(cone),
+                Point3::new(3.0, 0.0, 1.0),
+                Point3::new(2.0, 0.0, 2.0),
+            ),
+            (
+                FaceSurface::Torus(torus),
+                Point3::new(0.0, 5.0, 3.0),
+                Point3::new(0.0, 5.0, 1.0),
+            ),
+        ] {
+            let at = project_point_onto_surface(from, &surface);
+            assert!((at - onto).length() < 1e-12, "{at:?}, not {onto:?}");
         }
     }
 

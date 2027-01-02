@@ -3,19 +3,21 @@
 //! While no face collapses and no edge turns round, offsetting a solid
 //! bounded by analytic faces keeps its topology: each face lies on its
 //! surface's offset, each vertex where the offsets of its faces meet, and
-//! each line or circle edge on the same kind of curve through the moved
-//! vertices. This builds that image directly and declines (`None`) wherever
-//! the premise fails, so the caller can take another route.
+//! each line, circle or ellipse edge on the same kind of curve through the
+//! moved vertices. This builds that image directly and declines (`None`)
+//! wherever the premise fails, so the caller can take another route.
 
 use brepkit_math::madd::Madd;
 use std::collections::{BTreeMap, BTreeSet};
-use std::f64::consts::TAU;
+use std::f64::consts::{PI, TAU};
 
-use brepkit_math::curves::Circle3D;
+use brepkit_math::curves::{Circle3D, Ellipse3D};
 use brepkit_math::frame::Frame3;
+use brepkit_math::nurbs::fitting::interpolate;
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::Topology;
 use brepkit_topology::edge::{Edge, EdgeCurve, EdgeId};
+use brepkit_topology::explorer;
 use brepkit_topology::face::{Face, FaceId, FaceSurface};
 use brepkit_topology::shell::Shell;
 use brepkit_topology::solid::{Solid, SolidId};
@@ -26,9 +28,13 @@ use crate::error::OffsetError;
 use crate::offset::offset_surface;
 
 /// The offset of every face of `solid` by `distance`, built as the image of
-/// the solid's own topology, or `None` when that image is not the offset. A
-/// solid with cavities is declined: a cavity's image can pass its outer
-/// wall's without either turning round.
+/// the solid's own topology, or `None` when that image is not the offset.
+///
+/// A solid with cavities is taken outward, where its outer wall grows and
+/// each cavity shrinks into itself, and declined inward, where a cavity's
+/// image can pass the outer wall's without either turning round. A lump inside
+/// a cavity grows toward the cavity's wall, so a shell of more than one piece
+/// is declined beside a cavity.
 ///
 /// # Errors
 ///
@@ -40,26 +46,68 @@ pub fn offset_solid(
     tol: f64,
 ) -> Result<Option<SolidId>, OffsetError> {
     let solid_data = topo.solid(solid)?;
-    if !solid_data.inner_shells().is_empty() {
-        log::debug!("offset image: the solid has cavities");
-        return Ok(None);
+    let cavities = solid_data.inner_shells().len();
+    let shells: Vec<Vec<FaceId>> = std::iter::once(solid_data.outer_shell())
+        .chain(solid_data.inner_shells().iter().copied())
+        .map(|s| topo.shell(s).map(|s| s.faces().to_vec()))
+        .collect::<Result<_, _>>()?;
+    if cavities > 0 {
+        if distance < 0.0 {
+            log::debug!("offset image: the solid has cavities");
+            return Ok(None);
+        }
+        for faces in &shells {
+            if !one_piece(topo, faces)? {
+                log::debug!("offset image: a shell beside a cavity has several pieces");
+                return Ok(None);
+            }
+        }
     }
-    let faces = topo.shell(solid_data.outer_shell())?.faces().to_vec();
-    let keep: BTreeSet<usize> = faces.iter().map(|f| f.index()).collect();
-    let Some(image) = build_image(topo, &faces, &|_| distance, &keep, false, tol)? else {
-        return Ok(None);
-    };
-    if !image
-        .faces
-        .values()
-        .all(|&f| loops_stay_apart(topo, f, tol))
-    {
-        log::debug!("offset image: a face's loops meet");
-        return Ok(None);
+    let mut images = Vec::with_capacity(shells.len());
+    for faces in &shells {
+        let keep: BTreeSet<usize> = faces.iter().map(|f| f.index()).collect();
+        let Some(image) = build_image(topo, faces, &|_| distance, &keep, false, tol)? else {
+            return Ok(None);
+        };
+        if !image
+            .faces
+            .values()
+            .all(|&f| loops_stay_apart(topo, f, tol))
+        {
+            log::debug!("offset image: a face's loops meet");
+            return Ok(None);
+        }
+        let mapped = faces.iter().map(|f| image.faces[&f.index()]).collect();
+        images.push(topo.add_shell(Shell::new(mapped)?));
     }
-    let mapped = faces.iter().map(|f| image.faces[&f.index()]).collect();
-    let shell = topo.add_shell(Shell::new(mapped)?);
-    Ok(Some(topo.add_solid(Solid::new(shell, vec![]))))
+    let outer = images.remove(0);
+    Ok(Some(topo.add_solid(Solid::new(outer, images))))
+}
+
+/// Whether every one of `faces` is joined to the others across shared edges.
+fn one_piece(topo: &Topology, faces: &[FaceId]) -> Result<bool, OffsetError> {
+    let mut on_edge: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    let mut edges_of: Vec<Vec<usize>> = Vec::with_capacity(faces.len());
+    for (k, &face) in faces.iter().enumerate() {
+        let edges: Vec<usize> = explorer::face_edges(topo, face)?
+            .iter()
+            .map(|e| e.index())
+            .collect();
+        for &e in &edges {
+            on_edge.entry(e).or_default().push(k);
+        }
+        edges_of.push(edges);
+    }
+    let mut reached = BTreeSet::from([0]);
+    let mut open = vec![0];
+    while let Some(k) = open.pop() {
+        for &next in edges_of[k].iter().flat_map(|e| &on_edge[e]) {
+            if reached.insert(next) {
+                open.push(next);
+            }
+        }
+    }
+    Ok(reached.len() == faces.len())
 }
 
 /// `solid` hollowed to a wall of thickness `|distance|`, inside its faces
@@ -208,8 +256,9 @@ struct FaceData {
 /// outward normal: every vertex and edge of `faces`, and a face for each of
 /// `keep` (facing the other way when `flip`, as a cavity's wall does).
 /// `None` when a face is not analytic, a vertex sits on a cone's apex or
-/// finds no point on all its faces' offsets, or an edge is not a line or a
-/// circle, turns round, collapses, or leaves its faces' offsets.
+/// finds no point on all its faces' offsets, or an edge is not a line, a
+/// circle, a plane's ellipse or the spline seam of a cylinder, a cone or a
+/// torus, turns round, collapses, or leaves its faces' offsets.
 #[allow(clippy::too_many_lines)]
 fn build_image(
     topo: &mut Topology,
@@ -265,9 +314,32 @@ fn build_image(
         }
     }
 
+    let mut points: BTreeMap<usize, Point3> = BTreeMap::new();
+    for (&vi, &v) in &vertex_ids {
+        points.insert(vi, topo.vertex(v)?.point());
+    }
+    straighten_seams(&data, &edge_faces, &mut edges, &mut points);
+
+    // A seam, or a line where a cylinder or a cone runs on smoothly into the
+    // next face, stays at its angle about the axis: the offsets at its ends
+    // meet all round a rim, and do not say where along it.
+    let mut held: BTreeMap<usize, Vec<FaceSurface>> = BTreeMap::new();
+    for (ei, (s, e, curve)) in &edges {
+        if s == e || !matches!(curve, EdgeCurve::Line) {
+            continue;
+        }
+        let surfaces: Vec<&FaceSurface> =
+            edge_faces[ei].iter().map(|&k| &data[k].surface).collect();
+        for v in [s, e] {
+            if let Some(plane) = angle_kept(&surfaces, points[&v.index()]) {
+                held.entry(v.index()).or_default().push(plane);
+            }
+        }
+    }
+
     let mut moved: BTreeMap<usize, Point3> = BTreeMap::new();
     for (vi, ks) in &vertex_faces {
-        let p = topo.vertex(vertex_ids[vi])?.point();
+        let p = points[vi];
         let on_apex = ks.iter().any(
             |&k| matches!(&data[k].surface, FaceSurface::Cone(c) if (p - c.apex()).length() <= tol),
         );
@@ -275,7 +347,11 @@ fn build_image(
             log::debug!("offset image: vertex {vi} is a cone's apex");
             return Ok(None);
         }
-        let surfaces: Vec<&FaceSurface> = ks.iter().map(|&k| &data[k].offset).collect();
+        let surfaces: Vec<&FaceSurface> = ks
+            .iter()
+            .map(|&k| &data[k].offset)
+            .chain(held.get(vi).into_iter().flatten())
+            .collect();
         let Some(q) = place(p, &surfaces) else {
             log::debug!("offset image: vertex {vi}'s {} faces do not meet", ks.len());
             return Ok(None);
@@ -285,7 +361,7 @@ fn build_image(
 
     let mut curves: BTreeMap<usize, EdgeCurve> = BTreeMap::new();
     for (ei, (s, e, curve)) in &edges {
-        let (p0, p1) = (topo.vertex(*s)?.point(), topo.vertex(*e)?.point());
+        let (p0, p1) = (points[&s.index()], points[&e.index()]);
         let (q0, q1) = (moved[&s.index()], moved[&e.index()]);
         let image = match curve {
             EdgeCurve::Line if s == e => {
@@ -307,9 +383,25 @@ fn build_image(
                 };
                 EdgeCurve::Circle(c)
             }
+            EdgeCurve::Ellipse(e) if edge_faces[ei].len() > 1 => {
+                let sides: Vec<(&FaceSurface, &FaceSurface)> = edge_faces[ei]
+                    .iter()
+                    .map(|&k| (&data[k].surface, &data[k].offset))
+                    .collect();
+                let Some(e) = image_ellipse(e, &sides, [q0, q1]) else {
+                    log::debug!("offset image: ellipse {ei} is no plane's section, or collapses");
+                    return Ok(None);
+                };
+                EdgeCurve::Ellipse(e)
+            }
             EdgeCurve::Ellipse(_) | EdgeCurve::NurbsCurve(_) => {
-                log::debug!("offset image: edge {ei} is not a line or a circle");
-                return Ok(None);
+                let ks = &edge_faces[ei];
+                let Some(seam) = seam_image(&data, ks, curve, (p0, p1), (q0, q1), tol) else {
+                    log::debug!("offset image: edge {ei} is no plane's section and no seam");
+                    return Ok(None);
+                };
+                curves.insert(*ei, seam);
+                continue;
             }
         };
         // Where the edge lies on its faces, its image does too, and an arc's
@@ -328,6 +420,9 @@ fn build_image(
             });
             let same_side = match (curve, &image) {
                 (EdgeCurve::Circle(was), EdgeCurve::Circle(now)) => {
+                    (z - now.center()).dot(x - was.center()) > 0.0
+                }
+                (EdgeCurve::Ellipse(was), EdgeCurve::Ellipse(now)) => {
                     (z - now.center()).dot(x - was.center()) > 0.0
                 }
                 _ => true,
@@ -372,6 +467,56 @@ fn build_image(
         edges: new_edges,
         faces: new_faces,
     }))
+}
+
+/// Runs the spline seam of a cylinder or a cone straight along the wall, where
+/// one of its ends can turn round its rim to come in line with the other: no
+/// edge but the seam and closed circles meets that end.
+fn straighten_seams(
+    data: &[FaceData],
+    edge_faces: &BTreeMap<usize, BTreeSet<usize>>,
+    edges: &mut BTreeMap<usize, (VertexId, VertexId, EdgeCurve)>,
+    points: &mut BTreeMap<usize, Point3>,
+) {
+    let seams: Vec<(usize, usize)> = edges
+        .iter()
+        .filter(|(_, (s, e, curve))| s != e && matches!(curve, EdgeCurve::NurbsCurve(_)))
+        .filter_map(|(ei, _)| {
+            let wall = edge_faces[ei]
+                .first()
+                .filter(|_| edge_faces[ei].len() == 1)?;
+            Some((*ei, *wall))
+        })
+        .collect();
+    for (seam, wall) in seams {
+        let wall = &data[wall].surface;
+        if !matches!(wall, FaceSurface::Cylinder(_) | FaceSurface::Cone(_)) {
+            continue;
+        }
+        let (start, end) = (edges[&seam].0, edges[&seam].1);
+        let turns = |v: VertexId| {
+            edges.iter().all(|(&ei, (s, e, curve))| {
+                ei == seam
+                    || (*s != v && *e != v)
+                    || (s == e && matches!(curve, EdgeCurve::Circle(_)))
+            })
+        };
+        let (still, turned) = if turns(end) {
+            (start, end)
+        } else if turns(start) {
+            (end, start)
+        } else {
+            continue;
+        };
+        let in_line = wall
+            .project_point(points[&still.index()])
+            .zip(wall.project_point(points[&turned.index()]))
+            .and_then(|((u, _), (_, v))| wall.evaluate(u, v));
+        if let Some(point) = in_line {
+            points.insert(turned.index(), point);
+            edges.insert(seam, (start, end, EdgeCurve::Line));
+        }
+    }
 }
 
 /// A point's size, for tolerances relative to its coordinates.
@@ -474,41 +619,129 @@ fn image_circle(c: &Circle3D, p0: Point3, q0: Point3, q1: Point3, tol: f64) -> O
     Circle3D::with_axes(center, n, radius, c.u_axis(), c.v_axis()).ok()
 }
 
+/// A point of a cylinder's or a cone's axis, and the axis's direction.
+fn wall_axis(surface: &FaceSurface) -> Option<(Point3, Vec3)> {
+    match surface {
+        FaceSurface::Cylinder(c) => Some((c.origin(), c.axis())),
+        FaceSurface::Cone(c) => Some((c.apex(), c.axis())),
+        FaceSurface::Plane { .. }
+        | FaceSurface::Sphere(_)
+        | FaceSurface::Torus(_)
+        | FaceSurface::Nurbs(_) => None,
+    }
+}
+
+/// The plane through a cylinder's or a cone's axis and the point `p` of it,
+/// where every one of `surfaces` has the same tangent plane at `p`. `None`
+/// where they cross at an angle, or none of them is a cylinder or a cone.
+fn angle_kept(surfaces: &[&FaceSurface], p: Point3) -> Option<FaceSurface> {
+    let (on_axis, axis) = surfaces.iter().find_map(|s| wall_axis(s))?;
+    let normals: Vec<Vec3> = surfaces
+        .iter()
+        .map(|s| residual(s, p).map(|(_, n)| n))
+        .collect::<Option<_>>()?;
+    if normals.iter().any(|n| n.cross(normals[0]).length() > 1e-6) {
+        return None;
+    }
+    let normal = axis.cross(p - on_axis).normalize().ok()?;
+    Some(FaceSurface::Plane {
+        normal,
+        d: normal.dot(p - Point3::new(0.0, 0.0, 0.0)),
+    })
+}
+
+/// The ellipse in which the offset of a plane cuts the offset of a cylinder
+/// or a cone, where `e` is the section of the two before, given as `sides`:
+/// each surface with its offset. The sections are alike, set about the axis
+/// of a cylinder or the apex of a cone. `None` for any other pair, or where
+/// the image does not pass through the moved `ends`.
+fn image_ellipse(
+    e: &Ellipse3D,
+    sides: &[(&FaceSurface, &FaceSurface)],
+    ends: [Point3; 2],
+) -> Option<Ellipse3D> {
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    let (n, was, now) = sides.iter().find_map(|side| {
+        if let (FaceSurface::Plane { normal, d: was }, FaceSurface::Plane { d: now, .. }) = side {
+            Some((*normal, *was, *now))
+        } else {
+            None
+        }
+    })?;
+    let (center, scale) = sides.iter().find_map(|side| match side {
+        (FaceSurface::Cylinder(before), FaceSurface::Cylinder(after)) => {
+            let across = n.dot(after.axis());
+            let along = (now - n.dot(after.origin() - origin)) / across;
+            let scale = after.radius() / before.radius();
+            (across.abs() > 1e-9).then(|| (after.origin() + after.axis() * along, scale))
+        }
+        (FaceSurface::Cone(before), FaceSurface::Cone(after)) => {
+            let from = was - n.dot(before.apex() - origin);
+            let to = now - n.dot(after.apex() - origin);
+            let scale = to / from;
+            (scale > 0.0).then(|| (after.apex() + (e.center() - before.apex()) * scale, scale))
+        }
+        (
+            FaceSurface::Plane { .. }
+            | FaceSurface::Cylinder(_)
+            | FaceSurface::Cone(_)
+            | FaceSurface::Sphere(_)
+            | FaceSurface::Torus(_)
+            | FaceSurface::Nurbs(_),
+            _,
+        ) => None,
+    })?;
+    let image = Ellipse3D::new_with_ref(
+        center,
+        e.normal(),
+        e.semi_major() * scale,
+        e.semi_minor() * scale,
+        e.u_axis(),
+    )
+    .ok()?;
+    ends.iter()
+        .all(|&q| (image.evaluate(image.project(q)) - q).length() <= 1e-8 * scale_of(q))
+        .then_some(image)
+}
+
 /// Whether a planar face's loops keep clear of one another and of
 /// themselves, each hole inside its outer loop and outside the other holes.
-/// A curved face is taken as it is when it has no holes and declined when it
-/// has. Walls passing through each other far apart cross on the planar faces
+/// Walls passing through each other far apart cross on the planar faces
 /// between them, as a prism's neck does on its caps.
+///
+/// A curved face with holes is declined. One without is taken as it is,
+/// save a wall with an elliptic rim, which is read rolled out flat: the
+/// rim's low side can pass the wall's other end though no line between the
+/// two turns round.
 fn loops_stay_apart(topo: &Topology, face_id: FaceId, tol: f64) -> bool {
     let Ok(face) = topo.face(face_id) else {
         return false;
     };
-    let FaceSurface::Plane { normal, .. } = face.surface() else {
-        return face.inner_wires().is_empty();
+    let flat = if let FaceSurface::Plane { normal, .. } = face.surface() {
+        flat_loops(topo, face, *normal)
+    } else if !face.inner_wires().is_empty() {
+        return false;
+    } else if has_ellipse(topo, face.outer_wire()) {
+        rolled_out(topo, face).map(|rolled| vec![rolled])
+    } else {
+        return true;
     };
-    let Ok(frame) = Frame3::from_normal(Point3::new(0.0, 0.0, 0.0), *normal) else {
+    let Some(flat) = flat else {
         return false;
     };
-    let flat = |p: Point3| {
-        let v = p - Point3::new(0.0, 0.0, 0.0);
-        (v.dot(frame.x), v.dot(frame.y))
-    };
-    let mut loops: Vec<Vec<Segment>> = Vec::new();
-    for wid in std::iter::once(face.outer_wire()).chain(face.inner_wires().iter().copied()) {
-        let Some(points) = wire_points(topo, wid) else {
-            return false;
-        };
-        let n = points.len();
-        loops.push(
+    let loops: Vec<Vec<Segment>> = flat
+        .iter()
+        .map(|points| {
+            let n = points.len();
             (0..n)
                 .map(|i| Segment {
-                    a: flat(points[i].0),
-                    b: flat(points[(i + 1) % n].0),
+                    a: points[i].0,
+                    b: points[(i + 1) % n].0,
                     sag: points[i].1,
                 })
-                .collect(),
-        );
-    }
+                .collect()
+        })
+        .collect();
     let near =
         |s: &Segment, t: &Segment| segment_distance(s.a, s.b, t.a, t.b) <= tol + s.sag + t.sag;
     for (i, lp) in loops.iter().enumerate() {
@@ -539,6 +772,74 @@ fn loops_stay_apart(topo: &Topology, face_id: FaceId, tol: f64) -> bool {
     })
 }
 
+/// A flattened loop's points, each with the sagitta of the chord to the next.
+type FlatLoop = Vec<((f64, f64), f64)>;
+
+/// A planar face's loops in its plane, the outer one first.
+fn flat_loops(topo: &Topology, face: &Face, normal: Vec3) -> Option<Vec<FlatLoop>> {
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    let frame = Frame3::from_normal(origin, normal).ok()?;
+    std::iter::once(face.outer_wire())
+        .chain(face.inner_wires().iter().copied())
+        .map(|wire| {
+            let points = wire_points(topo, wire)?;
+            let flat = points
+                .into_iter()
+                .map(|(p, sag)| (((p - origin).dot(frame.x), (p - origin).dot(frame.y)), sag));
+            Some(flat.collect())
+        })
+        .collect()
+}
+
+/// Whether an ellipse is among a wire's edges.
+fn has_ellipse(topo: &Topology, wire: WireId) -> bool {
+    topo.wire(wire).is_ok_and(|w| {
+        w.edges().iter().any(|oe| {
+            topo.edge(oe.edge())
+                .is_ok_and(|e| matches!(e.curve(), EdgeCurve::Ellipse(_)))
+        })
+    })
+}
+
+/// The outer loop of a cylinder's or a cone's wall rolled out flat: the way
+/// round, at the loop's narrowest, against the way along the wall. A chord of
+/// an ellipse bows up to a fifth more on a rolled cone than in its plane.
+///
+/// `None` where a chord of an ellipse bows by as much as the ellipse's nearest
+/// distance to the axis: it can turn half round the axis or more, and its ends
+/// do not tell which way.
+fn rolled_out(topo: &Topology, face: &Face) -> Option<FlatLoop> {
+    let (on_axis, axis) = wall_axis(face.surface())?;
+    for oe in topo.wire(face.outer_wire()).ok()?.edges() {
+        if let EdgeCurve::Ellipse(e) = topo.edge(oe.edge()).ok()?.curve() {
+            // The plane through the axis and square to the ellipse's holds its
+            // long axis, and so its nearest point.
+            let nearest = [0.0, PI]
+                .map(|t| axis.cross(e.evaluate(t) - on_axis).length())
+                .into_iter()
+                .fold(f64::INFINITY, f64::min);
+            if e.semi_major() * (1.0 - (PI / ARC_STEPS).cos()) >= nearest {
+                return None;
+            }
+        }
+    }
+    let points = wire_points(topo, face.outer_wire())?;
+    let narrowest = points
+        .iter()
+        .map(|(p, _)| axis.cross(*p - on_axis).length())
+        .fold(f64::INFINITY, f64::min);
+    let mut last: Option<f64> = None;
+    points
+        .into_iter()
+        .map(|(p, sag)| {
+            let (u, v) = face.surface().project_point(p)?;
+            let u = last.map_or(u, |last| last + (u - last + PI).rem_euclid(TAU) - PI);
+            last = Some(u);
+            Some(((u * narrowest, v), 1.25 * sag))
+        })
+        .collect()
+}
+
 /// A chord of a flattened loop, and how far the curve it stands for may bow
 /// away from it.
 struct Segment {
@@ -547,8 +848,18 @@ struct Segment {
     sag: f64,
 }
 
+/// Steps along a spline seam: enough that each turns less than half round the
+/// axis on a seam that winds round it seven times.
+const SEAM_STEPS: usize = 16;
+
+/// Steps a turn along a circle or an ellipse.
+const ARC_STEPS: f64 = 128.0;
+
 /// A wire's points in traversal order, each with the sagitta of the chord
-/// to the next: each edge's start, and 128 steps a turn along a circle.
+/// to the next: each edge's start, and [`ARC_STEPS`] a turn along a circle or
+/// an ellipse. A spline is the image of a wall's seam, which runs straight when
+/// the wall is rolled out flat ([`seam_image`]), so its chords have no
+/// sagitta.
 fn wire_points(topo: &Topology, wire: WireId) -> Option<Vec<(Point3, f64)>> {
     let mut points = Vec::new();
     for oe in topo.wire(wire).ok()?.edges() {
@@ -558,16 +869,29 @@ fn wire_points(topo: &Topology, wire: WireId) -> Option<Vec<(Point3, f64)>> {
             topo.vertex(edge.end()).ok()?.point(),
         );
         let curve = edge.curve();
-        let (t0, t1) = curve.domain_with_endpoints(a, b);
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let (steps, sag) = match curve {
-            EdgeCurve::Circle(c) => {
-                let steps = ((t1 - t0).abs() / TAU * 128.0).ceil().max(1.0) as usize;
-                #[allow(clippy::cast_precision_loss)]
-                let half = (t1 - t0).abs() / (2.0 * steps as f64);
-                (steps, c.radius() * (1.0 - half.cos()))
+        // A whole circle's own domain starts at its frame, not at its vertex.
+        let (t0, t1) = match curve {
+            EdgeCurve::Circle(c) if edge.start() == edge.end() => {
+                let at = c.project(a);
+                (at, at + TAU)
             }
-            _ => (1, 0.0),
+            EdgeCurve::Line
+            | EdgeCurve::Circle(_)
+            | EdgeCurve::Ellipse(_)
+            | EdgeCurve::NurbsCurve(_) => curve.domain_with_endpoints(a, b),
+        };
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let arc = |radius: f64| {
+            let steps = ((t1 - t0).abs() / TAU * ARC_STEPS).ceil().max(1.0) as usize;
+            #[allow(clippy::cast_precision_loss)]
+            let half = (t1 - t0).abs() / (2.0 * steps as f64);
+            (steps, radius * (1.0 - half.cos()))
+        };
+        let (steps, sag) = match curve {
+            EdgeCurve::Circle(c) => arc(c.radius()),
+            EdgeCurve::Ellipse(e) => arc(e.semi_major()),
+            EdgeCurve::Line => (1, 0.0),
+            EdgeCurve::NurbsCurve(_) => (SEAM_STEPS, 0.0),
         };
         for k in 0..steps {
             #[allow(clippy::cast_precision_loss)]
@@ -623,11 +947,75 @@ fn inside(x: (f64, f64), poly: &[(f64, f64)]) -> bool {
     odd
 }
 
+/// The image from `q0` to `q1` of a `seam` from `p0` to `p1` that only one
+/// face runs along, a cylinder, a cone or a torus: it turns about the axis
+/// and runs along the wall as far as the seam does, both evenly, within `tol`
+/// of the face's offset. `None` if the seam is not such a face's own, or no
+/// spline comes that near.
+fn seam_image(
+    data: &[FaceData],
+    faces: &BTreeSet<usize>,
+    seam: &EdgeCurve,
+    (p0, p1): (Point3, Point3),
+    (q0, q1): (Point3, Point3),
+    tol: f64,
+) -> Option<EdgeCurve> {
+    const SAMPLES: u32 = 128;
+    const MOST_SPANS: u32 = 256;
+    let face = faces.first().filter(|_| faces.len() == 1)?;
+    let (was, now) = (&data[*face].surface, &data[*face].offset);
+    let round = match was {
+        FaceSurface::Torus(_) => true,
+        FaceSurface::Cylinder(_) | FaceSurface::Cone(_) => false,
+        FaceSurface::Plane { .. } | FaceSurface::Sphere(_) | FaceSurface::Nurbs(_) => return None,
+    };
+    let turn = |from: f64, to: f64| (to - from + PI).rem_euclid(TAU) - PI;
+    let run = |from: f64, to: f64| if round { turn(from, to) } else { to - from };
+    let start = was.project_point(p0)?;
+    let (t0, t1) = seam.domain_with_endpoints(p0, p1);
+    let (mut at, mut by) = (start, (0.0, 0.0));
+    for k in 1..=SAMPLES {
+        let t = (t1 - t0).madd(f64::from(k) / f64::from(SAMPLES), t0);
+        let next = was.project_point(seam.evaluate_with_endpoints(t, p0, p1))?;
+        by.0 += turn(at.0, next.0);
+        by.1 += run(at.1, next.1);
+        at = next;
+    }
+    let (from, to) = (now.project_point(q0)?, now.project_point(q1)?);
+    by.0 += turn(at.0, to.0) - turn(start.0, from.0);
+    by.1 += run(at.1, to.1) - run(start.1, from.1);
+
+    let mut spans = 16;
+    while spans <= MOST_SPANS {
+        let points: Vec<Point3> = (0..=spans)
+            .map(|k| {
+                let share = f64::from(k) / f64::from(spans);
+                now.evaluate(by.0.madd(share, from.0), by.1.madd(share, from.1))
+            })
+            .collect::<Option<_>>()?;
+        let curve = interpolate(&points, 3).ok()?;
+        let (t0, t1) = curve.domain();
+        let lies_on_it = (0..4 * spans).all(|k| {
+            let share = (f64::from(k) + 0.5) / f64::from(4 * spans);
+            let p = curve.evaluate((t1 - t0).madd(share, t0));
+            now.project_point(p)
+                .and_then(|(u, v)| now.evaluate(u, v))
+                .is_some_and(|on| (on - p).length() <= tol)
+        });
+        if lies_on_it {
+            return Some(EdgeCurve::NurbsCurve(curve));
+        }
+        spans *= 2;
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use brepkit_math::mat::Mat4;
+    use brepkit_math::surfaces::ConicalSurface;
     use brepkit_operations::boolean::{BooleanOp, boolean};
     use brepkit_operations::extrude::extrude;
     use brepkit_operations::primitives::{make_box, make_cylinder, make_sphere};
@@ -715,11 +1103,31 @@ mod tests {
         );
     }
 
+    /// A cylinder of 3 cut by a plane 0.23 above its base at the lowest, away
+    /// from its seam: offset in by 0.1 the cut's rim stays 0.06 above the
+    /// base, and by 0.2 it passes the base, though the seam keeps its way.
+    #[test]
+    fn an_oblique_rim_that_passes_the_base_is_declined() {
+        for turn in [-1.0, 1.0] {
+            let mut topo = Topology::new();
+            let rod = make_cylinder(&mut topo, 3.0, 9.0).unwrap();
+            let block = make_box(&mut topo, 60.0, 60.0, 60.0).unwrap();
+            let place = Mat4::translation(0.0, 0.0, 1.5)
+                * Mat4::rotation_x(0.4 * turn)
+                * Mat4::translation(-30.0, -30.0, 0.0);
+            transform_solid(&mut topo, block, &place).unwrap();
+            let cut = boolean(&mut topo, BooleanOp::Cut, rod, block).unwrap();
+            let mut taken = |d: f64| offset_solid(&mut topo, cut, d, 1e-7).unwrap().is_some();
+            assert!(taken(-0.1), "turned {turn}");
+            assert!(!taken(-0.2), "turned {turn}");
+        }
+    }
+
     /// A ball hollowed to a wall 1 thick offset in by 0.6 would put its
     /// cavity's image outside its outer wall's: a solid with a cavity is
-    /// declined.
+    /// declined inward. Outward by 0.6 it is taken, cavity and all.
     #[test]
-    fn a_solid_with_a_cavity_is_declined() {
+    fn a_solid_with_a_cavity_is_offset_outward_alone() {
         let mut topo = Topology::new();
         let ball = make_sphere(&mut topo, 5.0, 32).unwrap();
         let hollow = thick_solid(&mut topo, ball, -1.0, &[], 1e-7)
@@ -728,6 +1136,85 @@ mod tests {
         assert_eq!(topo.solid(hollow).unwrap().inner_shells().len(), 1);
         assert!(
             offset_solid(&mut topo, hollow, -0.6, 1e-7)
+                .unwrap()
+                .is_none()
+        );
+        let grown = offset_solid(&mut topo, hollow, 0.6, 1e-7).unwrap().unwrap();
+        assert_eq!(topo.solid(grown).unwrap().inner_shells().len(), 1);
+    }
+
+    /// A cone of `slope` about +z from the origin, bounded by `rim` alone.
+    fn cone_by_its_rim(topo: &mut Topology, slope: f64, rim: EdgeCurve, at: Point3) -> FaceId {
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        let cone = ConicalSurface::new(Point3::new(0.0, 0.0, 0.0), up, slope).unwrap();
+        let v = topo.add_vertex(Vertex::new(at, 1e-7));
+        let e = topo.add_edge(Edge::new(v, v, rim));
+        let wire = topo.add_wire(Wire::new(vec![OrientedEdge::new(e, true)], true).unwrap());
+        topo.add_face(Face::new(wire, vec![], FaceSurface::Cone(cone)))
+    }
+
+    /// A cone cut by a plane that all but runs along its side: the cut is
+    /// 87 km long and passes 4.9 from the axis, so one step in 128 along it
+    /// turns more than half round the axis. A steeper cut of the same cone is
+    /// read.
+    #[test]
+    fn a_rim_that_turns_half_round_its_wall_in_a_step_is_declined() {
+        let slope = 0.8_f64;
+        for (tilt, read) in [(0.79992_f64, false), (0.4, true)] {
+            let ends = [1.0, -1.0].map(|side: f64| {
+                let x = side * 10.0 / (slope.tan() + side * tilt.tan());
+                Point3::new(x, 0.0, 10.0 - x * tilt.tan())
+            });
+            let centre = Point3::new(
+                f64::midpoint(ends[0].x(), ends[1].x()),
+                0.0,
+                f64::midpoint(ends[0].z(), ends[1].z()),
+            );
+            let long = ends[0] - centre;
+            let across = ((centre.z() / slope.tan()).powi(2) - centre.x().powi(2)).sqrt();
+            let rim = Ellipse3D::with_axes(
+                centre,
+                Vec3::new(tilt.sin(), 0.0, tilt.cos()),
+                long.length(),
+                across,
+                long.normalize().unwrap(),
+                Vec3::new(0.0, 1.0, 0.0),
+            )
+            .unwrap();
+            let start = rim.evaluate(PI / 128.0);
+            let mut topo = Topology::new();
+            let wall = cone_by_its_rim(&mut topo, slope, EdgeCurve::Ellipse(rim), start);
+            let rolled = rolled_out(&topo, topo.face(wall).unwrap());
+            assert_eq!(rolled.is_some(), read, "cut at {tilt}");
+        }
+    }
+
+    /// A ball of 3 inside a hollow of 4 in a block, the hollow's wall a
+    /// cavity and the ball a second piece of the outer shell: offset out by
+    /// 0.6 the ball would pass the hollow's wall, and is declined.
+    #[test]
+    fn a_lump_inside_a_cavity_is_declined() {
+        let mut topo = Topology::new();
+        let block = make_box(&mut topo, 12.0, 12.0, 12.0).unwrap();
+        let place = Mat4::translation(6.0, 6.0, 6.0);
+        let [void, lump] = [4.0, 3.0].map(|r| {
+            let ball = make_sphere(&mut topo, r, 32).unwrap();
+            transform_solid(&mut topo, ball, &place).unwrap();
+            ball
+        });
+        let hollow = boolean(&mut topo, BooleanOp::Cut, block, void).unwrap();
+        let cavity = topo.solid(hollow).unwrap().inner_shells().to_vec();
+        assert_eq!(cavity.len(), 1);
+        let shell = |topo: &Topology, solid: SolidId| {
+            let shell = topo.solid(solid).unwrap().outer_shell();
+            topo.shell(shell).unwrap().faces().to_vec()
+        };
+        let mut faces = shell(&topo, hollow);
+        faces.extend(shell(&topo, lump));
+        let outer = topo.add_shell(Shell::new(faces).unwrap());
+        let nested = topo.add_solid(Solid::new(outer, cavity));
+        assert!(
+            offset_solid(&mut topo, nested, 0.6, 1e-7)
                 .unwrap()
                 .is_none()
         );

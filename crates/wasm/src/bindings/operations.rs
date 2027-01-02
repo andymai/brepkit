@@ -182,7 +182,8 @@ impl BrepKernel {
     ///
     /// # Errors
     ///
-    /// Returns an error if thickness is non-positive or the solid is invalid.
+    /// Returns an error if thickness is non-positive, the solid is invalid, or
+    /// the inner walls pass each other or leave the solid.
     #[wasm_bindgen(js_name = "shell")]
     #[allow(clippy::needless_pass_by_value)]
     pub fn shell_solid(
@@ -730,14 +731,16 @@ impl BrepKernel {
     ///
     /// A closed planar chain of lines and tangent arcs with an all-line
     /// perpendicular profile is swept analytically (exact plane / cylinder /
-    /// cone faces); anything else falls back to fitting an interpolating
-    /// NURBS curve through sampled chain points and sweeping along that.
+    /// cone faces). Any other chain is swept along its own curves, and the walls
+    /// on each side of a corner meet in the plane halving it.
     ///
     /// Returns a solid handle (`u32`).
     ///
     /// # Errors
     ///
-    /// Returns an error if fewer than 2 edges or the fit fails.
+    /// Returns an error if there are no edges, an edge does not meet the one
+    /// before it, or one between two wide corners is too short for the walls to
+    /// meet at both.
     #[wasm_bindgen(js_name = "sweepAlongEdges")]
     #[allow(clippy::needless_pass_by_value)]
     pub fn sweep_along_edges(&mut self, face: u32, edge_handles: Vec<u32>) -> Result<u32, JsError> {
@@ -788,7 +791,8 @@ impl BrepKernel {
     ///
     /// # Errors
     ///
-    /// Returns an error if the distance is zero or the solid is invalid.
+    /// Returns an error if the distance is zero, the solid is invalid, or the
+    /// offset would not be a valid solid or would move walls past each other.
     #[wasm_bindgen(js_name = "offsetSolid")]
     pub fn offset_solid(&mut self, solid: u32, distance: f64) -> Result<u32, JsError> {
         Ok(self.offset_solid_impl(solid, distance)?)
@@ -800,7 +804,9 @@ impl BrepKernel {
     ///
     /// # Errors
     ///
-    /// Returns an error if the distance is not finite or the solid is invalid.
+    /// Returns an error if the distance is not finite, the solid is invalid, or
+    /// the offset would not be a valid solid or would move walls past each
+    /// other.
     #[wasm_bindgen(js_name = "offsetSolidV2")]
     pub fn offset_solid_v2(&mut self, solid: u32, distance: f64) -> Result<u32, JsError> {
         Ok(self.offset_solid_impl(solid, distance)?)
