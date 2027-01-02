@@ -198,6 +198,9 @@ pub fn fillet_past_step(
     let &[f1, f2] = adjacency.faces_for_edge(edge) else {
         return Ok(None);
     };
+    if !crate::blend_ops::is_convex(topo, edge, f1, f2)? {
+        return Ok(None);
+    }
     let (start, end) = (topo.edge(edge)?.start(), topo.edge(edge)?.end());
     let (a, b) = (topo.vertex(start)?.point(), topo.vertex(end)?.point());
     let (Some(n1), Some(n2), Ok(along)) = (
@@ -315,6 +318,11 @@ pub fn fillet_past_step(
     }
     if !crate::validate::validate_solid(topo, result)?.is_valid() {
         log::debug!("fillet past a step: the result is not valid");
+        return Ok(None);
+    }
+    let pieces = crate::compound_ops::solid_pieces(topo, result)?.len();
+    if pieces > 1 && pieces > crate::compound_ops::solid_pieces(topo, solid)?.len() {
+        log::debug!("fillet past a step: the cut parts the solid");
         return Ok(None);
     }
     Ok(Some(result))
