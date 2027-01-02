@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798878569980,
+  "lastUpdate": 1798878891987,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -88451,6 +88451,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 28992645,
             "range": "± 145472",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "33596abb4cc04224febbb9cd0e5661d768ba2944",
+          "message": "fix(blend): join rounds at a corner where one's contact is straight (#3197)\n\n## What\n\nRounding the whole top of a tapered block now works when its walls are\nB-splines and some of the top's edges are straight. `fillet_v2` refused\nit with a trimming failure.\n\n## Why\n\nWhere two rounds meet over leaning walls, one is carried on to the\nother's wall, or both are moved to a common section where the walls join\nsmoothly. Each needs the walk's parameters at a new contact on the top\nplane. They were read from an affine frame through three known contacts.\nThe contact of a round along a straight edge is a straight line, and\nthree points in line span no frame. Neither step was made, and the two\nrounds could not be trimmed together.\n\n## How\n\nWhere the known contacts lie in line, the frame is read from the plane\nitself, facing the ball, as the walk builds it. It is used only if it\ngives the known contacts their own parameters.\n\nContacts that span a frame are read as before.\n\n## Tests\n\n`fillet_top_of_a_tapered_d_block.rs` rounds all four top edges of a\nD-shaped block at radii 4 and 9, as built, turned and mirrored. Its\nfront and sides are straight, its back runs smoothly out of the sides,\nand every wall leans in and bends with height. So it covers both steps,\ntwo corners each. The expected volume is integrated from the block's\noutline and the ball's rest on each wall. Results agree within 0.1%.\n\nWithout the change all three tests fail.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes `fillet_v2` so rounds join at a corner where one round's contact\nis a straight line, and leaves exact rounds unchanged where their walls\nturn by only a hair.\n\n- Rounds meet over leaning walls by carrying one on to the other's wall\nor moving both to a common section, reading the walk's parameters on the\ntop plane from an affine frame through three known contacts.\n- A round along a straight edge has a straight-line contact; three\ncollinear points span no frame, so that join was never made and the\nfillet failed.\n- The walk now falls back to the plane's own frame when it reproduces\nthe known contacts' parameters; contacts that span a frame are handled\nas before.\n- Any exact round holding only its two end sections — whether its walls\nare planes or curves — stays as it is, since rebuilding it through two\nsections would turn it into its chord, off the wall it rests on.\n\nTests round all four top edges of a tapered D-shaped block at radii 4\nand 9, as built, turned, and mirrored, and agree within 0.1% of the\nexpected volume. A second test rounds two long arcs that turn by a hair,\nkeeping their exact rounds. All tests fail without the changes.\n\n<sup>Written for commit 81e04327c50df8433b5f56455b0d62ed4b8f186a.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3197?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>\nCo-authored-by: Andy Aragon <hi@andymai.com>",
+          "timestamp": "2027-01-02T00:30:17-08:00",
+          "tree_id": "bcd3df6c7c793941992a10b442d5687493106a5e",
+          "url": "https://github.com/andymai/brepkit/commit/33596abb4cc04224febbb9cd0e5661d768ba2944"
+        },
+        "date": 1798878880088,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 800874,
+            "range": "± 21378",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 832807,
+            "range": "± 8297",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 12341,
+            "range": "± 400",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 512113,
+            "range": "± 9731",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 17890808,
+            "range": "± 155306",
             "unit": "ns/iter"
           }
         ]
