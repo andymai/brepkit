@@ -28,7 +28,7 @@ use brepkit_topology::Topology;
 use brepkit_topology::edge::{Edge, EdgeCurve, EdgeId};
 use brepkit_topology::face::{FaceId, FaceSurface};
 use brepkit_topology::solid::SolidId;
-use brepkit_topology::vertex::Vertex;
+use brepkit_topology::vertex::{Vertex, VertexId};
 use brepkit_topology::wire::{OrientedEdge, Wire};
 
 /// A face's trace in a section square to the edge.
@@ -990,6 +990,51 @@ fn wall_block(
     crate::extrude::extrude(topo, face, p.along, hi - lo)
 }
 
+/// Whether two of `edges` that lean toward each other, sharing no end, border
+/// a face that `result` has nothing of. Two whole rounds then meet in a ridge
+/// over the strip, where the second should rest on the first's contact on it.
+fn leaning_strip_gone(
+    topo: &Topology,
+    solid: SolidId,
+    edges: &[EdgeId],
+    result: SolidId,
+) -> Result<bool, crate::OperationsError> {
+    const PARALLEL: f64 = 1e-6;
+    let uses = brepkit_topology::explorer::edge_to_face_map(topo, solid)?;
+    let mut beside: HashMap<FaceId, Vec<(Vec3, [VertexId; 2])>> = HashMap::new();
+    for &id in edges {
+        let edge = topo.edge(id)?;
+        let (a, b) = (topo.vertex(edge.start())?, topo.vertex(edge.end())?);
+        let way = (b.point() - a.point()).normalize()?;
+        for &face in uses.get(&id.index()).into_iter().flatten() {
+            beside
+                .entry(face)
+                .or_default()
+                .push((way, [edge.start(), edge.end()]));
+        }
+    }
+    let left = brepkit_topology::explorer::solid_faces(topo, result)?;
+    for (face, picked) in beside {
+        let leaning = picked.iter().enumerate().any(|(i, (way, ends))| {
+            picked[..i].iter().any(|(other, others)| {
+                way.cross(*other).length() > PARALLEL && !ends.iter().any(|v| others.contains(v))
+            })
+        });
+        if !leaning {
+            continue;
+        }
+        let surface = topo.face(face)?.surface();
+        let mut stays = false;
+        for &other in &left {
+            stays |= crate::cavities::same_surface(topo.face(other)?.surface(), surface);
+        }
+        if !stays {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Rounds `edges` at `radius` by cutting away each one's prism (see the
 /// module docs). `None` unless every edge is a straight convex edge between
 /// planes and cylinders along it ending on plane faces, no three of them
@@ -1109,6 +1154,10 @@ pub fn fillet_by_prisms(
     }
     if !crate::validate::validate_solid(topo, result)?.is_valid() {
         log::debug!("fillet by prisms: the result is not valid");
+        return Ok(None);
+    }
+    if leaning_strip_gone(topo, solid, edges, result)? {
+        log::debug!("fillet by prisms: two rounds leaning together leave nothing of their face");
         return Ok(None);
     }
     // A boss whose whole foot lies on the strip is cut free of the part.

@@ -39,6 +39,7 @@ mod concave_first;
 mod end_past_corner;
 mod foot_across_outline;
 mod junction_carry;
+mod leaning_pivot;
 mod off_face;
 mod one_sphere;
 mod support_switch;
@@ -6601,6 +6602,8 @@ type TiltedCaps = std::collections::HashMap<(EdgeId, usize), RunOnCap>;
 /// so the face goes and the two bands meet there along the first's contact.
 /// Both rounds then have that contact on the face, which is trimmed to the
 /// strip between them, with no area, and dropped as a full round's is.
+/// Edges that lean toward each other do so too
+/// ([`leaning_pivot::pivot_leaning_round`]).
 /// Walked rounds crossing on a face (a curved plate rounded on both rims,
 /// thinner than twice the radius) pivot the same way
 /// ([`pivot_walked_round`]).
@@ -6652,7 +6655,16 @@ fn pivot_crossing_rounds(
             }
             let axis = ca.axis();
             let r = ca.radius();
-            if axis.dot(cb.axis()).abs() < 1.0 - PARALLEL || (r - cb.radius()).abs() > 1e-9 * r {
+            if axis.dot(cb.axis()).abs() < 1.0 - PARALLEL {
+                if let Some(pivoted) = leaning_pivot::pivot_leaning_round(topo, a, b)? {
+                    log::debug!("leaning rounds: stripe {j} pivots on stripe {i}'s contact");
+                    stripe_results[j].stripe = pivoted;
+                    moved[i] = true;
+                    moved[j] = true;
+                }
+                continue;
+            }
+            if (r - cb.radius()).abs() > 1e-9 * r {
                 continue;
             }
             let side = |stripe: &Stripe, face: FaceId| {
