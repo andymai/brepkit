@@ -1,0 +1,19 @@
+crates/check/src/classify/boundary.rs
+  s_73e8663a51c07e::t_c4ddff872a6e8c 1769,1774
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4d96b4def1e92785e5489ee2df782c62e60ac511",
+  "prompts": {},
+  "sessions": {
+    "s_73e8663a51c07e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "67310d90-d3e4-44fa-b484-a02c614e7cba",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
