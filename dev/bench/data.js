@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798882955245,
+  "lastUpdate": 1798883263446,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -88613,6 +88613,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 26725947,
             "range": "± 74757",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "24fe18c1d6d6f2305a56fef5ed953b0759d71ae9",
+          "message": "fix(algo): link a section that starts inside a split rim (#3216)\n\n## What\n\nA boolean whose section runs along part of a B-spline rim could be\nrefused, falling back to a mesh, when the rim has a split point the\nsection does not.\n\n## Why\n\nSuch a section is split to match the rim's pieces and joined with them.\nTwo things could stop that:\n\n- The rim's pieces are walked from the section's start vertex. Where the\nsection starts part way along the rim, the rim runs off from that vertex\nboth ways, and only the first piece found was followed. When that was\nthe wrong one, the walk ended at the rim's far end and nothing was\njoined.\n- The proof that a piece of the section and a piece of the rim are one\ncurve cuts each curve at its split points. A split point whose parameter\nrounds past the curve's domain by one unit in the last place was\nrefused.\n\nThe section then stayed one edge beside the rim's pieces, and the two\nbounded a sliver with no area. No point of it is clear of its edges, so\nthe boolean gave up.\n\n## Fix\n\nThe rim is walked each way from the section's start. A cut that rounds\npast the curve's domain by a few units in the last place ends on the\ncurve's own end; one further past it is still refused.\n\n## Tests\n\n-\n`a_section_along_the_middle_of_a_split_edge_links_whichever_way_it_runs`:\na section along the middle of a split cubic edge, run forward and back,\nupright, turned and mirrored, joins all three pieces beside it.\n- `a_cut_rounded_past_the_domain_ends_on_the_curve_s_end`: both ends of\nthe domain, one unit past and 1e-12 past.\n\nBoth fail without the change.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes carve booleans falling back to a mesh when a section runs along\npart of a B-spline rim whose split point the section does not share.\n\n**Bug Fixes**\n- The rim's pieces are walked from the section's start vertex; where the\nrim runs off both ways, only the first piece was followed, so that walk\nended at the rim's far end. Each way is now walked.\n- A split point whose parameter rounds past the curve's domain by a unit\nin the last place was refused; it now reads as the domain's end.\n- Tests cover a section along the middle of a split cubic edge forward\nand back, and cuts rounded past the domain.\n\n<sup>Written for commit d572455e03f674ddca315ed68c5ca10715a6734b.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3216?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-02T01:39:47-08:00",
+          "tree_id": "6cd3c91e151e5fdcf1821e504b19783e347cbd0d",
+          "url": "https://github.com/andymai/brepkit/commit/24fe18c1d6d6f2305a56fef5ed953b0759d71ae9"
+        },
+        "date": 1798883247423,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1264316,
+            "range": "± 6044",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1332415,
+            "range": "± 9540",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 17845,
+            "range": "± 61",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 811282,
+            "range": "± 5100",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 26576953,
+            "range": "± 42330",
             "unit": "ns/iter"
           }
         ]
