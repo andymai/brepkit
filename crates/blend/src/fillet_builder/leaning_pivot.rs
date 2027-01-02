@@ -166,6 +166,11 @@ pub fn pivot_leaning_round(
         radius,
     };
     let [s0, s1] = ends.map(|p| along.dot(p - from));
+    // Leaning by more than 60 degrees, the ball rests well past the ends of
+    // the second edge.
+    if s1 - s0 < 0.5 * length {
+        return Ok(None);
+    }
     // Side by side along at least some of their length.
     let stretch = [0, 1].map(|k| along.dot(contact(&first.sections[k], on_first) - from));
     if s1 <= stretch[0].min(stretch[1]) || s0 >= stretch[0].max(stretch[1]) {
@@ -203,7 +208,7 @@ pub fn pivot_leaning_round(
             radius,
             uv1: one.1,
             uv2: two.1,
-            t: ((s - s0) / (s1 - s0)).clamp(0.0, 1.0) * length,
+            t: ((s - s0) / (s1 - s0)).clamp(0.0, 1.0),
         })
     };
     // Even steps of the ball's turn where it turns, of the line where the
