@@ -41,16 +41,25 @@ struct Axis {
     /// The whole range, where it has ends, or one period from its start.
     whole: Option<Range>,
     periodic: bool,
+    /// Whether the surface narrows to a point at 0, where a face can end with
+    /// no edge.
+    tip: bool,
 }
 
 impl Axis {
     const TURN: Self = Self {
         whole: Some((0.0, TAU)),
         periodic: true,
+        tip: false,
     };
     const ENDLESS: Self = Self {
         whole: None,
         periodic: false,
+        tip: false,
+    };
+    const FROM_APEX: Self = Self {
+        tip: true,
+        ..Self::ENDLESS
     };
 
     fn period(self) -> Option<f64> {
@@ -349,13 +358,13 @@ fn round(
     (start, period): (f64, f64),
     runs: &[Range],
     holds: Holds<'_>,
-) -> Result<Range, CheckError> {
+) -> Result<Option<Range>, CheckError> {
     let slack = GAP * period;
     let shifted: Vec<Range> = runs.iter().map(|r| (r.0 - start, r.1 - start)).collect();
     let covered = merged(&shifted, period, slack);
     let whole = (start, start + period);
     let Some(&first) = covered.first() else {
-        return Ok(whole);
+        return Ok(Some(whole));
     };
     let nexts = covered
         .iter()
@@ -373,26 +382,35 @@ fn round(
     let off = gaps.iter().zip(held).filter(|&(_, held)| !held);
     let widest = off.max_by(|(a, _), (b, _)| (a.1 - a.0).total_cmp(&(b.1 - b.0)));
     let Some((&(end, next), _)) = widest else {
-        return Ok(whole);
+        return Ok(Some(whole));
     };
     let from = if next > period - slack {
         next - period
     } else {
         next
     };
-    Ok((start + from, start + from + (period - (next - end))))
+    let width = period - (next - end);
+    Ok((width > f64::EPSILON * period).then_some((start + from, start + from + width)))
 }
 
 /// The run between two ends that the edges' `runs` and what the face holds
-/// past them cover.
+/// past them cover. With no ends, a face round the surface's `tip` reaches it.
 fn straight(
     whole: Option<Range>,
+    tip: bool,
     runs: &[Range],
     holds: Holds<'_>,
 ) -> Result<Option<Range>, CheckError> {
     let lo = runs.iter().map(|r| r.0).fold(f64::INFINITY, f64::min);
     let hi = runs.iter().map(|r| r.1).fold(f64::NEG_INFINITY, f64::max);
     let Some((least, most)) = whole else {
+        let near = if lo > 0.0 { lo } else { hi };
+        let reaches = tip && lo * hi > 0.0 && holds(&[0.5 * near])?.contains(&true);
+        let (lo, hi) = if reaches {
+            (lo.min(0.0), hi.max(0.0))
+        } else {
+            (lo, hi)
+        };
         return Ok((lo < hi).then_some((lo, hi)));
     };
     if lo > hi {
@@ -451,10 +469,10 @@ fn range_in(
         let axis = chart.axes[k];
         let on_axis = |at: &[f64]| holds(k, at);
         *range = match (axis.whole, axis.period()) {
-            (Some((start, _)), Some(period)) => Some(round((start, period), &runs[k], &on_axis)?),
+            (Some((start, _)), Some(period)) => round((start, period), &runs[k], &on_axis)?,
             (whole, _) => {
                 let open = whole.filter(|_| chart.axes[1 - k].periodic && bounded(1 - k));
-                straight(open, &runs[k], &on_axis)?
+                straight(open, axis.tip, &runs[k], &on_axis)?
             }
         };
     }
@@ -520,12 +538,13 @@ pub fn face_range(topo: &Topology, face_id: FaceId) -> Result<Option<(Range, Ran
             on_analytic(topo, face_id, s, Axis::ENDLESS, &|p| s.project_point(p))
         }
         FaceSurface::Cone(s) => {
-            on_analytic(topo, face_id, s, Axis::ENDLESS, &|p| s.project_point(p))
+            on_analytic(topo, face_id, s, Axis::FROM_APEX, &|p| s.project_point(p))
         }
         FaceSurface::Sphere(s) => {
             let v = Axis {
                 whole: Some((-FRAC_PI_2, FRAC_PI_2)),
                 periodic: false,
+                tip: false,
             };
             on_analytic(topo, face_id, s, v, &|p| s.project_point(p))
         }
@@ -537,6 +556,7 @@ pub fn face_range(topo: &Topology, face_id: FaceId) -> Result<Option<(Range, Ran
             let axis = |whole, periodic| Axis {
                 whole: Some(whole),
                 periodic,
+                tip: false,
             };
             let (round_u, round_v) = nurbs_periods(s);
             let reach = off_surface_reach(s);
@@ -581,10 +601,10 @@ pub fn plane_range(
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
-    use brepkit_math::curves::Circle3D;
+    use brepkit_math::curves::{Circle3D, Ellipse3D};
     use brepkit_math::nurbs::curve::NurbsCurve;
     use brepkit_math::nurbs::knot_ops::closed_curve_span;
-    use brepkit_math::surfaces::SphericalSurface;
+    use brepkit_math::surfaces::{ConicalSurface, SphericalSurface};
     use brepkit_topology::edge::{Edge, EdgeCurve};
     use brepkit_topology::face::Face;
     use brepkit_topology::vertex::Vertex;
@@ -710,6 +730,53 @@ mod tests {
             let ((a, b), (_, top)) = face_range(&topo, face).unwrap().unwrap();
             assert!((b - a - 0.5 * TAU).abs() < 1e-6, "{a} to {b}");
             assert!((top - FRAC_PI_2).abs() < 1e-7, "{top}");
+        }
+    }
+
+    /// A cone face round its apex, whose one edge is a level or a slanted rim
+    /// and which has no vertex at the apex, on either nappe: `v` starts at the
+    /// apex.
+    #[test]
+    fn a_cone_face_round_its_apex_reaches_it() {
+        let apex = Point3::new(1.0, -2.0, 0.5);
+        let axis = Vec3::new(0.3, 0.4, 1.0).normalize().unwrap();
+        let cone = ConicalSurface::new(apex, axis, 0.125 * TAU).unwrap();
+        let root = 2.0_f64.sqrt();
+        for side in [1.0, -1.0] {
+            let along = axis * side;
+            let across = cone.x_axis();
+            // The plane z = 5 + x / 2 from the apex: x from -10/3 to 10.
+            let normal = (along - across * 0.5).normalize().unwrap();
+            let middle = apex + across * (10.0 / 3.0) + along * (20.0 / 3.0);
+            let (long, short) = (10.0 / 3.0 * 5.0_f64.sqrt(), 10.0 / 3.0_f64.sqrt());
+            let level = Circle3D::new(apex + along * 5.0, along, 5.0).unwrap();
+            let ahead = (across + along * 0.5).normalize().unwrap();
+            let slanted =
+                Ellipse3D::with_axes(middle, normal, long, short, ahead, normal.cross(ahead))
+                    .unwrap();
+            for (start, rim, reach) in [
+                (level.evaluate(0.0), EdgeCurve::Circle(level), 5.0 * root),
+                (
+                    slanted.evaluate(0.0),
+                    EdgeCurve::Ellipse(slanted),
+                    10.0 * root,
+                ),
+            ] {
+                let mut topo = Topology::new();
+                let vertex = topo.add_vertex(Vertex::new(start, 1e-7));
+                let edge = topo.add_edge(Edge::new(vertex, vertex, rim));
+                let wire = Wire::new(vec![OrientedEdge::new(edge, true)], true).unwrap();
+                let wire = topo.add_wire(wire);
+                let face = Face::new(wire, vec![], FaceSurface::Cone(cone.clone()));
+                let face = topo.add_face(face);
+                let found = face_range(&topo, face).unwrap().unwrap();
+                let (low, high) = if side > 0.0 {
+                    (0.0, reach)
+                } else {
+                    (-reach, 0.0)
+                };
+                assert_range(found, [0.0, TAU, low, high], 1e-6);
+            }
         }
     }
 }

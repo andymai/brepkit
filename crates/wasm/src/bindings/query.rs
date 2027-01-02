@@ -1119,7 +1119,11 @@ impl BrepKernel {
             (Some(range), _) => range,
             (None, FaceSurface::Plane { .. }) => ((-1e6, 1e6), (-1e6, 1e6)),
             (None, FaceSurface::Cylinder(s)) => (turn, along(s.origin(), s.axis())?),
-            (None, FaceSurface::Cone(s)) => (turn, along(s.apex(), s.axis())?),
+            (None, FaceSurface::Cone(s)) => {
+                let (low, high) = along(s.apex(), s.axis())?;
+                let sin = s.half_angle().sin();
+                (turn, (low / sin, high / sin))
+            }
             (None, FaceSurface::Sphere(_)) => (turn, (-PI / 2.0, PI / 2.0)),
             (None, FaceSurface::Torus(_)) => (turn, turn),
             (None, FaceSurface::Nurbs(s)) => (s.domain_u(), s.domain_v()),
