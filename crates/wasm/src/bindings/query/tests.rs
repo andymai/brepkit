@@ -795,6 +795,17 @@ fn a_plane_faces_parameters_are_lengths_in_its_own_plane() {
                     assert!((a[0] - p.x()).abs() < 1e-9 && (a[1] - p.y()).abs() < 1e-9);
                 }
             }
+            let id = k.resolve_face(face).unwrap();
+            let mesh = brepkit_operations::tessellate::tessellate_with_uvs(k.topo(), id, 0.1);
+            let mesh = mesh.unwrap();
+            for (&[u, v], p) in mesh.uvs.iter().zip(&mesh.mesh.positions) {
+                let at = k.evaluate_surface(face, u, v).unwrap();
+                let apart = Point3::new(at[0], at[1], at[2]) - *p;
+                assert!(
+                    apart.length() < 1e-9,
+                    "{pose}: the mesh's {p:?} is at {at:?}"
+                );
+            }
             let curvature = k
                 .measure_curvature_at_surface(face, uv[0][0], uv[0][1])
                 .unwrap();
@@ -823,7 +834,8 @@ fn a_plane_faces_parameters_are_lengths_in_its_own_plane() {
 #[test]
 fn a_plane_with_a_long_normal_has_unit_axes() {
     use brepkit_math::vec::Vec3;
-    let (foot, u, v) = super::plane_frame(Vec3::new(0.0, 0.0, 2.0), 6.0, false);
+    let (foot, u, v) =
+        brepkit_topology::planar::parameter_frame(Vec3::new(0.0, 0.0, 2.0), 6.0, false);
     assert!((foot - Point3::new(0.0, 0.0, 3.0)).length() < 1e-12);
     assert!((u - Vec3::new(1.0, 0.0, 0.0)).length() < 1e-12);
     assert!((v - Vec3::new(0.0, 1.0, 0.0)).length() < 1e-12);

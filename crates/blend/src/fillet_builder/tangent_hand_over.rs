@@ -42,7 +42,7 @@ use crate::section::CircSection;
 use crate::stripe::{Stripe, StripeResult};
 use crate::walker::interpolate_blend_surface;
 
-use super::junction_carry::plane_uv;
+use super::junction_carry::walk_plane_uv;
 use super::{band_side, outward_plane, spine_ends_at};
 
 /// Walls whose normals differ by less than this along their common edge
@@ -271,7 +271,7 @@ fn plane_side_uv(s: &Stripe, first: bool, point: Point3, uv: (f64, f64)) -> Opti
         .filter_map(|&i| s.sections.get(i))
         .map(|c| if first { (c.p1, c.uv1) } else { (c.p2, c.uv2) })
         .collect();
-    plane_uv(&known, point)
+    walk_plane_uv(&known, s.sections.first()?.center, point)
 }
 
 /// A round between two planes (an exact cylinder, two sections and straight
@@ -676,6 +676,11 @@ fn hand_over(
             };
             out.push(stripe);
             continue;
+        }
+        // Any other exact round holds only its two end sections, too few to
+        // build its band again through: it stays as it is.
+        if s.sections.len() < 3 {
+            return Ok(None);
         }
         let ahead = |c: &CircSection| (c.center - centre).dot(e.out);
         let mut sections = s.sections.clone();

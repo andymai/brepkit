@@ -7,7 +7,7 @@ use brepkit_topology::face::{FaceId, FaceSurface};
 
 use super::AnalyticKind;
 use super::TriangleMeshUV;
-use super::edge_sampling::{edge_sample_count, plane_axes, segments_for_chord_deviation_a};
+use super::edge_sampling::{edge_sample_count, segments_for_chord_deviation_a};
 use super::nurbs::{
     compute_angular_range, compute_axial_range, compute_sphere_v_range, compute_torus_v_range,
     compute_v_param_range, sphere_analytic_kind, tessellate_nurbs, tessellate_periodic_nurbs_grid,
@@ -356,21 +356,14 @@ pub(super) fn tessellate_with_uvs_floor(
         Ok(mesh)
     } else {
         match face_data.surface() {
-            FaceSurface::Plane { normal, .. } => {
+            FaceSurface::Plane { normal, d } => {
                 let mesh = tessellate_planar(topo, face_data, *normal, deflection, angular_tol)?;
-                let (u_axis, v_axis) = plane_axes(*normal);
-                let origin = if mesh.positions.is_empty() {
-                    brepkit_math::vec::Point3::new(0.0, 0.0, 0.0)
-                } else {
-                    mesh.positions[0]
-                };
+                let (foot, u_axis, v_axis) =
+                    brepkit_topology::planar::parameter_frame(*normal, *d, face_data.is_reversed());
                 let uvs = mesh
                     .positions
                     .iter()
-                    .map(|p| {
-                        let d: brepkit_math::vec::Vec3 = *p - origin;
-                        [d.dot(u_axis), d.dot(v_axis)]
-                    })
+                    .map(|&p| [(p - foot).dot(u_axis), (p - foot).dot(v_axis)])
                     .collect();
                 Ok::<_, crate::OperationsError>(TriangleMeshUV { mesh, uvs })
             }

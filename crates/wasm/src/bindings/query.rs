@@ -21,25 +21,6 @@ use brepkit_geometry::convert::{DetectedCurveKind, detect_curve_kind, detect_sur
 use crate::helpers::sample_full_period_curve;
 use crate::kernel::BrepKernel;
 
-/// Where a plane face's parameters are measured from, the foot of the world's
-/// origin on it, and the unit axes of `u` and `v`. `u x v` points out of the
-/// solid, the plane's normal turned round where the face is `reversed`.
-///
-/// A face looking straight up has the world's x and y.
-fn plane_frame(normal: Vec3, d: f64, reversed: bool) -> (Point3, Vec3, Vec3) {
-    let (x, y) = (Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
-    let length = if reversed {
-        -normal.length()
-    } else {
-        normal.length()
-    };
-    let normal = normal * (1.0 / length);
-    let seed = if normal.x().abs() < 0.9 { x } else { y };
-    let u_axis = (seed - normal * normal.dot(seed)).normalize().unwrap_or(x);
-    let foot = Point3::new(0.0, 0.0, 0.0) + normal * (d / length);
-    (foot, u_axis, normal.cross(u_axis))
-}
-
 #[wasm_bindgen]
 impl BrepKernel {
     // ── Topology queries ──────────────────────────────────────────
@@ -856,7 +837,8 @@ impl BrepKernel {
         let face_data = self.topo.face(face_id)?;
         let point = match face_data.surface() {
             FaceSurface::Plane { normal, d } => {
-                let (foot, u_axis, v_axis) = plane_frame(*normal, *d, face_data.is_reversed());
+                let (foot, u_axis, v_axis) =
+                    brepkit_topology::planar::parameter_frame(*normal, *d, face_data.is_reversed());
                 foot + u_axis * u + v_axis * v
             }
             FaceSurface::Nurbs(surface) => {
@@ -889,7 +871,8 @@ impl BrepKernel {
         let face_data = self.topo.face(face_id)?;
         match face_data.surface() {
             FaceSurface::Plane { normal, d } => {
-                let (_, d1, d2) = plane_frame(*normal, *d, face_data.is_reversed());
+                let (_, d1, d2) =
+                    brepkit_topology::planar::parameter_frame(*normal, *d, face_data.is_reversed());
                 Ok(vec![
                     0.0,
                     0.0,
@@ -1120,7 +1103,8 @@ impl BrepKernel {
         let surface = face_data.surface();
         let covered = match surface {
             FaceSurface::Plane { normal, d } => {
-                let (foot, u_axis, v_axis) = plane_frame(*normal, *d, face_data.is_reversed());
+                let (foot, u_axis, v_axis) =
+                    brepkit_topology::planar::parameter_frame(*normal, *d, face_data.is_reversed());
                 uv_range::plane_range(&self.topo, face_id, foot, (u_axis, v_axis))?
             }
             FaceSurface::Cylinder(_)
@@ -1162,7 +1146,8 @@ impl BrepKernel {
 
         match face_data.surface() {
             FaceSurface::Plane { normal, d } => {
-                let (foot, u_axis, v_axis) = plane_frame(*normal, *d, face_data.is_reversed());
+                let (foot, u_axis, v_axis) =
+                    brepkit_topology::planar::parameter_frame(*normal, *d, face_data.is_reversed());
                 let (u, v) = ((target - foot).dot(u_axis), (target - foot).dot(v_axis));
                 let proj = foot + u_axis * u + v_axis * v;
                 let dist = (proj - target).length();
