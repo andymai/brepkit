@@ -1,5 +1,13 @@
 # Changelog
 
+## [4.13.10](https://github.com/andymai/brepkit/compare/v4.13.9...v4.13.10) (2027-01-02)
+
+
+### Bug Fixes
+
+* **blend:** join rounds at a corner where one's contact is straight ([#3197](https://github.com/andymai/brepkit/issues/3197)) ([33596ab](https://github.com/andymai/brepkit/commit/33596abb4cc04224febbb9cd0e5661d768ba2944))
+* **blend:** read a narrow face's straight spline ends as straight ([#3204](https://github.com/andymai/brepkit/issues/3204)) ([2f2dce4](https://github.com/andymai/brepkit/commit/2f2dce48beb9505ebc9113509bc2cc380df2667b))
+
 ## [4.13.9](https://github.com/andymai/brepkit/compare/v4.13.8...v4.13.9) (2027-01-02)
 
 
