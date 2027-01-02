@@ -723,6 +723,18 @@ fn a_point_projects_onto_a_cylinders_wall_exactly() {
     }
 }
 
+/// A box with a pocket in its top, whose floor and walls are reversed faces.
+fn pocketed_box(k: &mut crate::kernel::BrepKernel) -> brepkit_topology::solid::SolidId {
+    use brepkit_operations::boolean::{BooleanOp, boolean};
+    use brepkit_operations::primitives::make_box;
+    let topo = k.topo_mut();
+    let block = make_box(topo, 10.0, 20.0, 30.0).unwrap();
+    let tool = make_box(topo, 4.0, 5.0, 25.0).unwrap();
+    let to = brepkit_math::mat::Mat4::translation(2.0, 3.0, 25.0);
+    brepkit_operations::transform::transform_solid(topo, tool, &to).unwrap();
+    boolean(topo, BooleanOp::Cut, block, tool).unwrap()
+}
+
 /// Each corner of a plane face has a (u, v) of its own that evaluates to the
 /// corner again, and corners lie as far apart in (u, v) as in space.
 #[test]
@@ -739,16 +751,20 @@ fn a_plane_faces_parameters_are_lengths_in_its_own_plane() {
         ("mirrored", turned * Mat4::scale(-1.0, 1.0, 1.0)),
     ] {
         let mut k = crate::kernel::BrepKernel::new();
-        let solid =
-            brepkit_operations::primitives::make_box(k.topo_mut(), 10.0, 20.0, 30.0).unwrap();
+        let solid = pocketed_box(&mut k);
         brepkit_operations::transform::transform_solid(k.topo_mut(), solid, &to).unwrap();
-        for face in brepkit_topology::explorer::solid_faces(k.topo(), solid).unwrap() {
+        let faces = brepkit_topology::explorer::solid_faces(k.topo(), solid).unwrap();
+        assert!(
+            faces
+                .iter()
+                .any(|&f| k.topo().face(f).unwrap().is_reversed())
+        );
+        for face in faces {
             let corners: Vec<Point3> = brepkit_topology::explorer::face_vertices(k.topo(), face)
                 .unwrap()
                 .into_iter()
                 .map(|v| k.topo().vertex(v).unwrap().point())
                 .collect();
-            assert_eq!(corners.len(), 4);
             let face = face_id_to_u32(face);
             let uv: Vec<[f64; 2]> = corners
                 .iter()
@@ -803,11 +819,11 @@ fn a_plane_faces_parameters_are_lengths_in_its_own_plane() {
     }
 }
 
-/// A plane's normal may come from a file longer than one unit.
+/// The axes do not take the length of the plane's normal.
 #[test]
 fn a_plane_with_a_long_normal_has_unit_axes() {
     use brepkit_math::vec::Vec3;
-    let (foot, u, v) = super::plane_frame(Vec3::new(0.0, 0.0, 2.0), 6.0);
+    let (foot, u, v) = super::plane_frame(Vec3::new(0.0, 0.0, 2.0), 6.0, false);
     assert!((foot - Point3::new(0.0, 0.0, 3.0)).length() < 1e-12);
     assert!((u - Vec3::new(1.0, 0.0, 0.0)).length() < 1e-12);
     assert!((v - Vec3::new(0.0, 1.0, 0.0)).length() < 1e-12);
