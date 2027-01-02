@@ -29,6 +29,7 @@ Paths are under `crates/check/src/`.
 | Closed-form formulas (box, sphere, cylinder, etc.) | `properties/analytic.rs` |
 | AABB computation | `properties/bbox.rs` |
 | Face Gauss integration | `properties/face_integrator.rs` |
+| The (u, v) range a face covers on its surface | `properties/uv_range.rs` |
 | Properties orchestrator (volume, area, CoM) | `properties/mod.rs` |
 | Point-to-surface distance (all analytic types) | `distance/analytic.rs` |
 | Edge-to-edge distance | `distance/edge.rs` |

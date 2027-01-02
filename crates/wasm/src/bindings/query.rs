@@ -6,6 +6,7 @@ use std::f64::consts::PI;
 
 use wasm_bindgen::prelude::*;
 
+use brepkit_check::properties::{axial_v_range, uv_range};
 use brepkit_math::vec::{Point3, Vec3};
 use brepkit_topology::edge::EdgeCurve;
 use brepkit_topology::face::{Face, FaceSurface};
@@ -799,6 +800,7 @@ impl BrepKernel {
         let n = match face_data.surface() {
             FaceSurface::Plane { normal, .. } => *normal,
             FaceSurface::Nurbs(surface) => {
+                let (u, v) = uv_range::in_domain(surface, (u, v));
                 let derivs = surface.derivatives(u, v, 1);
                 let du = if derivs.len() > 1 && !derivs[1].is_empty() {
                     derivs[1][0]
@@ -839,7 +841,10 @@ impl BrepKernel {
                     brepkit_topology::planar::parameter_frame(*normal, *d, face_data.is_reversed());
                 foot + u_axis * u + v_axis * v
             }
-            FaceSurface::Nurbs(surface) => surface.evaluate(u, v),
+            FaceSurface::Nurbs(surface) => {
+                let (u, v) = uv_range::in_domain(surface, (u, v));
+                surface.evaluate(u, v)
+            }
             FaceSurface::Cylinder(cyl) => cyl.evaluate(u, v),
             FaceSurface::Cone(cone) => cone.evaluate(u, v),
             FaceSurface::Sphere(sph) => sph.evaluate(u, v),
@@ -880,6 +885,7 @@ impl BrepKernel {
                 ])
             }
             FaceSurface::Nurbs(surface) => {
+                let (u, v) = uv_range::in_domain(surface, (u, v));
                 let derivs = surface.derivatives(u, v, 2);
                 // derivs[i][j] = d^(i+j) S / du^i dv^j
                 let su = if derivs.len() > 1 && !derivs[1].is_empty() {
@@ -1083,41 +1089,46 @@ impl BrepKernel {
         .into())
     }
 
-    /// Get the UV parameter domain of a face's surface.
+    /// Get the range of `u` and `v` that a face covers on its surface.
+    ///
+    /// Where the surface closes on itself the range is one run, which can end
+    /// past the surface's own range: `u` from 5.5 to 7.1, for example, for a
+    /// face that lies across `u = 0`.
     ///
     /// Returns `[u_min, u_max, v_min, v_max]`.
     #[wasm_bindgen(js_name = "getSurfaceDomain")]
     pub fn get_surface_domain(&self, face: u32) -> Result<Vec<f64>, JsError> {
         let face_id = self.resolve_face(face)?;
         let face_data = self.topo.face(face_id)?;
-        match face_data.surface() {
-            FaceSurface::Plane { .. } => Ok(vec![-1e6, 1e6, -1e6, 1e6]),
-            FaceSurface::Nurbs(surface) => {
-                let (u0, u1) = surface.domain_u();
-                let (v0, v1) = surface.domain_v();
-                Ok(vec![u0, u1, v0, v1])
+        let surface = face_data.surface();
+        let covered = match surface {
+            FaceSurface::Plane { normal, d } => {
+                let (foot, u_axis, v_axis) =
+                    brepkit_topology::planar::parameter_frame(*normal, *d, face_data.is_reversed());
+                uv_range::plane_range(&self.topo, face_id, foot, (u_axis, v_axis))?
             }
-            FaceSurface::Cylinder(cyl) => {
-                let v_range = brepkit_check::properties::axial_v_range(
-                    &self.topo,
-                    face_id,
-                    cyl.origin(),
-                    cyl.axis(),
-                )?;
-                Ok(vec![0.0, 2.0 * PI, v_range.0, v_range.1])
+            FaceSurface::Cylinder(_)
+            | FaceSurface::Cone(_)
+            | FaceSurface::Sphere(_)
+            | FaceSurface::Torus(_)
+            | FaceSurface::Nurbs(_) => uv_range::face_range(&self.topo, face_id)?,
+        };
+        let turn = (0.0, 2.0 * PI);
+        let along = |origin, axis| axial_v_range(&self.topo, face_id, origin, axis);
+        let (u, v) = match (covered, surface) {
+            (Some(range), _) => range,
+            (None, FaceSurface::Plane { .. }) => ((-1e6, 1e6), (-1e6, 1e6)),
+            (None, FaceSurface::Cylinder(s)) => (turn, along(s.origin(), s.axis())?),
+            (None, FaceSurface::Cone(s)) => {
+                let (low, high) = along(s.apex(), s.axis())?;
+                let sin = s.half_angle().sin();
+                (turn, (low / sin, high / sin))
             }
-            FaceSurface::Cone(cone) => {
-                let v_range = brepkit_check::properties::axial_v_range(
-                    &self.topo,
-                    face_id,
-                    cone.apex(),
-                    cone.axis(),
-                )?;
-                Ok(vec![0.0, 2.0 * PI, v_range.0, v_range.1])
-            }
-            FaceSurface::Sphere(_) => Ok(vec![0.0, 2.0 * PI, -PI / 2.0, PI / 2.0]),
-            FaceSurface::Torus(_) => Ok(vec![0.0, 2.0 * PI, 0.0, 2.0 * PI]),
-        }
+            (None, FaceSurface::Sphere(_)) => (turn, (-PI / 2.0, PI / 2.0)),
+            (None, FaceSurface::Torus(_)) => (turn, turn),
+            (None, FaceSurface::Nurbs(s)) => (s.domain_u(), s.domain_v()),
+        };
+        Ok(vec![u.0, u.1, v.0, v.1])
     }
 
     /// Project a 3D point onto a face surface. `evaluateSurface` gives the

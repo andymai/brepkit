@@ -1787,18 +1787,18 @@ fn ray_crossings_nurbs(
 
 /// A closed NURBS patch's period in each direction: its parameter span
 /// where its two ends are one curve.
-fn nurbs_periods(
+pub fn nurbs_periods(
     surface: &brepkit_math::nurbs::surface::NurbsSurface,
 ) -> (Option<f64>, Option<f64>) {
     let near = 1e-7;
     let span = |(lo, hi): (f64, f64)| hi - lo;
     let closed_u = if clamped(surface.knots_u(), surface.degree_u()) {
-        surface.is_periodic_u()
+        surface.is_periodic_u() && ends_meet(surface, true, near)
     } else {
         ends_meet(surface, true, near)
     };
     let closed_v = if clamped(surface.knots_v(), surface.degree_v()) {
-        surface.is_periodic_v()
+        surface.is_periodic_v() && ends_meet(surface, false, near)
     } else {
         ends_meet(surface, false, near)
     };
