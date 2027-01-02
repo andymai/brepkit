@@ -50,6 +50,55 @@ pub fn perform(topo: &mut Topology, tol: Tolerance, arena: &mut GfaArena) -> Res
     settle_on_vertices(topo, tol, arena)
 }
 
+/// The widest tolerance among the edges bounding `face_id` that have a pave
+/// at `vertex`, up to the junction band. `None` where none has.
+pub fn boundary_pave_reach(
+    topo: &Topology,
+    arena: &GfaArena,
+    face_id: brepkit_topology::face::FaceId,
+    vertex: brepkit_topology::vertex::VertexId,
+) -> Option<f64> {
+    let vertex = arena.resolve_vertex(vertex);
+    let paved = |eid: brepkit_topology::edge::EdgeId| {
+        let blocks = arena.edge_pave_blocks.get(&eid).into_iter().flatten();
+        blocks
+            .filter_map(|&pb| arena.pave_blocks.get(pb))
+            .any(|pb| {
+                [pb.start.vertex, pb.end.vertex]
+                    .into_iter()
+                    .chain(pb.extra_paves.iter().map(|pave| pave.vertex))
+                    .any(|v| arena.resolve_vertex(v) == vertex)
+            })
+    };
+    brepkit_topology::explorer::face_edges(topo, face_id)
+        .ok()?
+        .into_iter()
+        .filter(|&eid| paved(eid))
+        .filter_map(|eid| topo.edge(eid).ok()?.tolerance())
+        .filter(|&reach| reach <= crate::ds::shape_store::MAX_WIDEN)
+        .max_by(f64::total_cmp)
+}
+
+/// How far off `face_id` a section may end at `vertex`: the reach of the
+/// face's boundary edges there ([`boundary_pave_reach`]), or the vertex's own
+/// tolerance where that is wider and no more than an edge's may be.
+pub fn end_reach(
+    topo: &Topology,
+    arena: &GfaArena,
+    face_id: brepkit_topology::face::FaceId,
+    vertex: brepkit_topology::vertex::VertexId,
+) -> Option<f64> {
+    let own = topo
+        .vertex(arena.resolve_vertex(vertex))
+        .ok()
+        .map(brepkit_topology::vertex::Vertex::tolerance)
+        .filter(|&reach| reach <= crate::ds::shape_store::MAX_WIDEN);
+    [boundary_pave_reach(topo, arena, face_id, vertex), own]
+        .into_iter()
+        .flatten()
+        .max_by(f64::total_cmp)
+}
+
 /// The greater of a B-spline section's proved bounds off its two faces'
 /// surfaces over its range, where both are proved. `None` for any other
 /// section and where a bound is not proved.

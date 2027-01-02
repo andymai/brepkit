@@ -9,7 +9,8 @@
 //!
 //! Filling closes the faces round the rim: a rim that is a hole in one face
 //! goes, and one that bites into two faces across their straight common edge
-//! has that edge run on across it. The tool that cuts the recess back is its
+//! has that edge run on across it (a curved one, a side of one of the faces'
+//! surfaces, as that side). The tool that cuts the recess back is its
 //! own floor and sides, each side carried on past the rim (a plane is its own
 //! continuation; a B-spline runs on as the polynomials of its last span) and
 //! then straight up, so the rim is an ordinary crossing of two surfaces and
@@ -22,6 +23,8 @@ use std::collections::{HashMap, HashSet};
 
 use brepkit_math::madd::Madd;
 use brepkit_math::nurbs::curve::NurbsCurve;
+use brepkit_math::nurbs::knot_ops::curve_split;
+use brepkit_math::nurbs::projection::project_point_to_curve;
 use brepkit_math::nurbs::surface::NurbsSurface;
 use brepkit_math::traits::ParametricSurface;
 use brepkit_math::vec::{Point3, Vec3};
@@ -47,6 +50,10 @@ const PAST_RIM: f64 = 0.25;
 /// How far the pieces of one line, or the ends of two sides' continuations,
 /// may lie apart.
 const APART: f64 = 1e-6;
+
+/// The most an edge is said to lie off its faces: past this a boolean does not
+/// take it for a crossing.
+const MOST_TOLD: f64 = 1e-3;
 
 /// How far off an edge of its surface's domain, over the domain's length, a
 /// side's edge along it may read: an edge is on its surface to a file's digits.
@@ -178,9 +185,12 @@ pub fn is_whole(
 }
 
 /// A recess: its faces, and the edges round its mouth.
-struct Recess {
-    faces: HashSet<FaceId>,
-    rim: HashSet<EdgeId>,
+#[derive(Debug)]
+pub struct Recess {
+    /// Its floor and sides.
+    pub faces: HashSet<FaceId>,
+    /// The edges they share with the faces it opens in.
+    pub rim: HashSet<EdgeId>,
 }
 
 /// The recesses opening in a face beside one of `edges`: faces joined by
@@ -345,7 +355,11 @@ fn run_first(wire: &[OrientedEdge], set: &HashSet<EdgeId>) -> Option<(Vec<Orient
 
 /// The part with the recess filled: its faces gone, and the faces round its
 /// rim closed over it.
-fn fill(
+///
+/// # Errors
+///
+/// Returns an error if a topology lookup fails.
+pub fn fill(
     topo: &mut Topology,
     solid: SolidId,
     recess: &Recess,
@@ -413,27 +427,11 @@ fn fill(
                 return Ok(None);
             }
             let (from, to) = (ends(topo, before)?.0, ends(topo, after)?.1);
-            let (p, q) = (topo.vertex(from)?.point(), topo.vertex(to)?.point());
-            for edge in [before.edge(), after.edge()] {
-                if samples(topo, edge)?
-                    .iter()
-                    .any(|&at| off_line(at, p, q) > APART)
-                {
-                    return Ok(None);
-                }
-            }
-            for (face, ..) in [a, b] {
-                let surface = topo.face(*face)?.surface();
-                let off = (0..=SAMPLES)
-                    .map(|k| p + (q - p) * (f64::from(k) / f64::from(SAMPLES)))
-                    .map(|at| off_surface(surface, at))
-                    .fold(0.0, f64::max);
-                if off > APART {
-                    return Ok(None);
-                }
-            }
-            let whole = topo.add_edge(Edge::new(from, to, EdgeCurve::Line));
-            for ((face, outline, run), forward) in [(a, true), (b, alike)] {
+            let Some((whole, with)) = whole_edge(topo, [a.0, b.0], [before, after], from, to)?
+            else {
+                return Ok(None);
+            };
+            for ((face, outline, run), forward) in [(a, with), (b, with == alike)] {
                 let mut wire = vec![OrientedEdge::new(whole, forward)];
                 wire.extend_from_slice(&outline[run + 1..outline.len() - 1]);
                 let wire = topo.add_wire(Wire::new(wire, true)?);
@@ -448,6 +446,175 @@ fn fill(
     let filled = topo.add_solid(Solid::new(shell, vec![]));
     let valid = crate::validate::validate_solid(topo, filled)?.is_valid();
     Ok(valid.then_some(filled))
+}
+
+/// The common edge of `faces` whose two `pieces`, in the order the first of
+/// them runs along it, a bite has parted, whole from `from` to `to`; and
+/// whether it runs that way. A straight one is a line. A curved one is a side
+/// of one of the faces' B-spline surfaces, where both pieces lie on it.
+fn whole_edge(
+    topo: &mut Topology,
+    faces: [FaceId; 2],
+    pieces: [OrientedEdge; 2],
+    from: VertexId,
+    to: VertexId,
+) -> Result<Option<(EdgeId, bool)>, OperationsError> {
+    let (p, q) = (topo.vertex(from)?.point(), topo.vertex(to)?.point());
+    let on = pieces.map(|piece| samples(topo, piece.edge()));
+    let [before, after] = on;
+    let on = [before?, after?];
+    let farthest = |surface: &FaceSurface, points: &[Point3]| {
+        let off = points.iter().map(|&at| off_surface(surface, at));
+        off.fold(0.0, f64::max)
+    };
+    if from != to && on.iter().flatten().all(|&at| off_line(at, p, q) <= APART) {
+        let along: Vec<Point3> = (0..=SAMPLES)
+            .map(|k| p + (q - p) * (f64::from(k) / f64::from(SAMPLES)))
+            .collect();
+        for face in faces {
+            if farthest(topo.face(face)?.surface(), &along) > APART {
+                return Ok(None);
+            }
+        }
+        let whole = topo.add_edge(Edge::new(from, to, EdgeCurve::Line));
+        return Ok(Some((whole, true)));
+    }
+    let mut loose: Option<f64> = None;
+    for piece in pieces {
+        let own = topo.edge(piece.edge())?.tolerance();
+        loose = own.map_or(loose, |t| Some(loose.map_or(t, |l| l.max(t))));
+    }
+    // Where the bite parts them, a file may have their vertices on the other
+    // face, off this one by some of its digits: those go with the bite.
+    let between = [&on[0], &on[1]].map(|points| &points[1..points.len() - 1]);
+    let mut sides = Vec::new();
+    for face in faces {
+        if let FaceSurface::Nurbs(surface) = topo.face(face)?.surface() {
+            sides.extend(side_curves(surface));
+        }
+    }
+    for side in sides {
+        let (t0, t1) = side.domain();
+        let near = 1e-9 * (t1 - t0);
+        let mut at = Vec::new();
+        for &point in between.into_iter().flatten() {
+            let foot = project_point_to_curve(&side, point, 1e-10)?;
+            if foot.distance > APART {
+                break;
+            }
+            at.push(foot.parameter);
+        }
+        if at.len() < between.iter().map(|points| points.len()).sum() {
+            continue;
+        }
+        // Where the pieces' middles lie along it, for which way it runs.
+        let middle = SAMPLES as usize / 2;
+        let forward = at[middle] < at[between[0].len() + middle];
+        let (a, b) = if forward { (p, q) } else { (q, p) };
+        let whole = if from == to {
+            ((side.evaluate(t0) - a).length() <= APART && (side.evaluate(t1) - b).length() <= APART)
+                .then_some(side)
+        } else {
+            let (first, last) = (
+                project_point_to_curve(&side, a, 1e-10)?,
+                project_point_to_curve(&side, b, 1e-10)?,
+            );
+            let (from, to) = (first.parameter, last.parameter);
+            let inside = first.distance.max(last.distance) <= APART
+                && at.iter().all(|t| (from - near..=to + near).contains(t));
+            inside.then(|| stretch(&side, from, to)).flatten()
+        };
+        let Some(whole) = whole else {
+            continue;
+        };
+        // A file's edge lies off its faces by some of its digits: the stretch
+        // across the bite by no more than the pieces either side of it.
+        let (t0, t1) = whole.domain();
+        let count = 8 * SAMPLES;
+        let along: Vec<Point3> = (0..=count)
+            .map(|k| whole.evaluate(t0 + (t1 - t0) * f64::from(k) / f64::from(count)))
+            .collect();
+        let mut lies = true;
+        let mut off: f64 = 0.0;
+        for face in faces {
+            let surface = topo.face(face)?.surface();
+            let stored = farthest(surface, &on.concat());
+            let stretch = farthest(surface, &along);
+            lies &= stretch <= (4.0 * stored).max(APART);
+            off = off.max(stretch);
+        }
+        if !lies {
+            continue;
+        }
+        let (start, end) = if forward { (from, to) } else { (to, from) };
+        let mut edge = Edge::new(start, end, EdgeCurve::NurbsCurve(whole));
+        // A tool's sides cross it off its faces by as much: the boolean is
+        // told, as far as it reads an edge's own distance.
+        let told = (2.0 * off).min(MOST_TOLD);
+        edge.set_tolerance(if told > APART {
+            Some(loose.map_or(told, |t| t.max(told)))
+        } else {
+            loose
+        });
+        return Ok(Some((topo.add_edge(edge), forward)));
+    }
+    Ok(None)
+}
+
+/// The stretch of `curve` between two of its parameters.
+fn stretch(curve: &NurbsCurve, from: f64, to: f64) -> Option<NurbsCurve> {
+    let (min, max) = curve.domain();
+    let near = 1e-9 * (max - min);
+    if to - from <= near {
+        return None;
+    }
+    let mut own = curve.clone();
+    if to < max - near {
+        own = curve_split(&own, to).ok()?.0;
+    }
+    if from > min + near {
+        own = curve_split(&own, from).ok()?.1;
+    }
+    Some(own)
+}
+
+/// The curves along the four sides of a B-spline surface, where its knots end
+/// on them.
+fn side_curves(surface: &NurbsSurface) -> Vec<NurbsCurve> {
+    let (net, weights) = (surface.control_points(), surface.weights());
+    let clamped = |knots: &[f64], degree: usize, last: bool| {
+        let n = knots.len();
+        let ends = if last {
+            &knots[n - degree - 1..]
+        } else {
+            &knots[..=degree]
+        };
+        ends.iter()
+            .all(|&k| (k - ends[0]).abs() <= 1e-12 * (knots[n - 1] - knots[0]))
+    };
+    let (rows, columns) = (net.len(), net[0].len());
+    let mut sides = Vec::new();
+    for (row, last) in [(0, false), (rows - 1, true)] {
+        if clamped(surface.knots_u(), surface.degree_u(), last) {
+            sides.push(NurbsCurve::new(
+                surface.degree_v(),
+                surface.knots_v().to_vec(),
+                net[row].clone(),
+                weights[row].clone(),
+            ));
+        }
+    }
+    for (column, last) in [(0, false), (columns - 1, true)] {
+        if clamped(surface.knots_v(), surface.degree_v(), last) {
+            sides.push(NurbsCurve::new(
+                surface.degree_u(),
+                surface.knots_u().to_vec(),
+                net.iter().map(|row| row[column]).collect(),
+                weights.iter().map(|row| row[column]).collect(),
+            ));
+        }
+    }
+    sides.into_iter().filter_map(Result::ok).collect()
 }
 
 /// A side of the recess: its face, and its outline from the rim's end on:
@@ -1045,7 +1212,8 @@ impl Base {
     }
 }
 
-fn dehomogenised(h: [f64; 4]) -> Point3 {
+/// The point of homogeneous coordinates.
+pub fn dehomogenised(h: [f64; 4]) -> Point3 {
     Point3::new(h[0] / h[3], h[1] / h[3], h[2] / h[3])
 }
 
@@ -1059,7 +1227,7 @@ fn transposed(net: &[Vec<[f64; 4]>]) -> Vec<Vec<[f64; 4]>> {
 /// polynomial unchanged: the points over the last knots become its blossom at
 /// the new ones. Returns the new knots, or `None` for a curve not clamped
 /// there.
-fn run_on(points: &mut [[f64; 4]], knots: &[f64], degree: usize, end: f64) -> Option<Vec<f64>> {
+pub fn run_on(points: &mut [[f64; 4]], knots: &[f64], degree: usize, end: f64) -> Option<Vec<f64>> {
     let n = points.len();
     if degree == 0 || n <= degree || knots.len() != n + degree + 1 {
         return None;

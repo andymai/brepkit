@@ -22,6 +22,7 @@ Paths are under `crates/algo/src/`.
 | FaceInfo population | `pave_filler/fill_face_info.rs` |
 | Builder (face splitting + assembly) | `builder/mod.rs`, `builder/assemble.rs` |
 | Face splitting (UV-space) | `builder/face_splitter/` (mod, containment, conversion, edge_splitting, pole_round, sampling, special_cases, tube_band), `builder/classify_2d.rs` |
+| A closed B-spline wall cut from one of its rims and back to it (a bar standing across the rim), or through to its other rim: the notch or strip and the piece with the seam | `builder/face_splitter/rim_notch.rs` |
 | A ball face with a pole of every chart on it, split about the pole it holds | `builder/face_splitter/pole_round.rs` |
 | PCurve computation | `builder/pcurve_compute.rs` |
 | Pcurves of edges on a B-spline face, each proved within a tolerance of its edge (proved in each GFA store, so phase EF boxes a face by its own part of its surface) | `builder/nurbs_pcurve.rs`, `ds/shape_store.rs` |

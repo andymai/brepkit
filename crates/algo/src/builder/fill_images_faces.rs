@@ -740,6 +740,8 @@ pub fn fill_images_faces<S: BuildHasher, S2: BuildHasher>(
         }
     }
 
+    share_split_rims(topo, &mut sub_faces, edge_images);
+
     // ── Post-processing: merge duplicate vertices via wire rebuild ──
     // The per-face vertex cache creates separate vertices at the same
     // position. Instead of mutating shared edges in-place (which creates
@@ -961,6 +963,17 @@ fn rebuild_face_with_edge_images<S: BuildHasher>(
     face_id: FaceId,
     edge_images: &HashMap<EdgeId, Vec<EdgeId>, S>,
 ) -> Option<FaceId> {
+    rebuild_face_expanding(topo, face_id, edge_images, expands)
+}
+
+/// [`rebuild_face_with_edge_images`] for the edges `expands` takes.
+#[allow(clippy::too_many_lines)]
+fn rebuild_face_expanding<S: BuildHasher>(
+    topo: &mut Topology,
+    face_id: FaceId,
+    edge_images: &HashMap<EdgeId, Vec<EdgeId>, S>,
+    expands: impl Fn(&Topology, EdgeId) -> bool,
+) -> Option<FaceId> {
     let (surface, is_reversed, outer_edges, inner_edges_list) = {
         let face = topo.face(face_id).ok()?;
         let surface = face.surface().clone();
@@ -999,7 +1012,7 @@ fn rebuild_face_with_edge_images<S: BuildHasher>(
 
     let new_outer_oes: Vec<OrientedEdge> = outer_edges
         .iter()
-        .flat_map(|&(eid, fwd)| expand_edge(topo, eid, fwd, edge_images))
+        .flat_map(|&(eid, fwd)| expand_edge(topo, eid, fwd, edge_images, &expands))
         .collect();
     let new_outer = Wire::new(new_outer_oes, true).ok()?;
     let new_outer_id = topo.add_wire(new_outer);
@@ -1008,7 +1021,7 @@ fn rebuild_face_with_edge_images<S: BuildHasher>(
     for inner_edges in &inner_edges_list {
         let oes: Vec<OrientedEdge> = inner_edges
             .iter()
-            .flat_map(|&(eid, fwd)| expand_edge(topo, eid, fwd, edge_images))
+            .flat_map(|&(eid, fwd)| expand_edge(topo, eid, fwd, edge_images, &expands))
             .collect();
         if let Ok(w) = Wire::new(oes, true) {
             new_inner_ids.push(topo.add_wire(w));
@@ -1034,11 +1047,121 @@ fn rebuild_face_with_edge_images<S: BuildHasher>(
 
 /// Whether an edge is replaced by its split images in a face no section
 /// crosses: an open edge's images chain from its start to its end whatever
-/// its curve, while a closed curve's wrap its seam and stay whole here.
+/// its curve. A closed curve's wrap its seam and stay whole here; a closed
+/// B-spline's are taken where a face across it has them
+/// ([`share_split_rims`]).
 fn expands(topo: &Topology, eid: EdgeId) -> bool {
     topo.edge(eid).is_ok_and(|e| {
         matches!(e.curve(), brepkit_topology::edge::EdgeCurve::Line) || e.start() != e.end()
     })
+}
+
+/// Gives each face still holding a closed B-spline rim whole the rim's
+/// pieces, where another face was cut across the rim and holds one of them.
+/// A rim cut by no face stays whole on both sides, whatever vertices lie on
+/// it. Two pieces share both their ends, and are left.
+fn share_split_rims<S: BuildHasher>(
+    topo: &mut Topology,
+    sub_faces: &mut [SubFace],
+    edge_images: &HashMap<EdgeId, Vec<EdgeId>, S>,
+) {
+    let edges_of = |topo: &Topology, face: FaceId| -> Vec<EdgeId> {
+        topo.face(face).map_or_else(
+            |_| Vec::new(),
+            |f| {
+                std::iter::once(f.outer_wire())
+                    .chain(f.inner_wires().iter().copied())
+                    .filter_map(|w| topo.wire(w).ok())
+                    .flat_map(|w| w.edges().iter().map(OrientedEdge::edge))
+                    .collect()
+            },
+        )
+    };
+    let ends = |topo: &Topology, id: EdgeId| -> Option<(Point3, Point3)> {
+        let e = topo.edge(id).ok()?;
+        let (a, b) = (topo.vertex(e.start()).ok()?, topo.vertex(e.end()).ok()?);
+        Some((a.point(), b.point()))
+    };
+    let mut rims: Vec<EdgeId> = edge_images
+        .keys()
+        .copied()
+        .filter(|&rim| {
+            topo.edge(rim).is_ok_and(|e| {
+                matches!(e.curve(), EdgeCurve::NurbsCurve(_)) && e.start() == e.end()
+            }) && non_degenerate_image_count(topo, rim, edge_images) > 2
+        })
+        .collect();
+    if rims.is_empty() {
+        return;
+    }
+    rims.sort_unstable();
+    let held: Vec<Vec<EdgeId>> = sub_faces
+        .iter()
+        .map(|sf| edges_of(topo, sf.face_id))
+        .collect();
+    for rim in rims {
+        let Some(pieces) = edge_images.get(&rim) else {
+            continue;
+        };
+        let in_pieces = held.iter().flatten().any(|&edge| {
+            pieces.iter().any(|&piece| {
+                if is_degenerate_image(topo, piece) {
+                    return false;
+                }
+                if piece == edge {
+                    return true;
+                }
+                let (Some((a, b)), Some((c, d))) = (ends(topo, piece), ends(topo, edge)) else {
+                    return false;
+                };
+                let near = |p: Point3, q: Point3| (p - q).length() <= 1e-6;
+                ((near(a, c) && near(b, d)) || (near(a, d) && near(b, c)))
+                    && topo
+                        .edge(piece)
+                        .is_ok_and(|e| cb_edge_runs_along(topo, e.curve(), a, b, edge))
+            })
+        });
+        if !in_pieces {
+            continue;
+        }
+        for (sub, edges) in sub_faces.iter_mut().zip(&held) {
+            // A face split elsewhere holds its own copy of the whole rim.
+            let whole: Vec<EdgeId> = edges
+                .iter()
+                .copied()
+                .filter(|&edge| edge == rim || is_copy_of_rim(topo, edge, rim))
+                .collect();
+            if whole.is_empty() {
+                continue;
+            }
+            let images: HashMap<EdgeId, Vec<EdgeId>> =
+                whole.into_iter().map(|e| (e, pieces.clone())).collect();
+            if let Some(face) = rebuild_face_expanding(topo, sub.face_id, &images, |_, _| true) {
+                sub.face_id = face;
+            }
+        }
+    }
+}
+
+/// Whether `edge` is closed at the vertex of the closed B-spline `rim`, on
+/// the same curve.
+fn is_copy_of_rim(topo: &Topology, edge: EdgeId, rim: EdgeId) -> bool {
+    let (Ok(e), Ok(r)) = (topo.edge(edge), topo.edge(rim)) else {
+        return false;
+    };
+    let (EdgeCurve::NurbsCurve(a), EdgeCurve::NurbsCurve(b)) = (e.curve(), r.curve()) else {
+        return false;
+    };
+    let at = |v| topo.vertex(v).map(brepkit_topology::vertex::Vertex::point);
+    let (Ok(p), Ok(q)) = (at(e.start()), at(r.start())) else {
+        return false;
+    };
+    e.start() == e.end()
+        && (p - q).length() <= 1e-6
+        && a.degree() == b.degree()
+        && a.knots() == b.knots()
+        && a.weights() == b.weights()
+        && a.control_points() == b.control_points()
 }
 
 /// True when an image edge collapses to a point (shared start/end vertex).
@@ -1065,7 +1188,7 @@ fn non_degenerate_image_count<S: BuildHasher>(
 }
 
 /// Expand a single edge into its multi-split image edges, chained from the
-/// edge's start: only edges [`expands`] takes, with 2+ non-degenerate
+/// edge's start: only edges `expands` takes, with 2+ non-degenerate
 /// children; everything else (including edges whose only extra images are
 /// zero-length stubs) stays as-is.
 fn expand_edge<S: BuildHasher>(
@@ -1073,6 +1196,7 @@ fn expand_edge<S: BuildHasher>(
     eid: EdgeId,
     fwd: bool,
     edge_images: &HashMap<EdgeId, Vec<EdgeId>, S>,
+    expands: impl Fn(&Topology, EdgeId) -> bool,
 ) -> Vec<OrientedEdge> {
     if !expands(topo, eid) {
         return vec![OrientedEdge::new(eid, fwd)];
@@ -2544,6 +2668,15 @@ fn build_section_map(topo: &Topology, arena: &GfaArena) -> HashMap<FaceId, Vec<S
                 }
             }
         } else {
+            // A section wholly off its B-spline face is a wall's own surface
+            // carried on past the wall's edge: it cuts neither face.
+            if curve
+                .pave_blocks
+                .iter()
+                .all(|pb| arena.section_blocks_off_face.contains(pb))
+            {
+                continue;
+            }
             // Feed the complete curve — critical for closed curves (circles).
             let skipped = arena.curve_skip_faces.get(&idx);
             let second = (curve.face_b != curve.face_a).then_some(curve.face_b);
@@ -3024,6 +3157,9 @@ fn build_section_edges(
                     Some(pb) => pb,
                     None => continue,
                 };
+                if along_own_seam(topo, arena, face, *pb_id) {
+                    continue;
+                }
                 let edge_id = match pb.split_edge {
                     Some(eid) => eid,
                     None => continue,
@@ -3069,12 +3205,28 @@ fn build_section_edges(
                         let along_partner_edge = opposing_face.is_some_and(|of| {
                             runs_along_a_straight_edge_of(topo, of, raw_start, raw_end, tol)
                         });
+                        // An end at a loose boundary edge's vertex lies off
+                        // a B-spline face by up to that edge's tolerance, or
+                        // by the vertex's own where the section was cut there.
+                        let reach = if matches!(face.surface(), FaceSurface::Nurbs(_)) {
+                            [edge.start(), edge.end()]
+                                .into_iter()
+                                .filter_map(|v| {
+                                    crate::pave_filler::section_tolerance::end_reach(
+                                        topo, arena, face_id, v,
+                                    )
+                                })
+                                .fold(0.0, f64::max)
+                        } else {
+                            0.0
+                        };
                         let Some(clipped_list) = clip_section_to_face_boundary(
                             topo,
                             face_id,
                             raw_start,
                             raw_end,
                             tol,
+                            reach,
                             face_loops,
                             None,
                             coplanar,
@@ -3888,6 +4040,30 @@ fn closed_curve_coincides_with_boundary(
         }
     }
     false
+}
+
+/// Whether the block `pb` of a section lies along the seam of `face`, a closed
+/// B-spline wall: two walls flush all round meet in their common seam, which
+/// the outline of each runs both ways already, and which splits neither.
+fn along_own_seam(topo: &Topology, arena: &GfaArena, face: &Face, pb: PaveBlockId) -> bool {
+    if !matches!(face.surface(), FaceSurface::Nurbs(_)) {
+        return false;
+    }
+    let Ok(wire) = topo.wire(face.outer_wire()) else {
+        return false;
+    };
+    arena
+        .pb_to_cb
+        .get(&pb)
+        .and_then(|&cb| arena.common_blocks.get(cb))
+        .is_some_and(|cb| {
+            cb.pave_blocks.iter().any(|&other| {
+                arena.pave_blocks.get(other).is_some_and(|o| {
+                    let runs = wire.edges().iter();
+                    runs.filter(|oe| oe.edge() == o.original_edge).count() > 1
+                })
+            })
+        })
 }
 
 /// The common blocks the pieces of `curve_ds` lie in.
@@ -5406,6 +5582,7 @@ fn clip_line_to_face_boundary(
         line_start,
         line_end,
         tol,
+        0.0,
         face_loops,
         keep_run_along,
         chords_are_edges,
@@ -5441,7 +5618,9 @@ fn runs_along_a_straight_edge_of(
 
 /// [`clip_line_to_face_boundary`], told whether the section runs along a
 /// straight edge of the face it is a section with: such a section is that
-/// face's own outline lying on this one, which the coplanar phase traces.
+/// face's own outline lying on this one, which the coplanar phase traces,
+/// and how far off a B-spline face the section may lie (`reach`: the
+/// tolerance of the boundary edges it ends at).
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn clip_section_to_face_boundary(
     topo: &Topology,
@@ -5449,6 +5628,7 @@ fn clip_section_to_face_boundary(
     line_start: Point3,
     line_end: Point3,
     tol: f64,
+    reach: f64,
     face_loops: &FaceLoopsCache,
     keep_run_along: Option<&dyn Fn(EdgeId) -> bool>,
     chords_are_edges: bool,
@@ -5467,7 +5647,9 @@ fn clip_section_to_face_boundary(
         && let Some(loops) = face_loops.get(topo, face_id)
         && (1..8).all(|k| {
             let p = line_start + (line_end - line_start) * (f64::from(k) / 8.0);
-            loops.distance_to_surface(p).is_some_and(|d| d <= 1e-6)
+            loops
+                .distance_to_surface(p)
+                .is_some_and(|d| d <= reach.max(1e-6))
                 && loops.to_uv(p).is_some_and(|q| loops.contains(q))
         })
     {
@@ -11397,4 +11579,100 @@ fn split_at_ring(piece: &SplitSubFace, linear: f64) -> Option<[SplitSubFace; 2]>
         precomputed_interior: None,
     };
     Some([band(first), band(second)])
+}
+
+#[cfg(test)]
+mod split_rim_tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+    use brepkit_math::nurbs::curve::NurbsCurve;
+    use brepkit_math::nurbs::knot_ops::curve_split;
+    use brepkit_topology::edge::Edge;
+    use brepkit_topology::vertex::Vertex;
+
+    /// A disc and a ring round it share a closed B-spline rim four pieces of
+    /// which are known, the ring holding its own copy. Whole in both, the rim
+    /// stays whole; once a third face holds a piece, both take all four.
+    #[test]
+    fn a_closed_rim_is_split_only_where_a_face_was_cut_across_it() {
+        let ring = [
+            (1.0, 0.0),
+            (1.0, 1.0),
+            (-1.0, 1.0),
+            (-1.0, -1.0),
+            (1.0, -1.0),
+            (1.0, 0.0),
+        ];
+        let curve = NurbsCurve::new(
+            3,
+            vec![0.0, 0.0, 0.0, 0.0, 0.3, 0.7, 1.0, 1.0, 1.0, 1.0],
+            ring.map(|(x, y)| Point3::new(x, y, 0.0)).to_vec(),
+            vec![1.0; 6],
+        )
+        .unwrap();
+        for cut in [false, true] {
+            let mut topo = Topology::new();
+            let cuts = [0.2, 0.45, 0.8];
+            let start = topo.add_vertex(Vertex::new(curve.evaluate(0.0), 1e-7));
+            let mut at = vec![start];
+            at.extend(cuts.map(|t| topo.add_vertex(Vertex::new(curve.evaluate(t), 1e-7))));
+            at.push(start);
+            let mut rest = curve.clone();
+            let mut pieces = Vec::new();
+            for (k, &t) in cuts.iter().enumerate() {
+                let (piece, after) = curve_split(&rest, t).unwrap();
+                let piece = EdgeCurve::NurbsCurve(piece);
+                pieces.push(topo.add_edge(Edge::new(at[k], at[k + 1], piece)));
+                rest = after;
+            }
+            pieces.push(topo.add_edge(Edge::new(at[3], at[4], EdgeCurve::NurbsCurve(rest))));
+            let whole = || Edge::new(start, start, EdgeCurve::NurbsCurve(curve.clone()));
+            let (rim, copy) = (topo.add_edge(whole()), topo.add_edge(whole()));
+            let plane = || FaceSurface::Plane {
+                normal: brepkit_math::vec::Vec3::new(0.0, 0.0, 1.0),
+                d: 0.0,
+            };
+            let mut loop_of = |edges: &[(EdgeId, bool)]| {
+                let edges = edges.iter().map(|&(e, way)| OrientedEdge::new(e, way));
+                topo.add_wire(Wire::new(edges.collect(), true).unwrap())
+            };
+            let wires = [
+                loop_of(&[(rim, true)]),
+                loop_of(&[(copy, false)]),
+                loop_of(&[(pieces[1], true), (pieces[1], false)]),
+            ];
+            let mut subs: Vec<SubFace> = wires
+                .iter()
+                .take(if cut { 3 } else { 2 })
+                .map(|&wire| {
+                    let face_id = topo.add_face(Face::new(wire, Vec::new(), plane()));
+                    SubFace {
+                        face_id,
+                        source_face: face_id,
+                        classification: FaceClass::Unknown,
+                        rank: Rank::A,
+                        interior_point: None,
+                        interior_unclear: false,
+                    }
+                })
+                .collect();
+            let images = HashMap::from([(rim, pieces.clone())]);
+            share_split_rims(&mut topo, &mut subs, &images);
+            let held = |k: usize| -> Vec<(EdgeId, bool)> {
+                let wire = topo.face(subs[k].face_id).unwrap().outer_wire();
+                let edges = topo.wire(wire).unwrap().edges().iter();
+                edges.map(|oe| (oe.edge(), oe.is_forward())).collect()
+            };
+            if cut {
+                let on: Vec<_> = pieces.iter().map(|&p| (p, true)).collect();
+                let back: Vec<_> = pieces.iter().rev().map(|&p| (p, false)).collect();
+                assert_eq!(held(0), on);
+                assert_eq!(held(1), back);
+            } else {
+                assert_eq!(held(0), [(rim, true)]);
+                assert_eq!(held(1), [(copy, false)]);
+            }
+        }
+    }
 }
