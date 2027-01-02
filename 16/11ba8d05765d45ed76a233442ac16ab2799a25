@@ -1,0 +1,19 @@
+crates/heal/src/upgrade/unify_same_domain.rs
+  s_73e8663a51c07e::t_9ac239de814c61 1015-1017,1020-1021,1024-1027,1029,1031-1032,1034-1035,2899-2960
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1611ba8d05765d45ed76a233442ac16ab2799a25",
+  "prompts": {},
+  "sessions": {
+    "s_73e8663a51c07e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "67310d90-d3e4-44fa-b484-a02c614e7cba",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Andy Aragon <hi@andymai.com>"
+    }
+  }
+}
