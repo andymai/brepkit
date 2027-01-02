@@ -1,5 +1,14 @@
 # Changelog
 
+## [4.13.8](https://github.com/andymai/brepkit/compare/v4.13.7...v4.13.8) (2027-01-02)
+
+
+### Bug Fixes
+
+* **algo:** keep the seam of a dome whose rim is several edges ([#3205](https://github.com/andymai/brepkit/issues/3205)) ([db6ab95](https://github.com/andymai/brepkit/commit/db6ab951000ea7cddfd20c701f276691263b4df2))
+* **heal:** add no seam to a cone slice with its corner at the apex ([#3208](https://github.com/andymai/brepkit/issues/3208)) ([7114fcf](https://github.com/andymai/brepkit/commit/7114fcfef4b1ae51fd038a33acbd7de880c28db4))
+* **heal:** join coplanar faces when one is stored facing away ([#3199](https://github.com/andymai/brepkit/issues/3199)) ([16c7ced](https://github.com/andymai/brepkit/commit/16c7cedce899075eef279306b986aafd9b656864))
+
 ## [4.13.7](https://github.com/andymai/brepkit/compare/v4.13.6...v4.13.7) (2027-01-01)
 
 
