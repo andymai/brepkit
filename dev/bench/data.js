@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798828216717,
+  "lastUpdate": 1798873885239,
   "repoUrl": "https://github.com/andymai/brepkit",
   "entries": {
     "Boolean perf": [
@@ -88181,6 +88181,60 @@ window.BENCHMARK_DATA = {
             "name": "boolean/perforated_cut_36",
             "value": 18042303,
             "range": "± 239639",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "66281732+Robokan@users.noreply.github.com",
+            "name": "Eric Vaughan",
+            "username": "Robokan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "16c7cedce899075eef279306b986aafd9b656864",
+          "message": "fix(heal): join coplanar faces when one is stored facing away (#3199)\n\n## What\n\n`unify_same_domain` now joins coplanar faces when one of them is stored\non the opposite plane with its reversed flag set.\n\n## Why\n\nSuch a face faces the same way as its neighbours, but its wire is stored\nround its own plane's normal. In the first face's frame it runs the\nother way round. The walk over the joined outline then met edges\npointing against each other, could not close a loop, and the faces were\nleft apart.\n\n## How\n\nThe winding of each member's outer wire is read in the shared frame.\nWhere it disagrees with the first member's, that member's wires are\nturned before the walk. The joined face takes the first member's\nsurface, flag and winding, as before.\n\n## Tests\n\n- A unit test joins two halves of a square, one stored facing away, with\neither one first. It fails without the change.\n- `stator_stack_fuse.rs` fuses an arm with its pole shoe as built,\nturned and mirrored. Its result has 10 faces, where the test expected\n12: the top and the bottom of the arm and the shoe are now one face\neach. Volume, validity and mesh are checked as before, against the\nclosed form.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n\n<!-- This is an auto-generated description by cubic. -->\n---\n## Summary by cubic\nFixes `unify_same_domain` so coplanar faces join even when one is stored\non the opposite plane with its reversed flag set, whose outer wire winds\nthe other way in the shared frame and previously made the outline walk\nfail to close a loop.\n\n- Reads each member's outer-wire winding in the shared frame and turns a\nmember's wires before the walk when it disagrees with the first\nmember's; the joined face keeps the first member's surface, flag, and\nwinding.\n- Adds a unit test joining two square halves with one stored facing\naway, in either order; `stator_stack_fuse.rs` now expects 10 faces\ninstead of 12, as each arm's top and bottom fuse with its pole shoe.\n\n<sup>Written for commit 4cea3d568dbdb3a74d7bb8d8a0dd5f0e5d8c622d.\nSummary will update on new commits.</sup>\n\n<a\nhref=\"https://cubic.dev/pr/andymai/brepkit/pull/3199?utm_source=github\"\ntarget=\"_blank\" rel=\"noopener noreferrer\"\ndata-no-image-dialog=\"true\"><picture><source\nmedia=\"(prefers-color-scheme: dark)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-dark.svg\"><source\nmedia=\"(prefers-color-scheme: light)\"\nsrcset=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"><img\nalt=\"View guided diff\"\nsrc=\"https://www.cubic.dev/buttons/review-in-cubic-light.svg\"></picture></a>\n\n<!-- End of auto-generated description by cubic. -->\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T23:07:03-08:00",
+          "tree_id": "4732003115d2757bf87bc6e7ac69ad93b7744a05",
+          "url": "https://github.com/andymai/brepkit/commit/16c7cedce899075eef279306b986aafd9b656864"
+        },
+        "date": 1798873866415,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "boolean/cut_box_box",
+            "value": 1019991,
+            "range": "± 2944",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/fuse_box_box",
+            "value": 1081541,
+            "range": "± 1813",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/intersect_box_box",
+            "value": 16523,
+            "range": "± 71",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/cut_cylinder_through_box",
+            "value": 633886,
+            "range": "± 3538",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "boolean/perforated_cut_36",
+            "value": 23036437,
+            "range": "± 43717",
             "unit": "ns/iter"
           }
         ]
