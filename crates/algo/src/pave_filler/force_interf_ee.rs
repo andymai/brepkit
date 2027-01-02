@@ -629,6 +629,19 @@ fn b_spline_between(
 ) -> Option<(brepkit_math::nurbs::curve::NurbsCurve, f64)> {
     use brepkit_math::vec::{Point3, Vec3};
     let (d0, d1) = curve.domain();
+    // A parameter worked out from the domain's end can round past it by a few
+    // units in the last place: it is that end.
+    let rounding = 8.0 * f64::EPSILON * d0.abs().max(d1.abs());
+    let from = if from < d0 && d0 - from <= rounding {
+        d0
+    } else {
+        from
+    };
+    let to = if to > d1 && to - d1 <= rounding {
+        d1
+    } else {
+        to
+    };
     if from.is_nan() || to.is_nan() || from < d0 || to > d1 || from >= to {
         return None;
     }
@@ -718,6 +731,38 @@ mod tests {
     use brepkit_math::vec::{Point3, Vec3};
     use brepkit_topology::edge::Edge;
     use brepkit_topology::vertex::Vertex;
+
+    /// A parameter rounded past the curve's domain by a unit or two in the
+    /// last place reads as the domain's end, at either end, and one further
+    /// past it is refused.
+    #[test]
+    fn a_cut_rounded_past_the_domain_ends_on_the_curve_s_end() {
+        let (d0, d1) = (-0.962_180_540_356, -0.046_449_800_058_92);
+        let curve = NurbsCurve::new(
+            3,
+            vec![d0, d0, d0, d0, d1, d1, d1, d1],
+            vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(3.0, 1.0, 0.0),
+                Point3::new(7.0, -1.0, 0.0),
+                Point3::new(10.0, 0.0, 0.0),
+            ],
+            vec![1.0; 4],
+        )
+        .unwrap();
+        let cut = |from: f64, to: f64| {
+            b_spline_between(&curve, from, to).map(|(piece, _)| {
+                let (a, b) = piece.domain();
+                (piece.evaluate(a), piece.evaluate(b))
+            })
+        };
+        let ends = cut(-0.5, d1.next_up()).unwrap();
+        assert!((ends.1 - curve.evaluate(d1)).length() < 1e-12);
+        let ends = cut(d0.next_down(), -0.5).unwrap();
+        assert!((ends.0 - curve.evaluate(d0)).length() < 1e-12);
+        assert!(cut(-0.5, d1 + 1e-12).is_none());
+        assert!(cut(d0 - 1e-12, -0.5).is_none());
+    }
 
     fn cubic(poles: [Point3; 4]) -> NurbsCurve {
         NurbsCurve::new(

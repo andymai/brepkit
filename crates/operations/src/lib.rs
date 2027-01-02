@@ -162,6 +162,7 @@ mod fillet_prism;
 mod fillet_rim_ring;
 mod fillet_short_wall;
 mod fillet_swallowed_wall;
+mod fillet_tight_corner;
 
 pub mod offset_face;
 pub mod offset_trim;
